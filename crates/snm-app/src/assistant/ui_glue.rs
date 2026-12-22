@@ -3,6 +3,7 @@ use super::facts::{
     FactCollectorInput, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
 };
 use super::findings::{Finding, Severity};
+use super::glossary::{markdown_escape_plain, merge_glossary_term_ids};
 use super::playbooks::{
     PlaybookSet, RenderedPlaybookCard, embedded_playbooks, render_playbook_card,
 };
@@ -68,6 +69,9 @@ pub struct AssistantAdjustView {
     pub label: String,
     pub target: String,
     pub instruction: String,
+    /// Escaped glossary-decorated markdown companion of `instruction` with
+    /// identical visible text; empty when no styled form was rendered.
+    pub instruction_styled: String,
     /// Deterministic fact-derived values selected by the playbook's declared
     /// `prefill_keys`. These are editor inputs only; they are never applied by
     /// the review panel.
@@ -108,6 +112,18 @@ pub struct AssistantFindingView {
     pub if_ignored_label: String,
     pub if_ignored: String,
     pub steps_text: String,
+    /// Escaped glossary-decorated markdown companions of the approved card
+    /// prose fields above. Each renders exactly the same visible text as its
+    /// plain counterpart; substituted fact values are escaped rather than
+    /// scanned, so they can never inject markup or fake glossary decoration.
+    pub plain_words_styled: String,
+    pub why_styled: String,
+    pub if_allowed_styled: String,
+    pub if_blocked_styled: String,
+    pub if_ignored_styled: String,
+    pub steps_text_styled: String,
+    /// Ordered unique glossary term ids linked anywhere in this merged case.
+    pub glossary_term_ids: Vec<String>,
     pub adjusts: Vec<AssistantAdjustView>,
     pub suggestions: Vec<super::suggest::AssistantSuggestionView>,
     pub check_details_first: bool,
@@ -532,6 +548,13 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
         if_ignored_label: "If ignored".to_string(),
         if_ignored: String::new(),
         steps_text: "1. Open the related settings or editor and inspect this item.".to_string(),
+        plain_words_styled: markdown_escape_plain("The deterministic explanation for this finding could not be rendered. The finding is still shown rather than hidden."),
+        why_styled: markdown_escape_plain("The playbook text is unavailable, so review the affected item manually before changing it."),
+        if_allowed_styled: String::new(),
+        if_blocked_styled: String::new(),
+        if_ignored_styled: String::new(),
+        steps_text_styled: markdown_escape_plain("1. Open the related settings or editor and inspect this item."),
+        glossary_term_ids: Vec::new(),
         adjusts: Vec::new(),
         suggestions: Vec::new(),
         check_details_first: false,
@@ -603,6 +626,13 @@ fn render_case_view(
             if_ignored_label: "If ignored".to_string(),
             if_ignored: String::new(),
             steps_text: String::new(),
+            plain_words_styled: String::new(),
+            why_styled: String::new(),
+            if_allowed_styled: String::new(),
+            if_blocked_styled: String::new(),
+            if_ignored_styled: String::new(),
+            steps_text_styled: String::new(),
+            glossary_term_ids: Vec::new(),
             adjusts: Vec::new(),
             suggestions: Vec::new(),
             check_details_first: false,
@@ -642,7 +672,7 @@ fn render_case_view(
     let mut adjusts = Vec::<AssistantAdjustView>::new();
     let mut suggestion_adjusts = Vec::<super::suggest::SuggestionAdjustInput>::new();
     'adjusts: for (card_index, (finding, _, card)) in rendered_pairs.iter().enumerate() {
-        for adjust in &card.adjust {
+        for (adjust_position, adjust) in card.adjust.iter().enumerate() {
             if adjusts.len() >= MAX_PRESENTED_ADJUSTMENTS {
                 break 'adjusts;
             }
@@ -657,6 +687,12 @@ fn render_case_view(
                 label: adjust_label(&adjust.target).to_string(),
                 target: adjust.target.clone(),
                 instruction: adjust.instruction.clone(),
+                instruction_styled: card
+                    .styled
+                    .adjust_instructions
+                    .get(adjust_position)
+                    .cloned()
+                    .unwrap_or_default(),
                 prefill,
                 actions: adjust.actions.clone(),
                 unavailable_reason: (!super::playbooks::is_known_adjust_target(&adjust.target))
@@ -738,6 +774,25 @@ fn render_case_view(
         if_ignored_label: first.consequence_labels.if_ignored.to_string(),
         if_ignored: join_card_fields(&rendered, |card| card.if_ignored.as_str()),
         steps_text: numbered_steps(&rendered),
+        plain_words_styled: join_card_fields_styled(&rendered, |card| card.styled.meaning.as_str()),
+        why_styled: join_card_fields_styled(&rendered, |card| card.styled.why.as_str()),
+        if_allowed_styled: join_card_fields_styled(&rendered, |card| {
+            card.styled.if_allowed.as_str()
+        }),
+        if_blocked_styled: join_card_fields_styled(&rendered, |card| {
+            card.styled.if_blocked.as_str()
+        }),
+        if_ignored_styled: join_card_fields_styled(&rendered, |card| {
+            card.styled.if_ignored.as_str()
+        }),
+        steps_text_styled: numbered_steps_styled(&rendered),
+        glossary_term_ids: {
+            let mut ids = Vec::new();
+            for card in &rendered {
+                merge_glossary_term_ids(&mut ids, &card.styled.term_ids);
+            }
+            ids
+        },
         adjusts,
         suggestions: suggestions.options,
         check_details_first: suggestions.check_details_first,
@@ -757,6 +812,44 @@ fn join_card_fields(
         .map(|(index, card)| format!("{}. {}", index + 1, field(card)))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// Merges one styled card field exactly like [`join_card_fields`] merges its
+/// plain counterpart. The added enumeration prefixes are escaped plain text,
+/// never glossary source text, and card bodies already carry escaped markdown.
+/// Markdown cannot express the blank line the plain join uses between cards;
+/// the paragraph break still separates them visually.
+fn join_card_fields_styled(
+    rendered: &[RenderedPlaybookCard],
+    field: impl Fn(&RenderedPlaybookCard) -> &str,
+) -> String {
+    if rendered.len() == 1 {
+        return field(&rendered[0]).to_string();
+    }
+    rendered
+        .iter()
+        .enumerate()
+        .map(|(index, card)| {
+            let mut merged = markdown_escape_plain(&format!("{}. ", index + 1));
+            merged.push_str(field(card));
+            merged
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn numbered_steps_styled(rendered: &[RenderedPlaybookCard]) -> String {
+    let mut number = 1;
+    let mut lines = Vec::new();
+    for card in rendered {
+        for step in &card.styled.steps {
+            let mut line = markdown_escape_plain(&format!("{number}. "));
+            line.push_str(step);
+            lines.push(line);
+            number += 1;
+        }
+    }
+    lines.join("\n")
 }
 
 fn numbered_steps(rendered: &[RenderedPlaybookCard]) -> String {
@@ -1614,6 +1707,97 @@ mod tests {
     }
 
     #[test]
+    fn case_view_styled_fields_preserve_plain_bytes_and_link_approved_terms() {
+        let mut facts = super::super::facts::FactMap::new();
+        facts.insert(
+            super::super::facts::FactKey::new("rule_name").expect("valid key"),
+            FactValue::Text("Example [rule](https://evil.example) *injected*".into()),
+        );
+        facts.insert(
+            super::super::facts::FactKey::new("rule_id").expect("valid key"),
+            FactValue::Text("rule-1".into()),
+        );
+        facts.insert(
+            super::super::facts::FactKey::new("days").expect("valid key"),
+            FactValue::Integer(31),
+        );
+        let finding = Finding::new(
+            super::super::findings::FindingKind::new("PB-R01").expect("valid kind"),
+            Severity::Low,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::Rule,
+                "rule-1",
+            )
+            .expect("valid subject"),
+            facts,
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new("PB-R01")
+                .expect("valid playbook reference"),
+        );
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
+        let pairs = [
+            (&view.plain_words, &view.plain_words_styled),
+            (&view.why, &view.why_styled),
+            (&view.if_allowed, &view.if_allowed_styled),
+            (&view.if_blocked, &view.if_blocked_styled),
+            (&view.if_ignored, &view.if_ignored_styled),
+            (&view.steps_text, &view.steps_text_styled),
+        ];
+        for (plain, styled) in pairs {
+            assert!(
+                slint::StyledText::from_markdown(styled).is_ok(),
+                "styled markdown must parse: {styled}"
+            );
+            assert_eq!(
+                super::super::glossary::strip_glossary_markup(styled),
+                *plain,
+                "styled visible text must equal plain bytes: {styled}"
+            );
+        }
+        // The substituted fact value must stay escaped plain text: every real
+        // markdown link in a styled field targets the glossary scheme, never
+        // the injected destination.
+        for styled in [
+            &view.plain_words_styled,
+            &view.why_styled,
+            &view.steps_text_styled,
+        ] {
+            assert!(!styled.contains("](https://evil.example)"));
+            let mut rest = styled.as_str();
+            while let Some(position) = rest.find("](") {
+                rest = &rest[position + 2..];
+                assert!(
+                    rest.starts_with("glossary:"),
+                    "non-glossary link target in {styled}"
+                );
+            }
+        }
+        for adjust in &view.adjusts {
+            assert!(
+                slint::StyledText::from_markdown(&adjust.instruction_styled).is_ok(),
+                "adjust instruction markdown must parse: {}",
+                adjust.instruction_styled
+            );
+            assert_eq!(
+                super::super::glossary::strip_glossary_markup(&adjust.instruction_styled),
+                adjust.instruction
+            );
+        }
+        let glossary = super::super::glossary::embedded_glossary().expect("embedded glossary");
+        for id in &view.glossary_term_ids {
+            assert!(glossary.get(id).is_some(), "unknown glossary id {id}");
+        }
+    }
+
+    #[test]
     fn review_panel_source_keeps_required_boundaries_visible() {
         let ui_source = include_str!("../ui.rs");
         let panel_source = include_str!("../assistant_review_panel.slint");
@@ -1654,6 +1838,17 @@ mod tests {
         assert!(main_source.contains("app.on_assistant_dismiss_requested({"));
         assert!(main_source.contains("app.on_assistant_feedback_requested({"));
         assert!(main_source.contains("app.on_assistant_help_requested({"));
+        assert!(panel_source.contains("AssistantGlossaryText"));
+        assert!(panel_source.contains("styled-text"));
+        assert!(panel_source.contains("glossary_link_activated(index, link)"));
+        assert!(panel_source.contains("glossary_row_requested(index)"));
+        assert!(panel_source.contains("glossary_callout_visible"));
+        assert!(panel_source.contains("has_glossary"));
+        assert!(ui_source.contains("assistant_glossary_link_activated(row, link)"));
+        assert!(ui_source.contains("assistant_glossary_row_requested(row)"));
+        assert!(main_source.contains("app.on_assistant_glossary_link_activated({"));
+        assert!(main_source.contains("app.on_assistant_glossary_row_requested({"));
+        assert!(main_source.contains("assistant::glossary::embedded_glossary()"));
         assert!(main_source.contains("\"Assistant help\""));
         assert!(main_source.contains("show_help_details(&app, 100, icon)"));
         assert!(main_source.contains("let tab = if app.get_assistant_review_visible()"));

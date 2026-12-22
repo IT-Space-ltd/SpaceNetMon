@@ -4,6 +4,7 @@ pub mod cleanup;
 pub mod evidence;
 pub mod facts;
 pub mod findings;
+pub mod glossary;
 pub mod mute;
 pub mod playbooks;
 pub mod review;

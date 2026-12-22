@@ -64,7 +64,7 @@
       "aliases": [
         "Transport Layer Security"
       ],
-      "definition": "The encryption protocol that protects most HTTPS and other modern network connections."
+      "definition": "The encryption protocol that protects HTTPS and many other network connections."
     },
     {
       "id": "tls-inspection",
@@ -122,7 +122,7 @@
         "listening",
         "listens"
       ],
-      "definition": "A program state that waits for incoming connections on a port."
+      "definition": "A program waiting for incoming connections on a port."
     },
     {
       "id": "interface",
@@ -130,7 +130,7 @@
       "aliases": [
         "interfaces"
       ],
-      "definition": "A network attachment point or exposed service boundary, depending on context; examples include Ethernet, Wi-Fi, VPN, loopback, or a device web interface."
+      "definition": "Either a network connection point on a device, or a web page used to manage a service."
     },
     {
       "id": "inbound",
@@ -227,7 +227,7 @@
         "hit events",
         "indicator hit"
       ],
-      "definition": "A counted match showing that traffic or a lookup encountered an indicator, rule, or filtering entry."
+      "definition": "The number of times traffic or a lookup matched an indicator, rule, or filtering entry."
     },
     {
       "id": "beaconing",
@@ -281,7 +281,7 @@
       "id": "scorecard",
       "term": "Scorecard",
       "aliases": [],
-      "definition": "SpaceNetMon's local assessment that combines evidence factors into an item score."
+      "definition": "SpaceNetMon's local assessment that scores a program's connections to a destination using several evidence factors."
     },
     {
       "id": "local-catalog",

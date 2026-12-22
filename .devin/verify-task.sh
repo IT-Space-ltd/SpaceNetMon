@@ -180,6 +180,26 @@ if [ "$ID" = "DT04" ]; then
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 fi
 
+if [ "$ID" = "DT05" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    echo
+    echo "==> DT05 embedded glossary matches the owner-approved table bytes"
+    approved_hash=$(sha256sum crates/snm-app/src/assistant/glossary.json | awk '{print $1}')
+    echo "embedded glossary.json sha256: $approved_hash"
+    if [ "$approved_hash" != "9741b3963fffe0161eed35914c294fb4d7f6df78925ca7188724fe0862a23f10" ]; then
+        echo "<== FAIL: embedded glossary is not the owner-approved table"
+        exit 1
+    fi
+    echo "<== PASS: DT05 embedded glossary matches the owner-approved table bytes"
+    run_step cargo test -p snm-app --lib assistant::glossary::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::all_embedded_cards_render_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::all_embedded_cards_render_parseable_styled_text_with_plain_visible_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::case_view_styled_fields_preserve_plain_bytes_and_link_approved_terms -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::review_panel_source_keeps_required_boundaries_visible -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt05-gui" || exit 1
+fi
+
 if [ "$ID" = "DT06" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

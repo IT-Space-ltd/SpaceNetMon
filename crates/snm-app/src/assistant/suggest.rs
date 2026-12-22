@@ -20,6 +20,9 @@ pub struct AssistantSuggestionView {
     pub label: String,
     pub consequence_label: String,
     pub consequence: String,
+    /// Escaped glossary-decorated markdown companion of `consequence` with
+    /// identical visible text; see [`super::playbooks::RenderedCardStyledText`].
+    pub consequence_styled: String,
     pub action: AssistantSuggestionAction,
     /// True only when deterministic app identity exists for the merged case.
     /// The click handler must use this typed bit rather than comparing the
@@ -277,15 +280,17 @@ pub fn suggested_next_steps(
         .filter_map(|candidate| {
             let card = cards.get(candidate.card_index)?;
             let blocked_consequence = uses_blocked_consequence(&candidate.id);
-            let (consequence_label, consequence) = if blocked_consequence {
+            let (consequence_label, consequence, consequence_styled) = if blocked_consequence {
                 (
                     card.consequence_labels.if_blocked.to_string(),
                     card.if_blocked.clone(),
+                    card.styled.if_blocked.clone(),
                 )
             } else {
                 (
                     card.consequence_labels.if_allowed.to_string(),
                     card.if_allowed.clone(),
+                    card.styled.if_allowed.clone(),
                 )
             };
             let action = if candidate.id == SUGGESTED_OPTION_KEEP_WATCHING {
@@ -300,6 +305,7 @@ pub fn suggested_next_steps(
                 label: suggestion_label(&candidate.id, app_identity_available),
                 consequence_label,
                 consequence,
+                consequence_styled,
                 action,
                 app_wide,
                 id: candidate.id,
@@ -545,6 +551,7 @@ mod tests {
             related: Vec::new(),
             false_positive: None,
             suggest: suggest.iter().map(|option| option.to_string()).collect(),
+            styled: Default::default(),
         }
     }
 

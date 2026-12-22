@@ -2640,7 +2640,19 @@ fn assistant_adjust_runtime_unavailable(
     }
 }
 
+/// Builds the StyledText model value for one glossary-decorated markdown
+/// string. Generation is deterministic and validated by focused tests, so
+/// parsing should never fail; if it ever does, the row degrades to the exact
+/// plain text rather than dropping the finding content.
+fn assistant_styled_text(markdown: &str, plain_fallback: &str) -> slint::StyledText {
+    slint::StyledText::from_markdown(markdown)
+        .unwrap_or_else(|_| slint::StyledText::from_plain_text(plain_fallback))
+}
+
 fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
+    // Row indices are rebuilt by every refresh, so a definition callout tied
+    // to the previous row set is closed rather than left dangling.
+    app.set_assistant_glossary_callout_visible(false);
     if !state.assistant_review_enabled {
         app.set_assistant_rerun_enabled(false);
         app.set_assistant_badge_text("".into());
@@ -2698,18 +2710,31 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                     .map(|adjust| {
                         let unavailable_reason =
                             assistant_adjust_runtime_unavailable(state, adjust);
-                        let instruction = if let Some(reason) = unavailable_reason.as_ref() {
-                            format!("{} Unavailable: {reason}.", adjust.instruction)
-                        } else {
-                            adjust.instruction.clone()
-                        };
+                        let (instruction, instruction_styled) =
+                            if let Some(reason) = unavailable_reason.as_ref() {
+                                let mut styled = adjust.instruction_styled.clone();
+                                styled.push_str(&assistant::glossary::markdown_escape_plain(
+                                    &format!(" Unavailable: {reason}."),
+                                ));
+                                (
+                                    format!("{} Unavailable: {reason}.", adjust.instruction),
+                                    styled,
+                                )
+                            } else {
+                                (
+                                    adjust.instruction.clone(),
+                                    adjust.instruction_styled.clone(),
+                                )
+                            };
                         (
                             SharedString::from(adjust.label.as_str()),
-                            SharedString::from(instruction.as_str()),
+                            assistant_styled_text(&instruction_styled, &instruction),
                             unavailable_reason.is_none(),
                         )
                     })
-                    .unwrap_or_else(|| (SharedString::default(), SharedString::default(), false))
+                    .unwrap_or_else(|| {
+                        (SharedString::default(), slint::StyledText::default(), false)
+                    })
             };
             let suggestion = |slot: usize| {
                 finding
@@ -2728,7 +2753,10 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                         (
                             SharedString::from(suggestion.label.as_str()),
                             SharedString::from(suggestion.consequence_label.as_str()),
-                            SharedString::from(suggestion.consequence.as_str()),
+                            assistant_styled_text(
+                                &suggestion.consequence_styled,
+                                &suggestion.consequence,
+                            ),
                             enabled,
                         )
                     })
@@ -2736,7 +2764,7 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                         (
                             SharedString::default(),
                             SharedString::default(),
-                            SharedString::default(),
+                            slint::StyledText::default(),
                             false,
                         )
                     })
@@ -2769,16 +2797,20 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 confidence_label: finding.confidence_label.as_str().into(),
                 title: finding.title.as_str().into(),
                 context: finding.context.as_str().into(),
-                plain_words: finding.plain_words.as_str().into(),
+                plain_words: assistant_styled_text(
+                    &finding.plain_words_styled,
+                    &finding.plain_words,
+                ),
                 what_saw: finding.what_saw.as_str().into(),
-                why: finding.why.as_str().into(),
+                why: assistant_styled_text(&finding.why_styled, &finding.why),
                 if_allowed_label: finding.if_allowed_label.as_str().into(),
-                if_allowed: finding.if_allowed.as_str().into(),
+                if_allowed: assistant_styled_text(&finding.if_allowed_styled, &finding.if_allowed),
                 if_blocked_label: finding.if_blocked_label.as_str().into(),
-                if_blocked: finding.if_blocked.as_str().into(),
+                if_blocked: assistant_styled_text(&finding.if_blocked_styled, &finding.if_blocked),
                 if_ignored_label: finding.if_ignored_label.as_str().into(),
-                if_ignored: finding.if_ignored.as_str().into(),
-                steps_text: finding.steps_text.as_str().into(),
+                if_ignored: assistant_styled_text(&finding.if_ignored_styled, &finding.if_ignored),
+                steps_text: assistant_styled_text(&finding.steps_text_styled, &finding.steps_text),
+                has_glossary: !finding.glossary_term_ids.is_empty(),
                 suggest_check_details_first: finding.check_details_first,
                 suggest1_label,
                 suggest1_consequence_label,
@@ -8116,6 +8148,71 @@ fn main() -> Result<(), Box<dyn Error>> {
             show_help_details(&app, 100, icon);
         }
     });
+    app.on_assistant_glossary_link_activated({
+        let weak = app.as_weak();
+        move |_row, link| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(id) = assistant::glossary::glossary_link_id(link.as_str()) else {
+                return;
+            };
+            let Ok(glossary) = assistant::glossary::embedded_glossary() else {
+                app.set_assistant_status_text(
+                    "The embedded glossary failed validation; definitions are unavailable.".into(),
+                );
+                return;
+            };
+            let Some(entry) = glossary.get(id) else {
+                app.set_assistant_status_text(
+                    format!("Glossary term {id:?} is not in the approved table.").into(),
+                );
+                return;
+            };
+            app.set_assistant_glossary_callout_title(format!("Glossary: {}", entry.term).into());
+            app.set_assistant_glossary_callout_body(entry.definition.clone().into());
+            app.set_assistant_glossary_callout_visible(true);
+        }
+    });
+    app.on_assistant_glossary_row_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |row| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some(finding) = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(row.max(0) as usize))
+            else {
+                app.set_assistant_status_text(
+                    "The finding is no longer current; no definitions are shown.".into(),
+                );
+                return;
+            };
+            let Ok(glossary) = assistant::glossary::embedded_glossary() else {
+                app.set_assistant_status_text(
+                    "The embedded glossary failed validation; definitions are unavailable.".into(),
+                );
+                return;
+            };
+            let entries = glossary.entries_for_ids(&finding.glossary_term_ids);
+            if entries.is_empty() {
+                app.set_assistant_status_text(
+                    "This finding has no underlined glossary terms.".into(),
+                );
+                return;
+            };
+            app.set_assistant_glossary_callout_title("Glossary".into());
+            app.set_assistant_glossary_callout_body(
+                assistant::glossary::format_glossary_entries_plain(
+                    &entries,
+                    assistant::glossary::GLOSSARY_CALLOUT_ENTRY_LIMIT,
+                )
+                .into(),
+            );
+            app.set_assistant_glossary_callout_visible(true);
+        }
+    });
+
     app.on_assistant_review_changed({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -16560,6 +16657,10 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "What we saw and confidence",
                     "An expanded finding shows the supporting evidence facts under What we saw, formatted with units, UTC times, and known port service names where available. The Low, Medium, or High chip describes only the breadth of those deterministic facts: High means agreeing facts from at least two evidence groups, Medium is one strong fact or two weak facts from one group, and Low is one weak fact. It is not a probability or verdict and never changes severity, ordering, dismissal, or approved card wording.",
+                ),
+                detail_row(
+                    "Glossary terms",
+                    "Underlined words in a finding's explanation, consequences, and steps are approved glossary terms. Clicking an underlined term, or the row's Glossary button, opens a bounded in-panel definition callout listing the exact approved definitions; it does not use the network and never changes the approved card text. Underlining is added only at display time: the approved embedded cards and their golden renders keep their exact bytes.",
                 ),
                 detail_row(
                     "Suggested next step",

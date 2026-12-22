@@ -1311,6 +1311,9 @@ slint::slint! {
         in-out property <bool> assistant_rerun_enabled: true;
         in-out property <bool> assistant_show_more_visible: false;
         in-out property <string> assistant_show_more_text: "Show more";
+        in-out property <bool> assistant_glossary_callout_visible: false;
+        in-out property <string> assistant_glossary_callout_title: "";
+        in-out property <string> assistant_glossary_callout_body: "";
         in-out property <bool> assistant_review_enabled: true;
         in-out property <bool> assistant_learn_enabled: true;
         in-out property <string> assistant_settings_status_text: "";
@@ -1902,6 +1905,8 @@ slint::slint! {
         callback assistant_dismiss_requested(int, int);
         callback assistant_feedback_requested(int, int);
         callback assistant_help_requested();
+        callback assistant_glossary_link_activated(int, string);
+        callback assistant_glossary_row_requested(int);
         callback assistant_review_changed(bool);
         callback assistant_learn_changed(bool);
         callback assistant_clear_learned();
@@ -5656,6 +5661,11 @@ slint::slint! {
             dismiss_requested(row, scope) => { root.assistant_dismiss_requested(row, scope); }
             feedback_requested(row, vote) => { root.assistant_feedback_requested(row, vote); }
             help_requested => { root.assistant_help_requested(); }
+            glossary_link_activated(row, link) => { root.assistant_glossary_link_activated(row, link); }
+            glossary_row_requested(row) => { root.assistant_glossary_row_requested(row); }
+            glossary_callout_visible: root.assistant_glossary_callout_visible;
+            glossary_callout_title: root.assistant_glossary_callout_title;
+            glossary_callout_body: root.assistant_glossary_callout_body;
         }
 
         if root.details_visible: Rectangle {

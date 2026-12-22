@@ -155,6 +155,31 @@ pub const MAX_COLLECTED_TLS_FLOWS: usize = 256;
 /// files directly or inventing a new polling path.
 pub const DAEMON_AUDIT_IPC_AVAILABLE: bool = false;
 
+/// Deterministic plain-text rendering of a typed fact value used by playbook
+/// template substitution. Lists join with fixed separators and every scalar
+/// uses its canonical lowercase/`Display` form, so the same fact snapshot
+/// always produces the same card text bytes.
+pub fn fact_value_text(value: &FactValue) -> String {
+    match value {
+        FactValue::Text(value) => value.clone(),
+        FactValue::Integer(value) => value.to_string(),
+        FactValue::Boolean(value) => value.to_string(),
+        FactValue::TimestampUnixMs(value) => value.to_string(),
+        FactValue::DurationMs(value) => value.to_string(),
+        FactValue::TextList(values) => values.join(", "),
+        FactValue::IntegerList(values) => {
+            let mut output = String::new();
+            for (index, value) in values.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                let _ = write!(output, "{value}");
+            }
+            output
+        }
+    }
+}
+
 /// Deterministically sanitizes an untrusted display string before it becomes
 /// an assistant fact. ASCII/Unicode control characters are removed, all
 /// whitespace is collapsed to single spaces, and very long values are clipped

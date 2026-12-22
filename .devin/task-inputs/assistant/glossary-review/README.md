@@ -1,16 +1,19 @@
 # Assistant glossary — owner definition review material (DT05)
 
-Status: **proposal only — not approved, not shipped**. No definition in this
-directory is embedded in the application, exposed in the UI, or used by any
-product code path. The embedded playbook and golden renders are untouched:
+Status: **approved with edits — shipped in DT05**.
+The approved table is embedded verbatim in the application as
+`crates/snm-app/src/assistant/glossary.json`. The embedded playbook and golden
+renders remain untouched:
 
 - `crates/snm-app/src/assistant/playbooks/cards.json` SHA-256
   `9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf`
 - `crates/snm-app/src/assistant/playbooks/golden-renders.txt` SHA-256
   `da82efac79ef8487479791f8654dbb19422bd7399dda14513b087610f72a68c3`
 
-Do not treat this material as approved until owner approval is explicitly
-recorded in `.devin/SpaceNetMon-Task.md`.
+Owner approval with exact edits was recorded in `.devin/SpaceNetMon-Task.md`
+on 2026-12-21. The approved machine-readable table is `glossary-candidate.json`;
+its approved SHA-256 is
+`9741b3963fffe0161eed35914c294fb4d7f6df78925ca7188724fe0862a23f10`.
 
 ## What is being reviewed
 
@@ -20,17 +23,17 @@ TLS, port, listener, beaconing, cleartext, threat list, baseline, ASN, and CDN.
 The remaining entries cover protocol, firewall, Scorecard, network-inventory,
 identity, and pin terms that occur in the approved card text.
 
-The exact candidate user-visible definitions are easiest to review in
+The exact approved user-visible definitions are easiest to review in
 `glossary-review.tsv`. `glossary-candidate.json` is the exact machine-readable
-term table that would be embedded only if approved unchanged; its current
-SHA-256 is `926da4e96d9bfa51528498e785d8b63e77d34b32bc217056ba9a8a8b224e65d1`.
+term table approved for embedding; its approved SHA-256 is
+`9741b3963fffe0161eed35914c294fb4d7f6df78925ca7188724fe0862a23f10`.
 
 ## File inventory
 
 - `glossary-review.tsv` — flattened review sheet: id, display term, proposed
   match aliases, definition word count, and definition.
-- `glossary-candidate.json` — schema-versioned machine-readable candidate term
-  table. This is review input only until approval.
+- `glossary-candidate.json` — schema-versioned machine-readable approved term
+  table. The shipped embedded glossary is byte-identical to this file.
 - `glossary-match-audit.tsv` — informational count of exact canonical/alias
   matches in the currently rendered card fields (title, meaning, why,
   consequences, and steps), plus matching card ids.

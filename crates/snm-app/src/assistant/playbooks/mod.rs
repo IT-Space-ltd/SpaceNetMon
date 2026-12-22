@@ -1,5 +1,6 @@
-use super::facts::{FactKey, FactMap, FactValue};
+use super::facts::FactMap;
 use super::findings::{FindingKind, Severity};
+use super::glossary::{merge_glossary_term_ids, render_template_with_glossary};
 use super::{AssistantTypeError, validate_card_id, validate_lower_key};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
@@ -1588,6 +1589,26 @@ impl Display for PlaybookRenderError {
 
 impl Error for PlaybookRenderError {}
 
+/// Styled-markdown companions of the displayed rendered card text fields.
+/// Every markdown string renders exactly the same visible text as its plain
+/// counterpart: static approved template prose is escaped and then decorated
+/// with `glossary:` links at display time through the approved term table,
+/// while substituted fact values are only escaped so they can never inject
+/// markup, links, or fake glossary decoration. These strings never feed the
+/// golden renders, signatures, or any persisted bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RenderedCardStyledText {
+    pub meaning: String,
+    pub why: String,
+    pub if_allowed: String,
+    pub if_blocked: String,
+    pub if_ignored: String,
+    pub steps: Vec<String>,
+    pub adjust_instructions: Vec<String>,
+    /// Ordered unique glossary term ids linked anywhere in the fields above.
+    pub term_ids: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RenderedPlaybookCard {
     pub id: String,
@@ -1608,6 +1629,8 @@ pub struct RenderedPlaybookCard {
     pub related: Vec<String>,
     pub false_positive: Option<String>,
     pub suggest: Vec<String>,
+    #[serde(skip)]
+    pub styled: RenderedCardStyledText,
 }
 
 pub fn render_playbook_card(
@@ -1619,29 +1642,67 @@ pub fn render_playbook_card(
     };
     let mut missing = BTreeSet::new();
     let mut malformed = false;
+    let glossary = super::glossary::embedded_glossary().ok();
+    let mut styled_ids = Vec::<String>::new();
     let title = render_template(&card.title, facts, &mut missing, &mut malformed);
     let fires_when = render_template(&card.fires_when, facts, &mut missing, &mut malformed);
     let not_when = render_template(&card.not_when, facts, &mut missing, &mut malformed);
-    let meaning = render_template(&card.meaning, facts, &mut missing, &mut malformed);
-    let why = render_template(&card.why, facts, &mut missing, &mut malformed);
-    let if_allowed = render_template(&card.if_allowed, facts, &mut missing, &mut malformed);
-    let if_blocked = render_template(&card.if_blocked, facts, &mut missing, &mut malformed);
-    let if_ignored = render_template(&card.if_ignored, facts, &mut missing, &mut malformed);
-    let steps = card
+    let meaning_g =
+        render_template_with_glossary(&card.meaning, facts, glossary, &mut missing, &mut malformed);
+    let why_g =
+        render_template_with_glossary(&card.why, facts, glossary, &mut missing, &mut malformed);
+    let if_allowed_g = render_template_with_glossary(
+        &card.if_allowed,
+        facts,
+        glossary,
+        &mut missing,
+        &mut malformed,
+    );
+    let if_blocked_g = render_template_with_glossary(
+        &card.if_blocked,
+        facts,
+        glossary,
+        &mut missing,
+        &mut malformed,
+    );
+    let if_ignored_g = render_template_with_glossary(
+        &card.if_ignored,
+        facts,
+        glossary,
+        &mut missing,
+        &mut malformed,
+    );
+    let steps_g = card
         .steps
         .iter()
-        .map(|step| render_template(step, facts, &mut missing, &mut malformed))
-        .collect();
+        .map(|step| {
+            render_template_with_glossary(step, facts, glossary, &mut missing, &mut malformed)
+        })
+        .collect::<Vec<_>>();
+    let adjust_instructions_g = card
+        .adjust
+        .iter()
+        .map(|adjust| {
+            render_template_with_glossary(
+                &adjust.instruction,
+                facts,
+                glossary,
+                &mut missing,
+                &mut malformed,
+            )
+        })
+        .collect::<Vec<_>>();
     let adjust = card
         .adjust
         .iter()
-        .map(|adjust| PlaybookAdjust {
+        .zip(adjust_instructions_g.iter())
+        .map(|(adjust, instruction)| PlaybookAdjust {
             target: adjust.target.clone(),
             prefill_keys: adjust.prefill_keys.clone(),
             actions: adjust.actions.clone(),
-            instruction: render_template(&adjust.instruction, facts, &mut missing, &mut malformed),
+            instruction: instruction.plain.clone(),
         })
-        .collect();
+        .collect::<Vec<_>>();
     let false_positive = card
         .false_positive
         .as_ref()
@@ -1654,25 +1715,50 @@ pub fn render_playbook_card(
             missing.into_iter().collect(),
         ));
     }
+    merge_glossary_term_ids(&mut styled_ids, &meaning_g.term_ids);
+    merge_glossary_term_ids(&mut styled_ids, &why_g.term_ids);
+    merge_glossary_term_ids(&mut styled_ids, &if_allowed_g.term_ids);
+    merge_glossary_term_ids(&mut styled_ids, &if_blocked_g.term_ids);
+    merge_glossary_term_ids(&mut styled_ids, &if_ignored_g.term_ids);
+    for step in &steps_g {
+        merge_glossary_term_ids(&mut styled_ids, &step.term_ids);
+    }
+    for instruction in &adjust_instructions_g {
+        merge_glossary_term_ids(&mut styled_ids, &instruction.term_ids);
+    }
+    let styled = RenderedCardStyledText {
+        meaning: meaning_g.markdown,
+        why: why_g.markdown,
+        if_allowed: if_allowed_g.markdown,
+        if_blocked: if_blocked_g.markdown,
+        if_ignored: if_ignored_g.markdown,
+        steps: steps_g.iter().map(|step| step.markdown.clone()).collect(),
+        adjust_instructions: adjust_instructions_g
+            .iter()
+            .map(|instruction| instruction.markdown.clone())
+            .collect(),
+        term_ids: styled_ids,
+    };
     Ok(RenderedPlaybookCard {
         id: card.id.clone(),
         title,
         severity_hint: card.severity_hint,
         fires_when,
         not_when,
-        meaning,
-        why,
+        meaning: meaning_g.plain,
+        why: why_g.plain,
         consequence_labels,
-        if_allowed,
-        if_blocked,
-        if_ignored,
-        steps,
+        if_allowed: if_allowed_g.plain,
+        if_blocked: if_blocked_g.plain,
+        if_ignored: if_ignored_g.plain,
+        steps: steps_g.iter().map(|step| step.plain.clone()).collect(),
         adjust,
         evidence: card.evidence.clone(),
         confidence_rule: card.confidence_rule.clone(),
         related: card.related.clone(),
         false_positive,
         suggest: card.suggest.clone(),
+        styled,
     })
 }
 
@@ -1777,71 +1863,23 @@ fn severity_text(severity: Severity) -> &'static str {
     }
 }
 
+/// Plain-text-only template rendering for card fields that are never shown
+/// through the styled glossary path. Substitution semantics are exactly the
+/// shared [`render_template_with_glossary`] behavior with no glossary table,
+/// so approved card bytes cannot diverge between the two paths.
 fn render_template(
     template: &str,
     facts: &FactMap,
     missing: &mut BTreeSet<String>,
     malformed: &mut bool,
 ) -> String {
-    let mut output = String::with_capacity(template.len());
-    let mut cursor = 0;
-    while let Some(open_offset) = template[cursor..].find('{') {
-        let open = cursor + open_offset;
-        output.push_str(&template[cursor..open]);
-        let after_open = open + 1;
-        let Some(close_offset) = template[after_open..].find('}') else {
-            *malformed = true;
-            output.push_str(&template[open..]);
-            cursor = template.len();
-            break;
-        };
-        let close = after_open + close_offset;
-        let name = &template[after_open..close];
-        if name.is_empty() || name.contains('{') || name.contains('}') {
-            *malformed = true;
-            output.push_str(&template[open..=close]);
-        } else if let Ok(key) = FactKey::new(name) {
-            if let Some(value) = facts.get(&key) {
-                output.push_str(&fact_value_text(value));
-            } else {
-                missing.insert(name.to_owned());
-                output.push_str(&template[open..=close]);
-            }
-        } else {
-            *malformed = true;
-            output.push_str(&template[open..=close]);
-        }
-        cursor = close + 1;
-    }
-    output.push_str(&template[cursor..]);
-    output
-}
-
-fn fact_value_text(value: &FactValue) -> String {
-    match value {
-        FactValue::Text(value) => value.clone(),
-        FactValue::Integer(value) => value.to_string(),
-        FactValue::Boolean(value) => value.to_string(),
-        FactValue::TimestampUnixMs(value) => value.to_string(),
-        FactValue::DurationMs(value) => value.to_string(),
-        FactValue::TextList(values) => values.join(", "),
-        FactValue::IntegerList(values) => {
-            let mut output = String::new();
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    output.push(',');
-                }
-                let _ = write!(output, "{value}");
-            }
-            output
-        }
-    }
+    render_template_with_glossary(template, facts, None, missing, malformed).plain
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::facts::FactKey;
+    use crate::assistant::facts::{FactKey, FactValue};
     use serde_json::json;
 
     fn sample_value(variable: &str) -> FactValue {
@@ -2452,6 +2490,94 @@ mod tests {
             actual.push_str(&stable_rendered_output(&rendered));
         }
         assert_eq!(actual, include_str!("golden-renders.txt"));
+    }
+
+    #[test]
+    fn all_embedded_cards_render_parseable_styled_text_with_plain_visible_bytes() {
+        let set = embedded_playbooks().expect("embedded playbooks");
+        let glossary = crate::assistant::glossary::embedded_glossary().expect("embedded glossary");
+        let mut cards_with_links = 0_usize;
+        for card in set.iter() {
+            let rendered = render_playbook_card(card, &sample_facts(card))
+                .unwrap_or_else(|error| panic!("{} did not render: {error}", card.id));
+            let mut pairs: Vec<(&str, &str)> = vec![
+                (rendered.meaning.as_str(), rendered.styled.meaning.as_str()),
+                (rendered.why.as_str(), rendered.styled.why.as_str()),
+                (
+                    rendered.if_allowed.as_str(),
+                    rendered.styled.if_allowed.as_str(),
+                ),
+                (
+                    rendered.if_blocked.as_str(),
+                    rendered.styled.if_blocked.as_str(),
+                ),
+                (
+                    rendered.if_ignored.as_str(),
+                    rendered.styled.if_ignored.as_str(),
+                ),
+            ];
+            pairs.extend(
+                rendered
+                    .steps
+                    .iter()
+                    .zip(rendered.styled.steps.iter())
+                    .map(|(plain, styled)| (plain.as_str(), styled.as_str())),
+            );
+            pairs.extend(
+                rendered
+                    .adjust
+                    .iter()
+                    .zip(rendered.styled.adjust_instructions.iter())
+                    .map(|(adjust, styled)| (adjust.instruction.as_str(), styled.as_str())),
+            );
+            assert_eq!(
+                rendered.steps.len(),
+                rendered.styled.steps.len(),
+                "{} styled steps must stay parallel",
+                card.id
+            );
+            assert_eq!(
+                rendered.adjust.len(),
+                rendered.styled.adjust_instructions.len(),
+                "{} styled adjust instructions must stay parallel",
+                card.id
+            );
+            let mut card_links = 0_usize;
+            for (plain, markdown) in pairs {
+                assert!(
+                    slint::StyledText::from_markdown(markdown).is_ok(),
+                    "{} styled markdown must parse: {markdown}",
+                    card.id
+                );
+                assert_eq!(
+                    crate::assistant::glossary::strip_glossary_markup(markdown),
+                    *plain,
+                    "{} styled visible text must equal the approved plain bytes: {markdown}",
+                    card.id
+                );
+                card_links += markdown.matches("](glossary:").count();
+            }
+            for id in &rendered.styled.term_ids {
+                assert!(
+                    glossary.get(id).is_some(),
+                    "{} references unknown glossary term id {id}",
+                    card.id
+                );
+                assert!(
+                    id.bytes().all(|byte| byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'),
+                    "glossary id {id} must stay link-safe"
+                );
+            }
+            if card_links > 0 {
+                cards_with_links += 1;
+            }
+        }
+        assert!(
+            cards_with_links > 20,
+            "most embedded cards should carry glossary links, got {cards_with_links}"
+        );
     }
 
     #[test]

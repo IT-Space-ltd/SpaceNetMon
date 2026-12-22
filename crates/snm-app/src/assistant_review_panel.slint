@@ -9,37 +9,38 @@ export struct AssistantFindingRow {
     confidence_label: string,
     title: string,
     context: string,
-    plain_words: string,
+    plain_words: styled-text,
     what_saw: string,
-    why: string,
+    why: styled-text,
     if_allowed_label: string,
-    if_allowed: string,
+    if_allowed: styled-text,
     if_blocked_label: string,
-    if_blocked: string,
+    if_blocked: styled-text,
     if_ignored_label: string,
-    if_ignored: string,
-    steps_text: string,
+    if_ignored: styled-text,
+    steps_text: styled-text,
+    has_glossary: bool,
     suggest_check_details_first: bool,
     suggest1_label: string,
     suggest1_consequence_label: string,
-    suggest1_consequence: string,
+    suggest1_consequence: styled-text,
     suggest1_enabled: bool,
     suggest2_label: string,
     suggest2_consequence_label: string,
-    suggest2_consequence: string,
+    suggest2_consequence: styled-text,
     suggest2_enabled: bool,
     suggest3_label: string,
     suggest3_consequence_label: string,
-    suggest3_consequence: string,
+    suggest3_consequence: styled-text,
     suggest3_enabled: bool,
     adjust1_label: string,
-    adjust1_instruction: string,
+    adjust1_instruction: styled-text,
     adjust1_enabled: bool,
     adjust2_label: string,
-    adjust2_instruction: string,
+    adjust2_instruction: styled-text,
     adjust2_enabled: bool,
     adjust3_label: string,
-    adjust3_instruction: string,
+    adjust3_instruction: styled-text,
     adjust3_enabled: bool,
     feedback_vote: int,
     feedback_mixed: bool,
@@ -100,12 +101,26 @@ component AssistantBodyText inherits Text {
     wrap: word-wrap;
 }
 
+// Body text rendered through Slint StyledText. The input is escaped
+// glossary-decorated markdown produced in Rust: approved card prose carries
+// underlined `glossary:` links while every substituted fact value is plain
+// escaped text, so facts can never inject markup or fake decoration. Clicking
+// a link is the mouse path; the row Glossary button is the keyboard path.
+component AssistantGlossaryText inherits StyledText {
+    default-color: ItSpaceTheme.foreground.transparentize(0.14);
+    default-font-size: 11.5px;
+    link-color: ItSpaceTheme.accent;
+    horizontal-alignment: left;
+    vertical-alignment: top;
+}
+
 component AssistantSuggestionRow inherits VerticalLayout {
     in property <string> label;
     in property <string> consequence_label;
-    in property <string> consequence;
+    in property <styled-text> consequence;
     in property <bool> enabled;
     callback clicked();
+    callback link_clicked(string);
 
     spacing: 3px;
     HorizontalLayout {
@@ -126,9 +141,10 @@ component AssistantSuggestionRow inherits VerticalLayout {
                 font-weight: 700;
                 wrap: word-wrap;
             }
-            AssistantBodyText {
+            AssistantGlossaryText {
                 text: root.consequence;
-                font-size: 10.5px;
+                default-font-size: 10.5px;
+                link-clicked(link) => { root.link_clicked(link); }
             }
         }
     }
@@ -152,6 +168,11 @@ export component AssistantReviewPanel inherits Rectangle {
     callback dismiss_requested(int, int);
     callback feedback_requested(int, int);
     callback help_requested();
+    callback glossary_link_activated(int, string);
+    callback glossary_row_requested(int);
+    in-out property <bool> glossary_callout_visible: false;
+    in-out property <string> glossary_callout_title: "";
+    in-out property <string> glossary_callout_body: "";
 
     border-radius: 10px;
     background: ItSpaceTheme.surface-opaque;
@@ -292,10 +313,33 @@ export component AssistantReviewPanel inherits Rectangle {
                                 spacing: 7px;
                                 padding-right: 4px;
 
+                                if row.has_glossary: HorizontalLayout {
+                                    height: 26px;
+                                    spacing: 7px;
+                                    AppButton {
+                                        text: "Glossary";
+                                        compact: true;
+                                        clicked => { root.glossary_row_requested(index); }
+                                    }
+                                    Text {
+                                        text: "Underlined terms in this finding open definitions below.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.45);
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                }
                                 AssistantSectionHeading { text: "In plain words"; }
-                                AssistantBodyText { text: row.plain_words; }
+                                AssistantGlossaryText {
+                                    text: row.plain_words;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
                                 AssistantSectionHeading { text: "Why it matters"; }
-                                AssistantBodyText { text: row.why; }
+                                AssistantGlossaryText {
+                                    text: row.why;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
                                 if row.what_saw != "": VerticalLayout {
                                     spacing: 4px;
                                     HorizontalLayout {
@@ -331,6 +375,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                         consequence: row.suggest1_consequence;
                                         enabled: row.suggest1_enabled;
                                         clicked => { root.suggestion_requested(index, 0); }
+                                        link_clicked(link) => { root.glossary_link_activated(index, link); }
                                     }
                                     if row.suggest2_label != "": AssistantSuggestionRow {
                                         label: row.suggest2_label;
@@ -338,6 +383,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                         consequence: row.suggest2_consequence;
                                         enabled: row.suggest2_enabled;
                                         clicked => { root.suggestion_requested(index, 1); }
+                                        link_clicked(link) => { root.glossary_link_activated(index, link); }
                                     }
                                     if row.suggest3_label != "": AssistantSuggestionRow {
                                         label: row.suggest3_label;
@@ -345,6 +391,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                         consequence: row.suggest3_consequence;
                                         enabled: row.suggest3_enabled;
                                         clicked => { root.suggestion_requested(index, 2); }
+                                        link_clicked(link) => { root.glossary_link_activated(index, link); }
                                     }
                                     AssistantBodyText {
                                         text: "Nothing here is applied automatically. Adjust choices open only the existing editor. Keep watching stores a local dismiss-once row. Mute for this app stores a separate local app-mute key after your click; Mute this item stores the exact always-for-item dismissal.";
@@ -354,13 +401,25 @@ export component AssistantReviewPanel inherits Rectangle {
                                 }
 
                                 AssistantSectionHeading { text: row.if_allowed_label; }
-                                AssistantBodyText { text: row.if_allowed; }
+                                AssistantGlossaryText {
+                                    text: row.if_allowed;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
                                 AssistantSectionHeading { text: row.if_blocked_label; }
-                                AssistantBodyText { text: row.if_blocked; }
+                                AssistantGlossaryText {
+                                    text: row.if_blocked;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
                                 AssistantSectionHeading { text: row.if_ignored_label; }
-                                AssistantBodyText { text: row.if_ignored; }
+                                AssistantGlossaryText {
+                                    text: row.if_ignored;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
                                 AssistantSectionHeading { text: "What you can do"; }
-                                AssistantBodyText { text: row.steps_text; }
+                                AssistantGlossaryText {
+                                    text: row.steps_text;
+                                    link-clicked(link) => { root.glossary_link_activated(index, link); }
+                                }
 
                                 AssistantSectionHeading { text: "Dismiss"; }
                                 HorizontalLayout {
@@ -433,9 +492,10 @@ export component AssistantReviewPanel inherits Rectangle {
                                             enabled: row.adjust1_enabled;
                                             clicked => { root.adjust_requested(index, 0); }
                                         }
-                                        AssistantBodyText {
+                                        AssistantGlossaryText {
                                             text: row.adjust1_instruction;
                                             horizontal-stretch: 1;
+                                            link-clicked(link) => { root.glossary_link_activated(index, link); }
                                         }
                                     }
                                     if row.adjust2_label != "": HorizontalLayout {
@@ -446,9 +506,10 @@ export component AssistantReviewPanel inherits Rectangle {
                                             enabled: row.adjust2_enabled;
                                             clicked => { root.adjust_requested(index, 1); }
                                         }
-                                        AssistantBodyText {
+                                        AssistantGlossaryText {
                                             text: row.adjust2_instruction;
                                             horizontal-stretch: 1;
+                                            link-clicked(link) => { root.glossary_link_activated(index, link); }
                                         }
                                     }
                                     if row.adjust3_label != "": HorizontalLayout {
@@ -459,9 +520,10 @@ export component AssistantReviewPanel inherits Rectangle {
                                             enabled: row.adjust3_enabled;
                                             clicked => { root.adjust_requested(index, 2); }
                                         }
-                                        AssistantBodyText {
+                                        AssistantGlossaryText {
                                             text: row.adjust3_instruction;
                                             horizontal-stretch: 1;
+                                            link-clicked(link) => { root.glossary_link_activated(index, link); }
                                         }
                                     }
                                     AssistantBodyText {
@@ -485,6 +547,47 @@ export component AssistantReviewPanel inherits Rectangle {
                 text: root.show_more_text;
                 compact: true;
                 clicked => { root.show_more_requested(); }
+            }
+        }
+
+        if root.glossary_callout_visible: Rectangle {
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: ItSpaceTheme.accent.transparentize(0.42);
+            background: ItSpaceTheme.control.transparentize(0.32);
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 7px;
+                    Text {
+                        text: root.glossary_callout_title;
+                        color: ItSpaceTheme.foreground;
+                        font-size: 11.5px;
+                        font-weight: 750;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    AppButton {
+                        text: "Close";
+                        compact: true;
+                        clicked => { root.glossary_callout_visible = false; }
+                    }
+                }
+                Text {
+                    text: root.glossary_callout_body;
+                    color: ItSpaceTheme.foreground.transparentize(0.14);
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Definitions are fixed owner-approved text; they never change rules or review results.";
+                    color: ItSpaceTheme.foreground.transparentize(0.45);
+                    font-size: 10px;
+                    wrap: word-wrap;
+                }
             }
         }
 
