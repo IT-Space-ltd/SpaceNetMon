@@ -13,5 +13,6 @@ and record any reconciliation explicitly instead of editing these immutable
 inputs.
 
 `cb01j/` contains frozen row evidence for the endpoint-security batch already
-merged by HF102. Those files are audit inputs only; the catalog builder reads
-`catalog-sources/`, not this directory.
+merged by HF102. `cb01k/` contains the corresponding frozen row evidence for
+the monitoring/logging batch. Those files are audit inputs only; the catalog
+builder reads `catalog-sources/`, not this directory.

@@ -130,11 +130,12 @@ the pre-existing Linux Samba `smbd` ownership boundary.
 The exhaustive per-product source URLs, evidence types, OS/version notes, and
 identifier lists were originally recorded in the 1.0.2 hotfix task-detail
 sections. On `feature/2.0.0`, the CB01j endpoint-security evidence is preserved
-in `docs/catalog-cb01j-reconciliation.md`; CB01k/CB01l detail evidence remains
-in the 1.0.2 hotfix task history until their own reconciliation rows. The three
-closeout sections below record the durable batch-level evidence, omissions,
-exact artifact transitions, and verification outcomes without duplicating
-hundreds of identifier rows.
+in `docs/catalog-cb01j-reconciliation.md` and the CB01k monitoring/logging
+evidence is preserved in `docs/catalog-cb01k-reconciliation.md`; CB01l detail
+evidence remains in the 1.0.2 hotfix task history until its own reconciliation
+row. The three closeout sections below record the durable batch-level evidence,
+omissions, exact artifact transitions, and verification outcomes without
+duplicating hundreds of identifier rows.
 
 ## CB01j closeout: antivirus and endpoint-security vendors
 
@@ -282,6 +283,20 @@ and launchd labels; the repair changed only the test harness dispatch order to
 match production evidence order. SEC-26 service lookup was confirmed as cgroup
 leaf `.service` identity independent of system/user slices, with template
 normalization, but real unit instantiation was not runtime-tested.
+
+Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
+into the current branch. The later CB01k row therefore adds no duplicate catalog
+rows; `docs/catalog-cb01k-reconciliation.md` preserves the exhaustive evidence,
+exact frozen row manifest, current schema-4 context, the deliberate
+case-sensitive `Splunkd.service`/`splunkd.service` boundary, the overlapping
+bundle/launchd regression boundary, remaining platform gaps, and the
+row-specific audit contract. Feature/2.0.0 external verification passed at
+`2026-12-22T07:56:32+01:00` with the schema-4 catalog rebuild, cumulative
+consistency gate, row gate, production coverage lookup, focused catalog and
+identify tests, and warnings-denied clippy all passing; full workspace tests
+and the release build were skipped by the harness because no Rust/Cargo source
+changed. The measurements above remain historical schema-2 1.0.2 artifact
+evidence rather than current schema-4 artifact hashes.
 
 ## CB01l closeout: network and security-testing tools
 
