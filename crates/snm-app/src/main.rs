@@ -21,10 +21,11 @@ use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_app_ui::{
-    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, BlacklistRow, ConnRow,
-    CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow,
-    NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow,
-    SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
+    BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow,
+    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreRow,
+    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
+    TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -2928,6 +2929,53 @@ fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
     }
 }
 
+const ASSISTANT_MUTED_LIST_MAX_ROWS: usize = 200;
+
+fn assistant_group_enabled_model(db: &Db) -> ModelRc<bool> {
+    let values = assistant::settings::AssistantFindingGroup::ALL
+        .iter()
+        .map(|group| assistant::settings::finding_group_enabled(db, *group))
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(values))
+}
+
+fn refresh_assistant_muted_list(app: &AppWindow, db: &Db) {
+    match assistant::store::app_mutes(db) {
+        Ok(mutes) => {
+            let total = mutes.len();
+            let mut rows = Vec::new();
+            for mute in mutes.iter().take(ASSISTANT_MUTED_LIST_MAX_ROWS) {
+                rows.push(AssistantMutedRow {
+                    display: SharedString::from(if mute.display.trim().is_empty() {
+                        mute.app_key.clone()
+                    } else {
+                        format!("{} ({})", mute.display, mute.app_key)
+                    }),
+                    app_key: SharedString::from(mute.app_key.clone()),
+                });
+            }
+            if total > ASSISTANT_MUTED_LIST_MAX_ROWS {
+                rows.push(AssistantMutedRow {
+                    display: SharedString::from(format!(
+                        "and {} more not shown; Restore dismissed clears every mute",
+                        total - ASSISTANT_MUTED_LIST_MAX_ROWS
+                    )),
+                    app_key: SharedString::from(""),
+                });
+            }
+            app.set_assistant_muted_rows(ModelRc::new(VecModel::from(rows)));
+        }
+        Err(error) => {
+            app.set_assistant_muted_rows(ModelRc::new(VecModel::from(
+                Vec::<AssistantMutedRow>::new(),
+            )));
+            app.set_assistant_settings_status_text(
+                format!("Could not load the muted application list: {error}").into(),
+            );
+        }
+    }
+}
+
 fn assistant_navigation_status(message: &str) -> String {
     format!("{message} Nothing was applied by the Assistant.")
 }
@@ -3603,11 +3651,12 @@ fn handle_assistant_mute_request(
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
     }
     refresh_assistant_local_data_status(app, db);
+    refresh_assistant_muted_list(app, db);
     let review_message = assistant_followup_review_message(state, tx);
     refresh_assistant_panel(app, state);
     app.set_assistant_status_text(
         format!(
-            "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Restore dismissed in Settings > Assistant also clears app mutes until the later muted-list surface arrives. {review_message}"
+            "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Unmute individual keys in Settings > Assistant under Muted applications; Restore dismissed there still clears every dismissal and app mute. {review_message}"
         )
         .into(),
     );
@@ -4098,7 +4147,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_assistant_settings_status_text("".into());
     app.set_assistant_reset_confirm(false);
     app.set_assistant_clear_learned_confirm(false);
+    app.set_assistant_sensitivity_index(assistant::settings::sensitivity(&db).index());
+    app.set_assistant_group_enabled(assistant_group_enabled_model(&db));
     refresh_assistant_local_data_status(&app, &db);
+    refresh_assistant_muted_list(&app, &db);
     let initial_icon_preferences = icon_preferences_from_db(&db);
     app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
     app.set_show_brand_logos(initial_icon_preferences.show_brand_logos);
@@ -8266,6 +8318,125 @@ fn main() -> Result<(), Box<dyn Error>> {
             );
         }
     });
+    app.on_assistant_sensitivity_selected({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let value = assistant::settings::AssistantSensitivity::from_index(index);
+            assistant::settings::set_sensitivity(&db, value);
+            app.set_assistant_sensitivity_index(value.index());
+            let multiplier = match value {
+                assistant::settings::AssistantSensitivity::Low => "x2",
+                assistant::settings::AssistantSensitivity::Normal => "x1",
+                assistant::settings::AssistantSensitivity::High => "x0.5",
+            };
+            let mut state = state.borrow_mut();
+            let review_message = if !state.assistant_review_enabled {
+                "Review is off, so the change applies when Review is enabled."
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                "A deterministic review is running with the new sensitivity."
+            } else if state.assistant_throttle.in_flight() {
+                "A follow-up review is queued after the current review."
+            } else {
+                "A follow-up review is queued behind the one-minute throttle."
+            };
+            app.set_assistant_settings_status_text(
+                format!(
+                    "Sensitivity is {}: direct detection thresholds scale {multiplier}; inverse-direction thresholds adjust oppositely and fixed evidence windows do not scale. Fact collection, severity ordering, enforcement, and card wording are unchanged. {review_message}",
+                    value.label(),
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_group_toggled({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |index, enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let group = assistant::settings::AssistantFindingGroup::from_index(index);
+            assistant::settings::set_finding_group_enabled(&db, group, enabled);
+            app.set_assistant_group_enabled(assistant_group_enabled_model(&db));
+            let mut state = state.borrow_mut();
+            let review_message = if !state.assistant_review_enabled {
+                "Review is off, so the change applies when Review is enabled."
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                "A deterministic review is running with the updated groups."
+            } else if state.assistant_throttle.in_flight() {
+                "A follow-up review is queued after the current review."
+            } else {
+                "A follow-up review is queued behind the one-minute throttle."
+            };
+            app.set_assistant_settings_status_text(
+                format!(
+                    "{} findings are {}. Group visibility filters evaluator emission only; facts, severity ordering, enforcement, and card wording are unchanged. {review_message}",
+                    group.label(),
+                    if enabled { "shown" } else { "not emitted" },
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_unmute_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |app_key| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app_key.trim();
+            if key.is_empty() {
+                return;
+            }
+            match assistant::store::delete_app_mute(&db, key) {
+                Ok(removed) => {
+                    refresh_assistant_muted_list(&app, &db);
+                    refresh_assistant_local_data_status(&app, &db);
+                    let mut state = state.borrow_mut();
+                    let review_message = if !state.assistant_review_enabled {
+                        "Review is off, so its findings can appear after Review is enabled."
+                    } else if queue_assistant_review(
+                        &mut state,
+                        &tx,
+                        assistant::ui_glue::AssistantReviewTrigger::Manual,
+                    ) {
+                        "A deterministic review is running so its findings can appear again."
+                    } else if state.assistant_throttle.in_flight() {
+                        "A follow-up review is queued after the current review."
+                    } else {
+                        "A follow-up review is queued behind the one-minute throttle."
+                    };
+                    app.set_assistant_settings_status_text(
+                        if removed {
+                            format!("Unmuted {key}. Only that one stored application key was removed. {review_message}")
+                        } else {
+                            format!("{key} was not in the muted list; nothing was removed. {review_message}")
+                        }
+                        .into(),
+                    );
+                }
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Could not unmute {key}: {error}. No other data was changed.")
+                            .into(),
+                    );
+                }
+            }
+        }
+    });
     app.on_assistant_restore_dismissed({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -8276,6 +8447,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             match assistant::store::restore_dismissed_findings(&db) {
                 Ok(restored) => {
                     refresh_assistant_local_data_status(&app, &db);
+                    refresh_assistant_muted_list(&app, &db);
                     let mut state = state.borrow_mut();
                     let message = if restored == 0 {
                         "No dismissed findings or app mutes are stored.".to_string()
@@ -8362,6 +8534,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                     db.log_event("assistant", &message);
                     refresh_assistant_local_data_status(&app, &db);
+                    refresh_assistant_muted_list(&app, &db);
                     let review_message = if !state.assistant_review_enabled {
                         "Review remains off."
                     } else if queue_assistant_review(
@@ -16643,7 +16816,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
     let (title, subtitle, rows) = match tab {
         100 => (
             "Assistant help",
-            "Deterministic local review, dismissal, feedback, and adjustment safety",
+            "Deterministic local review, sensitivity, groups, dismissal, feedback, and adjustment safety",
             vec![
                 detail_section("What it does"),
                 detail_row(
@@ -16673,11 +16846,15 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_section("Dismiss and feedback"),
                 detail_row(
                     "Dismiss choices",
-                    "Dismiss once hides the current occurrence until a completed review no longer sees it; if the same finding later recurs it can appear again. For 30 days hides the stable finding key until that local expiry. Always for item hides that exact kind-plus-item key until restored. When several findings are merged into one visible case, the choice applies to each current key in that case. Mute for this app is broader: it hides findings whose exact normalized application key matches across destinations and later reviews, using basename-based correlation that is not signature-proof identity. Restore dismissed findings in Settings → Assistant clears both dismissals and app mutes.",
+                    "Dismiss once hides the current occurrence until a completed review no longer sees it; if the same finding later recurs it can appear again. For 30 days hides the stable finding key until that local expiry. Always for item hides that exact kind-plus-item key until restored. When several findings are merged into one visible case, the choice applies to each current key in that case. Mute for this app is broader: it hides findings whose exact normalized application key matches across destinations and later reviews, using basename-based correlation that is not signature-proof identity. Settings → Assistant lists up to 200 muted applications with individual Unmute controls that remove only the selected stored key; if more are stored, the overflow row explains that Restore dismissed is the broad recovery path. Restore dismissed findings there still clears both every dismissal and every app mute at once.",
                 ),
                 detail_row(
                     "Thumbs and coverage",
                     "Helpful and Not helpful votes are stored only in the local SQLite database, never uploaded, and do not change ordering or enforcement. Coverage rows count locally how many findings of each playbook kind have been observed and when the kind was last seen; they contain no app, host, device, or rule subject.",
+                ),
+                detail_row(
+                    "Sensitivity and finding groups",
+                    "Settings → Assistant offers Low, Normal, and High sensitivity. The choice multiplies only the centralized detection thresholds in thresholds.rs: direct count, age, duration, share, and port-span thresholds double at Low so fewer borderline findings fire, and halve at High so findings fire earlier. Inverse-direction confidence, renewal-warning, and recency windows scale oppositely so High remains more sensitive. Evidence windows written into approved card text, sample-size minimums, and list-parser shape limits are fixed and never scale. At Low, the purely informational cards (the purpose series and the dual-use/remote-access catalog cards) stay hidden when those deferred cards ship. The finding-group checkboxes control evaluator emission for Rules, Threats, DNS, Network, TLS, Catalog, Protocol, Baseline, Purpose, and Hygiene: an unchecked group is not emitted at all and stores no first-seen state or coverage, exactly as if the evaluator had not produced it. Neither control ever changes fact collection, severity ordering, enforcement, or approved card wording.",
                 ),
                 detail_section("Adjust safely"),
                 detail_row(

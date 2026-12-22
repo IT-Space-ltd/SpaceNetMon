@@ -43,3 +43,73 @@ pub const SHARED_ADDRESS_RECENT_WINDOW_MS: i64 = 60 * 60 * 1000;
 pub const TLS_CERTIFICATE_ERRORS_THRESHOLD: i64 = 5;
 pub const TLS_CERTIFICATE_ERRORS_WINDOW_MS: i64 = 60 * 60 * 1000;
 pub const INBOUND_LISTED_ATTEMPTS_THRESHOLD: i64 = 3;
+
+// DET-21 defaults for the owner-approved new-rule cards. The evaluators for
+// these cards are blocked behind DT14 owner wording approval, but the numbers
+// live here and only here so no evaluator can hard-code them later.
+pub const UNUSUAL_HOUR_NO_TRAFFIC_WINDOW_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const REFUSED_CONNECTIONS_PER_MINUTE_THRESHOLD: i64 = 20;
+pub const PROMPT_FATIGUE_PER_DAY_THRESHOLD: i64 = 5;
+
+/// Sensitivity multiplies detection thresholds that fire when a measured
+/// count, age, duration, share, or port span reaches the centralized value:
+/// Low x2 (less sensitive), Normal x1, High x0.5 (more sensitive). High and
+/// inverse-Low halving round down but never below 1 so a threshold can never
+/// collapse to zero and fire unconditionally.
+pub fn scale_direct(value: i64, sensitivity: super::settings::AssistantSensitivity) -> i64 {
+    match sensitivity {
+        super::settings::AssistantSensitivity::Low => value.saturating_mul(2),
+        super::settings::AssistantSensitivity::Normal => value,
+        super::settings::AssistantSensitivity::High => (value / 2).max(1),
+    }
+}
+
+/// Inverse-direction thresholds fire when a value falls below the centralized
+/// number (confidence minimums, renewal-warning windows) or when an event is
+/// included inside a recency window. Making them larger would be more
+/// sensitive, so Low halves and High doubles them.
+pub fn scale_inverse(value: i64, sensitivity: super::settings::AssistantSensitivity) -> i64 {
+    match sensitivity {
+        super::settings::AssistantSensitivity::Low => (value / 2).max(1),
+        super::settings::AssistantSensitivity::Normal => value,
+        super::settings::AssistantSensitivity::High => value.saturating_mul(2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::settings::AssistantSensitivity;
+    use super::*;
+
+    #[test]
+    fn direct_scaling_doubles_low_and_halves_high_without_reaching_zero() {
+        assert_eq!(scale_direct(20, AssistantSensitivity::Normal), 20);
+        assert_eq!(scale_direct(20, AssistantSensitivity::Low), 40);
+        assert_eq!(scale_direct(20, AssistantSensitivity::High), 10);
+        assert_eq!(scale_direct(5, AssistantSensitivity::High), 2);
+        assert_eq!(scale_direct(1, AssistantSensitivity::High), 1);
+        assert_eq!(
+            scale_direct(i64::MAX - 1, AssistantSensitivity::Low),
+            i64::MAX
+        );
+    }
+
+    #[test]
+    fn inverse_scaling_halves_low_and_doubles_high() {
+        assert_eq!(scale_inverse(50, AssistantSensitivity::Normal), 50);
+        assert_eq!(scale_inverse(50, AssistantSensitivity::Low), 25);
+        assert_eq!(scale_inverse(50, AssistantSensitivity::High), 100);
+        assert_eq!(scale_inverse(1, AssistantSensitivity::Low), 1);
+        assert_eq!(
+            scale_inverse(i64::MAX - 1, AssistantSensitivity::High),
+            i64::MAX
+        );
+    }
+
+    #[test]
+    fn det21_new_rule_defaults_are_centralized() {
+        assert_eq!(UNUSUAL_HOUR_NO_TRAFFIC_WINDOW_MS, 14 * 24 * 60 * 60 * 1000);
+        assert_eq!(REFUSED_CONNECTIONS_PER_MINUTE_THRESHOLD, 20);
+        assert_eq!(PROMPT_FATIGUE_PER_DAY_THRESHOLD, 5);
+    }
+}

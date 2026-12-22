@@ -2,6 +2,7 @@ use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
 use super::playbooks::{PlaybookReference, playbook_reference_for_finding};
 use super::review::ordered_findings;
+use super::settings::AssistantSensitivity;
 use super::store::{AssistantDismissal, DismissalScope};
 use super::thresholds::{
     BROAD_PORT_RANGE_THRESHOLD_PORTS, BROAD_REJECT_RULE_THRESHOLD_PORTS, BUSY_RULE_GROUP_THRESHOLD,
@@ -9,7 +10,7 @@ use super::thresholds::{
     INBOUND_ALLOW_MANY_PORTS_THRESHOLD, LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES,
     OLD_ONCE_RULE_MIN_AGE_MS, RULE_WITHOUT_NOTE_MIN_AGE_MS, RULES_WITHOUT_GROUP_THRESHOLD,
     UNUSED_FORWARDED_RULE_MIN_AGE_MS, UNUSED_RULE_MIN_AGE_MS, UNUSED_RULE_WITHOUT_HIT_MS,
-    VERY_LONG_TEMPORARY_RULE_SECONDS,
+    VERY_LONG_TEMPORARY_RULE_SECONDS, scale_direct,
 };
 use ipnet::IpNet;
 use snm_core::PortRange;
@@ -33,6 +34,10 @@ pub struct RulesPolicyEvaluation {
 pub struct RulesPolicyContext<'a> {
     pub prior_first_seen: Option<&'a BTreeMap<StableKey, UnixMillis>>,
     pub dismissals: Option<&'a [AssistantDismissal]>,
+    /// Sensitivity scales the centralized detection thresholds. It changes
+    /// evaluator firing only; facts, severity ordering, and card wording are
+    /// unaffected.
+    pub sensitivity: AssistantSensitivity,
 }
 
 pub fn deferred_rules_policy_cards() -> Vec<DeferredPolicyCard> {
@@ -109,6 +114,7 @@ pub fn evaluate_rules_policy(
         snapshot.collected_at,
         firewall_enabled,
         firewall_active,
+        context.sensitivity,
         &mut findings,
     );
     evaluate_duplicate_rules(&rules, snapshot.collected_at, &mut findings);
@@ -117,16 +123,28 @@ pub fn evaluate_rules_policy(
     evaluate_open_inbound_rules(&rules, &groups, snapshot.collected_at, &mut findings);
     evaluate_default_policy(input_policy, mode, snapshot.collected_at, &mut findings);
     evaluate_priority_conflicts(&rules, &groups, snapshot.collected_at, &mut findings);
-    evaluate_rules_without_notes(&rules, snapshot.collected_at, &mut findings);
+    evaluate_rules_without_notes(
+        &rules,
+        snapshot.collected_at,
+        context.sensitivity,
+        &mut findings,
+    );
     evaluate_ungrouped_rules(
         &rules,
         snapshot.collected_at,
         groups.is_empty(),
         context.dismissals.is_some(),
         rule_inventory_complete,
+        context.sensitivity,
         &mut findings,
     );
-    evaluate_broad_port_rules(&rules, &groups, snapshot.collected_at, &mut findings);
+    evaluate_broad_port_rules(
+        &rules,
+        &groups,
+        snapshot.collected_at,
+        context.sensitivity,
+        &mut findings,
+    );
     evaluate_forwarded_devices_without_rules(
         snapshot,
         forwarding_enabled,
@@ -135,10 +153,21 @@ pub fn evaluate_rules_policy(
         network_device_inventory_complete,
         &mut findings,
     );
-    evaluate_firewall_system_state_batch2(snapshot, &mut findings);
-    evaluate_host_rule_hygiene_batch2(&rules, snapshot.collected_at, &mut findings);
-    evaluate_rule_group_hygiene_batch2(snapshot, &rules, rule_inventory_complete, &mut findings);
-    evaluate_forwarded_rule_hygiene_batch2(snapshot, &mut findings);
+    evaluate_firewall_system_state_batch2(snapshot, context.sensitivity, &mut findings);
+    evaluate_host_rule_hygiene_batch2(
+        &rules,
+        snapshot.collected_at,
+        context.sensitivity,
+        &mut findings,
+    );
+    evaluate_rule_group_hygiene_batch2(
+        snapshot,
+        &rules,
+        rule_inventory_complete,
+        context.sensitivity,
+        &mut findings,
+    );
+    evaluate_forwarded_rule_hygiene_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
     for mut finding in findings {
@@ -498,11 +527,14 @@ fn evaluate_unused_rules(
     now: UnixMillis,
     firewall_enabled: bool,
     firewall_active: bool,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_unused_rule_min_age_ms = scale_direct(UNUSED_RULE_MIN_AGE_MS, sensitivity);
+    let scaled_unused_rule_without_hit_ms = scale_direct(UNUSED_RULE_WITHOUT_HIT_MS, sensitivity);
     for rule in rules.iter().filter(|rule| rule.is_permanent()) {
         let age_ms = now.0.saturating_sub(rule.created_unix_ms);
-        if age_ms < UNUSED_RULE_MIN_AGE_MS {
+        if age_ms < scaled_unused_rule_min_age_ms {
             continue;
         }
         let without_hit_ms = if rule.last_hit_unix_ms <= 0 {
@@ -510,7 +542,7 @@ fn evaluate_unused_rules(
         } else {
             now.0.saturating_sub(rule.last_hit_unix_ms)
         };
-        if without_hit_ms < UNUSED_RULE_WITHOUT_HIT_MS {
+        if without_hit_ms < scaled_unused_rule_without_hit_ms {
             continue;
         }
         let mut facts = rule_fact_map(rule);
@@ -1004,12 +1036,15 @@ fn evaluate_priority_conflicts(
 fn evaluate_rules_without_notes(
     rules: &[CollectedRule],
     now: UnixMillis,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_rule_without_note_min_age_ms =
+        scale_direct(RULE_WITHOUT_NOTE_MIN_AGE_MS, sensitivity);
     for rule in rules.iter().filter(|rule| {
         rule.is_permanent()
             && rule.note.trim().is_empty()
-            && now.0.saturating_sub(rule.created_unix_ms) >= RULE_WITHOUT_NOTE_MIN_AGE_MS
+            && now.0.saturating_sub(rule.created_unix_ms) >= scaled_rule_without_note_min_age_ms
             && !rule.id.starts_with("builtin-")
     }) {
         let mut facts = rule_fact_map(rule);
@@ -1037,13 +1072,16 @@ fn evaluate_ungrouped_rules(
     no_groups_at_all: bool,
     dismissal_evidence_available: bool,
     rule_inventory_complete: bool,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_rules_without_group_threshold =
+        scale_direct(RULES_WITHOUT_GROUP_THRESHOLD, sensitivity);
     let count = rules
         .iter()
         .filter(|rule| rule.group.trim().is_empty())
         .count();
-    if count as i64 <= RULES_WITHOUT_GROUP_THRESHOLD || !rule_inventory_complete {
+    if count as i64 <= scaled_rules_without_group_threshold || !rule_inventory_complete {
         return;
     }
     let mut facts = FactMap::new();
@@ -1078,12 +1116,15 @@ fn evaluate_broad_port_rules(
     rules: &[CollectedRule],
     groups: &BTreeMap<String, bool>,
     now: UnixMillis,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_broad_port_range_threshold_ports =
+        scale_direct(BROAD_PORT_RANGE_THRESHOLD_PORTS, sensitivity);
     for rule in rules.iter().filter(|rule| {
         effectively_enabled(rule, groups)
             && rule.action == "allow"
-            && rule.covered_port_count > BROAD_PORT_RANGE_THRESHOLD_PORTS
+            && rule.covered_port_count > scaled_broad_port_range_threshold_ports
             && !(rule.has_application_limit() && is_single_destination(rule.remote_host.as_ref()))
     }) {
         let port_range = canonical_ranges(&rule.ports)
@@ -1383,7 +1424,13 @@ fn push_system_finding(
     }
 }
 
-fn evaluate_firewall_system_state_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_firewall_system_state_batch2(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_large_firewall_rule_list_threshold_rules =
+        scale_direct(LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES, sensitivity);
     let now = snapshot.collected_at;
     let enabled = singleton_bool(snapshot, "firewall", "enabled");
     let active = singleton_bool(snapshot, "firewall", "active");
@@ -1542,7 +1589,7 @@ fn evaluate_firewall_system_state_batch2(snapshot: &FactSnapshot, findings: &mut
     }
 
     if let Some(rule_count) = singleton_integer(snapshot, "firewall", "rule_count")
-        && rule_count >= LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES
+        && rule_count >= scaled_large_firewall_rule_list_threshold_rules
     {
         push_system_finding(
             "PB-R28",
@@ -1607,13 +1654,25 @@ fn push_rule_finding(
 fn evaluate_host_rule_hygiene_batch2(
     rules: &[CollectedRule],
     now: UnixMillis,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_disabled_rule_with_traffic_min_age_ms =
+        scale_direct(DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS, sensitivity);
+    let scaled_rule_without_note_min_age_ms =
+        scale_direct(RULE_WITHOUT_NOTE_MIN_AGE_MS, sensitivity);
+    let scaled_broad_reject_rule_threshold_ports =
+        scale_direct(BROAD_REJECT_RULE_THRESHOLD_PORTS, sensitivity);
+    let scaled_inbound_allow_many_ports_threshold =
+        scale_direct(INBOUND_ALLOW_MANY_PORTS_THRESHOLD, sensitivity);
+    let scaled_very_long_temporary_rule_seconds =
+        scale_direct(VERY_LONG_TEMPORARY_RULE_SECONDS, sensitivity);
+    let scaled_old_once_rule_min_age_ms = scale_direct(OLD_ONCE_RULE_MIN_AGE_MS, sensitivity);
     for rule in rules {
         let age_ms = rule_age_ms(rule.created_unix_ms, now);
         if !rule.enabled
             && rule.hit_count > 0
-            && age_ms.is_some_and(|age| age >= DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS)
+            && age_ms.is_some_and(|age| age >= scaled_disabled_rule_with_traffic_min_age_ms)
         {
             let mut facts = rule_fact_map(rule);
             put_fact(
@@ -1632,7 +1691,7 @@ fn evaluate_host_rule_hygiene_batch2(
             && rule.action == "allow"
             && rule.is_permanent()
             && rule.note.trim().is_empty()
-            && age_ms.is_some_and(|age| age >= RULE_WITHOUT_NOTE_MIN_AGE_MS)
+            && age_ms.is_some_and(|age| age >= scaled_rule_without_note_min_age_ms)
         {
             push_rule_finding(
                 "PB-R30",
@@ -1687,7 +1746,7 @@ fn evaluate_host_rule_hygiene_batch2(
         }
         if rule.enabled
             && rule.action == "reject"
-            && effective_covered_port_count(rule) >= BROAD_REJECT_RULE_THRESHOLD_PORTS
+            && effective_covered_port_count(rule) >= scaled_broad_reject_rule_threshold_ports
         {
             let mut facts = rule_fact_map(rule);
             put_fact(
@@ -1700,7 +1759,7 @@ fn evaluate_host_rule_hygiene_batch2(
         if rule.enabled
             && inbound_or_both
             && rule.action == "allow"
-            && effective_covered_port_count(rule) >= INBOUND_ALLOW_MANY_PORTS_THRESHOLD
+            && effective_covered_port_count(rule) >= scaled_inbound_allow_many_ports_threshold
         {
             let mut facts = rule_fact_map(rule);
             put_fact(
@@ -1735,7 +1794,7 @@ fn evaluate_host_rule_hygiene_batch2(
         }
 
         if rule.lifetime.starts_with("timed:")
-            && rule.lifetime_seconds > VERY_LONG_TEMPORARY_RULE_SECONDS
+            && rule.lifetime_seconds > scaled_very_long_temporary_rule_seconds
         {
             let mut facts = rule_fact_map(rule);
             put_fact(
@@ -1760,7 +1819,7 @@ fn evaluate_host_rule_hygiene_batch2(
             push_rule_finding("PB-R39", Severity::Medium, rule, facts, now, findings);
         }
         if rule.lifetime == "once"
-            && age_ms.is_some_and(|age| age >= OLD_ONCE_RULE_MIN_AGE_MS)
+            && age_ms.is_some_and(|age| age >= scaled_old_once_rule_min_age_ms)
             && rule.hit_count == rule.lifetime_hit_baseline
         {
             let mut facts = rule_fact_map(rule);
@@ -1778,8 +1837,10 @@ fn evaluate_rule_group_hygiene_batch2(
     snapshot: &FactSnapshot,
     rules: &[CollectedRule],
     rule_inventory_complete: bool,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_busy_rule_group_threshold = scale_direct(BUSY_RULE_GROUP_THRESHOLD, sensitivity);
     let now = snapshot.collected_at;
     let groups = collected_rule_group_details(snapshot);
     for rule in rules
@@ -1818,7 +1879,7 @@ fn evaluate_rule_group_hygiene_batch2(
                 now,
                 findings,
             );
-        } else if member_count >= BUSY_RULE_GROUP_THRESHOLD && group.note.trim().is_empty() {
+        } else if member_count >= scaled_busy_rule_group_threshold && group.note.trim().is_empty() {
             push_system_finding(
                 "PB-R43",
                 Severity::Low,
@@ -1909,7 +1970,15 @@ fn correlate_device_by_address<'a>(
     })
 }
 
-fn evaluate_forwarded_rule_hygiene_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_forwarded_rule_hygiene_batch2(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_forwarded_rule_without_note_min_age_ms =
+        scale_direct(FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS, sensitivity);
+    let scaled_unused_forwarded_rule_min_age_ms =
+        scale_direct(UNUSED_FORWARDED_RULE_MIN_AGE_MS, sensitivity);
     let now = snapshot.collected_at;
     let rules = collected_forwarded_rules(snapshot);
     let devices = collected_network_devices(snapshot);
@@ -1950,7 +2019,7 @@ fn evaluate_forwarded_rule_hygiene_batch2(snapshot: &FactSnapshot, findings: &mu
         if rule.enabled
             && rule.expiry == "never"
             && rule.note.trim().is_empty()
-            && age_ms.is_some_and(|age| age >= FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS)
+            && age_ms.is_some_and(|age| age >= scaled_forwarded_rule_without_note_min_age_ms)
         {
             push_forwarded_rule_finding(
                 "PB-R46",
@@ -1963,7 +2032,7 @@ fn evaluate_forwarded_rule_hygiene_batch2(snapshot: &FactSnapshot, findings: &mu
         }
         if rule.enabled
             && rule.hit_count == 0
-            && age_ms.is_some_and(|age| age >= UNUSED_FORWARDED_RULE_MIN_AGE_MS)
+            && age_ms.is_some_and(|age| age >= scaled_unused_forwarded_rule_min_age_ms)
         {
             let mut facts = forwarded_rule_facts(rule);
             put_fact(

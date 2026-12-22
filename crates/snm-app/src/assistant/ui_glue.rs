@@ -353,21 +353,36 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             Vec::new()
         }
     };
+    let sensitivity = super::settings::sensitivity(db);
     let rules = evaluate_rules_policy(
         &snapshot,
         RulesPolicyContext {
             prior_first_seen: Some(&prior_first_seen),
             dismissals: Some(&dismissals),
+            sensitivity,
         },
     );
     let threats = evaluate_threats_dns_network_tls(
         &snapshot,
         ThreatsDnsNetworkTlsContext {
             prior_first_seen: Some(&prior_first_seen),
+            sensitivity,
         },
     );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
+    // Finding-group checkboxes and the Low-sensitivity informational rule
+    // filter evaluator emission only. Filtered kinds are not emitted at all:
+    // they persist no first-seen state and record no coverage, exactly as if
+    // the evaluator had not produced them. Facts, severity ordering,
+    // enforcement, and card wording are unchanged.
+    findings.retain(|finding| {
+        super::settings::emission_allows_kind(
+            sensitivity,
+            |group| super::settings::finding_group_enabled(db, group),
+            finding.kind.as_str(),
+        )
+    });
     let mut suggestion_contexts = request
         .scorecard_items
         .as_deref()
@@ -1906,6 +1921,32 @@ mod tests {
         assert!(main_source.contains("assistant::baseline::flush_on_exit("));
         assert!(main_source.contains("assistant::baseline::clear_learned_data(&db)"));
         assert!(!main_source.contains("assistant::settings::set_model_enabled"));
+        assert!(ui_source.contains("root.assistant_sensitivity_selected(self.current-index)"));
+        assert!(ui_source.contains("model: [\"Low\", \"Normal\", \"High\"];"));
+        assert!(ui_source.contains("root.assistant_group_toggled(index, value)"));
+        assert!(ui_source.contains("root.assistant_group_toggled(index + 5, value)"));
+        for label in [
+            "\"Rules\", \"Threats\", \"DNS\", \"Network\", \"TLS\"",
+            "\"Catalog\", \"Protocol\", \"Baseline\", \"Purpose\", \"Hygiene\"",
+        ] {
+            assert!(ui_source.contains(label), "missing group label row {label}");
+        }
+        assert!(ui_source.contains("root.assistant_unmute_requested(row.app_key)"));
+        assert!(ui_source.contains("text: \"Unmute\";"));
+        assert!(ui_source.contains("Muted applications"));
+        assert!(ui_source.contains("assistant_muted_rows.length == 0"));
+        assert!(main_source.contains("app.on_assistant_sensitivity_selected({"));
+        assert!(main_source.contains("app.on_assistant_group_toggled({"));
+        assert!(main_source.contains("app.on_assistant_unmute_requested({"));
+        assert!(main_source.contains("assistant::settings::set_sensitivity(&db, value)"));
+        assert!(
+            main_source
+                .contains("assistant::settings::set_finding_group_enabled(&db, group, enabled)")
+        );
+        assert!(main_source.contains("assistant::store::delete_app_mute(&db, key)"));
+        assert!(main_source.contains("refresh_assistant_muted_list(&app, &db)"));
+        assert!(main_source.contains("assistant::settings::sensitivity(&db).index()"));
+        assert!(main_source.contains("assistant_group_enabled_model(&db)"));
         assert!(main_source.contains("assistant::store::restore_dismissed_findings(&db)"));
         assert!(main_source.contains("assistant::store::reset_assistant_data(&db)"));
         assert!(main_source.contains("assistant::store::maintain_local_data(&db, now_unix())"));
@@ -1914,6 +1955,149 @@ mod tests {
         assert!(main_source.contains("state.assistant_throttle.clear_pending();"));
         assert!(
             main_source.contains("app.set_assistant_last_review_text(\"Review is off\".into());")
+        );
+    }
+
+    fn unused_rule_fixture(age_days: u64) -> snm_core::FirewallRule {
+        let now_ms = now_unix_millis().max(0) as u64;
+        snm_core::FirewallRule {
+            id: format!("unused-{age_days}"),
+            enabled: true,
+            action: snm_core::RuleAction::Allow,
+            direction: snm_core::RuleDirection::Outbound,
+            remote_host: Some("198.51.100.10".into()),
+            remote_port: Some(443),
+            remote_ports: Vec::new(),
+            protocol: None,
+            user: Some("testuser".into()),
+            interface: None,
+            lifetime: snm_core::RuleLifetime::Permanent,
+            priority: snm_core::RulePriority::Normal,
+            group: "test-group".into(),
+            note: "documented test rule".into(),
+            created_unix_ms: now_ms - age_days * 24 * 60 * 60 * 1000,
+            hit_count: 0,
+            lifetime_hit_baseline: 0,
+            last_hit_unix_ms: 0,
+            ..snm_core::FirewallRule::default()
+        }
+    }
+
+    fn unused_rule_review(db: &Db, age_days: u64) -> AssistantReviewResult {
+        let status = quiet_firewall_status(vec![unused_rule_fixture(age_days)]);
+        run_review(db, &manual_firewall_review_request(status))
+    }
+
+    #[test]
+    fn sensitivity_scales_evaluator_thresholds_without_changing_facts_or_ordering() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let normal = unused_rule_review(&db, 40);
+        assert!(
+            normal
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R01|")),
+            "a 40-day unused rule fires at the default Normal sensitivity"
+        );
+
+        let low_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_sensitivity(
+            &low_db,
+            super::super::settings::AssistantSensitivity::Low,
+        );
+        let low = unused_rule_review(&low_db, 40);
+        assert!(
+            !low.findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R01|")),
+            "Low sensitivity doubles the no-hit threshold to 60 days, so 40 days must not fire"
+        );
+        assert_eq!(low.active_findings, 0);
+        assert_eq!(low.total_findings, 0);
+
+        let high_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_sensitivity(
+            &high_db,
+            super::super::settings::AssistantSensitivity::High,
+        );
+        let normal_twenty = unused_rule_review(&db, 20);
+        assert!(
+            !normal_twenty
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R01|")),
+            "20 days without hits is below the Normal 30-day threshold"
+        );
+        let high_twenty = unused_rule_review(&high_db, 20);
+        assert!(
+            high_twenty
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R01|")),
+            "High sensitivity halves the no-hit threshold to 15 days, so 20 days must fire"
+        );
+    }
+
+    #[test]
+    fn finding_group_checkbox_filters_evaluator_emission_before_persistence() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut rule = broad_allow_rule();
+        rule.program = Some("/opt/risky/risky.app".to_string());
+        rule.program_sha256 = Some("a".repeat(64));
+        let status = quiet_firewall_status(vec![rule]);
+        let baseline = run_review(&db, &manual_firewall_review_request(status.clone()));
+        assert_eq!(baseline.active_findings, 1);
+        assert!(
+            store::finding_first_seen_map(&db)
+                .expect("first-seen state loads")
+                .keys()
+                .any(|key| key.as_str().starts_with("PB-R37|")),
+            "the enabled group persists first-seen state normally"
+        );
+
+        let filtered_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &filtered_db,
+            super::super::settings::AssistantFindingGroup::Rules,
+            false,
+        );
+        let filtered = run_review(
+            &filtered_db,
+            &manual_firewall_review_request(status.clone()),
+        );
+        assert_eq!(
+            filtered.active_findings, 0,
+            "a disabled group is not emitted at all, even before dismissal filtering"
+        );
+        assert_eq!(filtered.total_findings, 0);
+        assert_eq!(filtered.dismissed_findings, 0);
+        assert!(
+            store::finding_first_seen_map(&filtered_db)
+                .expect("first-seen state loads")
+                .is_empty(),
+            "emission-filtered kinds persist no first-seen state"
+        );
+        assert!(
+            store::coverage_entries(&filtered_db)
+                .expect("coverage loads")
+                .is_empty(),
+            "emission-filtered kinds record no coverage observations"
+        );
+
+        super::super::settings::set_finding_group_enabled(
+            &filtered_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        super::super::settings::set_finding_group_enabled(
+            &filtered_db,
+            super::super::settings::AssistantFindingGroup::Rules,
+            true,
+        );
+        let unrelated_group = run_review(&filtered_db, &manual_firewall_review_request(status));
+        assert_eq!(
+            unrelated_group.active_findings, 1,
+            "disabling an unrelated group leaves Rules findings untouched"
         );
     }
 

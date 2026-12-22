@@ -346,6 +346,62 @@ evidence.append(f"reduced-width assistant-panel-color ratio: {reduced_ratio:.4f}
 if reduced_ratio < 0.20:
     raise SystemExit(f"gui-smoke-assistant: reduced-width review panel did not remain visible (ratio {reduced_ratio:.4f})")
 
+# Settings -> Assistant at reduced width. Escape closes the review panel,
+# the window is restored to the wide geometry so the Settings tab hit target is
+# deterministic, and the Assistant settings category is opened through the same
+# click path a user takes. Pixel-diff assertions are deliberately heuristic;
+# the captures are retained for finalize visual review.
+press_keysym(XK.XK_Escape)
+time.sleep(1)
+win.configure(x=0, y=0, width=1280, height=720)
+disp.sync()
+win.clear_area(0, 0, 1280, 720, exposures=True)
+disp.sync()
+time.sleep(2)
+click_relative(1112, 71)
+time.sleep(2)
+settings_general = capture("05-settings-1280x720")
+click_relative(100, 474)
+time.sleep(2)
+settings_assistant = capture("06-settings-assistant-1280x720")
+
+def differing_pixel_ratio(left, right):
+    if left.size != right.size:
+        return 1.0
+    total = left.width * left.height
+    differing = 0
+    for left_pixel, right_pixel in zip(left.getdata(), right.getdata()):
+        if channel_distance(left_pixel, right_pixel) > 8:
+            differing += 1
+    return differing / total if total else 0.0
+
+category_diff = differing_pixel_ratio(settings_general, settings_assistant)
+evidence.append(f"settings-category pixel-diff ratio after Assistant nav click: {category_diff:.4f} (heuristic threshold 0.0200; live-toolbar counter noise stays far below, a real category change replaces most of the content area)")
+if category_diff < 0.02:
+    raise SystemExit(
+        f"gui-smoke-assistant: Assistant settings nav click did not change the settings category (diff {category_diff:.4f})"
+    )
+win.configure(x=0, y=0, width=700, height=620)
+disp.sync()
+win.clear_area(0, 0, 700, 620, exposures=True)
+disp.sync()
+time.sleep(2)
+settings_reduced = capture("07-settings-assistant-reduced-700x620")
+settings_reduced_geom = win.get_geometry()
+evidence.append(
+    f"reduced-width settings geometry: {settings_reduced_geom.width}x{settings_reduced_geom.height}+{settings_reduced_geom.x}+{settings_reduced_geom.y}"
+)
+if settings_reduced_geom.width != 700 or settings_reduced_geom.height != 620:
+    raise SystemExit(
+        f"gui-smoke-assistant: expected reduced 700x620 settings window, got {settings_reduced_geom.width}x{settings_reduced_geom.height}"
+    )
+reduced_diff = differing_pixel_ratio(settings_assistant, settings_reduced)
+evidence.append(f"reduced-width settings pixel-diff ratio: {reduced_diff:.4f} (heuristic layout-change threshold 0.0200)")
+if reduced_diff < 0.02:
+    raise SystemExit(
+        f"gui-smoke-assistant: reduced-width settings capture is indistinguishable from the wide capture (diff {reduced_diff:.4f})"
+    )
+
 with open(tmp / "evidence.txt", "w", encoding="utf-8") as handle:
     handle.write("\n".join(evidence) + "\n")
 with open(tmp / "window-id", "w", encoding="utf-8") as handle:
@@ -369,7 +425,7 @@ cp "$tmp/gui.log" "$OUT/gui.log"
 {
     cat "$tmp/evidence.txt"
     echo "process: alive pid $app_pid at capture completion"
-    echo "artifacts: $OUT/01-overview-1280x720.png, $OUT/02-assistant-review-1280x720.png, $OUT/03-assistant-escape-close-1280x720.png, and $OUT/04-assistant-review-reduced-700x620.png"
+    echo "artifacts: $OUT/01-overview-1280x720.png, $OUT/02-assistant-review-1280x720.png, $OUT/03-assistant-escape-close-1280x720.png, $OUT/04-assistant-review-reduced-700x620.png, $OUT/05-settings-1280x720.png, $OUT/06-settings-assistant-1280x720.png, and $OUT/07-settings-assistant-reduced-700x620.png"
     echo "note: Xvfb has no real desktop tray host; StatusNotifier fallback text is expected and screenshots are retained for finalize visual review"
 } >"$OUT/evidence.txt"
 cat "$OUT/evidence.txt"

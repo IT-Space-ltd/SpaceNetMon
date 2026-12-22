@@ -63,8 +63,11 @@ pub use rules_policy::{
     evaluate_rules_policy,
 };
 pub use settings::{
-    LEARN_NORMAL_SETTING, REVIEW_ENABLED_SETTING, format_bytes, learn_normal_enabled,
-    review_enabled, set_learn_normal_enabled, set_review_enabled,
+    AssistantFindingGroup, AssistantSensitivity, LEARN_NORMAL_SETTING, REVIEW_ENABLED_SETTING,
+    SENSITIVITY_SETTING, db_emission_allows_kind, emission_allows_kind, finding_group_enabled,
+    format_bytes, informational_hidden_at_low_sensitivity, learn_normal_enabled, review_enabled,
+    sensitivity, set_finding_group_enabled, set_learn_normal_enabled, set_review_enabled,
+    set_sensitivity,
 };
 pub use store::{
     ASSISTANT_DATA_SIZE_LIMIT_BYTES, ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantAppMute,

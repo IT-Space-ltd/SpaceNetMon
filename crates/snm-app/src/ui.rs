@@ -115,6 +115,11 @@ slint::slint! {
         action_label: string,
     }
 
+    export struct AssistantMutedRow {
+        display: string,
+        app_key: string,
+    }
+
     export struct FirewallAskOfferRow {
         key: string,
         app: string,
@@ -1316,6 +1321,9 @@ slint::slint! {
         in-out property <string> assistant_glossary_callout_body: "";
         in-out property <bool> assistant_review_enabled: true;
         in-out property <bool> assistant_learn_enabled: true;
+        in-out property <int> assistant_sensitivity_index: 1;
+        in-out property <[bool]> assistant_group_enabled: [];
+        in-out property <[AssistantMutedRow]> assistant_muted_rows: [];
         in-out property <string> assistant_settings_status_text: "";
         in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
         in-out property <bool> assistant_restore_dismissed_enabled: false;
@@ -1909,6 +1917,9 @@ slint::slint! {
         callback assistant_glossary_row_requested(int);
         callback assistant_review_changed(bool);
         callback assistant_learn_changed(bool);
+        callback assistant_sensitivity_selected(int);
+        callback assistant_group_toggled(int, bool);
+        callback assistant_unmute_requested(string);
         callback assistant_clear_learned();
         callback assistant_restore_dismissed();
         callback assistant_reset_data();
@@ -4562,6 +4573,60 @@ slint::slint! {
                                             }
 
                                             Panel {
+                                                height: 428px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Sensitivity and finding groups"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Sensitivity"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        AppComboBox {
+                                                            width: 130px;
+                                                            model: ["Low", "Normal", "High"];
+                                                            current-index <=> root.assistant_sensitivity_index;
+                                                            selected(_) => { root.assistant_sensitivity_selected(self.current-index); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards (the purpose series and the dual-use/remote-access catalog cards) stay hidden when those deferred cards ship. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text { text: "Finding groups"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        VerticalLayout {
+                                                            spacing: 5px;
+                                                            horizontal-stretch: 1;
+                                                            for label[index] in ["Rules", "Threats", "DNS", "Network", "TLS"]: NotificationSwitch {
+                                                                text: label;
+                                                                checked: root.assistant_group_enabled[index];
+                                                                toggled(value) => { root.assistant_group_toggled(index, value); }
+                                                            }
+                                                        }
+                                                        VerticalLayout {
+                                                            spacing: 5px;
+                                                            horizontal-stretch: 1;
+                                                            for label[index] in ["Catalog", "Protocol", "Baseline", "Purpose", "Hygiene"]: NotificationSwitch {
+                                                                text: label;
+                                                                checked: root.assistant_group_enabled[index + 5];
+                                                                toggled(value) => { root.assistant_group_toggled(index + 5, value); }
+                                                            }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Groups whose cards are still deferred behind owner wording approval are honest no-ops for now.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
                                                 height: 382px;
                                                 VerticalLayout {
                                                     padding: 11px;
@@ -4603,6 +4668,55 @@ slint::slint! {
                                                         color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                            Panel {
+                                                height: 240px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Muted applications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text {
+                                                        text: "Mute for this app stores a normalized basename-based application key after an explicit click and hides exact-key findings across destinations. It is not signature-proof identity and never changes firewall, catalog, Scorecard, or general settings. Unmute removes only that one stored key; findings can appear again after the next review.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    if root.assistant_muted_rows.length == 0: Text {
+                                                        text: "No applications are muted.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    if root.assistant_muted_rows.length > 0: Rectangle {
+                                                        vertical-stretch: 1;
+                                                        border-radius: 7px;
+                                                        border-width: 1px;
+                                                        border-color: ItSpaceTheme.control-border;
+                                                        clip: true;
+                                                        ScrollView {
+                                                            VerticalLayout {
+                                                                padding: 6px;
+                                                                spacing: 4px;
+                                                                for row in root.assistant_muted_rows: HorizontalLayout {
+                                                                    spacing: 7px;
+                                                                    Text {
+                                                                        text: row.display;
+                                                                        color: ItSpaceTheme.foreground;
+                                                                        font-size: 12px;
+                                                                        vertical-alignment: center;
+                                                                        horizontal-stretch: 1;
+                                                                        overflow: elide;
+                                                                    }
+                                                                    AppButton {
+                                                                        text: "Unmute";
+                                                                        enabled: row.app_key != "";
+                                                                        clicked => { root.assistant_unmute_requested(row.app_key); }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

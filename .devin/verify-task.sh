@@ -338,6 +338,18 @@ if [ "$ID" = "DT12" ]; then
     run_step cargo test -p snm-app --lib assistant::ui_glue::tests::settings_category_seven_is_assistant_without_moving_existing_indexes -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "DT18" ]; then
+    run_step ./.devin/check-dt18-assistant-settings.sh || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::thresholds::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt18-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

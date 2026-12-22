@@ -3,6 +3,7 @@ use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, Subjec
 use super::playbooks::playbook_reference_for_finding;
 use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
+use super::settings::AssistantSensitivity;
 use super::thresholds::{
     ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, BLOCKED_QUERY_SHARE_MIN_PERCENT,
     BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
@@ -11,6 +12,7 @@ use super::thresholds::{
     MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
     NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
     SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
+    scale_direct, scale_inverse,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +28,10 @@ pub struct ThreatsDnsNetworkTlsEvaluation {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ThreatsDnsNetworkTlsContext<'a> {
     pub prior_first_seen: Option<&'a BTreeMap<StableKey, UnixMillis>>,
+    /// Sensitivity scales the centralized detection thresholds. It changes
+    /// evaluator firing only; facts, severity ordering, and card wording are
+    /// unaffected.
+    pub sensitivity: AssistantSensitivity,
 }
 
 pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
@@ -193,15 +199,15 @@ pub fn evaluate_threats_dns_network_tls(
 ) -> ThreatsDnsNetworkTlsEvaluation {
     let mut findings = Vec::new();
     evaluate_low_scorecard_results(snapshot, &mut findings);
-    evaluate_stale_lists(snapshot, &mut findings);
+    evaluate_stale_lists(snapshot, context.sensitivity, &mut findings);
     evaluate_broad_allow_entries(snapshot, &mut findings);
-    evaluate_custom_list_problems(snapshot, &mut findings);
-    evaluate_new_network_devices(snapshot, &mut findings);
-    evaluate_many_open_services(snapshot, &mut findings);
+    evaluate_custom_list_problems(snapshot, context.sensitivity, &mut findings);
+    evaluate_new_network_devices(snapshot, context.sensitivity, &mut findings);
+    evaluate_many_open_services(snapshot, context.sensitivity, &mut findings);
     evaluate_unmanaged_forwarded_devices(snapshot, &mut findings);
-    evaluate_shared_addresses(snapshot, &mut findings);
+    evaluate_shared_addresses(snapshot, context.sensitivity, &mut findings);
     evaluate_unknown_vendor_devices(snapshot, &mut findings);
-    evaluate_batch2(snapshot, &mut findings);
+    evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
     for mut finding in findings {
@@ -550,13 +556,18 @@ fn collected_adblock_lists(snapshot: &FactSnapshot) -> Vec<CollectedAdblockList>
     lists
 }
 
-fn evaluate_stale_lists(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_stale_lists(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_stale_list_older_than_ms = scale_direct(STALE_LIST_OLDER_THAN_MS, sensitivity);
     for list in collected_adblock_lists(snapshot) {
         if !list.enabled {
             continue;
         }
         let age_ms = snapshot.collected_at.0.saturating_sub(list.updated_unix_ms);
-        if age_ms <= STALE_LIST_OLDER_THAN_MS {
+        if age_ms <= scaled_stale_list_older_than_ms {
             continue;
         }
         let mut facts = FactMap::new();
@@ -667,12 +678,18 @@ fn evaluate_broad_allow_entries(snapshot: &FactSnapshot, findings: &mut Vec<Find
     }
 }
 
-fn evaluate_custom_list_problems(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_custom_list_problems(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_custom_list_bad_lines_threshold =
+        scale_direct(CUSTOM_LIST_BAD_LINES_THRESHOLD, sensitivity);
     for list in collected_adblock_lists(snapshot) {
         let list_is_empty =
             list.domain_rules == 0 && list.network_rules == 0 && list.unsupported_lines == 0;
         if !list.category.eq_ignore_ascii_case("custom")
-            || list.unsupported_lines <= CUSTOM_LIST_BAD_LINES_THRESHOLD
+            || list.unsupported_lines <= scaled_custom_list_bad_lines_threshold
             || list_is_empty
         {
             continue;
@@ -799,7 +816,13 @@ fn first_address(device: &CollectedNetworkDevice) -> String {
         .unwrap_or_default()
 }
 
-fn evaluate_new_network_devices(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_new_network_devices(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_new_device_inventory_window_ms =
+        scale_inverse(NEW_DEVICE_INVENTORY_WINDOW_MS, sensitivity);
     for device in collected_network_devices(snapshot) {
         if device.id == crate::network::THIS_COMPUTER_ID
             || device.first_seen_unix_ms <= 0
@@ -811,7 +834,7 @@ fn evaluate_new_network_devices(snapshot: &FactSnapshot, findings: &mut Vec<Find
             .collected_at
             .0
             .saturating_sub(device.first_seen_unix_ms);
-        if age_ms > NEW_DEVICE_INVENTORY_WINDOW_MS {
+        if age_ms > scaled_new_device_inventory_window_ms {
             continue;
         }
         let vendor = if device.vendor.is_empty() {
@@ -846,7 +869,7 @@ fn evaluate_new_network_devices(snapshot: &FactSnapshot, findings: &mut Vec<Find
         put_fact(
             &mut facts,
             "new_device_window_hours",
-            FactValue::Integer(NEW_DEVICE_INVENTORY_WINDOW_MS / (60 * 60 * 1000)),
+            FactValue::Integer(scaled_new_device_inventory_window_ms / (60 * 60 * 1000)),
         );
         if let Some(finding) = make_finding(
             "PB-N01",
@@ -861,11 +884,17 @@ fn evaluate_new_network_devices(snapshot: &FactSnapshot, findings: &mut Vec<Find
     }
 }
 
-fn evaluate_many_open_services(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_many_open_services(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_many_open_service_ports_threshold =
+        scale_direct(MANY_OPEN_SERVICE_PORTS_THRESHOLD, sensitivity);
     for device in collected_network_devices(snapshot) {
         let user_marked_infrastructure = matches!(device.user_kind.as_str(), "router" | "nas");
         if device.id == crate::network::THIS_COMPUTER_ID
-            || device.open_port_count <= MANY_OPEN_SERVICE_PORTS_THRESHOLD
+            || device.open_port_count <= scaled_many_open_service_ports_threshold
             || user_marked_infrastructure
         {
             continue;
@@ -1091,7 +1120,13 @@ fn usable_normalized_mac(device: &CollectedNetworkDevice) -> String {
     }
 }
 
-fn evaluate_shared_addresses(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_shared_addresses(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_shared_address_recent_window_ms =
+        scale_inverse(SHARED_ADDRESS_RECENT_WINDOW_MS, sensitivity);
     let devices = collected_network_devices(snapshot);
     for (left_index, left) in devices.iter().enumerate() {
         let left_mac = usable_normalized_mac(left);
@@ -1113,8 +1148,8 @@ fn evaluate_shared_addresses(snapshot: &FactSnapshot, findings: &mut Vec<Finding
                 .saturating_sub(right.last_seen_unix_ms);
             if left.last_seen_unix_ms <= 0
                 || right.last_seen_unix_ms <= 0
-                || left_seen_ms > SHARED_ADDRESS_RECENT_WINDOW_MS
-                || right_seen_ms > SHARED_ADDRESS_RECENT_WINDOW_MS
+                || left_seen_ms > scaled_shared_address_recent_window_ms
+                || right_seen_ms > scaled_shared_address_recent_window_ms
             {
                 continue;
             }
@@ -1282,14 +1317,18 @@ fn scoped_row_count(snapshot: &FactSnapshot, collection: &str) -> usize {
     scoped_rows(snapshot, collection).len()
 }
 
-fn evaluate_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_batch2(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
     evaluate_scorecard_factor_findings_batch2(snapshot, findings);
     evaluate_threat_visibility_findings_batch2(snapshot, findings);
     evaluate_dns_state_findings_batch2(snapshot, findings);
     evaluate_dns_list_findings_batch2(snapshot, findings);
-    evaluate_dns_query_findings_batch2(snapshot, findings);
-    evaluate_network_inventory_findings_batch2(snapshot, findings);
-    evaluate_tls_findings_batch2(snapshot, findings);
+    evaluate_dns_query_findings_batch2(snapshot, sensitivity, findings);
+    evaluate_network_inventory_findings_batch2(snapshot, sensitivity, findings);
+    evaluate_tls_findings_batch2(snapshot, sensitivity, findings);
 }
 
 const SCORECARD_FACTOR_CARDS: [(&str, &str, Severity); 14] = [
@@ -1838,7 +1877,18 @@ fn collected_adblock_queries(snapshot: &FactSnapshot) -> Vec<CollectedAdblockQue
         .collect()
 }
 
-fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_dns_query_findings_batch2(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_heavily_blocked_domain_threshold =
+        scale_direct(HEAVILY_BLOCKED_DOMAIN_THRESHOLD, sensitivity);
+    let scaled_repeated_blocks_threshold = scale_direct(REPEATED_BLOCKS_THRESHOLD, sensitivity);
+    let scaled_distinct_blocked_domains_threshold =
+        scale_direct(DISTINCT_BLOCKED_DOMAINS_THRESHOLD, sensitivity);
+    let scaled_blocked_query_share_min_percent =
+        scale_direct(BLOCKED_QUERY_SHARE_MIN_PERCENT, sensitivity);
     let queries = collected_adblock_queries(snapshot);
     let mut by_domain: BTreeMap<String, Vec<&CollectedAdblockQuery>> = BTreeMap::new();
     for query in &queries {
@@ -1855,7 +1905,7 @@ fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
             .copied()
             .collect::<Vec<_>>();
         let blocked_24h: i64 = blocked_rows.iter().map(|row| row.count_last_24h).sum();
-        if blocked_24h >= HEAVILY_BLOCKED_DOMAIN_THRESHOLD {
+        if blocked_24h >= scaled_heavily_blocked_domain_threshold {
             push_batch2_finding(
                 "PB-D23",
                 Severity::Medium,
@@ -1923,7 +1973,7 @@ fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
         }
 
         let blocked_hour: i64 = blocked_rows.iter().map(|row| row.count_last_hour).sum();
-        if blocked_hour >= REPEATED_BLOCKS_THRESHOLD {
+        if blocked_hour >= scaled_repeated_blocks_threshold {
             push_batch2_finding(
                 "PB-D27",
                 Severity::Low,
@@ -1948,7 +1998,7 @@ fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
         .filter(|(_, rows)| rows.iter().any(|row| row.result == "blocked"))
         .count()
         .min(i64::MAX as usize) as i64;
-    if distinct_blocked >= DISTINCT_BLOCKED_DOMAINS_THRESHOLD {
+    if distinct_blocked >= scaled_distinct_blocked_domains_threshold {
         push_batch2_finding(
             "PB-D28",
             Severity::Low,
@@ -1971,7 +2021,7 @@ fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
         .sum();
     if retained_count >= BLOCKED_QUERY_SHARE_MIN_ROWS {
         let percent = blocked_count.saturating_mul(100) / retained_count;
-        if percent >= BLOCKED_QUERY_SHARE_MIN_PERCENT {
+        if percent >= scaled_blocked_query_share_min_percent {
             push_batch2_finding(
                 "PB-D29",
                 Severity::Low,
@@ -2033,8 +2083,14 @@ fn normalized_hostname(value: &str) -> String {
 
 fn evaluate_network_inventory_findings_batch2(
     snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
     findings: &mut Vec<Finding>,
 ) {
+    let scaled_gateway_kind_min_confidence =
+        scale_inverse(GATEWAY_KIND_MIN_CONFIDENCE, sensitivity);
+    let scaled_low_device_kind_confidence = scale_inverse(LOW_DEVICE_KIND_CONFIDENCE, sensitivity);
+    let scaled_many_mdns_services_threshold =
+        scale_direct(MANY_MDNS_SERVICES_THRESHOLD, sensitivity);
     let now = snapshot.collected_at;
     let devices = collected_network_devices(snapshot);
     let gateways = devices
@@ -2052,7 +2108,7 @@ fn evaluate_network_inventory_findings_batch2(
             );
             push_device_finding("PB-N06", Severity::Low, gateway, facts, now, findings);
         }
-        if gateway.kind != "router" || gateway.confidence < GATEWAY_KIND_MIN_CONFIDENCE {
+        if gateway.kind != "router" || gateway.confidence < scaled_gateway_kind_min_confidence {
             let mut facts = network_device_fact_map(gateway);
             put_fact(
                 &mut facts,
@@ -2139,7 +2195,7 @@ fn evaluate_network_inventory_findings_batch2(
         }
         if device.online
             && device.user_kind.trim().is_empty()
-            && device.confidence < LOW_DEVICE_KIND_CONFIDENCE
+            && device.confidence < scaled_low_device_kind_confidence
         {
             let mut facts = network_device_fact_map(device);
             put_fact(
@@ -2218,7 +2274,7 @@ fn evaluate_network_inventory_findings_batch2(
             }
         }
         let service_count = device.mdns_services.len().min(i64::MAX as usize) as i64;
-        if service_count >= MANY_MDNS_SERVICES_THRESHOLD {
+        if service_count >= scaled_many_mdns_services_threshold {
             let mut facts = network_device_fact_map(device);
             put_fact(
                 &mut facts,
@@ -2310,7 +2366,13 @@ fn tls_domains_overlap(left: &str, right: &str) -> bool {
         && (tls_domain_within(&left, &right) || tls_domain_within(&right, &left))
 }
 
-fn evaluate_tls_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+fn evaluate_tls_findings_batch2(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_tls_ca_renewal_warning_days =
+        scale_inverse(TLS_CA_RENEWAL_WARNING_DAYS, sensitivity);
     let now = snapshot.collected_at;
     let enabled = singleton_bool(snapshot, "tls", "enabled") == Some(true);
     if enabled && singleton_bool(snapshot, "tls", "implementation_available") == Some(false) {
@@ -2360,7 +2422,7 @@ fn evaluate_tls_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Find
                 now,
                 findings,
             );
-        } else if days_remaining < TLS_CA_RENEWAL_WARNING_DAYS {
+        } else if days_remaining < scaled_tls_ca_renewal_warning_days {
             push_batch2_finding(
                 "PB-L08",
                 Severity::Medium,
@@ -2674,6 +2736,7 @@ mod tests {
             &snapshot,
             ThreatsDnsNetworkTlsContext {
                 prior_first_seen: Some(&prior),
+                ..ThreatsDnsNetworkTlsContext::default()
             },
         );
         assert_eq!(
