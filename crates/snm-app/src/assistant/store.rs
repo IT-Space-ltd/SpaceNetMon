@@ -1400,4 +1400,88 @@ mod tests {
         let summary = assistant_local_data_summary(&db).expect("summary loads");
         assert!(summary.baseline_destinations < 11);
     }
+
+    #[test]
+    fn size_eviction_reaches_app_mutes_only_after_every_earlier_category() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let one_mib = "x".repeat(1024 * 1024);
+        insert_legacy_cache_row(&db, "cache-evicted-before-user-state", "small", 19_000);
+        insert_baseline_destination(&db, "example-app", "baseline.example", 19_000);
+
+        let key = stable_key("full-eviction-order");
+        record_feedback(
+            &db,
+            &AssistantFeedback {
+                finding_key: key.clone(),
+                vote: FeedbackVote::Up,
+                created: 19_000,
+            },
+        )
+        .expect("feedback saves");
+        save_coverage(
+            &db,
+            &AssistantCoverage {
+                finding_kind: FindingKind::new("PB-R01").expect("valid kind"),
+                count: 1,
+                last_seen: 19_000,
+            },
+        )
+        .expect("coverage saves");
+        replace_finding_states(
+            &db,
+            &[AssistantFindingState {
+                finding_key: key.clone(),
+                first_seen: UnixMillis(19_000),
+                last_seen: UnixMillis(19_000),
+            }],
+        )
+        .expect("finding state saves");
+        save_dismissal(
+            &db,
+            &AssistantDismissal {
+                finding_key: key,
+                scope: DismissalScope::Once,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        db.with_connection(|conn| -> rusqlite::Result<()> {
+            for index in 0..12_i64 {
+                conn.execute(
+                    "INSERT INTO assistant_app_mutes (app_key,display,created) VALUES (?1,?2,?3)",
+                    params![
+                        format!("evict-me-{index}"),
+                        one_mib.as_str(),
+                        19_000 + index
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .expect("large app mutes insert");
+        assert!(
+            assistant_logical_size_bytes(&db).expect("size loads")
+                > ASSISTANT_DATA_SIZE_LIMIT_BYTES
+        );
+
+        let stats = maintain_local_data(&db, 20_000).expect("size maintenance succeeds");
+        assert_eq!(stats.size_evicted_cache_entries, 1);
+        assert!(stats.size_evicted_baseline_rows > 0);
+        assert_eq!(stats.size_evicted_feedback_entries, 1);
+        assert_eq!(stats.size_evicted_coverage_entries, 1);
+        assert_eq!(stats.size_evicted_finding_states, 1);
+        assert_eq!(stats.size_evicted_dismissals, 1);
+        assert!(stats.size_evicted_app_mutes > 0);
+        assert!(stats.logical_size_bytes <= ASSISTANT_DATA_SIZE_LIMIT_BYTES);
+
+        let summary = assistant_local_data_summary(&db).expect("summary loads");
+        assert_eq!(summary.cache_entries, 0);
+        assert_eq!(summary.baseline_destinations, 0);
+        assert_eq!(summary.feedback_entries, 0);
+        assert_eq!(summary.coverage_entries, 0);
+        assert_eq!(summary.finding_states, 0);
+        assert_eq!(summary.dismissals, 0);
+        assert!(summary.app_mutes < 12);
+        assert!(summary.app_mutes > 0);
+    }
 }

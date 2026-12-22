@@ -1,0 +1,150 @@
+# Assistant deterministic budget evidence
+
+This page records the AI16 closeout budget measurements and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+
+## Reproduction
+
+Run the measurement harness against an already built release binary:
+
+```sh
+.devin/run-capped.sh .devin/gui-assistant-budget.sh .devin/verification/ai16-budget
+```
+
+The harness uses Xvfb, XTEST input, pixel evidence, isolated `SPACENETMON_DATA_DIR` data, a copied release executable, and the prebuilt binary only. It requires the host `xvfb-run` command plus Python `Xlib` and PIL modules; those are measurement tools, not application dependencies. It does not compile the application inside the implementation-agent memory cgroup. Raw ignored output is written under `.devin/verification/`; only aggregate numbers are committed here because raw screenshots can contain local network identity.
+
+The original recorded run started at 2026-12-22 13:52:27 UTC on Linux with release binary size 50,572,920 bytes and SHA-256 `bc6e6c5d5fdcf509b41f60f7297f7d0ae4da828673f55a5acd606055ad2d7efe`. The binary was the existing DT18-era release artifact; AI16 documentation/help string edits do not change the Assistant worker, evaluator, persistence, or review scheduling code being measured. External verification then reran the same harness against the final rebuilt release binary.
+
+## External verification confirmation run
+
+The final external verification run started at 2026-12-22 14:22:58 UTC against the just-built release binary (SHA-256 `8551be40d7276d52e5da4676ba21a84421fa4163e3690b4699f5a9e131e62955`, size 50,573,048 bytes) and passed its functional checks. It measured:
+
+| Confirmation measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 62.053 ms |
+| First populated content marker | 57.620 ms |
+| Final repeated-open visible measurements | 59.594 ms, 62.103 ms |
+| Final repeated-open content measurements | 54.877 ms, 57.585 ms |
+| Re-run click to coverage-database write detection | 0.288 s |
+| Re-run click to visible UI result badge detection | 0.299 s |
+| Whole-process CPU until UI result | 511.6% of one CPU for 0.299 s (about 1.53 CPU seconds) |
+| Scheduler events until UI result | 10,935.1/s over that very short interval |
+| Paused closed-window means | 0.399% CPU, 7.94 scheduler events/s |
+| Paused open-window means | 0.349% CPU, 6.74 scheduler events/s |
+| Paused open-minus-closed delta | -0.050 percentage point, -1.20 scheduler events/s |
+| Repeated populated-open RSS deltas | +308 KiB, +704 KiB |
+| Coverage kinds/observations | 14 kinds, 178 observations |
+| Baseline logical content | 264,427 bytes |
+| Total assistant logical content | 275,817 bytes |
+| Physical SQLite including WAL/SHM | 1,849,920 bytes |
+
+The negative paused open/closed delta is noise-compatible evidence of no visible new continuous Assistant work, not proof of a zero-cost counterfactual. The original implementation-run tables below remain useful because they include additional empty-panel and memory-range context; both runs are Linux/Xvfb whole-process measurements with the same attribution and quantization limits.
+
+## Fixture and coverage evidence
+
+The isolated fixture preseeded eight mature synthetic baseline applications with 1,600 destination rows and 2,688 hourly rows, plus twenty stored local-network devices with six open service ports each. GeoIP automatic download and bundled-feed seeding were pre-marked only in the throwaway database so unrelated one-time network/seed work did not contaminate the measurement. The real host's ordinary socket/inventory data was still visible to the copied application, so host applications/devices could legitimately add rows.
+
+The manual review completed functionally:
+
+| Measurement | Recorded value |
+|---|---:|
+| Coverage kinds written | 14 |
+| Coverage observations | 180 |
+| Fixture PB-N01 observations | 27 |
+| Fixture PB-N02 observations | 20 |
+| Time from Re-run click to coverage-database write detection | 0.290 s |
+| Time from Re-run click to visible UI result badge detection | 0.301 s |
+| Whole-process CPU until UI result | 501.7% of one CPU for 0.301 s (about 1.51 CPU seconds) |
+| Scheduler events until UI result | 9,804.5/s over that very short interval |
+
+The review workload included evaluation and persistence of 180 finding occurrences. CPU is whole-process Linux jiffies accounting and includes the UI and ordinary application threads; it cannot be attributed solely to the Assistant worker. The interval is also so short that 10 ms scheduler-clock quantization is significant. schedstat deltas count threads present in the final snapshot, so a very short-lived thread can be undercounted if it exits before that snapshot. These numbers therefore demonstrate the measured event cost and ordering, not an assistant-only or cross-hardware CPU budget.
+
+`assistant_coverage` contained only `finding_kind`, `count`, and `last_seen`. No subject, host, application, device, destination, rule, or free-form finding text is present in that table. Coverage is an occurrence counter, not a unique-subject inventory.
+
+## Panel-open time
+
+Pixel-first timings are measured from completion of the XTEST click to the first matching opaque-panel/content pixel. They include input delivery, Slint state update, layout, and software rendering in Xvfb. Content and panel-corner samples are independent approximations, so their ordering can differ by a few milliseconds.
+
+| Measurement | Recorded value |
+|---|---:|
+| Initial empty/no-issue panel, first open | 43.439 ms |
+| Empty panel reopen before the manual review | 34.343 ms |
+| First populated panel visible after the review | 57.087 ms |
+| First populated content marker | 52.258 ms |
+| Warm populated panel visible range in this run | 49.779–57.087 ms |
+| Warm populated content-marker range in this run | 45.202–52.258 ms |
+| Final repeated-open visible measurements | 51.546 ms, 50.946 ms |
+| Final repeated-open content measurements | 47.034 ms, 46.358 ms |
+
+The harness considers the panel open only after the opaque panel color is visible; these are not callback-only timings. Xvfb software rendering is not a Windows/macOS performance measurement.
+
+## Memory change
+
+RSS is whole-process RSS, not an allocator-retained Assistant-only measurement. Review result rows are prepared before the panel opens, and the allocator can reuse or retain memory asynchronously, so small negative deltas are noise rather than memory being created or destroyed exactly at the click.
+
+| Measurement | Recorded value |
+|---|---:|
+| RSS around first empty open | 309,100 KiB before; 303,064 KiB max after (−6,036 KiB noisy delta) |
+| RSS around first populated open | 311,904 KiB before; 311,504 KiB max after (−400 KiB noisy delta) |
+| Repeated populated open RSS deltas | 0 KiB, then +1,100 KiB |
+| RSS range near the end of the paused idle comparison | about 307–312 MiB |
+
+The important bounded-repeat signal is that repeated populated opens did not continue accumulating memory: the final two cycles were 0 KiB and +1,100 KiB, with no monotonic growth pattern. This is not a leak-gate result; the dedicated leak gate remains the authoritative long-running check.
+
+## CPU behavior and continuous work
+
+For a sensitive comparison the harness paused normal connection collection after the review, then alternated ten-second closed/open windows. Pausing removes most ordinary traffic-chart and collector noise; it does not remove the application's pre-existing ten-second housekeeping timer, X11/event-loop work, or host scheduling noise.
+
+| Paused ten-second windows | Mean CPU | Mean scheduler events |
+|---|---:|---:|
+| Two closed-panel windows | 0.250% | 8.54/s |
+| Two open-panel windows | 0.699% | 19.08/s |
+| Open minus closed delta | +0.450 percentage point | +10.54/s |
+
+The open/closed delta is small but not zero, and this documentation does not claim otherwise. The result is consistent with ordinary event/render noise and the larger visible scene rather than a new Assistant polling loop: review scheduling source is trigger-driven, at most one review per minute, on a worker thread; the only periodic timer involved is the application's pre-existing ten-second housekeeping path, which exists whether or not the panel is open. Because Linux process totals cannot isolate Assistant-only CPU, this measurement cannot prove a zero-cost counterfactual.
+
+For scale, the unpaused pre-review closed window in the same run measured 7.59% CPU and 125.19 scheduler events/s because the normal application was actively collecting and rendering network state. That ordinary application workload is outside the Assistant budget but explains why unpaused open/closed comparisons are noisy.
+
+## Baseline and local-store size
+
+The final isolated database summary was:
+
+| Store measurement | Recorded value |
+|---|---:|
+| Baseline logical content | 264,529 bytes |
+| Non-baseline assistant logical content | 11,482 bytes |
+| Total assistant logical content | 276,011 bytes |
+| Logical assistant-content cap | 10,485,760 bytes (10 MiB) |
+| Physical `spacenetmon.db` plus WAL/SHM at measurement instant | 1,915,840 bytes |
+| Baseline app rows | 14 (8 synthetic mature fixture apps plus host-learned rows) |
+| Baseline destination rows | 1,611 |
+| Baseline hourly rows | 2,694 |
+| Coverage rows | 14 |
+| Finding-state rows | 180 |
+
+Physical SQLite size includes free pages, indexes, WAL, and shared-memory files and is therefore not the logical-content budget. The logical formula is the same bounded byte accounting used by retention/eviction. The store remained far below the 10 MiB cap in this run.
+
+## Retention and eviction contract
+
+The measured run validates a live bounded store but does not artificially destroy user data to demonstrate deletion. Retention/eviction behavior is instead fixed by deterministic maintenance code and focused in-memory tests:
+
+- feedback rows expire after 365 days;
+- baseline destinations expire 30 days after their last observation;
+- baseline hourly rows retain the current slot plus the preceding 335 slots (14 days total);
+- each application retains at most 200 destination rows;
+- baseline findings require at least seven days and 200 connections;
+- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
+- deleting a baseline application row also removes child destination/hour rows.
+
+The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before feedback rows, clear/reset table boundaries, maturity thresholds, and the AI16 full eviction-order regression test. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
+
+## Continuous-work architecture
+
+The Assistant has no model idle thread, inference helper, download task, chat session, cloud client, or Assistant-specific polling timer. Reviews are queued only by startup, explicit Re-run, and firewall/adblock/Scorecard state changes, coalesced by the one-minute throttle. Normal-behaviour baseline ingestion runs inside existing connection-ingest batches when applications are observed and flushes through the existing maintenance path; executable metadata uses a bounded per-file refresh cache rather than an independent filesystem scan or hashing. Opening the panel only displays already prepared state and does not queue a new review by itself.
+
+## Interpretation limits
+
+- Linux/Xvfb evidence only; no Windows, macOS, or FreeBSD runtime claim.
+- Whole-process CPU/RSS measurements include normal application code and cannot isolate the Assistant worker.
+- The short review CPU measurement is sensitive to scheduler-clock quantization and host load.
+- The fixture uses stored synthetic network devices and preseeded baseline rows in an isolated database. It is a reproducible budget fixture, not a claim about a particular user network.
+- The copied release binary had daemon/firewall evidence unavailable in the unprivileged Xvfb environment. Missing evidence remained explicit rather than being treated as safe.

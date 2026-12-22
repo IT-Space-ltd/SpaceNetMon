@@ -16866,8 +16866,12 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                     "Review uses facts already held by this application and embedded playbook text. It does not start a model helper, infer with a language model, download model files, use a network service, or send finding data anywhere. Learn normal behaviour is on by default and records, locally, each application's first-seen time, up to 200 host or network-prefix destination keys with counts and last-seen time, hourly byte totals only when the already enabled capture evidence supplies them, and executable file size plus modification time. It does not add network polling or executable hashing. Destinations age out after 30 days and hourly totals after 14 days; a baseline is treated as mature only after at least seven days and 200 connections. Local baselines, dismissals, feedback, coverage, and first-seen state remain bounded in the application database and can be reset in Settings → Assistant. On the first startup of the deterministic Assistant, obsolete generated-text cache rows are removed and only the exact app-owned FLAN-T5 package directory is deleted if it exists.",
                 ),
                 detail_row(
-                    "Deferred cards",
-                    "Some playbook cards are deliberately deferred because the current facts cannot prove their conditions honestly. They are listed in docs/assistant-fact-report.md instead of being guessed. Missing evidence is reported as unavailable rather than treated as safe.",
+                    "Coverage and deferred cards",
+                    "The machine-checked inventory contains 150 embedded owner-approved cards: 126 implemented deterministic kinds and 24 original cards still deferred because current facts cannot prove their conditions honestly. docs/assistant-coverage-report.md lists exact implemented/deferred kinds and input hashes; docs/assistant-fact-report.md explains the original fact gaps. Catalog, Protocol, Baseline, Purpose, and Hygiene groups remain no-op filters while owner-approved card wording is absent. Missing evidence is reported as unavailable rather than treated as safe.",
+                ),
+                detail_row(
+                    "Budget evidence",
+                    "The reproducible budget harness is Linux Xvfb evidence, not Windows or macOS runtime validation. In the recorded run the first populated panel became visible in about 57 ms and final repeated populated opens in about 51 ms, while CPU/RSS are whole-process measurements rather than Assistant-only attribution. docs/assistant-budgets.md records exact numbers, baseline-store size, paused open/closed CPU comparison, and the no-new-Assistant-polling architecture.",
                 ),
             ],
         ),

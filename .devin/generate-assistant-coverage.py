@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Generate the deterministic Assistant coverage closeout report.
+
+The report is documentation generated from repository source of truth. It does
+not inspect or export any user coverage rows.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/cards.json"
+RULES_PATH = ROOT / "crates/snm-app/src/assistant/rules_policy.rs"
+THREATS_PATH = ROOT / "crates/snm-app/src/assistant/threats_dns_network_tls.rs"
+STORE_PATH = ROOT / "crates/snm-app/src/assistant/store.rs"
+BASELINE_PATH = ROOT / "crates/snm-app/src/assistant/baseline.rs"
+REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
+
+GROUPS = {
+    "R": "Rules",
+    "T": "Threats",
+    "D": "DNS",
+    "N": "Network",
+    "L": "TLS",
+    "C": "Catalog",
+    "P": "Protocol",
+    "B": "Baseline",
+    "U": "Purpose",
+    "S": "Hygiene",
+}
+
+ORIGINAL_MAXIMUM = {"R": 16, "T": 12, "D": 8, "N": 5, "L": 3}
+EXPECTED_MAXIMUM = {"R": 50, "T": 32, "D": 30, "N": 25, "L": 13}
+EXPECTED_DEFERRED = {
+    "PB-R07",
+    "PB-R08",
+    "PB-R09",
+    "PB-R14",
+    "PB-R16",
+    "PB-T01",
+    "PB-T02",
+    "PB-T04",
+    "PB-T05",
+    "PB-T06",
+    "PB-T07",
+    "PB-T08",
+    "PB-T09",
+    "PB-T10",
+    "PB-T11",
+    "PB-T12",
+    "PB-D02",
+    "PB-D03",
+    "PB-D04",
+    "PB-D05",
+    "PB-D08",
+    "PB-L01",
+    "PB-L02",
+    "PB-L03",
+}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def markdown_cell(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", "<br>")
+
+
+def deferred_inventory(path: Path) -> dict[str, list[str]]:
+    source = path.read_text(encoding="utf-8")
+    pattern = re.compile(r'\(\s*"(PB-[A-Z]\d+)",\s*&\[(.*?)\]\[\.\.\]', re.S)
+    rows: dict[str, list[str]] = {}
+    for match in pattern.finditer(source):
+        facts = re.findall(r'"([^"]+)"', match.group(2))
+        card_id = match.group(1)
+        if card_id in rows:
+            raise ValueError(f"duplicate deferred inventory entry {card_id} in {path}")
+        if not facts:
+            raise ValueError(f"deferred inventory entry {card_id} has no missing facts")
+        rows[card_id] = facts
+    return rows
+
+
+def production_source(path: Path) -> str:
+    source = path.read_text(encoding="utf-8")
+    return source.split("#[cfg(test)]", 1)[0]
+
+
+def seconds_constant(source: str, name: str) -> int:
+    match = re.search(
+        rf"pub const {re.escape(name)}: i64 = (\d+) \* 24 \* 60 \* 60;",
+        source,
+    )
+    if match:
+        return int(match.group(1)) * 24 * 60 * 60
+    match = re.search(rf"pub const {re.escape(name)}: i64 = (\d+);", source)
+    if match:
+        return int(match.group(1))
+    raise ValueError(f"missing seconds constant {name}")
+
+
+def usize_constant(source: str, name: str) -> int:
+    match = re.search(rf"pub const {re.escape(name)}: usize = (\d+);", source)
+    if not match:
+        raise ValueError(f"missing usize constant {name}")
+    return int(match.group(1))
+
+
+def u64_constant(source: str, name: str) -> int:
+    match = re.search(
+        rf"pub const {re.escape(name)}: u64 = (\d+) \* 1024 \* 1024;",
+        source,
+    )
+    if match:
+        return int(match.group(1)) * 1024 * 1024
+    match = re.search(rf"pub const {re.escape(name)}: u64 = (\d+);", source)
+    if match:
+        return int(match.group(1))
+    raise ValueError(f"missing u64 constant {name}")
+
+
+def load_inputs() -> tuple[list[dict], dict[str, list[str]], str, str, str]:
+    cards_json = json.loads(CARDS_PATH.read_text(encoding="utf-8"))
+    cards = cards_json.get("cards")
+    if not isinstance(cards, list):
+        raise ValueError("cards.json has no cards array")
+    deferred = {}
+    deferred.update(deferred_inventory(RULES_PATH))
+    deferred.update(deferred_inventory(THREATS_PATH))
+    return (
+        cards,
+        deferred,
+        production_source(RULES_PATH),
+        production_source(THREATS_PATH),
+        STORE_PATH.read_text(encoding="utf-8") + BASELINE_PATH.read_text(encoding="utf-8"),
+    )
+
+
+def validate(cards: list[dict], deferred: dict[str, list[str]], production: str) -> None:
+    ids = [card.get("id") for card in cards]
+    if len(ids) != 150 or len(set(ids)) != 150 or any(not isinstance(x, str) for x in ids):
+        raise ValueError(f"embedded inventory must contain exactly 150 unique string ids, got {len(ids)}")
+    grouped: dict[str, list[int]] = defaultdict(list)
+    for card_id in ids:
+        match = re.fullmatch(r"PB-([A-Z])(\d+)", card_id)
+        if not match:
+            raise ValueError(f"invalid playbook id {card_id}")
+        grouped[match.group(1)].append(int(match.group(2)))
+    if set(grouped) != set(EXPECTED_MAXIMUM):
+        raise ValueError(f"unexpected playbook family set {sorted(grouped)}")
+    for letter, maximum in EXPECTED_MAXIMUM.items():
+        numbers = sorted(grouped[letter])
+        if numbers != list(range(1, maximum + 1)):
+            raise ValueError(f"PB-{letter} ids are not contiguous 1..{maximum}")
+    if set(deferred) != EXPECTED_DEFERRED:
+        missing = sorted(EXPECTED_DEFERRED - set(deferred))
+        extra = sorted(set(deferred) - EXPECTED_DEFERRED)
+        raise ValueError(f"deferred inventory mismatch: missing={missing} extra={extra}")
+    unknown = sorted(set(deferred) - set(ids))
+    if unknown:
+        raise ValueError(f"deferred ids are not embedded cards: {unknown}")
+    not_in_production = [
+        card_id
+        for card_id in ids
+        if card_id not in deferred and card_id not in production
+    ]
+    if not_in_production:
+        raise ValueError(
+            "implemented-card ids missing from production evaluator source: "
+            + ", ".join(not_in_production)
+        )
+
+
+def generate() -> str:
+    cards, deferred, rules_production, threats_production, bounded_source = load_inputs()
+    production = rules_production + "\n" + threats_production
+    validate(cards, deferred, production)
+
+    baseline_destinations = usize_constant(
+        BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_MAX_DESTINATIONS_PER_APP"
+    )
+    baseline_min_connections = int(
+        re.search(
+            r"pub const BASELINE_MIN_CONNECTIONS: u64 = (\d+);",
+            BASELINE_PATH.read_text(encoding="utf-8"),
+        ).group(1)
+    )
+    baseline_min_age = seconds_constant(
+        BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_MIN_AGE_SECS"
+    )
+    destination_retention = seconds_constant(
+        BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_DESTINATION_RETENTION_SECS"
+    )
+    hourly_retention = seconds_constant(
+        BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_HOURLY_RETENTION_SECS"
+    )
+    size_limit = u64_constant(
+        STORE_PATH.read_text(encoding="utf-8"), "ASSISTANT_DATA_SIZE_LIMIT_BYTES"
+    )
+    if size_limit != 10 * 1024 * 1024:
+        raise ValueError(f"unexpected assistant logical size limit {size_limit}")
+    if "LENGTH(CAST(finding_kind AS BLOB))+16" not in bounded_source:
+        raise ValueError("assistant_coverage logical-size formula is missing kind+16 bytes")
+    for table in (
+        "assistant_coverage",
+        "assistant_baseline_apps",
+        "assistant_baseline_destinations",
+        "assistant_baseline_hourly",
+    ):
+        if table not in bounded_source:
+            raise ValueError(f"expected bounded local table {table} missing from source")
+
+    counts = Counter()
+    group_counts: dict[str, Counter] = defaultdict(Counter)
+    rows = []
+    for card in cards:
+        card_id = card["id"]
+        letter = card_id[3]
+        group = GROUPS[letter]
+        is_deferred = card_id in deferred
+        status = "deferred" if is_deferred else "implemented"
+        counts[status] += 1
+        group_counts[group][status] += 1
+        series = "original 44" if int(card_id[4:]) <= ORIGINAL_MAXIMUM[letter] else "batch 2"
+        rows.append(
+            {
+                "id": card_id,
+                "group": group,
+                "series": series,
+                "title": str(card.get("title", "")),
+                "status": status,
+                "missing": deferred.get(card_id, []),
+            }
+        )
+
+    implemented = counts["implemented"]
+    deferred_count = counts["deferred"]
+    if (implemented, deferred_count) != (126, 24):
+        raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}")
+
+    input_hashes = [
+        (CARDS_PATH, "embedded playbook cards"),
+        (RULES_PATH, "rules/policy evaluator and deferred inventory"),
+        (THREATS_PATH, "threats/DNS/network/TLS evaluator and deferred inventory"),
+        (STORE_PATH, "local coverage/store bound"),
+        (BASELINE_PATH, "normal-behaviour baseline bound"),
+    ]
+
+    lines = [
+        "# Assistant coverage report",
+        "",
+        "<!-- Generated by `.devin/generate-assistant-coverage.py`; do not edit manually. -->",
+        "",
+        "This closeout report is generated only from repository source data. It is a coverage inventory for finding kinds and embedded playbook cards, not an export of user data. Runtime `assistant_coverage` rows remain local SQLite rows containing only a playbook kind, an occurrence count, and a last-seen timestamp; they never contain a rule, application, hostname, device, destination, subject, or free-form finding text and are never uploaded.",
+        "",
+        "## Input digests",
+        "",
+        "| Input | Purpose | SHA-256 |",
+        "|---|---|---|",
+    ]
+    for path, purpose in input_hashes:
+        lines.append(f"| `{path.relative_to(ROOT)}` | {purpose} | `{sha256(path)}` |")
+
+    lines.extend(
+        [
+            "",
+            "## Coverage summary",
+            "",
+            "| Result | Count |",
+            "|---|---:|",
+            f"| Embedded owner-approved cards | {len(cards)} |",
+            f"| Implemented deterministic evaluator kinds | {implemented} |",
+            f"| Deferred cards with exact missing facts | {deferred_count} |",
+            f"| Implemented-card coverage of the embedded inventory | {implemented / len(cards) * 100:.1f}% |",
+            "",
+            "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
+            "",
+            "| Finding group | Implemented | Deferred | Total |",
+            "|---|---:|---:|---:|",
+        ]
+    )
+    for group in ("Rules", "Threats", "DNS", "Network", "TLS"):
+        values = group_counts[group]
+        total = values["implemented"] + values["deferred"]
+        lines.append(f"| {group} | {values['implemented']} | {values['deferred']} | {total} |")
+
+    lines.extend(
+        [
+            "",
+            "The Catalog, Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows in this table. Their DT14-series cards are not embedded or implemented because owner-approved wording is not present in the repository; DT15-DT17 remain blocked rather than being silently counted as either implemented or deferred playbook coverage. Their Settings checkboxes are honest no-ops until owner-approved cards and evaluators ship.",
+            "",
+            "## Deferred cards and exact missing facts",
+            "",
+            "| Card | Title | Exact missing facts |",
+            "|---|---|---|",
+        ]
+    )
+    for row in rows:
+        if row["status"] != "deferred":
+            continue
+        missing = "<br>".join(markdown_cell(fact) for fact in row["missing"])
+        lines.append(
+            f"| {row['id']} | {markdown_cell(row['title'])} | {missing} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "",
+            "## Runtime coverage data boundary",
+            "",
+            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 150 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
+            "",
+            "Normal-behaviour baseline bounds used by the same local store are:",
+            "",
+            "| Boundary | Value |",
+            "|---|---:|",
+            f"| Destinations per application | {baseline_destinations} |",
+            f"| Baseline maturity minimum age | {baseline_min_age // 86_400} days |",
+            f"| Baseline maturity minimum connections | {baseline_min_connections} |",
+            f"| Destination retention after last observation | {destination_retention // 86_400} days |",
+            f"| Hourly byte-row retention | {hourly_retention // 86_400} days |",
+            f"| Assistant logical-content cap | {size_limit // (1024 * 1024)} MiB |",
+            "",
+            "Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Coverage and baseline rows are not telemetry.",
+            "",
+            "## Complete card inventory",
+            "",
+            "| Card | Group | Series | Title | Status | Missing facts when deferred |",
+            "|---|---|---|---|---|---|",
+        ]
+    )
+    for row in rows:
+        missing = "<br>".join(markdown_cell(fact) for fact in row["missing"]) or "—"
+        lines.append(
+            "| {id} | {group} | {series} | {title} | {status} | {missing} |".format(
+                id=row["id"],
+                group=row["group"],
+                series=row["series"],
+                title=markdown_cell(row["title"]),
+                status=row["status"],
+                missing=missing,
+            )
+        )
+    lines.extend(
+        [
+            "",
+            "## Interpretation limits",
+            "",
+            "- This is source and Linux-test evidence only unless a platform-specific runtime test is separately cited; it is not Windows/macOS/FreeBSD runtime validation.",
+            "- Positive evaluator coverage does not claim complete network visibility. Bounded query logs, blocked-history rows, inventory rows, TLS flow rows, capture permission, daemon availability, and platform process-attribution differences remain explicit evidence limitations.",
+            "- Expected-domain, domain-purpose, port, and catalog profile metadata are explanatory local data only. They are not firewall, Scorecard, automatic-rule, auto-allow, or default-decision inputs.",
+            "- No cloud model, telemetry, automatic fix, chat, language-model runtime, model download, or non-English scope is part of the Assistant.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="fail if the committed report differs")
+    parser.add_argument("--output", type=Path, default=REPORT_PATH)
+    args = parser.parse_args()
+    try:
+        content = generate()
+    except Exception as error:
+        print(f"assistant-coverage: generation failed: {error}", file=sys.stderr)
+        return 1
+    if args.check:
+        if not args.output.is_file():
+            print(f"assistant-coverage: missing {args.output}", file=sys.stderr)
+            return 1
+        current = args.output.read_text(encoding="utf-8")
+        if current != content:
+            print(f"assistant-coverage: {args.output} is stale; regenerate it", file=sys.stderr)
+            return 1
+        print("assistant-coverage: report is current")
+        return 0
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(content, encoding="utf-8")
+    print(f"assistant-coverage: wrote {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

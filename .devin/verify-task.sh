@@ -401,6 +401,15 @@ if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi
 
+if [ "$ID" = "AI16" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::size_eviction_reaches_app_mutes_only_after_every_earlier_category -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/ai16-budget" || exit 1
+    run_step ./.devin/check-security.sh || exit 1
+fi
+
 if [ "$ID" = "AI06" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/ai06-gui" || exit 1
 fi
