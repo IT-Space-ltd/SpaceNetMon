@@ -1,1 +1,151 @@
 entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+1password	Password synchronization stops.	official-doc	https://support.1password.com/ports-domains/	interactive	official-doc	https://1password.com/			
+7zip				interactive	official-doc	https://www.7-zip.org/			
+adobe-acrobat	Cloud document services and sign-in are unavailable.	official-doc	https://helpx.adobe.com/enterprise/kb/network-endpoints.html	interactive	official-doc	https://www.adobe.com/acrobat.html			
+adobe-creative-cloud	Application downloads and updates stop.	official-doc	https://helpx.adobe.com/enterprise/kb/network-endpoints.html	updater	official-doc	https://www.adobe.com/creativecloud.html			
+adobe-updaters	Application updates stop.	official-doc	https://helpx.adobe.com/business/enterprise/manage-services/configure-services/network-endpoints.html	updater	official-doc	https://helpx.adobe.com/x-productkb/global/adobe-background-processes.html			
+android-studio	Setup synchronization, Gradle synchronization, and updates stop.	official-doc	https://developer.android.com/studio/intro/studio-config	interactive	official-doc	https://developer.android.com/studio/			
+anydesk	Remote access sessions cannot be established.	official-doc	https://anydesk.com/	always-on	official-doc	https://anydesk.com/	true	official-doc	https://support.anydesk.com/docs/abuse-management/
+apple-keynote				interactive	official-doc	https://www.apple.com/keynote/			
+apple-numbers				interactive	official-doc	https://www.apple.com/numbers/			
+apple-pages				interactive	official-doc	https://www.apple.com/pages/			
+arc	Remote web pages cannot be loaded.	official-doc	https://arc.net/	interactive	official-doc	https://arc.net/			
+audacity				interactive	official-doc	https://www.audacityteam.org/			
+avast	Cloud management and protection updates stop.	official-doc	https://www.avast.com/	always-on	official-doc	https://www.avast.com/			
+backblaze	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.backblaze.com/computer-backup/docs/backblaze-ip-addresses	always-on	official-doc	https://www.backblaze.com/cloud-backup/personal			
+battle-net	Game downloads, updates, and sign-in fail.	official-doc	https://www.blizzard.com/	interactive	official-doc	https://www.blizzard.com/			
+bitdefender	Cloud management and protection updates stop.	official-doc	https://www.bitdefender.com/	always-on	official-doc	https://www.bitdefender.com/			
+bitwarden	Password synchronization stops.	official-doc	https://bitwarden.com/help/bitwarden-addresses/	interactive	official-doc	https://bitwarden.com/			
+blender				interactive	official-doc	https://www.blender.org/			
+borgbackup	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.borgbackup.org/	on-demand	official-doc	https://www.borgbackup.org/			
+brave-browser	Remote web pages cannot be loaded.	official-doc	https://brave.com/	interactive	official-doc	https://brave.com/			
+calibre				interactive	official-doc	https://calibre-ebook.com/			
+chromium	Remote web pages cannot be loaded.	official-doc	https://www.chromium.org/	interactive	official-doc	https://www.chromium.org/			
+cloudflare-warp	VPN connections cannot be established or maintained.	official-doc	https://developers.cloudflare.com/cloudflare-one/connections/connect-devices/warp/deployment/firewall/	always-on	official-doc	https://cloudflarewarp.com/			
+code	Extension Marketplace access, Settings Sync, and automatic updates stop.	official-doc	https://code.visualstudio.com/docs/setup/network	interactive	official-doc	https://code.visualstudio.com/			
+cryptomator				interactive	official-doc	https://cryptomator.org/			
+cursor				interactive	official-doc	https://cursor.com/			
+cyberduck	Remote file transfers fail.	official-doc	https://cyberduck.io/	interactive	official-doc	https://cyberduck.io/			
+deezer	Streaming playback stops.	official-doc	https://www.deezer.com/	interactive	official-doc	https://www.deezer.com/			
+discord-app	Messages and calls cannot be sent or received.	official-doc	https://discord.com/	interactive	official-doc	https://discord.com/			
+docker-desktop	Image pulls and Docker Hub access fail.	official-doc	https://docs.docker.com/desktop/setup/allow-list/	always-on	official-doc	https://www.docker.com/			
+dropbox-client	File synchronization stops.	official-doc	https://help.dropbox.com/security/official-domains	always-on	official-doc	https://www.dropbox.com/			
+duckduckgo-browser	Remote web pages cannot be loaded.	official-doc	https://duckduckgo.com/	interactive	official-doc	https://duckduckgo.com/			
+duplicacy	Backup jobs cannot reach remote repositories or services.	official-doc	https://duplicacy.com/	scheduled	official-doc	https://duplicacy.com/			
+duplicati	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.duplicati.com/	scheduled	official-doc	https://www.duplicati.com/			
+element	Messages and calls cannot be sent or received.	official-doc	https://element.io/	interactive	official-doc	https://element.io/			
+epic-games-launcher	Game downloads, updates, and sign-in fail.	official-doc	https://www.epicgames.com/help/c-36624475/a15422130	interactive	official-doc	https://www.epicgames.com/			
+evernote	Cloud synchronization and collaboration stop.	official-doc	https://evernote.com/	interactive	official-doc	https://evernote.com/			
+expressvpn	VPN connections cannot be established or maintained.	official-doc	https://www.expressvpn.com/	always-on	official-doc	https://www.expressvpn.com/			
+figma	Cloud synchronization and collaboration stop.	official-doc	https://help.figma.com/hc/en-us/articles/19424714305943-Adjust-your-network-settings	interactive	official-doc	https://www.figma.com/			
+filezilla	Remote file transfers fail.	official-doc	https://filezilla-project.org/	interactive	official-doc	https://filezilla-project.org/			
+firefox	Remote web pages cannot be loaded.	official-doc	https://www.mozilla.org/firefox/	interactive	official-doc	https://www.mozilla.org/firefox/			
+flameshot				interactive	official-doc	https://flameshot.org/			
+gimp				interactive	official-doc	https://www.gimp.org/			
+git-scm	Remote repository operations fail.	official-doc	https://git-scm.com/	on-demand	official-doc	https://git-scm.com/			
+github-cli	GitHub API operations fail.	official-doc	https://cli.github.com/manual/	on-demand	official-doc	https://cli.github.com/			
+github-desktop	Remote repository operations fail.	official-doc	https://docs.github.com/en/desktop	interactive	official-doc	https://desktop.github.com/			
+gitkraken	Remote repository operations fail.	official-doc	https://www.gitkraken.com/	interactive	official-doc	https://www.gitkraken.com/			
+gog-galaxy	Game downloads, updates, and sign-in fail.	official-doc	https://www.gog.com/galaxy	interactive	official-doc	https://www.gog.com/galaxy			
+google-chrome	Remote web pages cannot be loaded.	official-doc	https://www.google.com/chrome/	interactive	official-doc	https://www.google.com/chrome/			
+google-drive-desktop	File synchronization stops.	official-doc	https://knowledge.workspace.google.com/admin/drive/drive-and-sites-firewall-and-proxy-settings	always-on	official-doc	https://www.google.com/drive/			
+handbrake				interactive	official-doc	https://handbrake.fr/			
+heroic	Game downloads, updates, and sign-in fail.	official-doc	https://heroicgameslauncher.com/	interactive	official-doc	https://heroicgameslauncher.com/			
+homebrew	Package downloads fail.	official-doc	https://brew.sh/	on-demand	official-doc	https://brew.sh/			
+icloud	iCloud synchronization and service access stop.	official-doc	https://support.apple.com/en-us/101555	always-on	official-doc	https://www.icloud.com/			
+inkscape				interactive	official-doc	https://inkscape.org/			
+insomnia	Remote API requests fail.	official-doc	https://insomnia.rest/	interactive	official-doc	https://insomnia.rest/			
+intellij-idea	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://www.jetbrains.com/idea/			
+joplin				interactive	official-doc	https://joplinapp.org/			
+keepassxc				interactive	official-doc	https://keepassxc.org/			
+kindle	Book downloads and synchronization stop.	official-doc	https://www.amazon.com/kindleapps	interactive	official-doc	https://www.amazon.com/kindleapps			
+kodi				interactive	official-doc	https://kodi.tv/			
+kopia	Backup jobs cannot reach remote repositories or services.	official-doc	https://kopia.io/	scheduled	official-doc	https://kopia.io/			
+krita				interactive	official-doc	https://krita.org/			
+libreoffice				interactive	official-doc	https://www.libreoffice.org/			
+logseq				interactive	official-doc	https://logseq.com/			
+lutris	Game downloads, updates, sign-in, and online features are unavailable.	official-doc	https://lutris.net/	interactive	official-doc	https://lutris.net/			
+malwarebytes	Cloud management and protection updates stop.	official-doc	https://www.malwarebytes.com/	always-on	official-doc	https://www.malwarebytes.com/			
+megasync	File synchronization stops.	official-doc	https://help.mega.io/security/data-protection/official-domains	always-on	official-doc	https://mega.io/			
+microsoft-edge	Remote web pages cannot be loaded.	official-doc	https://www.microsoft.com/edge	interactive	official-doc	https://www.microsoft.com/edge			
+microsoft-excel	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/excel			
+microsoft-onedrive	File synchronization stops.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	always-on	official-doc	https://www.microsoft.com/microsoft-365/onedrive/online-cloud-storage			
+microsoft-outlook	Mail cannot be sent or received.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/outlook/email-and-calendar-software-microsoft-outlook			
+microsoft-powerpoint	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/powerpoint			
+microsoft-teams	Messages, meetings, and calls become unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-teams			
+microsoft-word	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/word			
+minecraft-launcher	Game downloads, updates, and sign-in fail.	official-doc	https://www.minecraft.net/	interactive	official-doc	https://www.minecraft.net/			
+mozilla-thunderbird	Mail cannot be sent or received.	official-doc	https://www.thunderbird.net/	interactive	official-doc	https://www.thunderbird.net/			
+mpv				interactive	official-doc	https://mpv.io/			
+mullvad-vpn	VPN connections cannot be established or maintained.	official-doc	https://mullvad.net/	always-on	official-doc	https://mullvad.net/			
+neovim				interactive	official-doc	https://neovim.io/			
+nextcloud-client	File synchronization stops.	official-doc	https://nextcloud.com/	always-on	official-doc	https://nextcloud.com/			
+nordvpn	VPN connections cannot be established or maintained.	official-doc	https://nordvpn.com/	always-on	official-doc	https://nordvpn.com/			
+notepadplusplus				interactive	official-doc	https://notepad-plus-plus.org/			
+notion	Cloud synchronization and collaboration stop.	official-doc	https://www.notion.com/help/allowlist-ip	interactive	official-doc	https://www.notion.com/			
+obs-studio	Live streaming fails.	official-doc	https://obsproject.com/	interactive	official-doc	https://obsproject.com/			
+obsidian				interactive	official-doc	https://obsidian.md/			
+onlyoffice				interactive	official-doc	https://www.onlyoffice.com/			
+openvpn	VPN connections cannot be established or maintained.	official-doc	https://openvpn.net/	on-demand	official-doc	https://openvpn.net/			
+opera-browser	Remote web pages cannot be loaded.	official-doc	https://www.opera.com/	interactive	official-doc	https://www.opera.com/			
+parallels-desktop				interactive	official-doc	https://www.parallels.com/products/desktop/			
+pcloud-drive	File synchronization stops.	official-doc	https://www.pcloud.com/	always-on	official-doc	https://www.pcloud.com/			
+postman	Remote API requests fail.	official-doc	https://www.postman.com/	interactive	official-doc	https://www.postman.com/			
+powertoys				interactive	official-doc	https://learn.microsoft.com/windows/powertoys/			
+private-internet-access	VPN connections cannot be established or maintained.	official-doc	https://www.privateinternetaccess.com/	always-on	official-doc	https://www.privateinternetaccess.com/			
+proton-mail	Mail cannot be sent or received.	official-doc	https://proton.me/mail	interactive	official-doc	https://proton.me/mail			
+proton-mail-bridge	Bridge synchronization stops, and local IMAP/SMTP service shuts down.	official-doc	https://proton.me/support/how-to-resolve-connection-issues-in-bridge	always-on	official-doc	https://proton.me/mail/bridge			
+proton-pass	Password synchronization stops.	official-doc	https://proton.me/support/pass-deploy-behind-firewall	interactive	official-doc	https://proton.me/pass			
+protonvpn	VPN connections cannot be established or maintained.	official-doc	https://protonvpn.com/	always-on	official-doc	https://protonvpn.com/			
+putty	Remote access sessions cannot be established.	official-doc	https://www.chiark.greenend.org.uk/~sgtatham/putty/	interactive	official-doc	https://www.chiark.greenend.org.uk/~sgtatham/putty/			
+pycharm	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://www.jetbrains.com/pycharm/			
+python-interpreter				on-demand	official-doc	https://www.python.org/			
+qbittorrent	Peer connections and transfers stop.	official-doc	https://www.qbittorrent.org/	interactive	official-doc	https://www.qbittorrent.org/			
+raycast				interactive	official-doc	https://raycast.com/			
+rclone	Remote storage synchronization fails.	official-doc	https://rclone.org/	on-demand	official-doc	https://rclone.org/			
+rectangle				interactive	official-doc	https://rectangleapp.com/			
+remmina	Remote access sessions cannot be established.	official-doc	https://remmina.org/	interactive	official-doc	https://remmina.org/			
+resilio-sync	File synchronization stops.	official-doc	https://help.resilio.com/hc/en-us/articles/204754759-What-ports-and-protocols-are-used-by-Sync	always-on	official-doc	https://www.resilio.com/sync/			
+restic	Backup jobs cannot reach remote repositories or services.	official-doc	https://restic.net/	on-demand	official-doc	https://restic.net/			
+roblox	Online gameplay, sign-in, and asset downloads fail.	official-doc	https://en.help.roblox.com/hc/en-us/articles/115005744663-Troubleshooting-Education-Networks	interactive	official-doc	https://www.roblox.com/			
+rustdesk	Remote access sessions cannot be established.	official-doc	https://rustdesk.com/	always-on	official-doc	https://rustdesk.com/	true	official-doc	https://rustdesk.com/blog/rustdesk-and-remote-access-scams/
+signal-desktop	Messages and calls cannot be sent or received.	official-doc	https://support.signal.org/hc/en-us/articles/360007320291-Firewall-and-Internet-settings	interactive	official-doc	https://signal.org/			
+slack-app	Messages, meetings, and calls become unavailable.	official-doc	https://slack.com/help/articles/360001603387-Manage-Slack-connection-issues	interactive	official-doc	https://slack.com/			
+sourcetree	Remote repository operations fail.	official-doc	https://www.sourcetreeapp.com/	interactive	official-doc	https://www.sourcetreeapp.com/			
+spotify-app	Streaming playback stops.	official-doc	https://www.spotify.com/	interactive	official-doc	https://www.spotify.com/			
+steam-client	Game downloads, sign-in, and community features are unavailable.	official-doc	https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB	interactive	official-doc	https://store.steampowered.com/			
+sublime-text				interactive	official-doc	https://www.sublimetext.com/			
+surfshark	VPN connections cannot be established or maintained.	official-doc	https://surfshark.com/	always-on	official-doc	https://surfshark.com/			
+syncthing	Peer connections and transfers stop.	official-doc	https://docs.syncthing.net/dev/infrastructure.html	always-on	official-doc	https://syncthing.net/			
+synology-drive	File synchronization stops.	official-doc	https://www.synology.com/	always-on	official-doc	https://www.synology.com/			
+tailscale	VPN connections cannot be established or maintained.	official-doc	https://tailscale.com/kb/1082/firewall-ports	always-on	official-doc	https://tailscale.com/			
+teamviewer-app	Remote access sessions cannot be established.	official-doc	https://www.teamviewer.com/	always-on	official-doc	https://www.teamviewer.com/	true	official-doc	https://www.teamviewer.com/en/global/support/knowledge-base/teamviewer-remote/security/teamviewer-and-scamming/
+telegram-desktop	Messages and calls cannot be sent or received.	official-doc	https://desktop.telegram.org/	interactive	official-doc	https://desktop.telegram.org/			
+terraform	Provider downloads and remote infrastructure operations fail.	official-doc	https://www.terraform.io/	on-demand	official-doc	https://www.terraform.io/			
+tidal	Streaming playback stops.	official-doc	https://tidal.com/	interactive	official-doc	https://tidal.com/			
+tor-browser	Remote web pages cannot be loaded.	official-doc	https://www.torproject.org/	interactive	official-doc	https://www.torproject.org/			
+transmission-bittorrent	Peer connections and transfers stop.	official-doc	https://transmissionbt.com/	interactive	official-doc	https://transmissionbt.com/			
+vagrant				on-demand	official-doc	https://www.vagrantup.com/			
+vim				interactive	official-doc	https://www.vim.org/			
+virtualbox				interactive	official-doc	https://www.virtualbox.org/			
+vivaldi-browser	Remote web pages cannot be loaded.	official-doc	https://vivaldi.com/	interactive	official-doc	https://vivaldi.com/			
+vlc-media-player				interactive	official-doc	https://www.videolan.org/			
+vmware-workstation				interactive	official-doc	https://www.vmware.com/products/desktop-hypervisor			
+vscodium				interactive	official-doc	https://vscodium.com/			
+webex	Messages, meetings, and calls become unavailable.	official-doc	https://help.webex.com/en-us/article/WBX000028782/Network-Requirements-for-Webex-Services	interactive	official-doc	https://www.webex.com/			
+wechat	Messages and calls cannot be sent or received.	official-doc	https://www.wechat.com/	interactive	official-doc	https://www.wechat.com/			
+whatsapp-desktop	Messages and calls cannot be sent or received.	official-doc	https://www.whatsapp.com/	interactive	official-doc	https://www.whatsapp.com/			
+windows-terminal				interactive	official-doc	https://github.com/microsoft/terminal			
+windscribe	VPN connections cannot be established or maintained.	official-doc	https://windscribe.com/	always-on	official-doc	https://windscribe.com/			
+winrar				interactive	official-doc	https://www.rarlab.com/			
+winscp	Remote file transfers fail.	official-doc	https://winscp.net/	interactive	official-doc	https://winscp.net/			
+wireguard	VPN connections cannot be established or maintained.	official-doc	https://www.wireguard.com/	on-demand	official-doc	https://www.wireguard.com/			
+wireshark				interactive	official-doc	https://www.wireshark.org/	true	official-doc	https://wiki.wireshark.org/Security/
+wps-office				interactive	official-doc	https://www.wps.com/			
+xbox-app	Game downloads, sign-in, and store features are unavailable.	official-doc	https://www.xbox.com/	interactive	official-doc	https://www.xbox.com/			
+xcode				interactive	official-doc	https://developer.apple.com/xcode/			
+yt-dlp	Downloads fail.	official-doc	https://github.com/yt-dlp/yt-dlp	on-demand	official-doc	https://github.com/yt-dlp/yt-dlp			
+zen-browser	Remote web pages cannot be loaded.	official-doc	https://www.zen-browser.app/	interactive	official-doc	https://www.zen-browser.app/			
+zerotier	VPN connections cannot be established or maintained.	official-doc	https://www.zerotier.com/	always-on	official-doc	https://www.zerotier.com/			
+zoom-app	Messages, meetings, and calls become unavailable.	official-doc	https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060548	interactive	official-doc	https://zoom.us/			
+zotero				interactive	official-doc	https://www.zotero.org/			

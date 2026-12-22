@@ -102,6 +102,12 @@ malformed suffixes/paths, duplicates/conflicts, and rows exceeding the table
 bounds are builder-lint failures. As with the rest of the catalog, these are
 CC0 project-curated facts; do not copy restricted databases or vendor prose.
 
+Each populated data batch must have a batch report with exact counts by fact
+type, purpose, and source type plus the skipped or unpopulated items. The DT09
+common-application batch report is `docs/catalog-data-batch1-report.md`; later
+batches must add their own reports or update the cumulative report honestly
+rather than treating missing evidence as a negative fact.
+
 ## Durable security and network-tool batch rules
 
 These rules are the maintenance form of SEC-02 through SEC-08. They apply to

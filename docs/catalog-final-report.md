@@ -6,16 +6,24 @@ by CB07. It is a local/offline catalog evidence report, not a claim that
 cataloged software is trustworthy. Catalog and application-supplied metadata
 are informational only and never drive automatic allow/block/trust decisions.
 
-## DT08 schema-3 additive-support note
+## DT08/DT09 schema-3 additive-support and batch-1 note
 
 The batch measurements in this report remain the historical CB07/schema-2
-catalog evidence. DT08 subsequently changed only the catalog schema, builder,
-lint, compatibility validation, and documentation: the current builder reports
-the exact transition schema version 2 → 3 and creates empty additive
-`entry_expected_domains`, `entry_location_hints`, and `entry_profile` tables.
-No additive data rows were added in DT08, so the CB07 entry, identifier,
-coverage, and batch-growth evidence below remains the latest catalog-data
-baseline until a later data batch records new counts.
+catalog evidence. DT08 subsequently changed the catalog schema, builder, lint,
+compatibility validation, and documentation: the builder reports the exact
+transition schema version 2 → 3 and creates additive `entry_expected_domains`,
+`entry_location_hints`, and `entry_profile` tables. DT08 intentionally shipped
+those tables empty.
+
+DT09 then populated catalog data batch 1 without changing the base HF102/CB07
+entry, identifier, alias, or coverage corpus. The batch annotates 150 existing
+common-application entries with 171 expected-domain facts across 41 entries,
+35 install-location hints across 18 entries, 150 background-class facts, 108
+factual `if_blocked` lines, and four sourced dual-use flags. The exact fact
+distribution, source coverage, artifact counts, and skipped/unpopulated items
+are recorded in `docs/catalog-data-batch1-report.md`; the historical CB07
+evidence below remains the base-corpus baseline rather than the current
+additive-data count.
 
 Schema-3 additive facts are CC0 project-curated explanatory metadata with
 official-document or real-install sources. They are not signatures, trust

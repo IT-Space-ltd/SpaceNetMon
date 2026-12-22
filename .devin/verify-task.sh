@@ -278,6 +278,16 @@ PYINNER
     run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "DT09" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-dt09-catalog-batch1.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi
