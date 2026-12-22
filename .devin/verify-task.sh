@@ -318,6 +318,12 @@ if [ "$ID" = "DT12" ]; then
     run_step cargo test -p snm-app --lib assistant::ui_glue::tests::settings_category_seven_is_assistant_without_moving_existing_indexes -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "DT13" ]; then
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "CB01j" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
     run_step ./.devin/check-catalog-final.sh || exit 1

@@ -16554,6 +16554,10 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                     "The Assistant button opens a local review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and relevant state changes, at most once per minute. Findings are sorted by severity and age, related findings about the same subject can merge into one case, and embedded playbook cards supply the explanation, consequences, and steps word for word.",
                 ),
                 detail_row(
+                    "Expected destinations",
+                    "When the offline catalog identifies the application and the destination exactly matches one of that entry's documented expected-domain suffixes, or a subdomain at a dot boundary, the affected new-destination, network-owner, and country threat cards do not fire. Unknown applications, entries without expected-domain rows, and nonmatching destinations still review normally. This evaluator-only suppression never changes the Scorecard, catalog, firewall, or approved card text.",
+                ),
+                detail_row(
                     "What we saw and confidence",
                     "An expanded finding shows the supporting evidence facts under What we saw, formatted with units, UTC times, and known port service names where available. The Low, Medium, or High chip describes only the breadth of those deterministic facts: High means agreeing facts from at least two evidence groups, Medium is one strong fact or two weak facts from one group, and Low is one weak fact. It is not a probability or verdict and never changes severity, ordering, dismissal, or approved card wording.",
                 ),
@@ -16806,7 +16810,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Deterministic review",
-                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts, a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording, and click-only suggested next steps with matching consequences. The review uses no chat, cloud service, model, or automatic changes.",
+                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts, a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording, and click-only suggested next steps with matching consequences. The review uses no chat, cloud service, model, or automatic changes. If offline catalog identity is known and the destination exactly matches that entry's documented expected-domain suffix or a dot-boundary subdomain, the affected new-destination/network-owner/country threat cards are suppressed without changing Scorecard or firewall behavior.",
                 ),
                 detail_row(
                     "Dismiss and feedback",

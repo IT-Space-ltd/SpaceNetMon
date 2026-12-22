@@ -682,6 +682,7 @@ mod tests {
         let mut context = context(&baseline);
         context.catalog = Some(crate::scorecard::CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".into(),
             source_label: "fixture".into(),
             category: String::new(),

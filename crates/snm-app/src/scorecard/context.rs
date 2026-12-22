@@ -16,6 +16,9 @@ pub enum CatalogConfidence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogInfo {
     pub confidence: CatalogConfidence,
+    /// Canonical offline-catalog entry key. This is identity metadata from the
+    /// existing match, not an additive explanatory fact.
+    pub entry_name: String,
     pub display_name: String,
     pub source_label: String,
     /// Offline catalog category. This is presentation/suggestion-ordering
@@ -316,6 +319,7 @@ fn catalog_identity(
             true,
             Some(CatalogInfo {
                 confidence: CatalogConfidence::ProtectedExePath,
+                entry_name: found.name,
                 display_name: found.display_name,
                 source_label: found.source_label,
                 category: found.category,
@@ -327,6 +331,7 @@ fn catalog_identity(
             true,
             Some(CatalogInfo {
                 confidence: CatalogConfidence::NameOnly,
+                entry_name: found.name,
                 display_name: found.display_name,
                 source_label: found.source_label,
                 category: found.category,

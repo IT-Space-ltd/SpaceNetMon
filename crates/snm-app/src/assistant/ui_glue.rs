@@ -948,6 +948,8 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
         signature_update_text(&mut hasher, &item.asn);
         signature_update_text(&mut hasher, &item.service);
         signature_update_text(&mut hasher, &item.catalog_category);
+        signature_update_text(&mut hasher, &item.catalog_entry_name);
+        signature_update_json(&mut hasher, &item.catalog_expected_domain_suffixes);
         signature_update_json(&mut hasher, &item.catalog_protected_path);
         signature_update_json(&mut hasher, &item.first_seen);
         signature_update_json(&mut hasher, &item.last_seen);

@@ -1695,6 +1695,18 @@ fn collect_scorecard_facts(
                 text(sanitize_fact_text(&item.catalog_category)),
             ),
             (
+                "catalog_entry_name",
+                text(sanitize_fact_text(&item.catalog_entry_name)),
+            ),
+            (
+                "catalog_expected_domain_suffixes",
+                FactValue::TextList(sanitize_list(
+                    item.catalog_expected_domain_suffixes
+                        .iter()
+                        .map(|suffix| suffix.to_ascii_lowercase()),
+                )),
+            ),
+            (
                 "catalog_protected_path",
                 FactValue::Boolean(item.catalog_protected_path),
             ),
@@ -2351,6 +2363,8 @@ mod tests {
             asn: "Example ASN".into(),
             service: "https".into(),
             catalog_category: "security".into(),
+            catalog_entry_name: "example-entry".into(),
+            catalog_expected_domain_suffixes: vec!["Example.COM".into(), "example.com".into()],
             catalog_protected_path: true,
             first_seen: 90,
             last_seen: 100,
@@ -2398,6 +2412,25 @@ mod tests {
         assert_eq!(
             entity_value(&snapshot, "scorecard_item", "app|host", "catalog_category"),
             Some(&FactValue::Text("security".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_entry_name"
+            ),
+            Some(&FactValue::Text("example-entry".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_expected_domain_suffixes"
+            ),
+            Some(&FactValue::TextList(vec!["example.com".into()])),
+            "expected suffix facts are lowercase-normalized by the evaluator boundary and deduplicated"
         );
         assert_eq!(
             entity_value(

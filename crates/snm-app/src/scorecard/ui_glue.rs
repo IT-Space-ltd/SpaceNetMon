@@ -38,6 +38,14 @@ pub struct ScoredItem {
     /// Offline catalog category copied as Assistant suggestion-ordering
     /// metadata only. It is not used by scoring or enforcement.
     pub catalog_category: String,
+    /// Canonical catalog entry key copied as Assistant review metadata only.
+    /// Empty means the lightweight catalog identity path found no entry.
+    pub catalog_entry_name: String,
+    /// Schema-3/4/5 expected-domain suffixes copied solely so deterministic
+    /// Assistant evaluators can apply their documented suppression condition.
+    /// They are copied after scoring, are not represented in ItemContext, and
+    /// must never become score, firewall, automatic-rule, or default-decision input.
+    pub catalog_expected_domain_suffixes: Vec<String>,
     pub catalog_protected_path: bool,
     pub first_seen: i64,
     pub last_seen: i64,
@@ -911,6 +919,7 @@ fn run_scoring(
     }
 
     let contexts = build_item_contexts(&observations, &prefetch);
+    let mut expected_domain_cache = HashMap::<String, Vec<String>>::new();
     let mut items = contexts
         .iter()
         .map(|context| {
@@ -952,6 +961,31 @@ fn run_scoring(
                     service_category: context.service_category.clone(),
                 });
             let learning_status = item_learning_status(context);
+            let catalog_entry_name = context
+                .catalog
+                .as_ref()
+                .map(|catalog| catalog.entry_name.clone())
+                .unwrap_or_default();
+            let catalog_expected_domain_suffixes = if catalog_entry_name.is_empty() {
+                Vec::new()
+            } else {
+                expected_domain_cache
+                    .entry(catalog_entry_name.clone())
+                    .or_insert_with(|| {
+                        resources
+                            .catalog
+                            .additive_facts_for_entry(&catalog_entry_name)
+                            .map(|facts| {
+                                facts
+                                    .expected_domains
+                                    .into_iter()
+                                    .map(|fact| fact.domain_suffix)
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    })
+                    .clone()
+            };
             ScoredItem {
                 item_key: context.item_key.clone(),
                 app_key: context.app_key.clone(),
@@ -978,6 +1012,8 @@ fn run_scoring(
                     .as_ref()
                     .map(|catalog| catalog.category.clone())
                     .unwrap_or_default(),
+                catalog_entry_name,
+                catalog_expected_domain_suffixes,
                 catalog_protected_path: context.catalog.as_ref().is_some_and(|catalog| {
                     catalog.confidence == CatalogConfidence::ProtectedExePath
                 }),
@@ -1040,6 +1076,8 @@ mod tests {
             asn: "AS64500 Example".into(),
             service: "https".into(),
             catalog_category: String::new(),
+            catalog_entry_name: String::new(),
+            catalog_expected_domain_suffixes: Vec::new(),
             catalog_protected_path: false,
             first_seen: 10,
             last_seen: 20,

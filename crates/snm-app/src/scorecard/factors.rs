@@ -687,6 +687,7 @@ mod tests {
     fn protected_path_catalog() -> CatalogInfo {
         CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
             category: String::new(),
@@ -696,6 +697,7 @@ mod tests {
     fn name_only_catalog() -> CatalogInfo {
         CatalogInfo {
             confidence: CatalogConfidence::NameOnly,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
             category: String::new(),

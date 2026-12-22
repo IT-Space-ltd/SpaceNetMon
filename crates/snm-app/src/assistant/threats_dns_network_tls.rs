@@ -366,6 +366,7 @@ fn optional_text(value: &str) -> Option<String> {
 #[derive(Clone, Debug)]
 struct CollectedScorecardItem {
     item_key: String,
+    host_key: String,
     display: String,
     attention_score: i64,
     band: String,
@@ -377,6 +378,8 @@ struct CollectedScorecardItem {
     decision: i64,
     exe: String,
     catalog_category: String,
+    catalog_entry_name: String,
+    catalog_expected_domain_suffixes: Vec<String>,
     catalog_protected_path: bool,
 }
 
@@ -398,6 +401,9 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
             };
             Some(CollectedScorecardItem {
                 item_key,
+                host_key: text_field(&fields, "host_key")
+                    .unwrap_or_default()
+                    .to_string(),
                 display,
                 attention_score: integer_field(&fields, "attention_score").unwrap_or(0),
                 band: text_field(&fields, "band").unwrap_or_default().to_string(),
@@ -415,6 +421,13 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                 catalog_category: text_field(&fields, "catalog_category")
                     .unwrap_or_default()
                     .to_string(),
+                catalog_entry_name: text_field(&fields, "catalog_entry_name")
+                    .unwrap_or_default()
+                    .to_string(),
+                catalog_expected_domain_suffixes: text_list_field(
+                    &fields,
+                    "catalog_expected_domain_suffixes",
+                ),
                 catalog_protected_path: bool_field(&fields, "catalog_protected_path")
                     .unwrap_or(false),
             })
@@ -1205,6 +1218,44 @@ fn singleton_text_list(snapshot: &FactSnapshot, collection: &str, field: &str) -
     }
 }
 
+fn normalized_domain_for_expected_match(value: &str) -> String {
+    value.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn domain_matches_expected_suffix(destination: &str, expected_suffix: &str) -> bool {
+    let destination = normalized_domain_for_expected_match(destination);
+    let expected_suffix = normalized_domain_for_expected_match(expected_suffix);
+    if destination.is_empty() || expected_suffix.is_empty() {
+        return false;
+    }
+    destination == expected_suffix
+        || destination
+            .strip_suffix(&expected_suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+fn expected_destination_suppression_matches(
+    kind: &str,
+    catalog_entry_name: &str,
+    host_key: &str,
+    expected_suffixes: &[String],
+) -> bool {
+    matches!(kind, "PB-T08" | "PB-T16" | "PB-T17" | "PB-T18")
+        && !catalog_entry_name.trim().is_empty()
+        && expected_suffixes
+            .iter()
+            .any(|suffix| domain_matches_expected_suffix(host_key, suffix))
+}
+
+fn expected_destination_suppressed_card(kind: &str, item: &CollectedScorecardItem) -> bool {
+    expected_destination_suppression_matches(
+        kind,
+        &item.catalog_entry_name,
+        &item.host_key,
+        &item.catalog_expected_domain_suffixes,
+    )
+}
+
 fn fact_pairs(pairs: &[(&str, FactValue)]) -> FactMap {
     let mut facts = FactMap::new();
     for (name, value) in pairs {
@@ -1283,6 +1334,9 @@ fn evaluate_scorecard_factor_findings_batch2(snapshot: &FactSnapshot, findings: 
         if item.decision != 0 {
             for (factor_id, kind, severity) in SCORECARD_FACTOR_CARDS {
                 if !item.active_factor_ids.iter().any(|id| id == factor_id) {
+                    continue;
+                }
+                if expected_destination_suppressed_card(kind, item) {
                     continue;
                 }
                 let mut facts = scorecard_item_fact_map(item);
@@ -2530,6 +2584,8 @@ mod tests {
             asn: "Example ASN".into(),
             service: "https".into(),
             catalog_category: String::new(),
+            catalog_entry_name: String::new(),
+            catalog_expected_domain_suffixes: Vec::new(),
             catalog_protected_path: false,
             first_seen: NOW / 1000 - 100,
             last_seen: NOW / 1000,
@@ -3086,6 +3142,130 @@ mod tests {
                 finding(&evaluate_scorecard(&[looks_fine]), kind).is_none(),
                 "an explicit looks-fine decision suppresses {kind}"
             );
+        }
+    }
+
+    fn expected_catalog_item(host: &str, suffixes: &[&str]) -> ScoredItem {
+        let mut item = scored_item(
+            ScoreBand::HighAttention,
+            -1,
+            vec![
+                factor_hit("S04", 20),
+                factor_hit("S05", 20),
+                factor_hit("S06", 20),
+            ],
+        );
+        item.item_key = format!("risky.app|{host}");
+        item.host_key = host.into();
+        item.destination = host.into();
+        item.catalog_entry_name = "risky-entry".into();
+        item.catalog_expected_domain_suffixes = suffixes
+            .iter()
+            .map(|suffix| (*suffix).to_string())
+            .collect();
+        item
+    }
+
+    #[test]
+    fn expected_domain_suffix_matching_is_exact_dot_bounded_and_case_normalized() {
+        for (destination, suffix) in [
+            ("example.com", "example.com"),
+            ("cdn.example.com", "example.com"),
+            ("deep.cdn.example.com", "example.com"),
+            ("CDN.EXAMPLE.COM", "example.com"),
+            ("cdn.example.com", "EXAMPLE.COM"),
+            ("cdn.example.com.", "example.com"),
+        ] {
+            assert!(
+                domain_matches_expected_suffix(destination, suffix),
+                "{destination} must match expected suffix {suffix}"
+            );
+        }
+        for (destination, suffix) in [
+            ("badexample.com", "example.com"),
+            ("example.com.evil", "example.com"),
+            ("example.com", "cdn.example.com"),
+            ("192.0.2.0/24", "example.com"),
+            ("", "example.com"),
+            ("example.com", ""),
+        ] {
+            assert!(
+                !domain_matches_expected_suffix(destination, suffix),
+                "{destination} must not match expected suffix {suffix}"
+            );
+        }
+
+        let suffixes = vec!["example.com".to_string()];
+        for kind in ["PB-T08", "PB-T16", "PB-T17", "PB-T18"] {
+            assert!(
+                expected_destination_suppression_matches(
+                    kind,
+                    "risky-entry",
+                    "cdn.example.com",
+                    &suffixes,
+                ),
+                "{kind} is in the owner-approved suppression set"
+            );
+        }
+        assert!(
+            !expected_destination_suppression_matches(
+                "PB-T19",
+                "risky-entry",
+                "cdn.example.com",
+                &suffixes,
+            ),
+            "the suppression set does not widen to other threat cards"
+        );
+    }
+
+    #[test]
+    fn expected_destination_suppresses_t16_t17_t18_for_exact_subdomain_and_case_variants() {
+        for host in [
+            "example.com",
+            "cdn.example.com",
+            "deep.cdn.example.com",
+            "CDN.EXAMPLE.COM",
+        ] {
+            let item = expected_catalog_item(host, &["ExAmple.COM"]);
+            let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
+            for kind in ["PB-T16", "PB-T17", "PB-T18"] {
+                assert!(
+                    finding(&evaluation, kind).is_none(),
+                    "{kind} must be suppressed for expected destination {host}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn expected_destination_does_not_suppress_unknown_listless_or_nonmatching_apps() {
+        let mut unknown = expected_catalog_item("cdn.example.com", &["example.com"]);
+        unknown.catalog_entry_name.clear();
+        let without_list = expected_catalog_item("cdn.example.com", &[]);
+        let cases = [
+            ("unknown catalog application", unknown),
+            ("known application without an expected list", without_list),
+            (
+                "suffix text without a dot boundary",
+                expected_catalog_item("badexample.com", &["example.com"]),
+            ),
+            (
+                "expected suffix as a parent of a different domain",
+                expected_catalog_item("example.com.evil", &["example.com"]),
+            ),
+            (
+                "completely different destination",
+                expected_catalog_item("unrelated.test", &["example.com"]),
+            ),
+        ];
+        for (label, item) in cases {
+            let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
+            for kind in ["PB-T16", "PB-T17", "PB-T18"] {
+                assert!(
+                    finding(&evaluation, kind).is_some(),
+                    "{kind} must still fire for {label}"
+                );
+            }
         }
     }
 

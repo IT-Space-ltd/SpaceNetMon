@@ -254,6 +254,7 @@ mod tests {
         let mut exact_only = base_context(&baseline);
         exact_only.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
             category: String::new(),
@@ -288,6 +289,7 @@ mod tests {
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
             category: String::new(),
@@ -312,6 +314,7 @@ mod tests {
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
             category: String::new(),
