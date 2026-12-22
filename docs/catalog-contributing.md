@@ -129,10 +129,11 @@ common-application batch report is `docs/catalog-data-batch1-report.md`; the
 DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`. Later
 batches must add their own reports or update the cumulative report honestly
 rather than treating missing evidence as a negative fact. The CB01j
-endpoint-security and CB01k monitoring/logging rows are different historical
-evidence: they are schema-2 base identity batches already merged by HF102, so
-`docs/catalog-cb01j-reconciliation.md` and
-`docs/catalog-cb01k-reconciliation.md` record exact row preservation and
+endpoint-security, CB01k monitoring/logging, and CB01l network/security-testing
+rows are different historical evidence: they are schema-2 base identity batches
+already merged by HF102, so `docs/catalog-cb01j-reconciliation.md`,
+`docs/catalog-cb01k-reconciliation.md`, and
+`docs/catalog-cb01l-reconciliation.md` record exact row preservation and
 source/skipped-product evidence rather than new schema-3/4 additive facts.
 
 ## Durable security and network-tool batch rules

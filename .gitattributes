@@ -2,4 +2,5 @@
 catalog-sources/*.tsv whitespace=-blank-at-eol
 .devin/task-inputs/catalog/cb01j/*.tsv whitespace=-blank-at-eol
 .devin/task-inputs/catalog/cb01k/*.tsv whitespace=-blank-at-eol
+.devin/task-inputs/catalog/cb01l/*.tsv whitespace=-blank-at-eol
 crates/snm-app/src/assistant/playbooks/golden-renders.txt whitespace=-blank-at-eol

@@ -14,5 +14,6 @@ inputs.
 
 `cb01j/` contains frozen row evidence for the endpoint-security batch already
 merged by HF102. `cb01k/` contains the corresponding frozen row evidence for
-the monitoring/logging batch. Those files are audit inputs only; the catalog
-builder reads `catalog-sources/`, not this directory.
+the monitoring/logging batch, and `cb01l/` contains the corresponding frozen
+row evidence for the network/security-testing batch. Those files are audit
+inputs only; the catalog builder reads `catalog-sources/`, not this directory.
