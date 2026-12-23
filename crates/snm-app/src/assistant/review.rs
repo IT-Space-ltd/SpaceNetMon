@@ -1,8 +1,8 @@
 use super::facts::UnixMillis;
-use super::findings::{Finding, Severity, Subject};
+use super::findings::{Finding, Severity, Subject, SubjectKind};
 use super::store::AssistantFindingState;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
@@ -86,6 +86,63 @@ impl FindingCase {
             .min()
             .unwrap_or_default();
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemFindingsSummary {
+    pub count: usize,
+    pub max_severity: Severity,
+    pub first_case_id: String,
+}
+
+pub fn findings_for_item(
+    latest_completed_review: Option<&[FindingCase]>,
+    assistant_enabled: bool,
+    item_key: &str,
+) -> Option<ItemFindingsSummary> {
+    if !assistant_enabled || item_key.is_empty() {
+        return None;
+    }
+    let cases = latest_completed_review?;
+    let mut count = 0_usize;
+    let mut max_severity: Option<Severity> = None;
+    let mut first_case_id: Option<String> = None;
+    for case in cases {
+        if case.subject.kind != SubjectKind::App || case.subject.id != item_key {
+            continue;
+        }
+        count = count.saturating_add(case.findings.len());
+        max_severity =
+            Some(max_severity.map_or(case.severity, |current| current.max(case.severity)));
+        if first_case_id.is_none() {
+            first_case_id = case
+                .findings
+                .first()
+                .map(|finding| finding.stable_key().as_str().to_string());
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(ItemFindingsSummary {
+        count,
+        max_severity: max_severity?,
+        first_case_id: first_case_id?,
+    })
+}
+
+pub(crate) fn item_findings_index(cases: &[FindingCase]) -> BTreeMap<String, ItemFindingsSummary> {
+    let item_keys = cases
+        .iter()
+        .filter(|case| case.subject.kind == SubjectKind::App)
+        .map(|case| case.subject.id.clone())
+        .collect::<BTreeSet<_>>();
+    item_keys
+        .into_iter()
+        .filter_map(|item_key| {
+            findings_for_item(Some(cases), true, &item_key).map(|summary| (item_key, summary))
+        })
+        .collect()
 }
 
 pub fn compare_findings(left: &Finding, right: &Finding) -> Ordering {
@@ -265,6 +322,76 @@ mod tests {
             merged.facts.values().next(),
             Some(&crate::assistant::facts::FactValue::Integer(3))
         );
+    }
+
+    #[test]
+    fn findings_for_item_counts_merged_case_findings_and_uses_highest_severity_case() {
+        let low = finding(
+            "PB-C01",
+            SubjectKind::App,
+            "browser|bad.example",
+            Severity::Low,
+            100,
+        );
+        let high = finding(
+            "PB-C02",
+            SubjectKind::App,
+            "browser|bad.example",
+            Severity::High,
+            50,
+        );
+        let unrelated = finding(
+            "PB-B04",
+            SubjectKind::App,
+            "browser|other.example",
+            Severity::Medium,
+            10,
+        );
+        let cases = review_cases(vec![low, high.clone(), unrelated]).expect("cases merge");
+        let summary = findings_for_item(Some(&cases), true, "browser|bad.example")
+            .expect("matching item summary");
+        assert_eq!(summary.count, 2);
+        assert_eq!(summary.max_severity, Severity::High);
+        assert_eq!(summary.first_case_id, high.stable_key().as_str());
+    }
+
+    #[test]
+    fn findings_for_item_is_empty_without_review_when_disabled_or_for_non_item_subjects() {
+        assert!(findings_for_item(None, true, "browser|bad.example").is_none());
+        let app_case = finding(
+            "PB-C01",
+            SubjectKind::App,
+            "browser|bad.example",
+            Severity::Medium,
+            100,
+        );
+        let cases = review_cases(vec![app_case]).expect("cases merge");
+        assert!(findings_for_item(Some(&cases), false, "browser|bad.example").is_none());
+        assert!(findings_for_item(Some(&cases), true, "browser|missing.example").is_none());
+
+        let system_case = finding("PB-T28", SubjectKind::System, "system", Severity::High, 100);
+        let cases = review_cases(vec![system_case]).expect("cases merge");
+        assert!(findings_for_item(Some(&cases), true, "browser|bad.example").is_none());
+    }
+
+    #[test]
+    fn item_findings_index_contains_only_app_item_case_targets() {
+        let target = finding(
+            "PB-C01",
+            SubjectKind::App,
+            "browser|bad.example",
+            Severity::Medium,
+            100,
+        );
+        let system = finding("PB-T28", SubjectKind::System, "system", Severity::High, 100);
+        let cases = review_cases(vec![target.clone(), system]).expect("cases merge");
+        let index = item_findings_index(&cases);
+        assert_eq!(index.len(), 1);
+        let summary = index
+            .get("browser|bad.example")
+            .expect("app item target is indexed");
+        assert_eq!(summary.count, 1);
+        assert_eq!(summary.first_case_id, target.stable_key().as_str());
     }
 
     #[test]

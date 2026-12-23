@@ -65,9 +65,9 @@ pub use playbooks::{
     render_playbook_card, stable_rendered_output,
 };
 pub use review::{
-    FindingCase, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases, compare_findings,
-    finding_states_for_persistence, merge_into_cases, ordered_findings, presented_cases,
-    retain_findings, review_cases,
+    FindingCase, ItemFindingsSummary, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases,
+    compare_findings, finding_states_for_persistence, findings_for_item, merge_into_cases,
+    ordered_findings, presented_cases, retain_findings, review_cases,
 };
 pub use rules_policy::{
     DeferredPolicyCard, RulesPolicyContext, RulesPolicyEvaluation, deferred_rules_policy_cards,

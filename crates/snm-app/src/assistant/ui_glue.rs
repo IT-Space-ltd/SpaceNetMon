@@ -137,6 +137,7 @@ pub struct AssistantReviewResult {
     pub started_unix_ms: i64,
     pub finished_unix_ms: i64,
     pub findings: Vec<AssistantFindingView>,
+    pub item_findings: BTreeMap<String, super::review::ItemFindingsSummary>,
     pub active_findings: usize,
     pub total_findings: usize,
     pub dismissed_findings: usize,
@@ -537,6 +538,7 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         }
     };
     let total_cases = cases.len();
+    let item_findings = super::review::item_findings_index(&cases);
     let feedback_by_key = match store::feedback_entries(db) {
         Ok(entries) => entries
             .into_iter()
@@ -578,6 +580,7 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         started_unix_ms,
         finished_unix_ms: now_unix_millis(),
         findings: findings_out,
+        item_findings,
         active_findings,
         total_findings,
         dismissed_findings,
@@ -2311,6 +2314,31 @@ mod tests {
                 .expect("first-seen state loads")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn completed_review_item_index_counts_case_findings_and_targets_the_presented_case() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let item = informational_catalog_item();
+        let item_key = item.item_key.clone();
+        let result = run_review(&db, &manual_catalog_review_request(item));
+        let summary = result
+            .item_findings
+            .get(&item_key)
+            .expect("latest completed review indexes the scorecard item");
+        assert_eq!(summary.count, 2);
+        assert_eq!(
+            summary.max_severity,
+            crate::assistant::findings::Severity::Low
+        );
+
+        let target = result
+            .findings
+            .iter()
+            .find(|finding| finding.stable_key == summary.first_case_id)
+            .expect("the details button target is the presented merged case");
+        assert_eq!(target.finding_keys.len(), summary.count);
+        assert_eq!(target.severity_label, "Low");
     }
 
     #[test]

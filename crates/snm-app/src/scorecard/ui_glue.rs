@@ -9,6 +9,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use super::assistant_links::{ASSISTANT_LINK_HELP, ASSISTANT_LINK_HELP_LABEL};
 use super::context::{
     CatalogConfidence, ConnectionObservation, ItemContext, Prefetch, build_item_contexts,
 };
@@ -858,6 +859,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
         ),
         detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
+        detail_row(ASSISTANT_LINK_HELP_LABEL, ASSISTANT_LINK_HELP),
         detail_row(
             "Marks list",
             "The Marks button lists active app and destination marks with their scope, key, decision, expiry, and a Remove control. Expired marks are pruned by normal local maintenance.",

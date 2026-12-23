@@ -467,6 +467,14 @@ if [ "$ID" = "SX05" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx05-gui" || exit 1
 fi
 
+if [ "$ID" = "SX06" ]; then
+    run_step cargo test -p snm-app --lib assistant::review::tests::findings_for_item -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::item_findings_index -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::completed_review_item_index_counts_case_findings_and_targets_the_presented_case -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::assistant_links::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx06-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

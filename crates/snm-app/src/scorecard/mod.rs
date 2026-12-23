@@ -1,3 +1,4 @@
+mod assistant_links;
 mod baseline;
 mod context;
 mod context_lines;
@@ -10,6 +11,10 @@ mod store;
 mod text;
 mod ui_glue;
 
+pub use assistant_links::{
+    ASSISTANT_CASE_UNAVAILABLE_STATUS, ASSISTANT_LINK_HELP, ASSISTANT_LINK_HELP_LABEL,
+    AssistantItemBadge, OPEN_IN_ASSISTANT_LABEL, badge_for_item,
+};
 pub use baseline::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS};
 pub use context::{
     BlacklistHit, CatalogConfidence, CatalogInfo, ConnectionObservation, ItemContext, ObservedPort,

@@ -3486,6 +3486,32 @@ fn handle_assistant_adjust_request(app: &AppWindow, state: &mut AppState, row: i
     }
 }
 
+fn open_assistant_case(app: &AppWindow, state: &mut AppState, case_id: &str) {
+    app.set_details_visible(false);
+    app.set_details_rule_choice_open(false);
+    app.set_assistant_review_visible(true);
+    let target = state.assistant_result.as_ref().and_then(|result| {
+        result
+            .findings
+            .iter()
+            .position(|finding| finding.stable_key.as_str() == case_id)
+            .map(|index| (index, result.findings.len()))
+    });
+    let Some((index, visible_case_count)) = target else {
+        refresh_assistant_panel(app, state);
+        if state.assistant_review_enabled && state.assistant_result.is_some() {
+            app.set_assistant_status_text(scorecard::ASSISTANT_CASE_UNAVAILABLE_STATUS.into());
+        }
+        return;
+    };
+    state.assistant_visible_rows = state
+        .assistant_visible_rows
+        .max(index.saturating_add(1))
+        .min(visible_case_count);
+    state.assistant_expanded_keys.insert(case_id.to_string());
+    refresh_assistant_panel(app, state);
+}
+
 fn assistant_followup_review_message(
     state: &mut AppState,
     tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
@@ -3576,6 +3602,9 @@ fn handle_assistant_dismiss_request(
             .position(|candidate| candidate.stable_key == finding.stable_key)
     {
         result.findings.remove(position);
+        result
+            .item_findings
+            .retain(|_, summary| summary.first_case_id != finding.stable_key);
         result.total_findings = result.total_findings.saturating_sub(hidden_count);
         result.total_cases = result.total_cases.saturating_sub(1);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
@@ -3584,6 +3613,8 @@ fn handle_assistant_dismiss_request(
     refresh_assistant_local_data_status(app, db);
     let review_message = assistant_followup_review_message(state, tx);
     refresh_assistant_panel(app, state);
+    refresh_scorecard_table(app, state);
+    refresh_open_details(app, state);
     app.set_assistant_status_text(
         format!(
             "Dismissed {hidden_count} finding(s) {label}; stored only on this device. Restore is available in Settings > Assistant. {review_message}"
@@ -3647,9 +3678,13 @@ fn handle_assistant_mute_request(
             }
             !remove
         });
-        for stable_key in removed_stable_keys {
-            state.assistant_expanded_keys.remove(&stable_key);
+        let removed_stable_keys = removed_stable_keys.into_iter().collect::<HashSet<_>>();
+        for stable_key in &removed_stable_keys {
+            state.assistant_expanded_keys.remove(stable_key);
         }
+        result
+            .item_findings
+            .retain(|_, summary| !removed_stable_keys.contains(&summary.first_case_id));
         result.total_findings = result.total_findings.saturating_sub(hidden_count);
         result.total_cases = result.total_cases.saturating_sub(removed_cases);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
@@ -3658,6 +3693,8 @@ fn handle_assistant_mute_request(
     refresh_assistant_muted_list(app, db);
     let review_message = assistant_followup_review_message(state, tx);
     refresh_assistant_panel(app, state);
+    refresh_scorecard_table(app, state);
+    refresh_open_details(app, state);
     app.set_assistant_status_text(
         format!(
             "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Unmute individual keys in Settings > Assistant under Muted applications; Restore dismissed there still clears every dismissal and app mute. {review_message}"
@@ -4145,6 +4182,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_scorecard_newest_sort_label(scorecard::NEWEST_SORT_LABEL.into());
     app.set_scorecard_new_this_week_label(scorecard::NEW_THIS_WEEK_FILTER_LABEL.into());
     app.set_scorecard_new_tag_label(scorecard::NEW_TAG_LABEL.into());
+    app.set_details_assistant_open_label(scorecard::OPEN_IN_ASSISTANT_LABEL.into());
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
     let initial_assistant_review_enabled = assistant::settings::review_enabled(&db);
@@ -8219,6 +8257,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     });
+    app.on_assistant_open_case({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |case_id| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            open_assistant_case(&app, &mut state, case_id.as_str());
+        }
+    });
     app.on_assistant_adjust_requested({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -8428,6 +8475,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "Review off; pending reviews are cancelled and any already-running result is discarded. No network or cloud service is involved."
             };
             refresh_assistant_panel(&app, &mut state);
+            refresh_scorecard_table(&app, &mut state);
+            refresh_open_details(&app, &mut state);
             app.set_assistant_settings_status_text(message.into());
         }
     });
@@ -8682,6 +8731,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "A fresh deterministic review is queued behind the one-minute throttle."
                     };
                     refresh_assistant_panel(&app, &mut state);
+                    refresh_scorecard_table(&app, &mut state);
+                    refresh_open_details(&app, &mut state);
                     app.set_assistant_settings_status_text(
                         format!("{message} {review_message}").into(),
                     );
@@ -9818,6 +9869,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.assistant_result = Some(result);
                 refresh_assistant_panel(&app, &mut state);
                 refresh_assistant_local_data_status(&app, &db);
+                refresh_scorecard_table(&app, &mut state);
+                refresh_open_details(&app, &mut state);
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -11979,6 +12032,7 @@ struct ScoreDetailsPresentation {
     attention_first: bool,
     score_visible: bool,
     decision: i32,
+    assistant_case_id: String,
 }
 
 fn score_details_for_conn(
@@ -11998,6 +12052,20 @@ fn score_details_for_conn(
     let score_visible = item.is_some();
     let decision = item.map(|item| item.decision).unwrap_or(-1);
     let missing = item.is_none();
+    let assistant_case_id = key
+        .as_deref()
+        .and_then(|item_key| {
+            scorecard::badge_for_item(
+                state
+                    .assistant_result
+                    .as_ref()
+                    .map(|result| &result.item_findings),
+                state.assistant_review_enabled,
+                item_key,
+            )
+        })
+        .map(|badge| badge.case_id)
+        .unwrap_or_default();
     let rows = detail_rows_from_score(scorecard::score_detail_rows(
         item,
         state.scorecard_learning_enabled,
@@ -12010,6 +12078,7 @@ fn score_details_for_conn(
         attention_first,
         score_visible,
         decision,
+        assistant_case_id,
     }
 }
 
@@ -12297,8 +12366,23 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
             )
         })
         .collect::<HashMap<_, _>>();
+    let assistant_badges = {
+        let assistant_item_findings = state
+            .assistant_result
+            .as_ref()
+            .map(|result| &result.item_findings);
+        rows.iter()
+            .map(|row| {
+                scorecard::badge_for_item(
+                    assistant_item_findings,
+                    state.assistant_review_enabled,
+                    &row.item_key,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     let mut ui_rows = Vec::with_capacity(rows.len());
-    for row in rows {
+    for (row, assistant_badge) in rows.into_iter().zip(assistant_badges) {
         let item = items_by_key.get(row.item_key.as_str());
         let icon = item
             .map(|(app_name, exe, pid)| icon_for_process_cataloged(state, app_name, exe, *pid))
@@ -12315,6 +12399,20 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
             icon,
             decided: row.decided,
             review_text: row.review_text.into(),
+            findings_text: assistant_badge
+                .as_ref()
+                .map(|badge| badge.count_text.clone())
+                .unwrap_or_default()
+                .into(),
+            findings_severity_text: assistant_badge
+                .as_ref()
+                .map(|badge| badge.severity_text.clone())
+                .unwrap_or_default()
+                .into(),
+            findings_severity_rank: assistant_badge
+                .as_ref()
+                .map(|badge| badge.severity_rank)
+                .unwrap_or_default(),
             is_new: row.is_new,
             selected: selected_key.as_deref() == Some(row.item_key.as_str()),
         });
@@ -18758,6 +18856,8 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_protection_verdict("".into());
     app.set_details_score_visible(false);
     app.set_details_score_decision(-1);
+    app.set_details_score_assistant_visible(false);
+    app.set_details_score_assistant_case_id("".into());
     app.set_details_score_mark_choice_open(false);
     app.set_details_show_domain_action(false);
     app.set_details_rule_choice_open(false);
@@ -19479,6 +19579,8 @@ fn show_connection_details(
     let score_row_count = score_details.rows.len();
     app.set_details_score_visible(score_details.score_visible);
     app.set_details_score_decision(score_details.decision);
+    app.set_details_score_assistant_visible(!score_details.assistant_case_id.is_empty());
+    app.set_details_score_assistant_case_id(score_details.assistant_case_id.clone().into());
     if score_attention_first {
         rows.splice(0..0, score_details.rows.clone());
     } else if let Some(position) = rows
@@ -19855,6 +19957,8 @@ fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon:
     app.set_details_protection_verdict(app_protection_verdict.into());
     app.set_details_score_visible(false);
     app.set_details_score_decision(-1);
+    app.set_details_score_assistant_visible(false);
+    app.set_details_score_assistant_case_id("".into());
     set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);

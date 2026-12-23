@@ -438,6 +438,9 @@ slint::slint! {
         in property <string> protection_verdict: "";
         in property <bool> score_visible: false;
         in property <int> score_decision: -1;
+        in property <bool> score_assistant_visible: false;
+        in property <string> score_assistant_case_id: "";
+        in property <string> assistant_open_label: "";
         in-out property <bool> score_mark_choice_open: false;
         in-out property <int> score_mark_scope_index: 0;
         in-out property <int> score_mark_expiry_index: 0;
@@ -463,6 +466,7 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback assistant_open_case(string);
         callback detail_score_mark_confirm();
         callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
@@ -661,6 +665,16 @@ slint::slint! {
                 if root.score_decision != -1: DetailActionButton {
                     label: "Undo";
                     clicked => { root.detail_score_undo(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.score_visible && root.score_assistant_visible: HorizontalLayout {
+                height: 29px;
+                spacing: 6px;
+                DetailActionButton {
+                    label: root.assistant_open_label;
+                    clicked => { root.assistant_open_case(root.score_assistant_case_id); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -1453,6 +1467,9 @@ slint::slint! {
         in-out property <string> details_protection_verdict: "";
         in-out property <bool> details_score_visible: false;
         in-out property <int> details_score_decision: -1;
+        in-out property <bool> details_score_assistant_visible: false;
+        in-out property <string> details_score_assistant_case_id: "";
+        in-out property <string> details_assistant_open_label: "";
         in-out property <bool> details_score_mark_choice_open: false;
         in-out property <int> details_score_mark_scope_index: 0;
         in-out property <int> details_score_mark_expiry_index: 0;
@@ -1831,6 +1848,7 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback assistant_open_case(string);
         callback detail_score_mark_confirm();
         callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
@@ -5954,6 +5972,9 @@ slint::slint! {
             protection_verdict: root.details_protection_verdict;
             score_visible: root.details_score_visible;
             score_decision: root.details_score_decision;
+            score_assistant_visible: root.details_score_assistant_visible;
+            score_assistant_case_id: root.details_score_assistant_case_id;
+            assistant_open_label: root.details_assistant_open_label;
             score_mark_choice_open <=> root.details_score_mark_choice_open;
             score_mark_scope_index <=> root.details_score_mark_scope_index;
             score_mark_expiry_index <=> root.details_score_mark_expiry_index;
@@ -5979,6 +6000,7 @@ slint::slint! {
             detail_score_suspicious => { root.detail_score_suspicious(); }
             detail_score_watch => { root.detail_score_watch(); }
             detail_score_undo => { root.detail_score_undo(); }
+            assistant_open_case(case_id) => { root.assistant_open_case(case_id); }
             detail_score_mark_confirm => { root.detail_score_mark_confirm(); }
             detail_score_mark_cancel => { root.detail_score_mark_cancel(); }
             detail_rule_choice_confirm => { root.detail_rule_choice_confirm(); }
