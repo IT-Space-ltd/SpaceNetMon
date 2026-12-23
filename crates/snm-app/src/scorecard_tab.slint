@@ -200,6 +200,7 @@ export component ScorecardTab inherits Rectangle {
     in-out property <length> col_unusual: 62px;
     in-out property <length> col_suggestion: 120px;
     callback refresh_requested();
+    callback export_requested();
     callback sort_selected(int);
     callback band_selected(int);
     callback mode_selected(int);
@@ -269,6 +270,7 @@ export component ScorecardTab inherits Rectangle {
                     height: 32px;
                     spacing: 7px;
                     AppButton { text: "Refresh"; prominent: true; clicked => { root.refresh_requested(); } }
+                    AppButton { text: "Export CSV"; clicked => { root.export_requested(); } }
                     Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
                     ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_index = 0; root.sort_selected(0); } }
                     ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_index = 1; root.sort_selected(1); } }

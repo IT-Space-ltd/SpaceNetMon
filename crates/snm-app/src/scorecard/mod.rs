@@ -2,6 +2,7 @@ mod assistant_links;
 mod baseline;
 mod context;
 mod context_lines;
+mod export;
 mod factors;
 mod history;
 mod model;
@@ -23,6 +24,7 @@ pub use context::{
 pub use context_lines::{
     CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, ContextLine, context_lines,
 };
+pub use export::{CSV_HEADER, to_csv, to_csv_iter, write_csv_file};
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
 pub use history::{
     SCORECARD_HISTORY_DAYS, ScoreHistoryPoint, ScorecardHistoryWriter, TrendSummary,

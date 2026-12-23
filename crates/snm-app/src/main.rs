@@ -6049,6 +6049,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_scorecard_export_csv({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Comma-separated values", &["csv"])
+                .set_file_name("spacenetmon-scorecard.csv")
+                .save_file()
+            else {
+                return;
+            };
+            let (csv, row_count) = {
+                let state = state.borrow();
+                let items = scorecard_export_items(&app, &state);
+                let row_count = items.len();
+                (
+                    scorecard::to_csv_iter(items, state.scorecard_learning_enabled),
+                    row_count,
+                )
+            };
+            match scorecard::write_csv_file(Some(path.as_path()), &csv) {
+                Ok(true) => {
+                    let message = format!(
+                        "Exported {row_count} Scorecard row{} to {}",
+                        if row_count == 1 { "" } else { "s" },
+                        path.display()
+                    );
+                    db.log_event("settings", &message);
+                    app.set_status_text(message.into());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let message = format!("Could not export Scorecard CSV: {error}");
+                    db.log_event("settings", &message);
+                    app.set_status_text(message.into());
+                }
+            }
+        }
+    });
+
     app.on_scorecard_sort_selected({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
@@ -11912,6 +11954,38 @@ fn scorecard_sort_from_index(index: i32) -> scorecard::ScoreSort {
         3 => scorecard::ScoreSort::Newest,
         _ => scorecard::ScoreSort::Score,
     }
+}
+
+/// Resolve the scorecard rows exactly as the tab currently presents them. The
+/// logical item list is already in the current stable/sorted order; rebuilding
+/// the bounded presentation applies the live mode, query, band, review, and
+/// New-this-week controls without cloning the underlying scored items.
+fn scorecard_export_items<'a>(
+    app: &AppWindow,
+    state: &'a AppState,
+) -> Vec<&'a scorecard::ScoredItem> {
+    let mode = if app.get_scorecard_mode_index() == 0 {
+        scorecard::PresentationMode::Applications
+    } else {
+        scorecard::PresentationMode::Destinations
+    };
+    let (rows, _) = scorecard::build_table_rows(
+        &state.scorecard_items,
+        &state.filter,
+        app.get_scorecard_band_filter(),
+        app.get_scorecard_needs_review_only(),
+        app.get_scorecard_new_this_week_only(),
+        now_unix(),
+        mode,
+    );
+    let items_by_key = state
+        .scorecard_items
+        .iter()
+        .map(|item| (item.item_key.as_str(), item))
+        .collect::<HashMap<_, _>>();
+    rows.iter()
+        .filter_map(|row| items_by_key.get(row.item_key.as_str()).copied())
+        .collect()
 }
 
 fn submit_scorecard_run(

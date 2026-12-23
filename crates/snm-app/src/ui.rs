@@ -2007,6 +2007,7 @@ slint::slint! {
         callback tray_backend_selected(int);
         callback tab_changed(int);
         callback scorecard_refresh_requested();
+        callback scorecard_export_csv();
         callback scorecard_sort_selected(int);
         callback scorecard_band_selected(int);
         callback scorecard_mode_selected(int);
@@ -4066,6 +4067,7 @@ slint::slint! {
                         col_unusual <=> root.scorecard_col_unusual;
                         col_suggestion <=> root.scorecard_col_suggestion;
                         refresh_requested() => { root.scorecard_refresh_requested(); }
+                        export_requested() => { root.scorecard_export_csv(); }
                         sort_selected(index) => { root.scorecard_sort_selected(index); }
                         band_selected(index) => { root.scorecard_band_selected(index); }
                         mode_selected(index) => { root.scorecard_mode_selected(index); }

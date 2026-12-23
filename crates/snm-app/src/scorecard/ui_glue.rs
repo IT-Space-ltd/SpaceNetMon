@@ -859,6 +859,10 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
         ),
         detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
+        detail_row(
+            "CSV export",
+            "Export CSV writes at most 1000 rows in the current filter, sort, and presentation order to a local file you choose. Applications mode exports the representative scored destination behind each visible application row because the fixed CSV columns are item-shaped. Times are ISO 8601 UTC; ports and factor ids are semicolon-separated; decision text is undecided, looks fine, or suspicious. Cells beginning with a spreadsheet formula character receive a leading apostrophe, and cancelling the save dialog writes nothing.",
+        ),
         detail_row(ASSISTANT_LINK_HELP_LABEL, ASSISTANT_LINK_HELP),
         detail_row(
             "Marks list",
