@@ -462,7 +462,7 @@ mod tests {
         )];
         let inventory_signature = layout_device_signature(&devices, true);
         let positions = BTreeMap::new();
-        let before = graph_input_signature(&inventory_signature, &positions, true);
+        let before = graph_input_signature(&inventory_signature, &positions, true, &[]);
         let mut filter = GraphFilter::default();
         filter.query = "laptop".to_string();
         filter.online_only = true;
@@ -470,7 +470,7 @@ mod tests {
         filter.new_only = true;
         filter.cluster = "physical:enp1s0".to_string();
         filter.kinds.insert(DeviceKind::Laptop);
-        let after = graph_input_signature(&inventory_signature, &positions, true);
+        let after = graph_input_signature(&inventory_signature, &positions, true, &[]);
         assert_eq!(before, after);
         assert!(!should_request_layout(
             NETWORK_GRAPH_TAB_ID,

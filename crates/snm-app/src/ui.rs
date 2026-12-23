@@ -452,6 +452,7 @@ slint::slint! {
         in property <bool> show_domain_action: false;
         in property <string> context_kind: "";
         in property <bool> network_forwarding_available: false;
+        in property <bool> internet_expanded: false;
         in property <[FirewallDeviceRuleRow]> network_device_rule_rows: [];
         in-out property <bool> network_edit_open: false;
         in-out property <string> network_edit_name: "";
@@ -479,6 +480,7 @@ slint::slint! {
         callback reset_detail_overrides();
         callback add_detail_description();
         callback toggle_detail_edit();
+        callback network_graph_internet_expansion_toggled();
         callback network_device_save();
         callback network_device_copy_ip();
         callback network_device_copy_mac();
@@ -791,6 +793,25 @@ slint::slint! {
                             }
                         }
                     }
+                }
+            }
+
+            if root.context_kind == "internet-node": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 6px;
+                    DetailActionButton {
+                        label: root.internet_expanded ? "Hide applications" : "Show applications";
+                        clicked => { root.network_graph_internet_expansion_toggled(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "Shows connections this computer made. It does not show other devices' traffic unless forwarding is on.";
+                    color: ItSpaceTheme.foreground.transparentize(0.42);
+                    font-size: 10px;
+                    wrap: word-wrap;
                 }
             }
 
@@ -1795,6 +1816,7 @@ slint::slint! {
         in-out property <int> network_graph_list_sort_column: 0;
         in-out property <bool> network_graph_list_sort_ascending: true;
         in-out property <bool> network_graph_overlay_enabled: true;
+        in-out property <bool> network_graph_internet_expanded: false;
         in-out property <string> network_graph_hover_card_text: "";
         in-out property <string> network_graph_legend_new_text: "";
         in-out property <string> network_graph_legend_unmanaged_text: "";
@@ -2052,6 +2074,7 @@ slint::slint! {
         callback network_graph_auto_layout();
         callback network_graph_fit(float, float);
         callback network_graph_overlay_toggled(bool);
+        callback network_graph_internet_expansion_toggled();
         callback network_graph_view_changed(int);
         callback network_graph_search_edited(string);
         callback network_graph_type_filter_selected(int);
@@ -6049,6 +6072,7 @@ slint::slint! {
             show_domain_action: root.details_show_domain_action;
             context_kind: root.details_context_kind;
             network_forwarding_available: root.network_device_forwarding_available;
+            internet_expanded: root.network_graph_internet_expanded;
             network_device_rule_rows: root.network_device_rule_rows;
             network_edit_open <=> root.network_device_edit_open;
             network_edit_name <=> root.network_device_edit_name;
@@ -6076,6 +6100,7 @@ slint::slint! {
             reset_detail_overrides => { root.reset_detail_overrides(); }
             add_detail_description => { root.add_detail_description(); }
             toggle_detail_edit => { root.toggle_detail_edit(); }
+            network_graph_internet_expansion_toggled => { root.network_graph_internet_expansion_toggled(); }
             network_device_save => { root.network_device_save(); }
             network_device_copy_ip => { root.network_device_copy_ip(); }
             network_device_copy_mac => { root.network_device_copy_mac(); }

@@ -2294,6 +2294,8 @@ struct AppState {
     scorecard_review_published: bool,
     scorecard_counts: (usize, usize, usize),
     scorecard_last_submitted_at: Option<std::time::Instant>,
+    scorecard_graph_navigation_suppress_once: bool,
+    scorecard_graph_navigation_deferred_auto_at: Option<std::time::Instant>,
     scorecard_clear_clicked_at: Option<std::time::Instant>,
     scorecard_details_refresh_pending: bool,
     assistant_throttle: assistant::ui_glue::AssistantReviewThrottle,
@@ -2327,6 +2329,9 @@ struct AppState {
     network_graph_layout: Option<network::graph::GraphLayoutResult>,
     network_graph_layout_applied_signature: u64,
     network_graph_layout_in_flight: bool,
+    network_graph_internet_expanded: bool,
+    expanded_app: Option<String>,
+    network_graph_expansion: network::graph_expand::InternetExpansion,
     network_graph_selected_id: Option<String>,
     network_graph_hovered_id: Option<String>,
     network_graph_filter: network::graph_filter::GraphFilter,
@@ -2431,6 +2436,8 @@ impl AppState {
             scorecard_review_published: false,
             scorecard_counts: (0, 0, 0),
             scorecard_last_submitted_at: None,
+            scorecard_graph_navigation_suppress_once: false,
+            scorecard_graph_navigation_deferred_auto_at: None,
             scorecard_clear_clicked_at: None,
             scorecard_details_refresh_pending: false,
             assistant_throttle: assistant::ui_glue::AssistantReviewThrottle::default(),
@@ -2464,6 +2471,9 @@ impl AppState {
             network_graph_layout: None,
             network_graph_layout_applied_signature: 0,
             network_graph_layout_in_flight: false,
+            network_graph_internet_expanded: false,
+            expanded_app: None,
+            network_graph_expansion: network::graph_expand::InternetExpansion::default(),
             network_graph_selected_id: None,
             network_graph_hovered_id: None,
             network_graph_filter: network::graph_filter::GraphFilter::default(),
@@ -6033,6 +6043,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
             } else if tab == scorecard::SCORECARD_TAB_ID
+                && !state.scorecard_graph_navigation_suppress_once
                 && submit_scorecard_run_if_possible(
                     &mut state,
                     app.get_current_tab(),
@@ -6042,6 +6053,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )
             {
                 app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
+            }
+            if tab != scorecard::SCORECARD_TAB_ID {
+                state.scorecard_graph_navigation_suppress_once = false;
             }
             drop(state);
             app.invoke_refresh_ui();
@@ -7197,7 +7211,36 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |key| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            select_network_graph_device(&app, &mut state, key.to_string());
+            let key = key.to_string();
+            match network::graph_expand::expansion_click(&state.network_graph_expansion, &key) {
+                network::graph_expand::InternetExpansionClick::Application { node_id } => {
+                    state.network_graph_internet_expanded = true;
+                    state.expanded_app = if state.expanded_app.as_deref() == Some(node_id.as_str())
+                    {
+                        None
+                    } else {
+                        Some(node_id)
+                    };
+                    update_network_graph_model(&app, &mut state);
+                }
+                network::graph_expand::InternetExpansionClick::Destination {
+                    item_key,
+                    score_result_exists,
+                } => {
+                    open_scorecard_item_from_graph(
+                        &app,
+                        &mut state,
+                        &item_key,
+                        score_result_exists,
+                    );
+                }
+                network::graph_expand::InternetExpansionClick::More => {
+                    show_internet_node_details(&app, &state);
+                }
+                network::graph_expand::InternetExpansionClick::NotVirtual => {
+                    select_network_graph_device(&app, &mut state, key);
+                }
+            }
         }
     });
 
@@ -7216,6 +7259,46 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             }
             state.network_graph_hovered_id = Some(key.clone());
+            if let Some(application) = state.network_graph_expansion.applications.get(&key) {
+                let bytes = assistant::settings::format_bytes(application.bytes);
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "{}\n{} live connection(s) · {}\nScorecard: {}\nClick to show or hide destination groups.",
+                        application.app_name,
+                        application.connections,
+                        bytes,
+                        expansion_band_label(application.band_index)
+                    )
+                    .into(),
+                );
+                return;
+            }
+            if let Some(destination) = state.network_graph_expansion.destinations.get(&key) {
+                let bytes = assistant::settings::format_bytes(destination.bytes);
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "{}\n{} · {} live connection(s) · {}\nClick to open the best matching existing Scorecard item; no scoring run is started.",
+                        destination.network_owner,
+                        destination.country,
+                        destination.connections,
+                        bytes
+                    )
+                    .into(),
+                );
+                return;
+            }
+            if key == network::graph::GRAPH_MORE_NODE_ID
+                && state.network_graph_expansion.more_count > 0
+            {
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "+{} more live expansion entries are hidden by the application/destination caps.",
+                        state.network_graph_expansion.more_count
+                    )
+                    .into(),
+                );
+                return;
+            }
             let Some(device) = state.network_devices.iter().find(|device| device.id == key) else {
                 app.set_network_graph_hover_card_text("".into());
                 return;
@@ -7231,7 +7314,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |key, dx, dy| {
-            if key.as_str() == network::graph::INTERNET_NODE_ID {
+            if key.as_str() == network::graph::INTERNET_NODE_ID
+                || network::graph::is_virtual_graph_node_id(key.as_str())
+            {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
@@ -7271,6 +7356,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &inventory_signature,
                         &state.network_graph_manual_positions,
                         app.get_network_graph_overlay_enabled(),
+                        &state.network_graph_expansion.virtual_nodes,
                     );
             }
         }
@@ -7281,7 +7367,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let db = Arc::clone(&db);
         let weak = app.as_weak();
         move |key| {
-            if key.as_str() == network::graph::INTERNET_NODE_ID {
+            if key.as_str() == network::graph::INTERNET_NODE_ID
+                || network::graph::is_virtual_graph_node_id(key.as_str())
+            {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
@@ -7343,6 +7431,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             state.network_graph_layout_applied_signature = 0;
             render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_internet_expansion_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_internet_expanded = !state.network_graph_internet_expanded;
+            if !state.network_graph_internet_expanded {
+                state.expanded_app = None;
+            }
+            app.set_network_graph_internet_expanded(state.network_graph_internet_expanded);
+            update_network_graph_model(&app, &mut state);
+            show_internet_node_details(&app, &state);
         }
     });
 
@@ -10292,22 +10396,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             {
                 let visible_scorecard =
                     main_window_visible && current_tab == scorecard::SCORECARD_TAB_ID;
-                let (opened, due, in_flight, notifications_enabled) = {
+                let (opened, due, in_flight, notifications_enabled, suppress_graph_navigation_run) = {
                     let state = state.borrow();
                     (
                         last_scorecard_tab != Some(current_tab),
                         state
                             .scorecard_last_submitted_at
-                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300))
+                            && state
+                                .scorecard_graph_navigation_deferred_auto_at
+                                .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
                         state.scorecard_in_flight,
                         state.scorecard_notifications_enabled,
+                        state.scorecard_graph_navigation_suppress_once,
                     )
                 };
                 let visible_run_due = visible_scorecard && (opened || due);
                 let notification_run_due = notifications_enabled && due;
-                if (visible_run_due || notification_run_due) && !in_flight {
+                if suppress_graph_navigation_run
+                    || ((visible_run_due || notification_run_due) && !in_flight)
+                {
                     let mut state = state.borrow_mut();
-                    if submit_scorecard_run_if_possible(
+                    if suppress_graph_navigation_run {
+                        state.scorecard_graph_navigation_suppress_once = false;
+                        if visible_run_due || notification_run_due {
+                            state.scorecard_graph_navigation_deferred_auto_at =
+                                Some(std::time::Instant::now());
+                        }
+                    } else if submit_scorecard_run_if_possible(
                         &mut state,
                         app.get_current_tab(),
                         main_window_visible,
@@ -12830,6 +12946,9 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
             let icon = icon_for_named_app(state, &app_name);
             show_app_details(app, state, &app_name, icon);
         }
+        "internet-node" => {
+            show_internet_node_details(app, state);
+        }
         "network-device" => {
             let Some(device) = detail_network_device(app, state) else {
                 return;
@@ -14139,10 +14258,7 @@ fn detect_events(
     state.known_keys = rows.keys().cloned().collect();
 }
 
-fn is_lan_endpoint(ip: &str) -> bool {
-    let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
-        return false;
-    };
+fn is_lan_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
             (v4.is_private() || v4.is_link_local())
@@ -14157,6 +14273,25 @@ fn is_lan_endpoint(ip: &str) -> bool {
                 && !v6.is_unspecified()
                 && !v6.is_multicast()
         }
+    }
+}
+
+fn is_lan_endpoint(ip: &str) -> bool {
+    ip.parse::<std::net::IpAddr>()
+        .map(is_lan_ip)
+        .unwrap_or(false)
+}
+
+fn is_internet_expansion_endpoint(ip: &str) -> bool {
+    let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    if is_lan_ip(ip) {
+        return false;
+    }
+    match ip {
+        std::net::IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_unspecified() && !v4.is_multicast(),
+        std::net::IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified() && !v6.is_multicast(),
     }
 }
 
@@ -14339,6 +14474,7 @@ fn network_graph_filter_cluster_index(
 
 fn sync_network_graph_view_properties(app: &AppWindow, state: &AppState) {
     app.set_network_graph_view_index(state.network_graph_view_index);
+    app.set_network_graph_internet_expanded(state.network_graph_internet_expanded);
     app.set_network_graph_search_text(state.network_graph_filter.query.clone().into());
     app.set_network_graph_type_filter_index(network_graph_filter_type_index(
         &state.network_graph_filter,
@@ -14436,7 +14572,7 @@ fn build_network_graph_list_rows(
 
 fn select_network_graph_device(app: &AppWindow, state: &mut AppState, key: String) {
     if key == network::graph::INTERNET_NODE_ID {
-        show_internet_node_details(app);
+        show_internet_node_details(app, state);
         return;
     }
     state.network_graph_selected_id = Some(key.clone());
@@ -14541,6 +14677,138 @@ fn network_graph_info_context(
     }
 }
 
+fn live_internet_expansion_connections(
+    state: &AppState,
+) -> Vec<network::graph_expand::InternetExpansionConnection> {
+    let capture = state
+        .capture_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state
+        .rows
+        .values()
+        .filter(|conn| {
+            !conn.is_local
+                && !conn.remote_ip.trim().is_empty()
+                && is_internet_expansion_endpoint(&conn.remote_ip)
+                && conn.remote_port != 0
+                && !conn.state.eq_ignore_ascii_case("LISTEN")
+        })
+        .filter_map(|conn| {
+            let item_key = scorecard::item_key_for_connection(conn)?;
+            let app_key = scorecard::app_key(conn);
+            if app_key.is_empty() {
+                return None;
+            }
+            let bytes = capture
+                .conn_bytes
+                .peek(&conn.key)
+                .map(|bytes| bytes.rx.saturating_add(bytes.tx))
+                .unwrap_or_default();
+            let geo = state.geo.lookup(&conn.remote_ip);
+            Some(network::graph_expand::InternetExpansionConnection {
+                connection_key: conn.key.clone(),
+                app_key,
+                app_name: conn.app.clone(),
+                exe: conn.exe.clone(),
+                pid: conn.pid,
+                item_key,
+                network_owner: geo.asn_org,
+                country: if geo.country_name.is_empty() {
+                    geo.country_code
+                } else {
+                    geo.country_name
+                },
+                bytes,
+            })
+        })
+        .collect()
+}
+
+fn build_current_internet_expansion(
+    state: &AppState,
+    expanded_app: Option<&str>,
+) -> network::graph_expand::InternetExpansion {
+    let connections = live_internet_expansion_connections(state);
+    let scores = state
+        .scorecard_items
+        .iter()
+        .map(|item| network::graph_expand::InternetExpansionScoreOwned {
+            item_key: item.item_key.clone(),
+            app_key: item.app_key.clone(),
+            band_index: item.band_index(),
+            attention_score: item.result.attention_score,
+        })
+        .collect::<Vec<_>>();
+    network::graph_expand::build_internet_expansion(&connections, &scores, expanded_app)
+}
+
+fn refresh_network_graph_expansion(app: &AppWindow, state: &mut AppState) {
+    if !state.network_graph_internet_expanded || !app.get_network_graph_overlay_enabled() {
+        state.network_graph_expansion = network::graph_expand::InternetExpansion::default();
+        return;
+    }
+    let expansion = build_current_internet_expansion(state, state.expanded_app.as_deref());
+    if state.expanded_app.is_some() && !expansion.expanded_app_valid {
+        // A transient application expansion is meaningful only while that
+        // application remains one of the twelve visible live-traffic nodes.
+        // Drop the selection instead of retaining a hidden parent forever.
+        state.expanded_app = None;
+        state.network_graph_expansion = build_current_internet_expansion(state, None);
+    } else {
+        state.network_graph_expansion = expansion;
+    }
+}
+
+fn expansion_band_label(band_index: Option<i32>) -> &'static str {
+    match band_index {
+        Some(2) => "High attention",
+        Some(1) => "Review",
+        Some(0) => "Low",
+        _ => "not scored",
+    }
+}
+
+fn compact_connection_count(count: u32) -> String {
+    if count == 1 {
+        "1 conn".to_string()
+    } else {
+        format!("{count} conn")
+    }
+}
+
+fn open_scorecard_item_from_graph(
+    app: &AppWindow,
+    state: &mut AppState,
+    item_key: &str,
+    score_result_exists: bool,
+) {
+    state.scorecard_graph_navigation_suppress_once = true;
+    app.set_current_tab(scorecard::SCORECARD_TAB_ID);
+    let Some(item) = state
+        .scorecard_items
+        .iter()
+        .find(|item| item.item_key == item_key)
+        .cloned()
+    else {
+        let message = if score_result_exists {
+            "The Scorecard result referenced by this graph node is stale; the expansion did not start a new scoring run"
+        } else {
+            "No existing Scorecard result is available for this destination group; the expansion did not start a scoring run"
+        };
+        app.set_status_text(message.into());
+        app.set_scorecard_status_text(message.into());
+        return;
+    };
+    app.set_scorecard_mode_index(1);
+    state.scorecard_selected_key = Some(item.item_key.clone());
+    refresh_scorecard_table(app, state);
+    open_scorecard_item_details(app, state, &item);
+    app.set_scorecard_status_text(
+        "Opened the existing Scorecard item without starting a scoring run".into(),
+    );
+}
+
 fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
     let include_internet = app.get_network_graph_overlay_enabled();
     let inventory_signature =
@@ -14549,6 +14817,7 @@ fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
         &inventory_signature,
         &state.network_graph_manual_positions,
         include_internet,
+        &state.network_graph_expansion.virtual_nodes,
     );
     if !network::graph::should_request_layout(
         app.get_current_tab(),
@@ -14564,6 +14833,7 @@ fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
         devices: state.network_devices.clone(),
         manual_positions: state.network_graph_manual_positions.clone(),
         include_internet,
+        virtual_nodes: state.network_graph_expansion.virtual_nodes.clone(),
     };
     let sender = NETWORK_GRAPH_LAYOUT_TX
         .lock()
@@ -14613,6 +14883,7 @@ fn refresh_network_graph_if_visible(app: &AppWindow, state: &mut AppState) {
 }
 
 fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
+    refresh_network_graph_expansion(app, state);
     ensure_network_graph_layout(app, state);
     sync_network_graph_view_properties(app, state);
     let devices = state.network_devices.clone();
@@ -14669,18 +14940,69 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         .iter()
         .map(|device| (device.id.clone(), device.clone()))
         .collect::<HashMap<_, _>>();
+    let expansion = state.network_graph_expansion.clone();
     let mut rows = Vec::with_capacity(layout.nodes.len());
     for node in &layout.nodes {
-        if !node.internet && !device_by_id.contains_key(&node.id) {
+        let is_virtual = node.virtual_kind != network::graph::GraphVirtualKind::None;
+        if !node.internet && !is_virtual && !device_by_id.contains_key(&node.id) {
             continue;
         }
-        let (ip, name, kind, confidence, icon) = if node.internet {
+        if is_virtual
+            && !expansion.applications.contains_key(&node.id)
+            && !expansion.destinations.contains_key(&node.id)
+            && !(node.id == network::graph::GRAPH_MORE_NODE_ID && expansion.more_count > 0)
+        {
+            // A layout worker result can be one refresh behind live expansion
+            // state. Never render stale transient nodes as fake physical inventory.
+            continue;
+        }
+        let (ip, name, kind, confidence, icon, band): (
+            String,
+            String,
+            String,
+            String,
+            slint::Image,
+            i32,
+        ) = if node.internet {
             (
                 "outside".to_string(),
                 "Internet".to_string(),
                 "Internet".to_string(),
                 "".to_string(),
                 icons::internet_node_icon(),
+                -1,
+            )
+        } else if let Some(application) = expansion.applications.get(&node.id) {
+            (
+                compact_connection_count(application.connections),
+                application.app_name.clone(),
+                expansion_band_label(application.band_index).to_string(),
+                assistant::settings::format_bytes(application.bytes),
+                icon_for_process_cataloged(
+                    state,
+                    &application.app_name,
+                    &application.exe,
+                    application.pid,
+                ),
+                application.band_index.unwrap_or(-1),
+            )
+        } else if let Some(destination) = expansion.destinations.get(&node.id) {
+            (
+                destination.country.clone(),
+                destination.network_owner.clone(),
+                compact_connection_count(destination.connections),
+                assistant::settings::format_bytes(destination.bytes),
+                icons::globe_icon(),
+                -1,
+            )
+        } else if node.virtual_kind == network::graph::GraphVirtualKind::More {
+            (
+                "cap".to_string(),
+                format!("+{} more", expansion.more_count.max(1)),
+                "hidden".to_string(),
+                "".to_string(),
+                icons::letter_tile_icon("+"),
+                -1,
             )
         } else if let Some(device) = device_by_id.get(&node.id) {
             let effective_kind = device.effective_kind();
@@ -14699,6 +15021,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     format!("{}%", device.confidence)
                 },
                 icons::network_device_icon(effective_kind),
+                -1,
             )
         } else {
             (
@@ -14707,9 +15030,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 "unknown".to_string(),
                 "0%".to_string(),
                 icons::network_device_icon(network::DeviceKind::Unknown),
+                -1,
             )
         };
         let row_offline = !node.internet
+            && !is_virtual
             && device_by_id
                 .get(&node.id)
                 .is_some_and(|device| !device.online);
@@ -14718,12 +15043,18 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             .get(&node.id)
             .map(|device| network::graph_info::node_badges(device, &graph_info))
             .unwrap_or_default();
-        let filtered_out = if node.internet {
+        let filtered_out = if node.internet || is_virtual {
             !state.network_graph_filter.is_empty()
         } else {
             device_by_id
                 .get(&node.id)
                 .is_some_and(|device| !state.network_graph_filter.matches(device, &graph_info))
+        };
+        let virtual_kind_index = match node.virtual_kind {
+            network::graph::GraphVirtualKind::None => 0,
+            network::graph::GraphVirtualKind::Application => 1,
+            network::graph::GraphVirtualKind::Destination => 2,
+            network::graph::GraphVirtualKind::More => 3,
         };
         let visual_opacity = if filtered_out { 0.25 } else { visuals.opacity };
         rows.push(NetworkGraphNodeRow {
@@ -14739,8 +15070,9 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             gateway: node.gateway,
             this_computer: node.this_computer,
             internet: node.internet,
-            manual: state.network_graph_manual_positions.contains_key(&node.id),
-            selected: state.network_graph_selected_id.as_deref() == Some(node.id.as_str()),
+            manual: !is_virtual && state.network_graph_manual_positions.contains_key(&node.id),
+            selected: state.network_graph_selected_id.as_deref() == Some(node.id.as_str())
+                || state.expanded_app.as_deref() == Some(node.id.as_str()),
             assistant_highlighted: state
                 .network_graph_assistant_highlights
                 .contains(node.id.as_str()),
@@ -14753,13 +15085,19 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             badge_new: badges.is_new,
             badge_unmanaged: badges.unmanaged,
             badge_services: badges.services as i32,
+            virtual_kind: virtual_kind_index,
+            band,
         });
     }
 
     let node_positions = layout
         .nodes
         .iter()
-        .filter(|node| node.internet || device_by_id.contains_key(&node.id))
+        .filter(|node| {
+            node.internet
+                || node.virtual_kind != network::graph::GraphVirtualKind::None
+                || device_by_id.contains_key(&node.id)
+        })
         .map(|node| {
             (
                 node.id.clone(),
@@ -14808,7 +15146,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         ));
     }
     for node in &layout.nodes {
-        if node.gateway || node.this_computer || node.internet {
+        if node.gateway
+            || node.this_computer
+            || node.internet
+            || node.virtual_kind != network::graph::GraphVirtualKind::None
+        {
             continue;
         }
         let Some((x2, y2, ..)) = node_positions.get(&node.id).copied() else {
@@ -14867,6 +15209,56 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             if let Some((x1, y1, ..)) = upstream {
                 edges.push(graph_edge_row(
                     x1, y1, internet_x, internet_y, 1.25, 1, 0, false,
+                ));
+            }
+        }
+        if let Some((internet_x, internet_y, ..)) = node_positions
+            .get(network::graph::INTERNET_NODE_ID)
+            .copied()
+        {
+            for application in expansion.applications.values() {
+                if let Some((x2, y2, ..)) = node_positions.get(&application.node_id).copied() {
+                    edges.push(graph_edge_row(
+                        internet_x,
+                        internet_y,
+                        x2,
+                        y2,
+                        network::graph::traffic_thickness(
+                            application.connections,
+                            application.bytes,
+                        ),
+                        2,
+                        0,
+                        false,
+                    ));
+                }
+            }
+            for destination in expansion.destinations.values() {
+                if let Some((x1, y1, ..)) = node_positions.get(&destination.parent_node_id).copied()
+                    && let Some((x2, y2, ..)) = node_positions.get(&destination.node_id).copied()
+                {
+                    edges.push(graph_edge_row(
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        network::graph::traffic_thickness(
+                            destination.connections,
+                            destination.bytes,
+                        ),
+                        2,
+                        0,
+                        false,
+                    ));
+                }
+            }
+            if expansion.more_count > 0
+                && let Some((x2, y2, ..)) = node_positions
+                    .get(network::graph::GRAPH_MORE_NODE_ID)
+                    .copied()
+            {
+                edges.push(graph_edge_row(
+                    internet_x, internet_y, x2, y2, 0.5, 0, 0, false,
                 ));
             }
         }
@@ -14960,7 +15352,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     app.set_network_graph_counts_text(counts.into());
     if !state.network_graph_layout_in_flight {
         app.set_network_graph_status_text(
-            "Drag nodes to pin positions locally; Auto layout clears pins. Search/type/online/findings/new/cluster filters dim non-matching nodes at 25 percent without moving them or recomputing layout. Graph/List uses the same filters and selection; list rows are capped at 500. Hover builds the evidence card on demand, and Legend explains badges plus dashed/thickness semantics. Traffic overlay and list traffic use exact captured bytes when measured and otherwise only connection-count or not-measured evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
+            "Drag nodes to pin positions locally; Auto layout clears pins. Search/type/online/findings/new/cluster filters dim non-matching nodes at 25 percent without moving them or recomputing layout. Graph/List uses the same filters and selection; list rows are capped at 500. Hover builds the evidence card on demand, and Legend explains badges plus dashed/thickness semantics. Traffic overlay and list traffic use exact captured bytes when measured and otherwise only connection-count or not-measured evidence. Internet details can expand live off-LAN applications and owner/country destination groups; those transient nodes reuse existing Scorecard results without starting scoring and are never saved as pins. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
                 .into(),
         );
     }
@@ -14984,8 +15376,9 @@ fn persist_network_graph_positions(db: &Db, state: &AppState) {
     );
 }
 
-fn show_internet_node_details(app: &AppWindow) {
+fn show_internet_node_details(app: &AppWindow, state: &AppState) {
     clear_catalog_panel_state(app);
+    app.set_network_graph_internet_expanded(state.network_graph_internet_expanded);
     app.set_details_context_kind("internet-node".into());
     app.set_details_item_key(network::graph::INTERNET_NODE_ID.into());
     app.set_details_title("Internet".into());
@@ -15008,6 +15401,10 @@ fn show_internet_node_details(app: &AppWindow) {
             detail_row(
                 "Limits",
                 "SpaceNetMon cannot see upstream routers, switches, access-point topology, physical wiring, or other subnets. Only directly attached networks visible to this computer are represented.",
+            ),
+            detail_row(
+                "Expansion",
+                "Show applications adds bounded transient cards for live off-LAN remote connections. Cards are grouped deterministically, use existing Scorecard results only, never start a scoring run, and are never saved as node pins.",
             ),
         ],
         AppWindow::set_detail_rows,
@@ -18552,6 +18949,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Filters and list",
                     "Search checks name, IP, hostname, vendor, and MAC text case-insensitively; MAC separators are ignored. Type, online, findings, new-device, and cluster filters dim non-matching graph nodes to 25 percent without moving them or recomputing layout. The counter reports matching devices out of local inventory. Graph/List shows the same filtered devices; list headers sort deterministically, row and node selection stay synchronized, and at most 500 list rows are rendered.",
+                ),
+                detail_row(
+                    "Internet expansion",
+                    "Internet details include Show applications for a transient projection of up to 12 live off-LAN application cards; clicking one shows up to 15 owner/country destination groups. The cards use current socket rows and existing Scorecard results only, never start scoring, cannot be dragged, and are never saved as pins. A +{n} more card marks entries hidden by the caps. Destination clicks open the best matching existing Scorecard item when one exists and otherwise explain that no existing result is available. Expansion uses this computer's socket rows and does not decompose forwarded-device traffic into applications even when forwarding is enabled.",
                 ),
                 detail_row(
                     "Node details",

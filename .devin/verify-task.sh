@@ -506,6 +506,15 @@ if [ "$ID" = "NGX03" ]; then
     run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx03-gui" || exit 1
 fi
 
+if [ "$ID" = "NGX04" ]; then
+    run_step cargo test -p snm-app --lib network::graph_expand::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::virtual_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::collapsing_virtual_expansion_restores_exact_physical_layout -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::hidden_tab_never_requests_layout -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::manual_positions_round_trip_and_win -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx04-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

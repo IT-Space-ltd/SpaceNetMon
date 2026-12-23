@@ -11,12 +11,23 @@ pub const GRAPH_OVERLAY_SETTING: &str = "network_graph_overlay";
 pub const GRAPH_NOTIFY_SETTING: &str = "notify_network_devices";
 pub const GRAPH_WORLD_LIMIT: f32 = 1_200.0;
 pub const INTERNET_NODE_ID: &str = "internet";
+pub const MAX_VIRTUAL_GRAPH_NODES: usize = 40;
+pub const GRAPH_APP_NODE_PREFIX: &str = "app:";
+pub const GRAPH_DESTINATION_NODE_PREFIX: &str = "dest:";
+pub const GRAPH_MORE_NODE_ID: &str = "more:internet";
 const MAX_SAVED_POSITIONS: usize = MAX_GRAPH_NODES;
+const MAX_VIRTUAL_NODE_ID_BYTES: usize = 512;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct GraphPosition {
     pub x: f32,
     pub y: f32,
+}
+
+pub fn is_virtual_graph_node_id(id: &str) -> bool {
+    id.starts_with(GRAPH_APP_NODE_PREFIX)
+        || id.starts_with(GRAPH_DESTINATION_NODE_PREFIX)
+        || id == GRAPH_MORE_NODE_ID
 }
 
 impl GraphPosition {
@@ -26,6 +37,23 @@ impl GraphPosition {
             y: self.y.clamp(-GRAPH_WORLD_LIMIT, GRAPH_WORLD_LIMIT),
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GraphVirtualKind {
+    #[default]
+    None,
+    Application,
+    Destination,
+    More,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphVirtualNodeInput {
+    pub id: String,
+    pub parent_id: String,
+    pub kind: GraphVirtualKind,
+    pub rank: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +66,8 @@ pub struct GraphLayoutNode {
     pub internet: bool,
     pub offline: bool,
     pub cluster: String,
+    pub virtual_kind: GraphVirtualKind,
+    pub parent_id: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,6 +83,10 @@ pub struct GraphLayoutRequest {
     pub devices: Vec<NetworkDevice>,
     pub manual_positions: BTreeMap<String, GraphPosition>,
     pub include_internet: bool,
+    /// Bounded virtual Internet-expansion nodes. They are deliberately not
+    /// looked up in manual_positions: expansion cards are transient views and
+    /// must never become persisted user pins.
+    pub virtual_nodes: Vec<GraphVirtualNodeInput>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -80,7 +114,7 @@ pub fn decode_positions(text: &str) -> BTreeMap<String, GraphPosition> {
         serde_json::from_str::<BTreeMap<String, GraphPosition>>(text.trim()).unwrap_or_default();
     parsed
         .into_iter()
-        .filter(|(id, _)| !id.is_empty() && id.len() <= 160)
+        .filter(|(id, _)| !id.is_empty() && id.len() <= 160 && !is_virtual_graph_node_id(id))
         .filter_map(|(id, position)| position.finite_bounded().map(|position| (id, position)))
         .take(MAX_SAVED_POSITIONS)
         .collect()
@@ -89,7 +123,7 @@ pub fn decode_positions(text: &str) -> BTreeMap<String, GraphPosition> {
 pub fn encode_positions(positions: &BTreeMap<String, GraphPosition>) -> String {
     let bounded = positions
         .iter()
-        .filter(|(id, _)| !id.is_empty() && id.len() <= 160)
+        .filter(|(id, _)| !id.is_empty() && id.len() <= 160 && !is_virtual_graph_node_id(id))
         .filter_map(|(id, position)| {
             position
                 .finite_bounded()
@@ -139,6 +173,82 @@ fn cluster_ring_capacity(radius: f32, spread: f32) -> usize {
     ((radius * spread).max(1.0) / 88.0).floor().max(3.0) as usize
 }
 
+fn virtual_input_shape_valid(node: &GraphVirtualNodeInput) -> bool {
+    if node.id.is_empty()
+        || node.id.len() > MAX_VIRTUAL_NODE_ID_BYTES
+        || node.parent_id.len() > MAX_VIRTUAL_NODE_ID_BYTES
+    {
+        return false;
+    }
+    match node.kind {
+        GraphVirtualKind::Application => {
+            node.id.starts_with(GRAPH_APP_NODE_PREFIX)
+                && node.parent_id == INTERNET_NODE_ID
+                && node.id.len() > GRAPH_APP_NODE_PREFIX.len()
+        }
+        GraphVirtualKind::Destination => {
+            node.id.starts_with(GRAPH_DESTINATION_NODE_PREFIX)
+                && node.parent_id.starts_with(GRAPH_APP_NODE_PREFIX)
+                && node.id.len() > GRAPH_DESTINATION_NODE_PREFIX.len()
+        }
+        GraphVirtualKind::More => node.id == GRAPH_MORE_NODE_ID,
+        GraphVirtualKind::None => false,
+    }
+}
+
+/// Deterministically orders and bounds worker-owned virtual nodes. If a More
+/// marker is present it reserves one of the forty slots so overflow can never
+/// silently push the explicit truncation marker out of the graph.
+fn normalized_virtual_nodes(virtual_nodes: &[GraphVirtualNodeInput]) -> Vec<GraphVirtualNodeInput> {
+    let mut more = None;
+    let mut normal = Vec::new();
+    for node in virtual_nodes {
+        if !virtual_input_shape_valid(node) {
+            continue;
+        }
+        if node.kind == GraphVirtualKind::More {
+            if more.is_none() {
+                more = Some(node.clone());
+            }
+        } else {
+            normal.push(node.clone());
+        }
+    }
+    normal.sort_by(|left, right| {
+        left.kind
+            .cmp(&right.kind)
+            .then_with(|| left.parent_id.cmp(&right.parent_id))
+            .then_with(|| left.rank.cmp(&right.rank))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let normal_limit = MAX_VIRTUAL_GRAPH_NODES.saturating_sub(usize::from(more.is_some()));
+    normal.truncate(normal_limit);
+    if let Some(more) = more {
+        normal.push(more);
+    }
+    normal
+}
+
+fn ring_position(center_x: f32, center_y: f32, radius: f32, angle: f32) -> (f32, f32) {
+    (
+        clamp_world(center_x + angle.cos() * radius),
+        clamp_world(center_y + angle.sin() * radius),
+    )
+}
+
+fn virtual_layout_node(input: &GraphVirtualNodeInput, x: f32, y: f32) -> GraphLayoutNode {
+    GraphLayoutNode {
+        id: input.id.clone(),
+        x,
+        y,
+        offline: false,
+        cluster: "internet-virtual".to_string(),
+        virtual_kind: input.kind,
+        parent_id: input.parent_id.clone(),
+        ..Default::default()
+    }
+}
+
 /// Deterministic radial layout. The gateway is the hub when one is visible,
 /// this computer is placed below it, and interface/virtual clusters receive
 /// stable population-proportional angular sectors. Manual positions are exact
@@ -181,6 +291,7 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
             internet: false,
             offline: !gateway.online,
             cluster: gateway.cluster.clone(),
+            ..Default::default()
         });
     }
 
@@ -198,6 +309,7 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
             internet: false,
             offline: false,
             cluster: device.cluster.clone(),
+            ..Default::default()
         });
     }
 
@@ -268,6 +380,7 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
                 internet: false,
                 offline: !device.online,
                 cluster: device.cluster.clone(),
+                ..Default::default()
             });
             in_ring += 1;
         }
@@ -284,7 +397,92 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
             internet: true,
             offline: false,
             cluster: "internet".to_string(),
+            ..Default::default()
         });
+    }
+
+    if request.include_internet
+        && let Some((internet_x, internet_y)) = nodes
+            .iter()
+            .find(|node| node.internet)
+            .map(|node| (node.x, node.y))
+    {
+        let virtual_nodes = normalized_virtual_nodes(&request.virtual_nodes);
+        let applications = virtual_nodes
+            .iter()
+            .filter(|node| node.kind == GraphVirtualKind::Application)
+            .collect::<Vec<_>>();
+        let application_count = applications.len().max(1) as f32;
+        let mut application_angles = BTreeMap::new();
+        for (index, input) in applications.iter().enumerate() {
+            // A 184 px ring gives twelve application cards enough arc to avoid
+            // overlapping their 88 px card rectangles in the common full ring.
+            let angle =
+                -90.0_f32.to_radians() + (index as f32 / application_count) * std::f32::consts::TAU;
+            let (x, y) = ring_position(internet_x, internet_y, 184.0, angle);
+            application_angles.insert(input.id.clone(), angle);
+            nodes.push(virtual_layout_node(input, x, y));
+        }
+
+        let destinations = virtual_nodes
+            .iter()
+            .filter(|node| node.kind == GraphVirtualKind::Destination)
+            .collect::<Vec<_>>();
+        let mut destination_counts = BTreeMap::<String, usize>::new();
+        for input in &destinations {
+            *destination_counts
+                .entry(input.parent_id.clone())
+                .or_default() += 1;
+        }
+        let mut destination_indexes = BTreeMap::<String, usize>::new();
+        for input in destinations {
+            let index_in_parent = {
+                let index = destination_indexes
+                    .entry(input.parent_id.clone())
+                    .or_default();
+                let current = *index;
+                *index += 1;
+                current
+            };
+            let total_in_parent = destination_counts
+                .get(&input.parent_id)
+                .copied()
+                .unwrap_or(1)
+                .max(1);
+            let parent_angle = application_angles
+                .get(&input.parent_id)
+                .copied()
+                .unwrap_or(-90.0_f32.to_radians());
+            let sector_width = if total_in_parent == 1 {
+                0.0
+            } else {
+                (total_in_parent as f32 * 18.0_f32.to_radians()).min(270.0_f32.to_radians())
+            };
+            let fraction = if total_in_parent == 1 {
+                0.5
+            } else {
+                index_in_parent as f32 / (total_in_parent - 1) as f32
+            };
+            let angle = parent_angle - sector_width * 0.5 + sector_width * fraction;
+            // Alternate two outer rings. Adjacent destination cards therefore
+            // receive radial separation even when fifteen entries share the
+            // widest deterministic sector around their selected application.
+            let radius = if index_in_parent % 2 == 0 {
+                316.0
+            } else {
+                388.0
+            };
+            let (x, y) = ring_position(internet_x, internet_y, radius, angle);
+            nodes.push(virtual_layout_node(input, x, y));
+        }
+
+        for input in virtual_nodes
+            .iter()
+            .filter(|node| node.kind == GraphVirtualKind::More)
+        {
+            let (x, y) = ring_position(internet_x, internet_y, 116.0, 90.0_f32.to_radians());
+            nodes.push(virtual_layout_node(input, x, y));
+        }
     }
     nodes.sort_by(|left, right| left.id.cmp(&right.id));
     GraphLayoutResult {
@@ -339,16 +537,40 @@ pub fn layout_device_signature(devices: &[NetworkDevice], include_internet: bool
     signature
 }
 
+pub fn virtual_layout_signature(virtual_nodes: &[GraphVirtualNodeInput]) -> String {
+    use std::fmt::Write;
+    let mut signature = String::new();
+    for node in normalized_virtual_nodes(virtual_nodes) {
+        let kind = match node.kind {
+            GraphVirtualKind::Application => 1,
+            GraphVirtualKind::Destination => 2,
+            GraphVirtualKind::More => 3,
+            GraphVirtualKind::None => 0,
+        };
+        let _ = write!(
+            signature,
+            "v:{}:{}:{}:{};",
+            kind, node.parent_id, node.rank, node.id
+        );
+    }
+    signature
+}
+
 pub fn graph_input_signature(
     inventory_signature: &str,
     positions: &BTreeMap<String, GraphPosition>,
     include_internet: bool,
+    virtual_nodes: &[GraphVirtualNodeInput],
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     inventory_signature.hash(&mut hasher);
     include_internet.hash(&mut hasher);
+    virtual_layout_signature(virtual_nodes).hash(&mut hasher);
     for (id, position) in positions {
+        if is_virtual_graph_node_id(id) {
+            continue;
+        }
         id.hash(&mut hasher);
         position.x.to_bits().hash(&mut hasher);
         position.y.to_bits().hash(&mut hasher);
@@ -614,6 +836,16 @@ mod tests {
         let encoded = encode_positions(&positions);
         assert_eq!(decode_positions(&encoded), positions);
         assert!(decode_positions("not json").is_empty());
+        let mut with_virtual = positions.clone();
+        with_virtual.insert(
+            "app:transient".to_string(),
+            GraphPosition { x: 1.0, y: 2.0 },
+        );
+        assert!(!encode_positions(&with_virtual).contains("app:transient"));
+        assert_eq!(
+            decode_positions(&encode_positions(&with_virtual)),
+            positions
+        );
         let mut test_device = device("mac:aa:bb:cc:00:00:02", "physical:enp1s0", true);
         test_device.gateway = true;
         let result = compute_layout(&GraphLayoutRequest {
@@ -647,6 +879,164 @@ mod tests {
             .expect("internet node");
         assert!((internet.x - 44.0).abs() < f32::EPSILON);
         assert!((internet.y + 88.0).abs() < f32::EPSILON);
+    }
+
+    fn virtual_input(
+        id: &str,
+        parent: &str,
+        kind: GraphVirtualKind,
+        rank: u32,
+    ) -> GraphVirtualNodeInput {
+        GraphVirtualNodeInput {
+            id: id.to_string(),
+            parent_id: parent.to_string(),
+            kind,
+            rank,
+        }
+    }
+
+    #[test]
+    fn virtual_layout_is_deterministic_and_capped_with_more_marker() {
+        let mut virtual_nodes = Vec::new();
+        for index in 0..48 {
+            virtual_nodes.push(virtual_input(
+                &format!("app:example{index:02}"),
+                INTERNET_NODE_ID,
+                GraphVirtualKind::Application,
+                index,
+            ));
+        }
+        virtual_nodes.push(virtual_input(
+            GRAPH_MORE_NODE_ID,
+            INTERNET_NODE_ID,
+            GraphVirtualKind::More,
+            0,
+        ));
+        let request = GraphLayoutRequest {
+            devices: Vec::new(),
+            include_internet: true,
+            virtual_nodes,
+            ..Default::default()
+        };
+        let first = compute_layout(&request);
+        let second = compute_layout(&request);
+        assert_eq!(first, second);
+        let virtual_count = first
+            .nodes
+            .iter()
+            .filter(|node| node.virtual_kind != GraphVirtualKind::None)
+            .count();
+        assert_eq!(virtual_count, MAX_VIRTUAL_GRAPH_NODES);
+        assert_eq!(
+            first
+                .nodes
+                .iter()
+                .filter(|node| node.virtual_kind == GraphVirtualKind::More)
+                .count(),
+            1
+        );
+        assert!(first.nodes.iter().any(|node| node.internet));
+        for node in first.nodes.iter().filter(|node| {
+            node.virtual_kind == GraphVirtualKind::Application
+                || node.virtual_kind == GraphVirtualKind::Destination
+        }) {
+            assert!(node.cluster == "internet-virtual");
+            assert!(!node.parent_id.is_empty());
+        }
+    }
+
+    #[test]
+    fn collapsing_virtual_expansion_restores_exact_physical_layout() {
+        let devices = vec![
+            NetworkDevice {
+                id: THIS_COMPUTER_ID.to_string(),
+                kind: DeviceKind::ThisComputer,
+                online: true,
+                cluster: "host:this-computer".into(),
+                ..Default::default()
+            },
+            NetworkDevice {
+                id: "mac:aa:bb:cc:00:00:01".into(),
+                gateway: true,
+                online: true,
+                cluster: "physical:enp1s0".into(),
+                ..Default::default()
+            },
+            device("mac:aa:bb:cc:00:00:02", "physical:enp1s0", true),
+        ];
+        let base_request = GraphLayoutRequest {
+            revision: 10,
+            devices: devices.clone(),
+            include_internet: true,
+            ..Default::default()
+        };
+        let base = compute_layout(&base_request);
+        let expanded = compute_layout(&GraphLayoutRequest {
+            virtual_nodes: vec![
+                virtual_input(
+                    "app:browser",
+                    INTERNET_NODE_ID,
+                    GraphVirtualKind::Application,
+                    0,
+                ),
+                virtual_input("dest:abc", "app:browser", GraphVirtualKind::Destination, 0),
+                virtual_input(
+                    GRAPH_MORE_NODE_ID,
+                    INTERNET_NODE_ID,
+                    GraphVirtualKind::More,
+                    0,
+                ),
+            ],
+            ..base_request.clone()
+        });
+        assert!(
+            expanded
+                .nodes
+                .iter()
+                .any(|node| node.virtual_kind == GraphVirtualKind::Application)
+        );
+        let collapsed_physical = expanded
+            .nodes
+            .iter()
+            .filter(|node| node.virtual_kind == GraphVirtualKind::None)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(collapsed_physical, base.nodes);
+        let collapsed = compute_layout(&base_request);
+        assert_eq!(collapsed.nodes, base.nodes);
+    }
+
+    #[test]
+    fn virtual_nodes_change_layout_signature_but_are_not_positioned_from_saved_pins() {
+        let virtual_nodes = vec![virtual_input(
+            "app:browser",
+            INTERNET_NODE_ID,
+            GraphVirtualKind::Application,
+            0,
+        )];
+        let inventory = layout_device_signature(&[], true);
+        let positions = BTreeMap::from([(
+            "app:browser".to_string(),
+            GraphPosition { x: 999.0, y: 999.0 },
+        )]);
+        let without = graph_input_signature(&inventory, &BTreeMap::new(), true, &[]);
+        let without_with_stray_pin = graph_input_signature(&inventory, &positions, true, &[]);
+        let with = graph_input_signature(&inventory, &positions, true, &virtual_nodes);
+        assert_eq!(without, without_with_stray_pin);
+        assert_ne!(without, with);
+        let result = compute_layout(&GraphLayoutRequest {
+            devices: Vec::new(),
+            manual_positions: positions,
+            include_internet: true,
+            virtual_nodes,
+            ..Default::default()
+        });
+        let app = result
+            .nodes
+            .iter()
+            .find(|node| node.id == "app:browser")
+            .expect("virtual app node");
+        assert!((app.x - 999.0).abs() > 1.0 && (app.y - 999.0).abs() > 1.0);
     }
 
     #[test]

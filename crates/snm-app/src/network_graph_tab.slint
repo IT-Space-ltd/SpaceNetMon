@@ -27,6 +27,8 @@ export struct NetworkGraphNodeRow {
     badge_new: bool,
     badge_unmanaged: bool,
     badge_services: int,
+    virtual_kind: int,
+    band: int,
 }
 
 export struct NetworkGraphEdgeRow {
@@ -376,8 +378,11 @@ export component NetworkGraphTab inherits Rectangle {
                     opacity: node.visual_opacity;
                     border-radius: node.corner_radius * 1px;
                     border-width: node.selected || node.assistant_highlighted ? 2px : node.gateway || node.this_computer || node.internet ? 1.5px : 1px;
-                    border-color: node.assistant_highlighted ? ItSpaceTheme.warning-text : node.selected ? ItSpaceTheme.accent : node.offline ? ItSpaceTheme.foreground.transparentize(0.52) : node.gateway ? ItSpaceTheme.download.transparentize(0.25) : node.this_computer ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.control-border;
-                    background: node.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.82) : node.selected ? ItSpaceTheme.accent.transparentize(0.84) : node.offline ? ItSpaceTheme.surface.transparentize(0.18) : ItSpaceTheme.surface-opaque.transparentize(0.04);
+                    property <bool> score_colored: node.virtual_kind == 1 && node.band >= 0;
+                    property <color> band_border: node.band == 2 ? ItSpaceTheme.danger.transparentize(0.25) : node.band == 1 ? ItSpaceTheme.warning.transparentize(0.3) : ItSpaceTheme.success.transparentize(0.34);
+                    property <color> band_fill: node.band == 2 ? ItSpaceTheme.danger-background : node.band == 1 ? ItSpaceTheme.warning.transparentize(0.82) : ItSpaceTheme.success.transparentize(0.86);
+                    border-color: node.assistant_highlighted ? ItSpaceTheme.warning-text : score_colored ? band_border : node.selected ? ItSpaceTheme.accent : node.offline ? ItSpaceTheme.foreground.transparentize(0.52) : node.gateway ? ItSpaceTheme.download.transparentize(0.25) : node.this_computer ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.control-border;
+                    background: node.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.82) : score_colored ? band_fill : node.selected ? ItSpaceTheme.accent.transparentize(0.84) : node.offline ? ItSpaceTheme.surface.transparentize(0.18) : ItSpaceTheme.surface-opaque.transparentize(0.04);
 
                     node_touch := TouchArea {
                         width: parent.width;
@@ -400,7 +405,7 @@ export component NetworkGraphTab inherits Rectangle {
                                 self.dragging = false;
                             }
                             if event.kind == PointerEventKind.up {
-                                if self.dragging && !node.internet {
+                                if self.dragging && !node.internet && node.virtual_kind == 0 {
                                     root.node_dragged(node.key, (node_card.drag_offset_x / 1px) / root.zoom, (node_card.drag_offset_y / 1px) / root.zoom);
                                     root.node_drag_finished(node.key);
                                 } else if !self.dragging {
@@ -412,7 +417,7 @@ export component NetworkGraphTab inherits Rectangle {
                             }
                         }
                         moved => {
-                            if self.pressed && !node.internet {
+                            if self.pressed && !node.internet && node.virtual_kind == 0 {
                                 if !self.dragging && (((self.absolute-position.x + self.mouse-x) - self.start_x) > 3px || ((self.absolute-position.x + self.mouse-x) - self.start_x) < -3px || ((self.absolute-position.y + self.mouse-y) - self.start_y) > 3px || ((self.absolute-position.y + self.mouse-y) - self.start_y) < -3px) {
                                     self.dragging = true;
                                 }
