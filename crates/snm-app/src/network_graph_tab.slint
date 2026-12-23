@@ -1,5 +1,6 @@
+import { LineEdit, CheckBox, ListView } from "std-widgets.slint";
 import { ItSpaceTheme } from "theme.slint";
-import { AppButton } from "controls.slint";
+import { AppButton, AppComboBox } from "controls.slint";
 
 export struct NetworkGraphNodeRow {
     key: string,
@@ -43,6 +44,20 @@ export struct NetworkGraphEdgeRow {
     upload_dominant: bool,
 }
 
+export struct NetworkGraphListRow {
+    key: string,
+    name: string,
+    ip: string,
+    mac: string,
+    vendor: string,
+    kind_label: string,
+    status: string,
+    last_seen: string,
+    findings: string,
+    traffic: string,
+    selected: bool,
+}
+
 component GraphBadge inherits Rectangle {
     in property <string> label;
     in property <color> text_color;
@@ -74,21 +89,76 @@ component GraphPanel inherits Rectangle {
     border-color: ItSpaceTheme.foreground.transparentize(0.88);
 }
 
+component GraphListHeader inherits Rectangle {
+    in property <string> title;
+    in property <int> column;
+    in property <int> active_column;
+    in property <bool> ascending;
+    callback clicked(int);
+    height: 30px;
+    border-radius: 5px;
+    background: touch.has-hover ? ItSpaceTheme.control-hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.column); }
+    }
+    Text {
+        x: 6px;
+        width: parent.width - 6px;
+        height: parent.height;
+        text: root.title + (root.active_column == root.column ? (root.ascending ? " ↑" : " ↓") : "");
+        color: root.active_column == root.column ? ItSpaceTheme.accent : ItSpaceTheme.foreground;
+        font-size: 11px;
+        font-weight: 750;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component GraphListText inherits Text {
+    color: ItSpaceTheme.foreground;
+    font-size: 11px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
 export component NetworkGraphTab inherits Rectangle {
     in property <[NetworkGraphNodeRow]> nodes: [];
     in property <[NetworkGraphEdgeRow]> edges: [];
+    in property <[NetworkGraphListRow]> list_rows: [];
     in property <string> status_text: "Network graph is waiting for device inventory";
     in property <string> counts_text: "0 devices";
+    in property <string> list_more_text: "";
     in property <bool> overlay_enabled: true;
     in property <string> hover_card_text: "";
     in property <string> legend_new_text: "";
     in property <string> legend_unmanaged_text: "";
     in property <string> legend_dashed_text: "";
     in property <string> legend_thickness_text: "";
+    in property <[string]> cluster_filter_model: [];
+    in-out property <int> view_index: 0;
+    in-out property <string> search_text: "";
+    in-out property <int> type_filter_index: 0;
+    in-out property <bool> online_only: false;
+    in-out property <bool> findings_only: false;
+    in-out property <bool> new_only: false;
+    in-out property <int> cluster_filter_index: 0;
+    in-out property <int> list_sort_column: 0;
+    in-out property <bool> list_sort_ascending: true;
     in-out property <float> pan_x: 0;
     in-out property <float> pan_y: 40;
     in-out property <float> zoom: 1;
     property <bool> legend_open: false;
+    property <length> list_col_name: 168px;
+    property <length> list_col_ip: 108px;
+    property <length> list_col_mac: 122px;
+    property <length> list_col_vendor: 158px;
+    property <length> list_col_type: 96px;
+    property <length> list_col_status: 72px;
+    property <length> list_col_last_seen: 142px;
+    property <length> list_col_findings: 72px;
+    property <length> list_col_traffic: 116px;
     callback node_clicked(string);
     callback node_hover_changed(string, bool);
     callback node_dragged(string, float, float);
@@ -96,13 +166,23 @@ export component NetworkGraphTab inherits Rectangle {
     callback auto_layout_requested();
     callback fit_requested(float, float);
     callback overlay_toggled(bool);
+    callback view_changed(int);
+    callback search_edited(string);
+    callback type_filter_selected(int);
+    callback online_only_toggled(bool);
+    callback findings_only_toggled(bool);
+    callback new_only_toggled(bool);
+    callback cluster_filter_selected(int);
+    callback clear_filters_requested();
+    callback list_sort_clicked(int);
+    callback list_row_clicked(string);
 
     VerticalLayout {
         padding: 8px;
         spacing: 8px;
 
         GraphPanel {
-            height: 78px;
+            height: 112px;
             VerticalLayout {
                 padding: 8px;
                 spacing: 6px;
@@ -121,6 +201,19 @@ export component NetworkGraphTab inherits Rectangle {
                         text: "Legend";
                         clicked => { root.legend_open = !root.legend_open; }
                     }
+                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    AppButton {
+                        text: "Graph";
+                        compact: true;
+                        prominent: root.view_index == 0;
+                        clicked => { root.view_changed(0); }
+                    }
+                    AppButton {
+                        text: "List";
+                        compact: true;
+                        prominent: root.view_index == 1;
+                        clicked => { root.view_changed(1); }
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
                         text: root.counts_text;
@@ -131,11 +224,58 @@ export component NetworkGraphTab inherits Rectangle {
                         overflow: elide;
                     }
                 }
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 6px;
+                    LineEdit {
+                        width: 190px;
+                        height: 32px;
+                        placeholder-text: "Search name, IP, host, vendor, MAC";
+                        text <=> root.search_text;
+                        edited(text) => { root.search_edited(text); }
+                    }
+                    AppComboBox {
+                        width: 132px;
+                        model: ["All types", "Unknown", "Laptop", "Desktop", "Phone", "Tablet", "TV", "Speaker", "Printer", "Router", "Switch / access point", "NAS", "Camera", "Game console", "Smart-home / IoT", "This computer"];
+                        current-index <=> root.type_filter_index;
+                        selected(_) => { root.type_filter_selected(self.current-index); }
+                    }
+                    CheckBox {
+                        width: 90px;
+                        text: "Online only";
+                        checked <=> root.online_only;
+                        toggled => { root.online_only_toggled(self.checked); }
+                    }
+                    CheckBox {
+                        width: 98px;
+                        text: "Has findings";
+                        checked <=> root.findings_only;
+                        toggled => { root.findings_only_toggled(self.checked); }
+                    }
+                    CheckBox {
+                        width: 52px;
+                        text: "New";
+                        checked <=> root.new_only;
+                        toggled => { root.new_only_toggled(self.checked); }
+                    }
+                    AppComboBox {
+                        width: 158px;
+                        model: root.cluster_filter_model;
+                        current-index <=> root.cluster_filter_index;
+                        selected(_) => { root.cluster_filter_selected(self.current-index); }
+                    }
+                    AppButton {
+                        text: "Clear filters";
+                        compact: true;
+                        clicked => { root.clear_filters_requested(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
                 Text {
-                    height: 20px;
+                    height: 18px;
                     text: "Logical visibility only: directly attached networks visible to this computer. The graph cannot show physical wiring, switches, access points, or other subnets. Type labels are guesses with confidence; lines are not cabling.";
                     color: ItSpaceTheme.foreground.transparentize(0.38);
-                    font-size: 10.5px;
+                    font-size: 10px;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -150,6 +290,7 @@ export component NetworkGraphTab inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: parent.height;
+                visible: root.view_index == 0;
                 background: ItSpaceTheme.background.transparentize(0.18);
                 clip: true;
 
@@ -459,6 +600,93 @@ export component NetworkGraphTab inherits Rectangle {
                     text: "No local network devices are known yet. Passive neighbour and mDNS discovery build the graph automatically; active scanning stays opt-in in Settings → Network graph.";
                     color: ItSpaceTheme.foreground.transparentize(0.4);
                     font-size: 13px;
+                }
+            }
+
+            if root.view_index == 1: Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                background: ItSpaceTheme.background.transparentize(0.18);
+                clip: true;
+
+                VerticalLayout {
+                    padding: 0px;
+                    spacing: 0px;
+                    Rectangle {
+                        height: 31px;
+                        background: ItSpaceTheme.surface;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 5px;
+                            GraphListHeader { title: "Name"; column: 0; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_name; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "IP"; column: 1; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_ip; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "MAC"; column: 2; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_mac; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Vendor"; column: 3; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_vendor; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Type"; column: 4; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_type; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Status"; column: 5; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_status; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Last seen"; column: 6; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_last_seen; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Findings"; column: 7; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_findings; clicked(index) => { root.list_sort_clicked(index); } }
+                            GraphListHeader { title: "Traffic (1 h)"; column: 8; active_column: root.list_sort_column; ascending: root.list_sort_ascending; width: root.list_col_traffic; clicked(index) => { root.list_sort_clicked(index); } }
+                        }
+                    }
+                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                    if root.list_rows.length == 0: Rectangle {
+                        height: 86px;
+                        Text {
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            text: "No devices match the current filters.";
+                            color: ItSpaceTheme.foreground.transparentize(0.4);
+                            font-size: 12px;
+                        }
+                    }
+                    ListView {
+                        vertical-stretch: 1;
+                        for row in root.list_rows: Rectangle {
+                            height: 34px;
+                            border-radius: 5px;
+                            background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : transparent;
+                            TouchArea {
+                                width: parent.width;
+                                height: parent.height;
+                                mouse-cursor: pointer;
+                                clicked => { root.list_row_clicked(row.key); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 5px;
+                                GraphListText { text: row.name; width: root.list_col_name; font-weight: 700; }
+                                GraphListText { text: row.ip; width: root.list_col_ip; color: ItSpaceTheme.info; }
+                                GraphListText { text: row.mac; width: root.list_col_mac; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
+                                GraphListText { text: row.vendor; width: root.list_col_vendor; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
+                                GraphListText { text: row.kind_label; width: root.list_col_type; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
+                                GraphListText { text: row.status; width: root.list_col_status; color: row.status == "online" ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.42); font-weight: 700; font-size: 10.5px; }
+                                GraphListText { text: row.last_seen; width: root.list_col_last_seen; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 10.5px; }
+                                GraphListText { text: row.findings; width: root.list_col_findings; color: row.findings == "0" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.warning-text; font-weight: row.findings == "0" ? 500 : 750; font-size: 10.5px; }
+                                GraphListText { text: row.traffic; width: root.list_col_traffic; color: row.traffic == "not measured" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.foreground; font-size: 10px; }
+                            }
+                        }
+                    }
+                    if root.list_more_text != "": Rectangle {
+                        height: 27px;
+                        background: ItSpaceTheme.surface;
+                        Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.list_more_text;
+                            color: ItSpaceTheme.warning-text;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
         }

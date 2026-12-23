@@ -4,7 +4,7 @@ slint::slint! {
     import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ScorecardTab, ScoreRow, ScoreMarkRow } from "scorecard_tab.slint";
     import { AssistantReviewPanel, AssistantFindingRow } from "assistant_review_panel.slint";
-    import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow } from "network_graph_tab.slint";
+    import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow, NetworkGraphListRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
@@ -1775,8 +1775,20 @@ slint::slint! {
         in-out property <bool> scorecard_clear_confirm: false;
         in-out property <[NetworkGraphNodeRow]> network_graph_nodes: [];
         in-out property <[NetworkGraphEdgeRow]> network_graph_edges: [];
+        in-out property <[NetworkGraphListRow]> network_graph_list_rows: [];
         in-out property <string> network_graph_status_text: "Network graph is waiting for device inventory";
         in-out property <string> network_graph_counts_text: "0 devices";
+        in-out property <string> network_graph_list_more_text: "";
+        in-out property <int> network_graph_view_index: 0;
+        in-out property <string> network_graph_search_text: "";
+        in-out property <int> network_graph_type_filter_index: 0;
+        in-out property <bool> network_graph_online_only: false;
+        in-out property <bool> network_graph_findings_only: false;
+        in-out property <bool> network_graph_new_only: false;
+        in-out property <int> network_graph_cluster_filter_index: 0;
+        in-out property <[string]> network_graph_cluster_filter_model: [];
+        in-out property <int> network_graph_list_sort_column: 0;
+        in-out property <bool> network_graph_list_sort_ascending: true;
         in-out property <bool> network_graph_overlay_enabled: true;
         in-out property <string> network_graph_hover_card_text: "";
         in-out property <string> network_graph_legend_new_text: "";
@@ -2035,6 +2047,16 @@ slint::slint! {
         callback network_graph_auto_layout();
         callback network_graph_fit(float, float);
         callback network_graph_overlay_toggled(bool);
+        callback network_graph_view_changed(int);
+        callback network_graph_search_edited(string);
+        callback network_graph_type_filter_selected(int);
+        callback network_graph_online_only_toggled(bool);
+        callback network_graph_findings_only_toggled(bool);
+        callback network_graph_new_only_toggled(bool);
+        callback network_graph_cluster_filter_selected(int);
+        callback network_graph_clear_filters();
+        callback network_graph_list_sort_clicked(int);
+        callback network_graph_list_row_clicked(string);
         callback network_graph_notify_changed(bool);
         callback network_device_save();
         callback network_device_copy_ip();
@@ -4030,8 +4052,20 @@ slint::slint! {
                         horizontal-stretch: 1;
                         nodes: root.network_graph_nodes;
                         edges: root.network_graph_edges;
+                        list_rows: root.network_graph_list_rows;
                         status_text: root.network_graph_status_text;
                         counts_text: root.network_graph_counts_text;
+                        list_more_text: root.network_graph_list_more_text;
+                        view_index <=> root.network_graph_view_index;
+                        search_text <=> root.network_graph_search_text;
+                        type_filter_index <=> root.network_graph_type_filter_index;
+                        online_only <=> root.network_graph_online_only;
+                        findings_only <=> root.network_graph_findings_only;
+                        new_only <=> root.network_graph_new_only;
+                        cluster_filter_index <=> root.network_graph_cluster_filter_index;
+                        cluster_filter_model: root.network_graph_cluster_filter_model;
+                        list_sort_column <=> root.network_graph_list_sort_column;
+                        list_sort_ascending <=> root.network_graph_list_sort_ascending;
                         overlay_enabled: root.network_graph_overlay_enabled;
                         hover_card_text: root.network_graph_hover_card_text;
                         legend_new_text: root.network_graph_legend_new_text;
@@ -4048,6 +4082,16 @@ slint::slint! {
                         auto_layout_requested() => { root.network_graph_auto_layout(); }
                         fit_requested(width, height) => { root.network_graph_fit(width, height); }
                         overlay_toggled(enabled) => { root.network_graph_overlay_toggled(enabled); }
+                        view_changed(index) => { root.network_graph_view_changed(index); }
+                        search_edited(text) => { root.network_graph_search_edited(text); }
+                        type_filter_selected(index) => { root.network_graph_type_filter_selected(index); }
+                        online_only_toggled(enabled) => { root.network_graph_online_only_toggled(enabled); }
+                        findings_only_toggled(enabled) => { root.network_graph_findings_only_toggled(enabled); }
+                        new_only_toggled(enabled) => { root.network_graph_new_only_toggled(enabled); }
+                        cluster_filter_selected(index) => { root.network_graph_cluster_filter_selected(index); }
+                        clear_filters_requested() => { root.network_graph_clear_filters(); }
+                        list_sort_clicked(column) => { root.network_graph_list_sort_clicked(column); }
+                        list_row_clicked(key) => { root.network_graph_list_row_clicked(key); }
                     }
 
                     if root.current_tab == 10: ScorecardTab {

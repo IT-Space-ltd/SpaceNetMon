@@ -490,6 +490,12 @@ if [ "$ID" = "NGX01" ]; then
     run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx01-gui" || exit 1
 fi
 
+if [ "$ID" = "NGX02" ]; then
+    run_step cargo test -p snm-app --lib network::graph_filter::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::layout_device_signature_tracks_effective_inventory -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx02-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

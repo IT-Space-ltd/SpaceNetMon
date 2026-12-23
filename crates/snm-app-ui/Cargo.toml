@@ -5,5 +5,13 @@ edition = "2024"
 description = "Space Net Monitor Slint UI definitions"
 license = "MIT"
 
+# The generated UI crate intentionally contains no unit tests or doctests.
+# Building an empty libtest target compiles the entire Slint expansion a second
+# time during workspace tests; the ordinary library dependency build already
+# validates the same code with far less memory.
+[lib]
+test = false
+doctest = false
+
 [dependencies]
 slint = { version = "1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }

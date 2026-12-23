@@ -23,9 +23,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 use snm_app_ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
     BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow,
-    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreMarkRow,
-    ScoreRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow,
-    SuggestedAdblockRow, TrayMenu, TrayPanel,
+    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphListRow, NetworkGraphNodeRow,
+    NetworkRow, ScoreMarkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow,
+    SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -2324,6 +2324,10 @@ struct AppState {
     network_graph_layout_in_flight: bool,
     network_graph_selected_id: Option<String>,
     network_graph_hovered_id: Option<String>,
+    network_graph_filter: network::graph_filter::GraphFilter,
+    network_graph_view_index: i32,
+    network_graph_list_sort_column: i32,
+    network_graph_list_sort_ascending: bool,
     lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
@@ -2454,6 +2458,10 @@ impl AppState {
             network_graph_layout_in_flight: false,
             network_graph_selected_id: None,
             network_graph_hovered_id: None,
+            network_graph_filter: network::graph_filter::GraphFilter::default(),
+            network_graph_view_index: 0,
+            network_graph_list_sort_column: 0,
+            network_graph_list_sort_ascending: true,
             lan_discovery,
             capture_state,
             flow_state,
@@ -7177,23 +7185,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move |key| {
             let Some(app) = weak.upgrade() else { return };
-            let key = key.to_string();
-            if key == network::graph::INTERNET_NODE_ID {
-                show_internet_node_details(&app);
-                return;
-            }
             let mut state = state.borrow_mut();
-            state.network_graph_selected_id = Some(key.clone());
-            state.network_graph_assistant_highlights.clear();
-            let device = state
-                .network_devices
-                .iter()
-                .find(|device| device.id == key)
-                .cloned();
-            update_network_graph_model(&app, &mut state);
-            if let Some(device) = device {
-                show_network_device_details(&app, &mut state, &device);
-            }
+            select_network_graph_device(&app, &mut state, key.to_string());
         }
     });
 
@@ -7339,6 +7332,131 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             state.network_graph_layout_applied_signature = 0;
             render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_view_changed({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_view_index = if index == 1 { 1 } else { 0 };
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_search_edited({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.query = text.to_string();
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_type_filter_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.kinds.clear();
+            if let Some(kind) = network_graph_kind_for_index(index) {
+                state.network_graph_filter.kinds.insert(kind);
+            }
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_online_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.online_only = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_findings_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.has_findings = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_new_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.new_only = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_cluster_filter_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.cluster = if index <= 0 {
+                String::new()
+            } else {
+                network_graph_cluster_values(&state.network_devices)
+                    .get(index as usize - 1)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_clear_filters({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter = network::graph_filter::GraphFilter::default();
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_list_sort_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |column| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let column = if (0..=8).contains(&column) { column } else { 0 };
+            if state.network_graph_list_sort_column == column {
+                state.network_graph_list_sort_ascending = !state.network_graph_list_sort_ascending;
+            } else {
+                state.network_graph_list_sort_column = column;
+                state.network_graph_list_sort_ascending = true;
+            }
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_list_row_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            select_network_graph_device(&app, &mut state, key.to_string());
         }
     });
 
@@ -14152,6 +14270,154 @@ fn network_graph_kind_for_index(index: i32) -> Option<network::DeviceKind> {
     }
 }
 
+fn network_graph_cluster_values(devices: &[network::NetworkDevice]) -> Vec<String> {
+    devices
+        .iter()
+        .map(|device| device.cluster.trim())
+        .filter(|cluster| !cluster.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+fn network_graph_filter_type_index(filter: &network::graph_filter::GraphFilter) -> i32 {
+    if filter.kinds.len() == 1 {
+        network_graph_kind_index(filter.kinds.iter().next().copied())
+    } else {
+        0
+    }
+}
+
+fn network_graph_filter_cluster_index(
+    devices: &[network::NetworkDevice],
+    filter: &network::graph_filter::GraphFilter,
+) -> i32 {
+    if filter.cluster.trim().is_empty() {
+        return 0;
+    }
+    network_graph_cluster_values(devices)
+        .iter()
+        .position(|cluster| cluster == filter.cluster.trim())
+        .map(|index| index as i32 + 1)
+        .unwrap_or(0)
+}
+
+fn sync_network_graph_view_properties(app: &AppWindow, state: &AppState) {
+    app.set_network_graph_view_index(state.network_graph_view_index);
+    app.set_network_graph_search_text(state.network_graph_filter.query.clone().into());
+    app.set_network_graph_type_filter_index(network_graph_filter_type_index(
+        &state.network_graph_filter,
+    ));
+    app.set_network_graph_online_only(state.network_graph_filter.online_only);
+    app.set_network_graph_findings_only(state.network_graph_filter.has_findings);
+    app.set_network_graph_new_only(state.network_graph_filter.new_only);
+    app.set_network_graph_cluster_filter_index(network_graph_filter_cluster_index(
+        &state.network_devices,
+        &state.network_graph_filter,
+    ));
+    app.set_network_graph_list_sort_column(state.network_graph_list_sort_column);
+    app.set_network_graph_list_sort_ascending(state.network_graph_list_sort_ascending);
+    let mut cluster_model = vec![SharedString::from("All clusters")];
+    cluster_model.extend(
+        network_graph_cluster_values(&state.network_devices)
+            .into_iter()
+            .map(SharedString::from),
+    );
+    set_model(
+        app,
+        "network_graph_cluster_filter_model",
+        cluster_model,
+        AppWindow::set_network_graph_cluster_filter_model,
+    );
+}
+
+fn network_graph_list_row(
+    item: network::graph_filter::GraphListItem,
+    selected_id: Option<&str>,
+) -> NetworkGraphListRow {
+    let traffic = item
+        .traffic_last_hour
+        .map(|volume| {
+            format!(
+                "↓ {} · ↑ {}",
+                assistant::settings::format_bytes(volume.rx),
+                assistant::settings::format_bytes(volume.tx)
+            )
+        })
+        .unwrap_or_else(|| "not measured".to_string());
+    NetworkGraphListRow {
+        key: item.id.clone().into(),
+        name: item.name.into(),
+        ip: if item.ip.is_empty() {
+            "no IP".into()
+        } else {
+            item.ip.into()
+        },
+        mac: if item.mac.is_empty() {
+            "unknown".into()
+        } else {
+            item.mac.into()
+        },
+        vendor: if item.vendor.is_empty() {
+            "unknown".into()
+        } else {
+            item.vendor.into()
+        },
+        kind_label: network_graph_kind_label(item.kind).into(),
+        status: if item.online { "online" } else { "offline" }.into(),
+        last_seen: if item.last_seen > 0 {
+            format_ts(item.last_seen).into()
+        } else {
+            "unknown".into()
+        },
+        findings: item.findings.to_string().into(),
+        traffic: traffic.into(),
+        selected: selected_id == Some(item.id.as_str()),
+    }
+}
+
+fn build_network_graph_list_rows(
+    devices: &[network::NetworkDevice],
+    filter: &network::graph_filter::GraphFilter,
+    graph_info: &network::graph_info::GraphInfoContext,
+    sort_column: i32,
+    ascending: bool,
+    selected_id: Option<&str>,
+) -> (Vec<NetworkGraphListRow>, usize, usize) {
+    let mut items = network::graph_filter::list_items(devices, filter, graph_info);
+    let matched = items.len();
+    network::graph_filter::sort_list_items(
+        &mut items,
+        network::graph_filter::GraphListColumn::from_index(sort_column),
+        ascending,
+    );
+    let omitted = network::graph_filter::cap_list_items(&mut items);
+    let rows = items
+        .into_iter()
+        .map(|item| network_graph_list_row(item, selected_id))
+        .collect();
+    (rows, matched, omitted)
+}
+
+fn select_network_graph_device(app: &AppWindow, state: &mut AppState, key: String) {
+    if key == network::graph::INTERNET_NODE_ID {
+        show_internet_node_details(app);
+        return;
+    }
+    state.network_graph_selected_id = Some(key.clone());
+    state.network_graph_assistant_highlights.clear();
+    let device = state
+        .network_devices
+        .iter()
+        .find(|device| device.id == key)
+        .cloned();
+    update_network_graph_model(app, state);
+    if let Some(device) = device {
+        show_network_device_details(app, state, &device);
+    }
+}
+
 fn network_graph_traffic_last_hour(
     state: &AppState,
     devices: &[network::NetworkDevice],
@@ -14314,6 +14580,35 @@ fn refresh_network_graph_if_visible(app: &AppWindow, state: &mut AppState) {
 
 fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     ensure_network_graph_layout(app, state);
+    sync_network_graph_view_properties(app, state);
+    let devices = state.network_devices.clone();
+    let include_traffic = state.network_graph_view_index == 1;
+    let graph_info = network_graph_info_context(state, &devices, include_traffic);
+    let (list_rows, matched_devices, omitted_list_rows) = build_network_graph_list_rows(
+        &devices,
+        &state.network_graph_filter,
+        &graph_info,
+        state.network_graph_list_sort_column,
+        state.network_graph_list_sort_ascending,
+        state.network_graph_selected_id.as_deref(),
+    );
+    set_model(
+        app,
+        "network_graph_list_rows",
+        list_rows,
+        AppWindow::set_network_graph_list_rows,
+    );
+    app.set_network_graph_list_more_text(
+        if omitted_list_rows > 0 {
+            format!(
+                "First {} matching rows shown; {omitted_list_rows} more matches are hidden by the row cap",
+                network::graph_filter::MAX_GRAPH_LIST_ROWS
+            )
+        } else {
+            String::new()
+        }
+        .into(),
+    );
     let Some(layout) = state.network_graph_layout.clone() else {
         set_model(
             app,
@@ -14327,11 +14622,15 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             Vec::<NetworkGraphEdgeRow>::new(),
             AppWindow::set_network_graph_edges,
         );
-        app.set_network_graph_counts_text("layout pending".into());
+        app.set_network_graph_counts_text(
+            format!(
+                "{matched_devices} of {} devices match · layout pending",
+                devices.len()
+            )
+            .into(),
+        );
         return;
     };
-    let devices = state.network_devices.clone();
-    let graph_info = network_graph_info_context(state, &devices, false);
     let device_by_id = devices
         .iter()
         .map(|device| (device.id.clone(), device.clone()))
@@ -14385,6 +14684,14 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             .get(&node.id)
             .map(|device| network::graph_info::node_badges(device, &graph_info))
             .unwrap_or_default();
+        let filtered_out = if node.internet {
+            !state.network_graph_filter.is_empty()
+        } else {
+            device_by_id
+                .get(&node.id)
+                .is_some_and(|device| !state.network_graph_filter.matches(device, &graph_info))
+        };
+        let visual_opacity = if filtered_out { 0.25 } else { visuals.opacity };
         rows.push(NetworkGraphNodeRow {
             key: node.id.clone().into(),
             ip: ip.into(),
@@ -14403,7 +14710,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             assistant_highlighted: state
                 .network_graph_assistant_highlights
                 .contains(node.id.as_str()),
-            visual_opacity: visuals.opacity,
+            visual_opacity,
             corner_radius: visuals.corner_radius,
             offline_label: visuals.offline_label.into(),
             badge_findings: badges.findings as i32,
@@ -14605,9 +14912,9 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     );
     let online = devices.iter().filter(|device| device.online).count();
     let mut counts = format!(
-        "{} nodes · {} devices · {} online",
-        layout.nodes.len(),
+        "{matched_devices} of {} devices match · {} nodes · {} online",
         devices.len(),
+        layout.nodes.len(),
         online
     );
     if layout.truncated_devices > 0 {
@@ -14619,7 +14926,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     app.set_network_graph_counts_text(counts.into());
     if !state.network_graph_layout_in_flight {
         app.set_network_graph_status_text(
-            "Drag nodes to pin positions locally; Auto layout clears pins. Hover builds the evidence card on demand, and Legend explains badges plus dashed/thickness semantics. Traffic overlay thickness uses exact captured bytes when measured and otherwise only connection-count evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
+            "Drag nodes to pin positions locally; Auto layout clears pins. Search/type/online/findings/new/cluster filters dim non-matching nodes at 25 percent without moving them or recomputing layout. Graph/List uses the same filters and selection; list rows are capped at 500. Hover builds the evidence card on demand, and Legend explains badges plus dashed/thickness semantics. Traffic overlay and list traffic use exact captured bytes when measured and otherwise only connection-count or not-measured evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
                 .into(),
         );
     }
@@ -17961,6 +18268,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Worker layout",
                     "Automatic placement is deterministic and computed on a worker thread. Drag nodes to pin positions locally; Auto layout clears pins and Fit frames the current graph. Pan with the canvas background, zoom with the −/+ buttons, and at most 500 nodes are shown.",
+                ),
+                detail_row(
+                    "Filters and list",
+                    "Search checks name, IP, hostname, vendor, and MAC text case-insensitively; MAC separators are ignored. Type, online, findings, new-device, and cluster filters dim non-matching graph nodes to 25 percent without moving them or recomputing layout. The counter reports matching devices out of local inventory. Graph/List shows the same filtered devices; list headers sort deterministically, row and node selection stay synchronized, and at most 500 list rows are rendered.",
                 ),
                 detail_row(
                     "Node details",
