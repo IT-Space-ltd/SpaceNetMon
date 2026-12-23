@@ -2658,6 +2658,8 @@ mod tests {
             },
             learning_status: "ready".into(),
             decision,
+            decision_source: None,
+            mark_not_applied_text: String::new(),
             suggestion: String::new(),
             features: [0.0; PREFERENCE_FEATURE_COUNT],
             context_facts: crate::scorecard::ContextFacts::default(),

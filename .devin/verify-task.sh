@@ -450,6 +450,15 @@ if [ "$ID" = "SX03" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx03-gui" || exit 1
 fi
 
+if [ "$ID" = "SX04" ]; then
+    run_step cargo test -p snm-app --lib scorecard::store::tests::resolve_feedback -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests::scoped_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests::clear_learned_and_reset_suggestions_remove_scoped_marks -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::resolved_feedback_maps -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_show_scoped_decision_source_and_exact_security_mark_text -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx04-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

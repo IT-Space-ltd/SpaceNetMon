@@ -279,6 +279,8 @@ mod tests {
             },
             learning_status: String::new(),
             decision: -1,
+            decision_source: None,
+            mark_not_applied_text: String::new(),
             suggestion: String::new(),
             features: [0.0; PREFERENCE_FEATURE_COUNT],
             context_facts: ContextFacts::default(),

@@ -18,6 +18,13 @@ export struct ScoreRow {
     selected: bool,
 }
 
+export struct ScoreMarkRow {
+    scope: string,
+    key: string,
+    decision: string,
+    expires: string,
+}
+
 component ScorePanel inherits Rectangle {
     background: ItSpaceTheme.surface;
     border-radius: 10px;
@@ -75,6 +82,31 @@ component ScoreChip inherits Rectangle {
     }
 }
 
+component ScoreTextButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 66px;
+    height: 24px;
+    border-radius: 6px;
+    background: touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
+    border-width: 1px;
+    border-color: ItSpaceTheme.control-border;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: ItSpaceTheme.foreground;
+        font-size: 11px;
+        font-weight: 700;
+    }
+}
+
 component ScoreBandBadge inherits Rectangle {
     in property <int> band;
     width: 96px;
@@ -107,6 +139,8 @@ component ScoreBandBadge inherits Rectangle {
 
 export component ScorecardTab inherits Rectangle {
     in property <[ScoreRow]> rows: [];
+    in property <[ScoreMarkRow]> marks: [];
+    in-out property <bool> marks_open: false;
     in property <string> high_count: "0";
     in property <string> review_count: "0";
     in property <string> low_count: "0";
@@ -137,6 +171,8 @@ export component ScorecardTab inherits Rectangle {
     callback new_this_week_toggled(bool);
     callback row_clicked(int);
     callback row_action(int, string);
+    callback marks_toggled();
+    callback mark_removed(int);
     callback column_layout_changed();
 
     VerticalLayout {
@@ -209,6 +245,13 @@ export component ScorecardTab inherits Rectangle {
                         current-index <=> root.mode_index;
                         selected(_) => { root.mode_selected(self.current-index); }
                     }
+                    AppButton {
+                        text: root.marks_open ? "Hide marks" : "Marks";
+                        clicked => {
+                            root.marks_open = !root.marks_open;
+                            root.marks_toggled();
+                        }
+                    }
                     ScoreChip {
                         text: "Needs review only";
                         symbol: "◆";
@@ -253,6 +296,58 @@ export component ScorecardTab inherits Rectangle {
                         font-size: 10.5px;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+                }
+            }
+        }
+
+        if root.marks_open: ScorePanel {
+            height: 170px;
+            clip: true;
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+                Rectangle {
+                    height: 28px;
+                    background: ItSpaceTheme.surface;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        ScoreHeaderText { text: "Scope"; width: 92px; }
+                        ScoreHeaderText { text: "Name"; horizontal-stretch: 1; }
+                        ScoreHeaderText { text: "Decision"; width: 92px; }
+                        ScoreHeaderText { text: "Expires"; width: 132px; }
+                        ScoreHeaderText { text: ""; width: 70px; }
+                    }
+                }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                if root.marks.length == 0: Text {
+                    height: 58px;
+                    text: "No app or destination marks. Use Looks fine in a scorecard detail panel to add one.";
+                    color: ItSpaceTheme.foreground.transparentize(0.4);
+                    font-size: 11.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for mark[i] in root.marks: Rectangle {
+                        height: 31px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            ScoreRowText { text: mark.scope; width: 92px; }
+                            ScoreRowText { text: mark.key; horizontal-stretch: 1; }
+                            ScoreRowText { text: mark.decision; width: 92px; }
+                            ScoreRowText { text: mark.expires; width: 132px; }
+                            ScoreTextButton {
+                                label: "Remove";
+                                clicked => { root.mark_removed(i); }
+                            }
+                        }
                     }
                 }
             }

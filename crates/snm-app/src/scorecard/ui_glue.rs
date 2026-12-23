@@ -6,7 +6,7 @@ use crate::geo::GeoResolver;
 use crate::models::Connection;
 use crate::security::BlacklistMatcher;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::context::{
@@ -16,6 +16,7 @@ use super::context_lines::{
     CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, context_lines,
     expected_destination_fact, install_folder_fact, program_file_changed_fact,
 };
+use super::factors::{factor_title, malware_port_description};
 use super::history::{ScoreHistoryPoint, history_day_label, load_history, trend_summary};
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
@@ -103,6 +104,10 @@ pub struct ScoredItem {
     pub result: ScoreResult,
     pub learning_status: String,
     pub decision: i32,
+    pub decision_source: Option<store::ScorecardFeedbackSource>,
+    /// Exact detail-panel explanation when a scoped looks-fine mark exists but
+    /// is deliberately not applied because S01/S02 evidence is active.
+    pub mark_not_applied_text: String,
     pub suggestion: String,
     pub features: PreferenceFeatures,
     /// Compact display-only context derived strictly after scoring. It is not
@@ -532,14 +537,27 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
     ));
     rows.push(detail_row("Main reason", item.main_reason()));
     rows.push(detail_row("Suggestion", item.suggestion.clone()));
-    rows.push(detail_row(
-        "Your decision",
-        match item.decision {
-            0 => "Marked: looks fine",
-            1 => "Marked: suspicious",
-            _ => "No decision recorded",
-        },
-    ));
+    let decision_text = match (item.decision, item.decision_source) {
+        (0, Some(store::ScorecardFeedbackSource::App)) => {
+            "Marked: looks fine (this app)".to_string()
+        }
+        (0, Some(store::ScorecardFeedbackSource::Destination)) => {
+            "Marked: looks fine (this destination)".to_string()
+        }
+        (1, Some(store::ScorecardFeedbackSource::App)) => {
+            "Marked: suspicious (this app)".to_string()
+        }
+        (1, Some(store::ScorecardFeedbackSource::Destination)) => {
+            "Marked: suspicious (this destination)".to_string()
+        }
+        (0, _) => "Marked: looks fine".to_string(),
+        (1, _) => "Marked: suspicious".to_string(),
+        _ => "No decision recorded".to_string(),
+    };
+    rows.push(detail_row("Your decision", decision_text));
+    if !item.mark_not_applied_text.is_empty() {
+        rows.push(detail_row("Your mark", item.mark_not_applied_text.clone()));
+    }
     if let Some(unusualness) = item.result.unusualness.as_ref() {
         rows.push(detail_row(
             "Unusualness",
@@ -819,11 +837,11 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         },
         detail_row(
             "Your decisions",
-            "Looks fine and Suspicious are explicit local feedback decisions. They affect only the R02/R03 score factors: looks fine subtracts attention points and suspicious adds them. Undo removes that decision. Watch uses the existing local Favorites feature and does not block anything. Using Block domain for a scored item also records a Suspicious decision because that is explicit negative feedback.",
+            "Looks fine can apply to this item, this app, or this destination with a 30-day, 1-year, or never expiry. Suspicious remains item feedback. They affect only the R02/R03 score factors: looks fine subtracts attention points and suspicious adds them. Item decisions take precedence over app marks, which take precedence over destination marks. An app or destination looks-fine mark is not applied while blocklist or malware-port evidence is active. Undo removes the decision or scoped mark that is currently applying. Watch uses the existing local Favorites feature and does not block anything. Using Block domain for a scored item also records a Suspicious decision because that is explicit negative feedback.",
         ),
         detail_row(
             "Suggestion model",
-            "After at least 30 decisions with at least 8 of each label, a small deterministic logistic-regression model trained only on this computer can say whether an item is similar to items you marked fine or suspicious. The suggestion is separate advice and never changes the score or band. Reset learned suggestions removes the model and daily score history while keeping decisions; Clear learned data removes learned behavior rows, decisions, the model, and history.",
+            "After at least 30 item decisions with at least 8 of each label, a small deterministic logistic-regression model trained only on this computer can say whether an item is similar to items you marked fine or suspicious. App and destination marks are never training samples. The suggestion is separate advice and never changes the score or band. Reset learned suggestions removes the model, scoped marks, and daily score history while keeping item decisions; Clear learned data removes learned behavior rows, decisions, scoped marks, the model, and history.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -837,6 +855,10 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
         detail_row(
+            "Marks list",
+            "The Marks button lists active app and destination marks with their scope, key, decision, expiry, and a Remove control. Expired marks are pruned by normal local maintenance.",
+        ),
+        detail_row(
             "Tray count",
             "When the tray setting is on, completed scoring runs publish the count of Review plus High-attention rows to the quick activity panel and Linux tray menu. Windows and macOS keep their native menus unchanged, so the panel is the only tray count surface there. Open Scorecard tab is available from the Linux tray menu.",
         ),
@@ -846,7 +868,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Clear learned data",
-            "Settings → Scorecard can clear local learned rows, feedback, model state, and daily score history. The control requires a second click so a single accidental click cannot erase them. Reset suggestions also removes the daily score history while keeping feedback decisions.",
+            "Settings → Scorecard can clear local learned rows, feedback, scoped marks, model state, and daily score history. The control requires a second click so a single accidental click cannot erase them. Reset suggestions also removes scoped marks and the daily score history while keeping item feedback decisions.",
         ),
     ]
 }
@@ -918,6 +940,90 @@ fn computer_learning_status(
 /// compressed domain index. The mutex protects only the tiny revision/Arc cell,
 /// never matcher lookups.
 pub type SharedBlacklistMatcher = Arc<Mutex<Option<(u64, Arc<BlacklistMatcher>)>>>;
+
+#[derive(Default)]
+struct ResolvedFeedbackMaps {
+    feedback: HashMap<String, i32>,
+    sources: HashMap<String, store::ScorecardFeedbackSource>,
+    blocked_texts: HashMap<String, String>,
+}
+
+struct ItemFeedbackInput {
+    app_key: String,
+    host_key: String,
+    security_factor: Option<&'static str>,
+}
+
+fn resolve_feedback_maps(
+    observations: &[ConnectionObservation<'_>],
+    item_feedback: &HashMap<String, i32>,
+    marks: &[store::ScorecardMark],
+    blacklist: Option<&BlacklistMatcher>,
+    now_unix: i64,
+) -> ResolvedFeedbackMaps {
+    let mut inputs = BTreeMap::<String, ItemFeedbackInput>::new();
+    for observation in observations {
+        let conn = observation.conn;
+        if conn.remote_port == 0 || conn.state.eq_ignore_ascii_case("LISTEN") {
+            continue;
+        }
+        let app_key = store::app_key(conn);
+        if app_key.is_empty() {
+            continue;
+        }
+        let Some(host_key) = store::destination_key(conn) else {
+            continue;
+        };
+        let item_key = format!("{app_key}|{host_key}");
+        let input = inputs.entry(item_key).or_insert_with(|| ItemFeedbackInput {
+            app_key,
+            host_key,
+            security_factor: None,
+        });
+        if input.security_factor.is_none() {
+            if blacklist.is_some_and(|matcher| matcher.match_entry(conn).is_some()) {
+                input.security_factor = Some("S01");
+            } else if malware_port_description(conn.remote_port, &conn.proto).is_some() {
+                input.security_factor = Some("S02");
+            }
+        }
+    }
+
+    let app_marks = marks
+        .iter()
+        .filter(|mark| mark.scope == store::ScorecardMarkScope::App)
+        .map(|mark| (mark.key.as_str(), mark))
+        .collect::<HashMap<_, _>>();
+    let destination_marks = marks
+        .iter()
+        .filter(|mark| mark.scope == store::ScorecardMarkScope::Destination)
+        .map(|mark| (mark.key.as_str(), mark))
+        .collect::<HashMap<_, _>>();
+    let mut output = ResolvedFeedbackMaps::default();
+    for (item_key, input) in inputs {
+        let resolution = store::resolve_feedback_detailed(
+            item_feedback.get(&item_key).copied(),
+            app_marks.get(input.app_key.as_str()).copied(),
+            destination_marks.get(input.host_key.as_str()).copied(),
+            now_unix,
+            input.security_factor,
+        );
+        if let (Some(label), Some(source)) = (resolution.label, resolution.source) {
+            output.feedback.insert(item_key.clone(), label);
+            output.sources.insert(item_key.clone(), source);
+        }
+        if let Some(factor) = resolution.blocked_security_factor {
+            output.blocked_texts.insert(
+                item_key,
+                format!(
+                    "Your mark is not applied because: {}.",
+                    factor_title(factor)
+                ),
+            );
+        }
+    }
+    output
+}
 
 fn compile_blacklist(db: &Db) -> BlacklistMatcher {
     let mut matcher = BlacklistMatcher::default();
@@ -1136,16 +1242,24 @@ fn run_scoring(
         })
         .collect::<std::collections::HashSet<_>>();
     let start_series = store::load_start_series_for_items(db, &start_items);
-    let feedback = store::load_feedback(db);
-    let preference_state = store::load_or_train_preference_model(db, request.now_unix);
     let blacklist = shared_blacklist_for_revision(db, &request.blacklist);
+    let item_feedback = store::load_feedback(db);
+    let marks = store::load_marks(db);
+    let feedback_maps = resolve_feedback_maps(
+        &observations,
+        &item_feedback,
+        &marks,
+        Some(blacklist.as_ref()),
+        request.now_unix,
+    );
+    let preference_state = store::load_or_train_preference_model(db, request.now_unix);
     let prefetch = Prefetch {
         catalog: Some(&resources.catalog),
         blacklist: Some(blacklist.as_ref()),
         geo: Some(request.geo.as_ref()),
         baselines: &baselines,
         start_series: &start_series,
-        feedback: &feedback,
+        feedback: &feedback_maps.feedback,
         learning_enabled,
     };
 
@@ -1382,6 +1496,12 @@ fn run_scoring(
                 result,
                 learning_status,
                 decision,
+                decision_source: feedback_maps.sources.get(&context.item_key).copied(),
+                mark_not_applied_text: feedback_maps
+                    .blocked_texts
+                    .get(&context.item_key)
+                    .cloned()
+                    .unwrap_or_default(),
                 suggestion,
                 features,
                 context_facts,
@@ -1488,6 +1608,8 @@ mod tests {
             },
             learning_status: "Learning active for this application".into(),
             decision: -1,
+            decision_source: None,
+            mark_not_applied_text: String::new(),
             suggestion: "-".into(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
             context_facts: crate::scorecard::ContextFacts::default(),
@@ -1497,6 +1619,124 @@ mod tests {
 
     fn item_keys(items: &[ScoredItem]) -> Vec<&str> {
         items.iter().map(|item| item.item_key.as_str()).collect()
+    }
+
+    fn feedback_test_connection(port: u16, host: &str) -> Connection {
+        Connection {
+            key: format!("feedback-{host}-{port}"),
+            app: "Firefox".into(),
+            exe: "/usr/bin/firefox".into(),
+            pid: 42,
+            proto: "tcp".into(),
+            local_ip: "192.0.2.2".into(),
+            local_port: 40_000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: port,
+            remote_host: host.into(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: "test".into(),
+            service_category: "test".into(),
+        }
+    }
+
+    fn feedback_observation(conn: &Connection) -> ConnectionObservation<'_> {
+        ConnectionObservation {
+            conn,
+            first_seen: 10,
+            last_seen: 20,
+            bytes: None,
+        }
+    }
+
+    fn fine_mark(scope: store::ScorecardMarkScope, key: &str) -> store::ScorecardMark {
+        store::ScorecardMark {
+            scope,
+            key: key.into(),
+            decision: 0,
+            expires_at: None,
+            created_at: 10,
+        }
+    }
+
+    #[test]
+    fn resolved_feedback_maps_apply_precedence_per_item() {
+        let conn = feedback_test_connection(443, "example.com");
+        let observations = [feedback_observation(&conn)];
+        let mut item_feedback = HashMap::new();
+        item_feedback.insert("firefox|example.com".to_string(), 1);
+        let marks = [
+            fine_mark(store::ScorecardMarkScope::App, "firefox"),
+            fine_mark(store::ScorecardMarkScope::Destination, "example.com"),
+        ];
+        let resolved = resolve_feedback_maps(&observations, &item_feedback, &marks, None, 100);
+        assert_eq!(resolved.feedback.get("firefox|example.com"), Some(&1));
+        assert_eq!(
+            resolved.sources.get("firefox|example.com"),
+            Some(&store::ScorecardFeedbackSource::Item)
+        );
+
+        let resolved = resolve_feedback_maps(&observations, &HashMap::new(), &marks, None, 100);
+        assert_eq!(resolved.feedback.get("firefox|example.com"), Some(&0));
+        assert_eq!(
+            resolved.sources.get("firefox|example.com"),
+            Some(&store::ScorecardFeedbackSource::App)
+        );
+
+        let destination_only = [fine_mark(
+            store::ScorecardMarkScope::Destination,
+            "example.com",
+        )];
+        let resolved =
+            resolve_feedback_maps(&observations, &HashMap::new(), &destination_only, None, 100);
+        assert_eq!(
+            resolved.sources.get("firefox|example.com"),
+            Some(&store::ScorecardFeedbackSource::Destination)
+        );
+    }
+
+    #[test]
+    fn resolved_feedback_maps_block_scoped_fine_marks_for_s01_and_s02_with_exact_text() {
+        let malware_conn = feedback_test_connection(135, "example.com");
+        let observations = [feedback_observation(&malware_conn)];
+        let marks = [fine_mark(store::ScorecardMarkScope::App, "firefox")];
+        let resolved = resolve_feedback_maps(&observations, &HashMap::new(), &marks, None, 100);
+        assert!(!resolved.feedback.contains_key("firefox|example.com"));
+        assert_eq!(
+            resolved
+                .blocked_texts
+                .get("firefox|example.com")
+                .map(String::as_str),
+            Some("Your mark is not applied because: Port linked to malware.")
+        );
+
+        let listed_conn = feedback_test_connection(443, "bad.example");
+        let observations = [feedback_observation(&listed_conn)];
+        let mut matcher = BlacklistMatcher::default();
+        matcher.add_entry(crate::models::BlacklistEntry {
+            id: 1,
+            kind: "domain".into(),
+            value: "bad.example".into(),
+            source: "test".into(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        });
+        let matcher = matcher.finish();
+        let marks = [fine_mark(
+            store::ScorecardMarkScope::Destination,
+            "bad.example",
+        )];
+        let resolved =
+            resolve_feedback_maps(&observations, &HashMap::new(), &marks, Some(&matcher), 100);
+        assert!(!resolved.feedback.contains_key("firefox|bad.example"));
+        assert_eq!(
+            resolved
+                .blocked_texts
+                .get("firefox|bad.example")
+                .map(String::as_str),
+            Some("Your mark is not applied because: Listed by a blocklist.")
+        );
     }
 
     #[test]
@@ -2242,6 +2482,23 @@ mod tests {
                 .iter()
                 .any(|row| row.label == "Your decision" && row.value == "Marked: looks fine")
         );
+    }
+
+    #[test]
+    fn details_show_scoped_decision_source_and_exact_security_mark_text() {
+        let mut scored = item("app|host", "App", "host.example", 30);
+        scored.decision = 0;
+        scored.decision_source = Some(store::ScorecardFeedbackSource::Destination);
+        scored.mark_not_applied_text =
+            "Your mark is not applied because: Port linked to malware.".into();
+        let details = score_detail_rows(Some(&scored), true);
+        assert!(details.iter().any(|row| {
+            row.label == "Your decision" && row.value == "Marked: looks fine (this destination)"
+        }));
+        assert!(details.iter().any(|row| {
+            row.label == "Your mark"
+                && row.value == "Your mark is not applied because: Port linked to malware."
+        }));
     }
 
     #[test]

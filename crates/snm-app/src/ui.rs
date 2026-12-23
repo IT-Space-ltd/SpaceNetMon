@@ -2,7 +2,7 @@ slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
-    import { ScorecardTab, ScoreRow } from "scorecard_tab.slint";
+    import { ScorecardTab, ScoreRow, ScoreMarkRow } from "scorecard_tab.slint";
     import { AssistantReviewPanel, AssistantFindingRow } from "assistant_review_panel.slint";
     import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
@@ -438,6 +438,9 @@ slint::slint! {
         in property <string> protection_verdict: "";
         in property <bool> score_visible: false;
         in property <int> score_decision: -1;
+        in-out property <bool> score_mark_choice_open: false;
+        in-out property <int> score_mark_scope_index: 0;
+        in-out property <int> score_mark_expiry_index: 0;
         in-out property <bool> rule_choice_open: false;
         in-out property <string> rule_choice_action: "Allow";
         in-out property <int> rule_destination_scope_index: 0;
@@ -460,6 +463,8 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback detail_score_mark_confirm();
+        callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_row(string);
@@ -914,6 +919,79 @@ slint::slint! {
                 }
             }
 
+        }
+
+        if root.score_mark_choice_open: Rectangle {
+            x: 12px;
+            y: 142px;
+            width: parent.width - 24px;
+            height: 262px;
+            border-radius: 10px;
+            background: ItSpaceTheme.surface-opaque;
+            border-width: 1px;
+            border-color: ItSpaceTheme.success.transparentize(0.35);
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text {
+                    text: "Looks fine";
+                    color: ItSpaceTheme.foreground;
+                    font-size: 15px;
+                    font-weight: 800;
+                    height: 21px;
+                }
+                Text {
+                    text: "Choose what this decision applies to.";
+                    color: ItSpaceTheme.foreground.transparentize(0.18);
+                    font-size: 11px;
+                    height: 15px;
+                }
+                Text {
+                    text: "Apply to";
+                    color: ItSpaceTheme.foreground.transparentize(0.3);
+                    font-size: 11px;
+                    height: 14px;
+                }
+                AppComboBox {
+                    height: 29px;
+                    model: ["This item", "This app", "This destination"];
+                    current-index <=> root.score_mark_scope_index;
+                }
+                Text {
+                    text: "Expiry";
+                    color: ItSpaceTheme.foreground.transparentize(0.3);
+                    font-size: 11px;
+                    height: 14px;
+                }
+                AppComboBox {
+                    height: 29px;
+                    model: ["30 days", "1 year", "never"];
+                    current-index <=> root.score_mark_expiry_index;
+                    enabled: root.score_mark_scope_index != 0;
+                }
+                Text {
+                    text: "Expiry applies to app and destination marks. Item decisions stay in the existing item feedback record.";
+                    color: ItSpaceTheme.foreground.transparentize(0.34);
+                    font-size: 10.5px;
+                    height: 28px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    DetailActionButton {
+                        label: "Cancel";
+                        clicked => { root.detail_score_mark_cancel(); }
+                    }
+                    DetailActionButton {
+                        label: "Looks fine";
+                        action_background: ItSpaceTheme.success.transparentize(0.76);
+                        action_color: ItSpaceTheme.success;
+                        clicked => { root.detail_score_mark_confirm(); }
+                    }
+                }
+            }
         }
 
         if root.rule_choice_open: Rectangle {
@@ -1375,6 +1453,9 @@ slint::slint! {
         in-out property <string> details_protection_verdict: "";
         in-out property <bool> details_score_visible: false;
         in-out property <int> details_score_decision: -1;
+        in-out property <bool> details_score_mark_choice_open: false;
+        in-out property <int> details_score_mark_scope_index: 0;
+        in-out property <int> details_score_mark_expiry_index: 0;
         in-out property <bool> details_rule_choice_open: false;
         in-out property <string> details_rule_choice_action: "Allow";
         in-out property <int> details_rule_destination_scope_index: 0;
@@ -1646,6 +1727,8 @@ slint::slint! {
         in-out property <length> event_col_time: 145px;
         in-out property <length> event_col_type: 110px;
         in-out property <[ScoreRow]> scorecard_rows: [];
+        in-out property <[ScoreMarkRow]> scorecard_mark_rows: [];
+        in-out property <bool> scorecard_marks_open: false;
         in-out property <string> scorecard_high_count: "0";
         in-out property <string> scorecard_review_count: "0";
         in-out property <string> scorecard_low_count: "0";
@@ -1748,6 +1831,8 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback detail_score_mark_confirm();
+        callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_text(string);
@@ -1911,6 +1996,8 @@ slint::slint! {
         callback scorecard_new_this_week_toggled(bool);
         callback scorecard_row_clicked(int);
         callback scorecard_row_action(int, string);
+        callback scorecard_marks_toggled();
+        callback scorecard_mark_removed(int);
         callback scorecard_learn_changed(bool);
         callback scorecard_days_selected(int);
         callback scorecard_clear_learned();
@@ -3936,6 +4023,8 @@ slint::slint! {
                         vertical-stretch: 1;
                         horizontal-stretch: 1;
                         rows: root.scorecard_rows;
+                        marks: root.scorecard_mark_rows;
+                        marks_open <=> root.scorecard_marks_open;
                         high_count: root.scorecard_high_count;
                         review_count: root.scorecard_review_count;
                         low_count: root.scorecard_low_count;
@@ -3966,6 +4055,8 @@ slint::slint! {
                         new_this_week_toggled(value) => { root.scorecard_new_this_week_toggled(value); }
                         row_clicked(index) => { root.scorecard_row_clicked(index); }
                         row_action(index, action) => { root.scorecard_row_action(index, action); }
+                        marks_toggled() => { root.scorecard_marks_toggled(); }
+                        mark_removed(index) => { root.scorecard_mark_removed(index); }
                         column_layout_changed() => { root.column_layout_changed(); }
                     }
 
@@ -5533,7 +5624,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, and daily score history. Reset suggestions removes the local suggestion model and daily score history; decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
+                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history. Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
                                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
@@ -5863,6 +5954,9 @@ slint::slint! {
             protection_verdict: root.details_protection_verdict;
             score_visible: root.details_score_visible;
             score_decision: root.details_score_decision;
+            score_mark_choice_open <=> root.details_score_mark_choice_open;
+            score_mark_scope_index <=> root.details_score_mark_scope_index;
+            score_mark_expiry_index <=> root.details_score_mark_expiry_index;
             rule_choice_open <=> root.details_rule_choice_open;
             rule_choice_action <=> root.details_rule_choice_action;
             rule_destination_scope_index <=> root.details_rule_destination_scope_index;
@@ -5885,6 +5979,8 @@ slint::slint! {
             detail_score_suspicious => { root.detail_score_suspicious(); }
             detail_score_watch => { root.detail_score_watch(); }
             detail_score_undo => { root.detail_score_undo(); }
+            detail_score_mark_confirm => { root.detail_score_mark_confirm(); }
+            detail_score_mark_cancel => { root.detail_score_mark_cancel(); }
             detail_rule_choice_confirm => { root.detail_rule_choice_confirm(); }
             detail_rule_choice_cancel => { root.detail_rule_choice_cancel(); }
             copy_detail_row(text) => { root.copy_detail_text(text); }

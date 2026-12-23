@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS score_feedback (
     label    INTEGER NOT NULL,
     features TEXT NOT NULL,
     ts       INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scorecard_marks (
+    scope      TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    decision   INTEGER NOT NULL,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, key));
 CREATE TABLE IF NOT EXISTS scorecard_history (
     item_key TEXT NOT NULL,
     day      INTEGER NOT NULL,

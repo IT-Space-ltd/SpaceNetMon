@@ -198,6 +198,15 @@ fn listed_by_blocklist(context: &ItemContext<'_>) -> Option<FactorHit> {
     })
 }
 
+pub(crate) fn malware_port_description(port: u16, proto: &str) -> Option<&'static str> {
+    MALWARE_PORTS
+        .iter()
+        .find(|(listed_port, listed_proto, _, _, _)| {
+            *listed_port == port && proto.eq_ignore_ascii_case(listed_proto)
+        })
+        .map(|(_, _, _, description, _)| *description)
+}
+
 fn malware_port(context: &ItemContext<'_>) -> Option<FactorHit> {
     if ports_missing(context) {
         return Some(inactive("S02", text::NO_PORT_REASON));
@@ -206,12 +215,8 @@ fn malware_port(context: &ItemContext<'_>) -> Option<FactorHit> {
         .remote_ports
         .iter()
         .find_map(|observed| {
-            MALWARE_PORTS
-                .iter()
-                .find(|(port, proto, _, _, _)| {
-                    *port == observed.port && observed.proto.eq_ignore_ascii_case(proto)
-                })
-                .map(|(_, _, _, description, _)| (observed, description))
+            malware_port_description(observed.port, &observed.proto)
+                .map(|description| (observed, description))
         })
         .map(|(observed, description)| {
             hit(

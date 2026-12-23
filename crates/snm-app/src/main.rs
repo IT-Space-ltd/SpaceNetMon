@@ -23,9 +23,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, Vec
 use snm_app_ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
     BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow,
-    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreRow,
-    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
-    TrayMenu, TrayPanel,
+    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreMarkRow,
+    ScoreRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow,
+    SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -6103,12 +6103,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.set_setting("filter", &state.filter);
                     app.set_current_tab(1);
                 }
-                "fine" | "suspicious" | "undo" => {
-                    let label = if action == "fine" { 0 } else { 1 };
+                "fine" => {
+                    refresh_scorecard_table(&app, &mut state);
+                    open_scorecard_item_details(&app, &mut state, &item);
+                    open_scorecard_mark_choice(&app);
+                }
+                "suspicious" | "undo" => {
                     if action == "undo" {
                         undo_scorecard_decision(&app, &mut state, &db, &item);
                     } else {
-                        apply_scorecard_decision(&app, &mut state, &db, &item, label);
+                        apply_scorecard_decision(&app, &mut state, &db, &item, 1);
                     }
                 }
                 "favorite" => {
@@ -6134,6 +6138,76 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => {}
             }
             refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_marks_toggled({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_scorecard_marks_open() {
+                refresh_scorecard_marks(&app, &db);
+            }
+        }
+    });
+
+    app.on_scorecard_mark_removed({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(mark) = active_scorecard_marks(&db).get(index as usize).cloned() else {
+                refresh_scorecard_marks(&app, &db);
+                return;
+            };
+            if !scorecard::remove_mark(&db, mark.scope, &mark.key) {
+                app.set_status_text("Could not remove the scorecard mark".into());
+                return;
+            }
+            refresh_scorecard_marks(&app, &db);
+            app.set_status_text(
+                format!(
+                    "Removed the {} mark; rescore is running",
+                    mark.scope.label()
+                )
+                .into(),
+            );
+            let mut state = state.borrow_mut();
+            let details_connection = app.get_details_context_kind().as_str() == "connection";
+            let selected_key = state.selected_conn_key.clone();
+            let mut details_decision_cleared = false;
+            for item in &mut state.scorecard_items {
+                let applies = match mark.scope {
+                    scorecard::ScorecardMarkScope::App => {
+                        item.decision_source == Some(scorecard::ScorecardFeedbackSource::App)
+                            && item.app_key == mark.key
+                    }
+                    scorecard::ScorecardMarkScope::Destination => {
+                        item.decision_source
+                            == Some(scorecard::ScorecardFeedbackSource::Destination)
+                            && item.host_key == mark.key
+                    }
+                };
+                if applies {
+                    item.decision = -1;
+                    item.decision_source = None;
+                    item.mark_not_applied_text.clear();
+                    details_decision_cleared |= details_connection
+                        && selected_key.as_deref() == Some(item.conn.key.as_str());
+                }
+            }
+            if details_decision_cleared {
+                app.set_details_score_decision(-1);
+            }
+            submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                false,
+            );
         }
     });
 
@@ -6206,10 +6280,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.scorecard_history_writer.clear();
             for item in &mut state.scorecard_items {
                 item.decision = -1;
+                item.decision_source = None;
+                item.mark_not_applied_text.clear();
                 item.suggestion = "-".into();
                 item.history.clear();
             }
             app.set_details_score_decision(-1);
+            refresh_scorecard_marks(&app, &db);
             state.scorecard_clear_clicked_at = None;
             app.set_scorecard_clear_confirm(false);
             db.log_event("settings", "Cleared learned scorecard behavior data");
@@ -6236,12 +6313,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut state = state.borrow_mut();
                 state.scorecard_history_writer.clear();
                 for item in &mut state.scorecard_items {
+                    if matches!(
+                        item.decision_source,
+                        Some(scorecard::ScorecardFeedbackSource::App)
+                            | Some(scorecard::ScorecardFeedbackSource::Destination)
+                    ) {
+                        item.decision = -1;
+                        item.decision_source = None;
+                    }
+                    item.mark_not_applied_text.clear();
                     item.suggestion = "-".into();
                     item.history.clear();
                 }
                 refresh_scorecard_table(&app, &mut state);
+                refresh_scorecard_marks(&app, &db);
                 app.set_status_text(
-                    "Reset learned scorecard suggestions and score history; decisions were kept"
+                    "Reset learned scorecard suggestions and score history; item decisions were kept"
                         .into(),
                 );
                 submit_scorecard_run_if_possible(
@@ -7644,17 +7731,44 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_detail_score_fine({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
-        let db = Arc::clone(&db);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let Some(conn) = selected_detail_connection(&app, &state) else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
-                apply_scorecard_decision(&app, &mut state, &db, &item, 0);
+            if scorecard_item_for_connection(&state.borrow(), &conn).is_some() {
+                open_scorecard_mark_choice(&app);
             } else {
                 app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_mark_confirm({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                app.set_details_score_mark_choice_open(false);
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
+                apply_scorecard_looks_fine_choice(&app, &mut state, &db, &item);
+            } else {
+                app.set_details_score_mark_choice_open(false);
+                app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_mark_cancel({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_details_score_mark_choice_open(false);
             }
         }
     });
@@ -8637,6 +8751,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             if let Some(app) = weak.upgrade() {
                 app.set_details_visible(false);
+                app.set_details_score_mark_choice_open(false);
                 app.set_details_rule_choice_open(false);
             }
         }
@@ -9840,6 +9955,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     scorecard::needs_review_count(result.review_count, result.high_count),
                 );
                 app.set_scorecard_learning_status(result.learning_status.clone().into());
+                if app.get_scorecard_marks_open() {
+                    refresh_scorecard_marks(&app, &db);
+                }
                 app.set_scorecard_status_text(
                     format!(
                         "Scored {} item rows at {}",
@@ -11944,6 +12062,100 @@ fn details_show_scorecard_item(
         && state.selected_conn_key.as_deref() == Some(item.conn.key.as_str())
 }
 
+fn active_scorecard_marks(db: &Db) -> Vec<scorecard::ScorecardMark> {
+    let now = now_unix();
+    scorecard::load_marks(db)
+        .into_iter()
+        .filter(|mark| mark.is_active(now))
+        .collect()
+}
+
+fn refresh_scorecard_marks(app: &AppWindow, db: &Db) {
+    let rows = active_scorecard_marks(db)
+        .into_iter()
+        .map(|mark| ScoreMarkRow {
+            scope: mark.scope.as_str().into(),
+            key: mark.key.into(),
+            decision: if mark.decision == 0 {
+                "Looks fine".into()
+            } else {
+                "Suspicious".into()
+            },
+            expires: mark
+                .expires_at
+                .map(format_unix_time)
+                .unwrap_or_else(|| "never".into())
+                .into(),
+        })
+        .collect::<Vec<_>>();
+    set_model(
+        app,
+        "scorecard_mark_rows",
+        rows,
+        AppWindow::set_scorecard_mark_rows,
+    );
+}
+
+fn scorecard_mark_expiry_for_index(index: i32) -> scorecard::ScorecardMarkExpiry {
+    match index {
+        0 => scorecard::ScorecardMarkExpiry::ThirtyDays,
+        1 => scorecard::ScorecardMarkExpiry::OneYear,
+        _ => scorecard::ScorecardMarkExpiry::Never,
+    }
+}
+
+fn open_scorecard_mark_choice(app: &AppWindow) {
+    app.set_details_score_mark_scope_index(0);
+    app.set_details_score_mark_expiry_index(0);
+    app.set_details_score_mark_choice_open(true);
+}
+
+fn apply_scorecard_looks_fine_choice(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    item: &scorecard::ScoredItem,
+) -> bool {
+    app.set_details_score_mark_choice_open(false);
+    let scope_index = app.get_details_score_mark_scope_index();
+    if scope_index == 0 {
+        return apply_scorecard_decision(app, state, db, item, 0);
+    }
+    let (scope, key) = if scope_index == 1 {
+        (scorecard::ScorecardMarkScope::App, item.app_key.as_str())
+    } else {
+        (
+            scorecard::ScorecardMarkScope::Destination,
+            item.host_key.as_str(),
+        )
+    };
+    if key.is_empty() {
+        app.set_status_text("This scorecard item has no usable app or destination key".into());
+        return false;
+    }
+    let expiry = scorecard_mark_expiry_for_index(app.get_details_score_mark_expiry_index());
+    if !scorecard::save_mark(db, scope, key, 0, expiry, now_unix()) {
+        app.set_status_text("Could not store the scorecard mark locally".into());
+        return false;
+    }
+    refresh_scorecard_marks(app, db);
+    app.set_status_text(
+        format!(
+            "Marked this {} as looking fine; rescore is running",
+            scope.label()
+        )
+        .into(),
+    );
+    submit_scorecard_run_if_possible(
+        state,
+        app.get_current_tab(),
+        app.window().is_visible(),
+        app.get_details_visible(),
+        false,
+    );
+    true
+}
+
 fn apply_scorecard_decision(
     app: &AppWindow,
     state: &mut AppState,
@@ -11971,6 +12183,8 @@ fn apply_scorecard_decision(
         .find(|stored| stored.item_key == item.item_key)
     {
         stored.decision = new_decision;
+        stored.decision_source = Some(scorecard::ScorecardFeedbackSource::Item);
+        stored.mark_not_applied_text.clear();
     }
     if details_show_scorecard_item(app, state, item) {
         app.set_details_score_decision(new_decision);
@@ -11997,16 +12211,30 @@ fn undo_scorecard_decision(
     db: &Db,
     item: &scorecard::ScoredItem,
 ) -> bool {
-    if !scorecard::delete_decision(db, &item.item_key) {
+    let removed = match item.decision_source {
+        Some(scorecard::ScorecardFeedbackSource::App) => {
+            scorecard::remove_mark(db, scorecard::ScorecardMarkScope::App, &item.app_key)
+        }
+        Some(scorecard::ScorecardFeedbackSource::Destination) => scorecard::remove_mark(
+            db,
+            scorecard::ScorecardMarkScope::Destination,
+            &item.host_key,
+        ),
+        _ => scorecard::delete_decision(db, &item.item_key),
+    };
+    if !removed {
         app.set_status_text("Could not remove the scorecard decision".into());
         return false;
     }
+    refresh_scorecard_marks(app, db);
     if let Some(stored) = state
         .scorecard_items
         .iter_mut()
         .find(|stored| stored.item_key == item.item_key)
     {
         stored.decision = -1;
+        stored.decision_source = None;
+        stored.mark_not_applied_text.clear();
     }
     if details_show_scorecard_item(app, state, item) {
         app.set_details_score_decision(-1);
@@ -18530,6 +18758,7 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_protection_verdict("".into());
     app.set_details_score_visible(false);
     app.set_details_score_decision(-1);
+    app.set_details_score_mark_choice_open(false);
     app.set_details_show_domain_action(false);
     app.set_details_rule_choice_open(false);
     app.set_details_kind("".into());
