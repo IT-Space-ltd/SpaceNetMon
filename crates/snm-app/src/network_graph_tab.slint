@@ -20,6 +20,12 @@ export struct NetworkGraphNodeRow {
     visual_opacity: float,
     corner_radius: float,
     offline_label: string,
+    badge_findings: int,
+    badge_severity: int,
+    badge_threat: bool,
+    badge_new: bool,
+    badge_unmanaged: bool,
+    badge_services: int,
 }
 
 export struct NetworkGraphEdgeRow {
@@ -33,6 +39,32 @@ export struct NetworkGraphEdgeRow {
     angle: float,
     thickness: float,
     kind: int,
+    style: int,
+    upload_dominant: bool,
+}
+
+component GraphBadge inherits Rectangle {
+    in property <string> label;
+    in property <color> text_color;
+    in property <color> fill_color;
+    width: max(18px, badge_text.preferred-width + 8px);
+    height: 13px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: text_color.transparentize(0.45);
+    background: fill_color;
+
+    badge_text := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        color: root.text_color;
+        font-size: 7.2px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
 }
 
 component GraphPanel inherits Rectangle {
@@ -48,10 +80,17 @@ export component NetworkGraphTab inherits Rectangle {
     in property <string> status_text: "Network graph is waiting for device inventory";
     in property <string> counts_text: "0 devices";
     in property <bool> overlay_enabled: true;
+    in property <string> hover_card_text: "";
+    in property <string> legend_new_text: "";
+    in property <string> legend_unmanaged_text: "";
+    in property <string> legend_dashed_text: "";
+    in property <string> legend_thickness_text: "";
     in-out property <float> pan_x: 0;
     in-out property <float> pan_y: 40;
     in-out property <float> zoom: 1;
+    property <bool> legend_open: false;
     callback node_clicked(string);
+    callback node_hover_changed(string, bool);
     callback node_dragged(string, float, float);
     callback node_drag_finished(string);
     callback auto_layout_requested();
@@ -77,6 +116,10 @@ export component NetworkGraphTab inherits Rectangle {
                     AppButton {
                         text: root.overlay_enabled ? "Traffic overlay on" : "Traffic overlay off";
                         clicked => { root.overlay_toggled(!root.overlay_enabled); }
+                    }
+                    AppButton {
+                        text: "Legend";
+                        clicked => { root.legend_open = !root.legend_open; }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
@@ -149,7 +192,34 @@ export component NetworkGraphTab inherits Rectangle {
                     height: max(1px, edge.thickness * root.zoom * 1px);
                     transform-rotation: edge.angle * 1deg;
                     border-radius: self.height / 2;
-                    background: edge.kind == 2 ? ItSpaceTheme.accent.transparentize(0.28) : edge.kind == 1 ? ItSpaceTheme.download.transparentize(0.5) : ItSpaceTheme.foreground.transparentize(0.82);
+                    background: edge.style == 1 ? transparent : edge.kind == 2 ? ItSpaceTheme.accent.transparentize(0.28) : edge.kind == 1 ? ItSpaceTheme.download.transparentize(0.5) : ItSpaceTheme.foreground.transparentize(0.82);
+
+                    if edge.style == 1: Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        for dash_index in [0, 1, 2, 3, 4, 5, 6, 7]: Rectangle {
+                            x: (parent.width / 8) * dash_index;
+                            y: 0px;
+                            width: parent.width / 14;
+                            height: parent.height;
+                            border-radius: self.height / 2;
+                            background: edge.kind == 2 ? ItSpaceTheme.accent.transparentize(0.28) : edge.kind == 1 ? ItSpaceTheme.download.transparentize(0.5) : ItSpaceTheme.foreground.transparentize(0.82);
+                        }
+                    }
+                    if edge.kind == 2 && edge.upload_dominant: Text {
+                        x: parent.width / 2 - 3px;
+                        y: -8px;
+                        width: 8px;
+                        height: 10px;
+                        text: ">";
+                        color: ItSpaceTheme.accent;
+                        font-size: 9px;
+                        font-weight: 900;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
 
                 for node in root.nodes: node_card := Rectangle {
@@ -177,6 +247,9 @@ export component NetworkGraphTab inherits Rectangle {
                         property <length> last_x;
                         property <length> last_y;
                         property <bool> dragging: false;
+                        changed has-hover => {
+                            root.node_hover_changed(node.key, self.has-hover);
+                        }
                         pointer-event(event) => {
                             if event.kind == PointerEventKind.down {
                                 self.start_x = self.absolute-position.x + self.mouse-x;
@@ -286,6 +359,60 @@ export component NetworkGraphTab inherits Rectangle {
                             }
                         }
                     }
+                    if node.badge_findings > 0 || node.badge_threat || node.badge_new || node.badge_unmanaged || node.badge_services > 0: HorizontalLayout {
+                        x: -48px;
+                        y: -15px;
+                        width: 184px;
+                        height: 14px;
+                        spacing: 2px;
+                        alignment: center;
+                        if node.badge_findings > 0: GraphBadge {
+                            label: node.badge_findings + " " + (node.badge_severity == 3 ? "high" : node.badge_severity == 2 ? "med" : "low");
+                            text_color: node.badge_severity == 3 ? ItSpaceTheme.danger : node.badge_severity == 2 ? ItSpaceTheme.warning-text : ItSpaceTheme.info;
+                            fill_color: node.badge_severity == 3 ? ItSpaceTheme.danger.transparentize(0.84) : node.badge_severity == 2 ? ItSpaceTheme.warning.transparentize(0.78) : ItSpaceTheme.info.transparentize(0.88);
+                        }
+                        if node.badge_threat: GraphBadge {
+                            label: "threat";
+                            text_color: ItSpaceTheme.danger;
+                            fill_color: ItSpaceTheme.danger.transparentize(0.84);
+                        }
+                        if node.badge_new: GraphBadge {
+                            label: "new";
+                            text_color: ItSpaceTheme.success;
+                            fill_color: ItSpaceTheme.success.transparentize(0.86);
+                        }
+                        if node.badge_unmanaged: GraphBadge {
+                            label: "no rules";
+                            text_color: ItSpaceTheme.warning-text;
+                            fill_color: ItSpaceTheme.warning.transparentize(0.78);
+                        }
+                        if node.badge_services > 0: GraphBadge {
+                            label: node.badge_services + " svc";
+                            text_color: ItSpaceTheme.info;
+                            fill_color: ItSpaceTheme.info.transparentize(0.88);
+                        }
+                    }
+                    if node_touch.has-hover && !root.hover_card_text.is-empty: Rectangle {
+                        width: 224px;
+                        height: 94px;
+                        x: screen_x > graph_canvas.width / 2 ? parent.width - 224px : 0px;
+                        y: screen_y > graph_canvas.height / 2 ? -100px : parent.height + 6px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.accent.transparentize(0.2);
+                        background: ItSpaceTheme.surface-opaque;
+                        Text {
+                            x: 8px;
+                            y: 7px;
+                            width: parent.width - 16px;
+                            height: parent.height - 14px;
+                            text: root.hover_card_text;
+                            color: ItSpaceTheme.foreground;
+                            font-size: 9.5px;
+                            vertical-alignment: top;
+                            overflow: elide;
+                        }
+                    }
                     if node.manual: Rectangle {
                         x: parent.width - 13px;
                         y: 5px;
@@ -293,6 +420,33 @@ export component NetworkGraphTab inherits Rectangle {
                         height: 7px;
                         border-radius: 3.5px;
                         background: ItSpaceTheme.accent;
+                    }
+                }
+
+                if root.legend_open: Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: min(380px, parent.width - 16px);
+                    height: 146px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ItSpaceTheme.control-border;
+                    background: ItSpaceTheme.surface-opaque;
+                    VerticalLayout {
+                        x: 10px;
+                        y: 9px;
+                        width: parent.width - 20px;
+                        spacing: 4px;
+                        Text {
+                            text: "Legend";
+                            color: ItSpaceTheme.foreground;
+                            font-size: 11px;
+                            font-weight: 800;
+                        }
+                        Text { text: root.legend_new_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
+                        Text { text: root.legend_unmanaged_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
+                        Text { text: root.legend_dashed_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
+                        Text { text: root.legend_thickness_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
                     }
                 }
 

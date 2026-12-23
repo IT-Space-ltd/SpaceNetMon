@@ -138,6 +138,7 @@ pub struct AssistantReviewResult {
     pub finished_unix_ms: i64,
     pub findings: Vec<AssistantFindingView>,
     pub item_findings: BTreeMap<String, super::review::ItemFindingsSummary>,
+    pub device_findings: BTreeMap<String, super::review::ItemFindingsSummary>,
     pub active_findings: usize,
     pub total_findings: usize,
     pub dismissed_findings: usize,
@@ -539,6 +540,7 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
     };
     let total_cases = cases.len();
     let item_findings = super::review::item_findings_index(&cases);
+    let device_findings = super::review::device_findings_index(&cases);
     let feedback_by_key = match store::feedback_entries(db) {
         Ok(entries) => entries
             .into_iter()
@@ -581,6 +583,7 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         finished_unix_ms: now_unix_millis(),
         findings: findings_out,
         item_findings,
+        device_findings,
         active_findings,
         total_findings,
         dismissed_findings,

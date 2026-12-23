@@ -3239,6 +3239,13 @@ pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
         .and_then(|cached| cached.clone())
 }
 
+pub fn with_last_firewall_status<R>(
+    read: impl FnOnce(Option<&snm_core::FirewallDaemonStatus>) -> R,
+) -> R {
+    let cached = LAST_FIREWALL_STATUS.lock().ok();
+    read(cached.as_ref().and_then(|status| status.as_ref()))
+}
+
 pub fn last_firewall_review_signature() -> Option<u64> {
     LAST_FIREWALL_STATUS.lock().ok().and_then(|cached| {
         cached

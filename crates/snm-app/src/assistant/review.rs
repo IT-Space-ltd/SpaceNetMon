@@ -1,4 +1,4 @@
-use super::facts::UnixMillis;
+use super::facts::{FactKey, FactValue, UnixMillis};
 use super::findings::{Finding, Severity, Subject, SubjectKind};
 use super::store::AssistantFindingState;
 use std::cmp::Ordering;
@@ -95,12 +95,13 @@ pub struct ItemFindingsSummary {
     pub first_case_id: String,
 }
 
-pub fn findings_for_item(
+fn findings_for_subject(
     latest_completed_review: Option<&[FindingCase]>,
     assistant_enabled: bool,
-    item_key: &str,
+    kind: SubjectKind,
+    subject_id: &str,
 ) -> Option<ItemFindingsSummary> {
-    if !assistant_enabled || item_key.is_empty() {
+    if !assistant_enabled || subject_id.is_empty() {
         return None;
     }
     let cases = latest_completed_review?;
@@ -108,7 +109,7 @@ pub fn findings_for_item(
     let mut max_severity: Option<Severity> = None;
     let mut first_case_id: Option<String> = None;
     for case in cases {
-        if case.subject.kind != SubjectKind::App || case.subject.id != item_key {
+        if case.subject.kind != kind || case.subject.id != subject_id {
             continue;
         }
         count = count.saturating_add(case.findings.len());
@@ -131,18 +132,102 @@ pub fn findings_for_item(
     })
 }
 
-pub(crate) fn item_findings_index(cases: &[FindingCase]) -> BTreeMap<String, ItemFindingsSummary> {
-    let item_keys = cases
+pub fn findings_for_item(
+    latest_completed_review: Option<&[FindingCase]>,
+    assistant_enabled: bool,
+    item_key: &str,
+) -> Option<ItemFindingsSummary> {
+    findings_for_subject(
+        latest_completed_review,
+        assistant_enabled,
+        SubjectKind::App,
+        item_key,
+    )
+}
+
+fn findings_index_for_kind(
+    cases: &[FindingCase],
+    kind: SubjectKind,
+) -> BTreeMap<String, ItemFindingsSummary> {
+    let subject_ids = cases
         .iter()
-        .filter(|case| case.subject.kind == SubjectKind::App)
+        .filter(|case| case.subject.kind == kind)
         .map(|case| case.subject.id.clone())
         .collect::<BTreeSet<_>>();
-    item_keys
+    subject_ids
         .into_iter()
-        .filter_map(|item_key| {
-            findings_for_item(Some(cases), true, &item_key).map(|summary| (item_key, summary))
+        .filter_map(|subject_id| {
+            findings_for_subject(Some(cases), true, kind, &subject_id)
+                .map(|summary| (subject_id, summary))
         })
         .collect()
+}
+
+pub(crate) fn item_findings_index(cases: &[FindingCase]) -> BTreeMap<String, ItemFindingsSummary> {
+    findings_index_for_kind(cases, SubjectKind::App)
+}
+
+fn fact_text<'a>(finding: &'a Finding, key: &str) -> Option<&'a str> {
+    let key = FactKey::new(key).ok()?;
+    match finding.facts.get(&key) {
+        Some(FactValue::Text(value)) => {
+            let value = value.trim();
+            (!value.is_empty()).then_some(value)
+        }
+        _ => None,
+    }
+}
+
+fn device_targets_for_finding(finding: &Finding) -> BTreeSet<&str> {
+    let targets = ["device_id", "other_device_id"]
+        .into_iter()
+        .filter_map(|key| fact_text(finding, key))
+        .collect::<BTreeSet<_>>();
+    if !targets.is_empty() {
+        return targets;
+    }
+    BTreeSet::from([finding.subject.id.as_str()])
+}
+
+pub(crate) fn device_findings_index(
+    cases: &[FindingCase],
+) -> BTreeMap<String, ItemFindingsSummary> {
+    let mut index = BTreeMap::<String, ItemFindingsSummary>::new();
+    for case in cases
+        .iter()
+        .filter(|case| case.subject.kind == SubjectKind::Device)
+    {
+        for finding in &case.findings {
+            for device_id in device_targets_for_finding(finding) {
+                let summary =
+                    index
+                        .entry(device_id.to_string())
+                        .or_insert_with(|| ItemFindingsSummary {
+                            count: 0,
+                            max_severity: Severity::Low,
+                            first_case_id: String::new(),
+                        });
+                summary.count = summary.count.saturating_add(1);
+                summary.max_severity = summary.max_severity.max(finding.severity);
+                if summary.first_case_id.is_empty() {
+                    summary.first_case_id = finding.stable_key().as_str().to_string();
+                }
+            }
+        }
+    }
+    index
+}
+
+pub fn prune_removed_cases_from_findings_indexes(
+    item_findings: &mut BTreeMap<String, ItemFindingsSummary>,
+    device_findings: &mut BTreeMap<String, ItemFindingsSummary>,
+    removed_case_ids: &BTreeSet<String>,
+) {
+    if removed_case_ids.is_empty() {
+        return;
+    }
+    item_findings.retain(|_, summary| !removed_case_ids.contains(&summary.first_case_id));
+    device_findings.retain(|_, summary| !removed_case_ids.contains(&summary.first_case_id));
 }
 
 pub fn compare_findings(left: &Finding, right: &Finding) -> Ordering {
@@ -243,7 +328,7 @@ fn merge_duplicate_finding(existing: &mut Finding, incoming: Finding) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::facts::FactMap;
+    use crate::assistant::facts::{FactKey, FactMap, FactValue};
     use crate::assistant::findings::{FindingKind, SubjectKind};
     use crate::assistant::playbooks::PlaybookReference;
 
@@ -392,6 +477,101 @@ mod tests {
             .expect("app item target is indexed");
         assert_eq!(summary.count, 1);
         assert_eq!(summary.first_case_id, target.stable_key().as_str());
+    }
+
+    #[test]
+    fn device_findings_index_contains_only_device_subject_case_targets() {
+        let low = finding(
+            "PB-N01",
+            SubjectKind::Device,
+            "mac:aa:bb:cc:dd:ee:ff",
+            Severity::Low,
+            100,
+        );
+        let high = finding(
+            "PB-N03",
+            SubjectKind::Device,
+            "mac:aa:bb:cc:dd:ee:ff",
+            Severity::High,
+            50,
+        );
+        let app = finding(
+            "PB-C01",
+            SubjectKind::App,
+            "browser|bad.example",
+            Severity::Medium,
+            10,
+        );
+        let cases = review_cases(vec![low, high.clone(), app]).expect("cases merge");
+        let index = device_findings_index(&cases);
+        assert_eq!(index.len(), 1);
+        let summary = index
+            .get("mac:aa:bb:cc:dd:ee:ff")
+            .expect("device target is indexed");
+        assert_eq!(summary.count, 2);
+        assert_eq!(summary.max_severity, Severity::High);
+        assert_eq!(summary.first_case_id, high.stable_key().as_str());
+    }
+
+    #[test]
+    fn device_findings_index_fans_out_composite_device_facts_to_both_devices() {
+        let mut composite = finding(
+            "PB-N04",
+            SubjectKind::Device,
+            "address-conflict:192.0.2.8:device-a:device-b",
+            Severity::Medium,
+            100,
+        );
+        for (key, value) in [("device_id", "device-a"), ("other_device_id", "device-b")] {
+            composite.facts.insert(
+                FactKey::new(key).expect("valid fact key"),
+                FactValue::Text(value.to_string()),
+            );
+        }
+        let direct = finding("PB-N05", SubjectKind::Device, "device-a", Severity::Low, 50);
+        let cases = review_cases(vec![composite.clone(), direct]).expect("cases merge");
+        let index = device_findings_index(&cases);
+
+        assert!(!index.contains_key("address-conflict:192.0.2.8:device-a:device-b"));
+        let first = index
+            .get("device-a")
+            .expect("first composite device is indexed");
+        assert_eq!(first.count, 2);
+        assert_eq!(first.max_severity, Severity::Medium);
+        assert_eq!(first.first_case_id, composite.stable_key().as_str());
+        let second = index
+            .get("device-b")
+            .expect("second composite device is indexed");
+        assert_eq!(second.count, 1);
+        assert_eq!(second.max_severity, Severity::Medium);
+        assert_eq!(second.first_case_id, composite.stable_key().as_str());
+    }
+
+    #[test]
+    fn prune_removed_cases_from_findings_indexes_removes_item_and_device_badges() {
+        let summary = |case_id: &str| ItemFindingsSummary {
+            count: 1,
+            max_severity: Severity::Medium,
+            first_case_id: case_id.to_string(),
+        };
+        let mut item_findings = BTreeMap::from([
+            ("item-removed".to_string(), summary("case-removed")),
+            ("item-kept".to_string(), summary("case-kept")),
+        ]);
+        let mut device_findings = BTreeMap::from([
+            ("device-removed".to_string(), summary("case-removed")),
+            ("device-kept".to_string(), summary("case-kept")),
+        ]);
+        prune_removed_cases_from_findings_indexes(
+            &mut item_findings,
+            &mut device_findings,
+            &BTreeSet::from(["case-removed".to_string()]),
+        );
+
+        assert!(!item_findings.contains_key("item-removed"));
+        assert!(!device_findings.contains_key("device-removed"));
+        assert!(item_findings.contains_key("item-kept"));
+        assert!(device_findings.contains_key("device-kept"));
     }
 
     #[test]

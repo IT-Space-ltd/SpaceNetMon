@@ -2323,6 +2323,7 @@ struct AppState {
     network_graph_layout_applied_signature: u64,
     network_graph_layout_in_flight: bool,
     network_graph_selected_id: Option<String>,
+    network_graph_hovered_id: Option<String>,
     lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
@@ -2452,6 +2453,7 @@ impl AppState {
             network_graph_layout_applied_signature: 0,
             network_graph_layout_in_flight: false,
             network_graph_selected_id: None,
+            network_graph_hovered_id: None,
             lan_discovery,
             capture_state,
             flow_state,
@@ -3602,9 +3604,11 @@ fn handle_assistant_dismiss_request(
             .position(|candidate| candidate.stable_key == finding.stable_key)
     {
         result.findings.remove(position);
-        result
-            .item_findings
-            .retain(|_, summary| summary.first_case_id != finding.stable_key);
+        assistant::review::prune_removed_cases_from_findings_indexes(
+            &mut result.item_findings,
+            &mut result.device_findings,
+            &BTreeSet::from([finding.stable_key.clone()]),
+        );
         result.total_findings = result.total_findings.saturating_sub(hidden_count);
         result.total_cases = result.total_cases.saturating_sub(1);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
@@ -3615,6 +3619,7 @@ fn handle_assistant_dismiss_request(
     refresh_assistant_panel(app, state);
     refresh_scorecard_table(app, state);
     refresh_open_details(app, state);
+    refresh_network_graph_if_visible(app, state);
     app.set_assistant_status_text(
         format!(
             "Dismissed {hidden_count} finding(s) {label}; stored only on this device. Restore is available in Settings > Assistant. {review_message}"
@@ -3678,13 +3683,15 @@ fn handle_assistant_mute_request(
             }
             !remove
         });
-        let removed_stable_keys = removed_stable_keys.into_iter().collect::<HashSet<_>>();
+        let removed_stable_keys = removed_stable_keys.into_iter().collect::<BTreeSet<_>>();
         for stable_key in &removed_stable_keys {
             state.assistant_expanded_keys.remove(stable_key);
         }
-        result
-            .item_findings
-            .retain(|_, summary| !removed_stable_keys.contains(&summary.first_case_id));
+        assistant::review::prune_removed_cases_from_findings_indexes(
+            &mut result.item_findings,
+            &mut result.device_findings,
+            &removed_stable_keys,
+        );
         result.total_findings = result.total_findings.saturating_sub(hidden_count);
         result.total_cases = result.total_cases.saturating_sub(removed_cases);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
@@ -3695,6 +3702,7 @@ fn handle_assistant_mute_request(
     refresh_assistant_panel(app, state);
     refresh_scorecard_table(app, state);
     refresh_open_details(app, state);
+    refresh_network_graph_if_visible(app, state);
     app.set_assistant_status_text(
         format!(
             "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Unmute individual keys in Settings > Assistant under Muted applications; Restore dismissed there still clears every dismissal and app mute. {review_message}"
@@ -4118,6 +4126,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_network_graph_overlay_enabled(
         db.get_setting(network::graph::GRAPH_OVERLAY_SETTING, "1") != "0",
     );
+    app.set_network_graph_legend_new_text(network::graph_info::LEGEND_NEW.into());
+    app.set_network_graph_legend_unmanaged_text(network::graph_info::LEGEND_UNMANAGED.into());
+    app.set_network_graph_legend_dashed_text(network::graph_info::LEGEND_DASHED.into());
+    app.set_network_graph_legend_thickness_text(network::graph_info::LEGEND_THICKNESS.into());
     let initial_network_device_notifications = network_device_notifications_enabled(&db);
     app.set_network_graph_notify(initial_network_device_notifications);
     app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
@@ -7185,6 +7197,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_network_graph_node_hover_changed({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key, hovered| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = key.to_string();
+            let mut state = state.borrow_mut();
+            if !hovered {
+                if state.network_graph_hovered_id.as_deref() == Some(key.as_str()) {
+                    state.network_graph_hovered_id = None;
+                    app.set_network_graph_hover_card_text("".into());
+                }
+                return;
+            }
+            state.network_graph_hovered_id = Some(key.clone());
+            let Some(device) = state.network_devices.iter().find(|device| device.id == key) else {
+                app.set_network_graph_hover_card_text("".into());
+                return;
+            };
+            let graph_info = network_graph_info_context(&state, &state.network_devices, true);
+            app.set_network_graph_hover_card_text(
+                network::graph_info::hover_text(device, &graph_info).into(),
+            );
+        }
+    });
+
     app.on_network_graph_node_dragged({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
@@ -9913,6 +9951,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 refresh_assistant_local_data_status(&app, &db);
                 refresh_scorecard_table(&app, &mut state);
                 refresh_open_details(&app, &mut state);
+                refresh_network_graph_if_visible(&app, &mut state);
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -14113,6 +14152,95 @@ fn network_graph_kind_for_index(index: i32) -> Option<network::DeviceKind> {
     }
 }
 
+fn network_graph_traffic_last_hour(
+    state: &AppState,
+    devices: &[network::NetworkDevice],
+) -> BTreeMap<String, network::graph_info::TrafficVolume> {
+    let capture = state
+        .capture_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now_minute = now_unix().max(0) as u64 / 60;
+    let oldest_minute = now_minute.saturating_sub(59);
+    let mut by_ip = HashMap::<String, network::graph_info::TrafficVolume>::new();
+    for (key, minutes) in capture.conn_minute_activity.iter() {
+        let Some(remote_ip) = network::graph_info::connection_key_remote_ip(key) else {
+            continue;
+        };
+        let Ok(parsed_ip) = remote_ip.parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let mut total = network::graph_info::TrafficVolume::default();
+        for (minute, bytes) in minutes {
+            if *minute < oldest_minute {
+                continue;
+            }
+            total.rx = total.rx.saturating_add(bytes.rx);
+            total.tx = total.tx.saturating_add(bytes.tx);
+        }
+        if total.total() > 0 {
+            let entry = by_ip.entry(parsed_ip.to_string()).or_default();
+            entry.rx = entry.rx.saturating_add(total.rx);
+            entry.tx = entry.tx.saturating_add(total.tx);
+        }
+    }
+    drop(capture);
+
+    let mut by_device = BTreeMap::new();
+    for device in devices {
+        let mut total = network::graph_info::TrafficVolume::default();
+        for address in device
+            .ipv4_addresses
+            .iter()
+            .chain(device.ipv6_addresses.iter())
+        {
+            let Ok(parsed_ip) = address.parse::<std::net::IpAddr>() else {
+                continue;
+            };
+            if let Some(bytes) = by_ip.get(&parsed_ip.to_string()) {
+                total.rx = total.rx.saturating_add(bytes.rx);
+                total.tx = total.tx.saturating_add(bytes.tx);
+            }
+        }
+        if total.total() > 0 {
+            by_device.insert(device.id.clone(), total);
+        }
+    }
+    by_device
+}
+
+fn network_graph_info_context(
+    state: &AppState,
+    devices: &[network::NetworkDevice],
+    include_traffic: bool,
+) -> network::graph_info::GraphInfoContext {
+    let traffic_last_hour = if include_traffic {
+        network_graph_traffic_last_hour(state, devices)
+    } else {
+        BTreeMap::new()
+    };
+    let prompts = LAST_FIREWALL_PROMPTS
+        .lock()
+        .map(|prompts| prompts.clone())
+        .unwrap_or_default();
+    let evidence = firewall_ui::with_last_firewall_status(|status| {
+        network::graph_info::collect_device_evidence(devices, status, &prompts, &traffic_last_hour)
+    });
+    network::graph_info::GraphInfoContext {
+        now_unix: now_unix(),
+        device_findings: if state.assistant_review_enabled {
+            state
+                .assistant_result
+                .as_ref()
+                .map(|result| result.device_findings.clone())
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        },
+        evidence,
+    }
+}
+
 fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
     let include_internet = app.get_network_graph_overlay_enabled();
     let inventory_signature =
@@ -14158,6 +14286,8 @@ fn graph_edge_row(
     y2: f32,
     thickness: f32,
     kind: i32,
+    style: i32,
+    upload_dominant: bool,
 ) -> NetworkGraphEdgeRow {
     let geometry = network::graph::edge_geometry(x1, y1, x2, y2);
     NetworkGraphEdgeRow {
@@ -14171,6 +14301,14 @@ fn graph_edge_row(
         angle: geometry.angle_degrees,
         thickness,
         kind,
+        style,
+        upload_dominant,
+    }
+}
+
+fn refresh_network_graph_if_visible(app: &AppWindow, state: &mut AppState) {
+    if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
+        update_network_graph_model(app, state);
     }
 }
 
@@ -14193,6 +14331,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         return;
     };
     let devices = state.network_devices.clone();
+    let graph_info = network_graph_info_context(state, &devices, false);
     let device_by_id = devices
         .iter()
         .map(|device| (device.id.clone(), device.clone()))
@@ -14242,6 +14381,10 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .get(&node.id)
                 .is_some_and(|device| !device.online);
         let visuals = network::graph::node_visuals(row_offline);
+        let badges = device_by_id
+            .get(&node.id)
+            .map(|device| network::graph_info::node_badges(device, &graph_info))
+            .unwrap_or_default();
         rows.push(NetworkGraphNodeRow {
             key: node.id.clone().into(),
             ip: ip.into(),
@@ -14263,6 +14406,12 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             visual_opacity: visuals.opacity,
             corner_radius: visuals.corner_radius,
             offline_label: visuals.offline_label.into(),
+            badge_findings: badges.findings as i32,
+            badge_severity: badges.severity as i32,
+            badge_threat: badges.threat,
+            badge_new: badges.is_new,
+            badge_unmanaged: badges.unmanaged,
+            badge_services: badges.services as i32,
         });
     }
 
@@ -14283,6 +14432,17 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             )
         })
         .collect::<HashMap<_, _>>();
+    let edge_style = |device_id: &str| -> i32 {
+        if graph_info
+            .evidence
+            .get(device_id)
+            .is_some_and(|evidence| evidence.blocked_or_prompt)
+        {
+            1
+        } else {
+            0
+        }
+    };
     let mut edges = Vec::new();
     let gateway_ids = layout
         .nodes
@@ -14295,7 +14455,16 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
         && let Some((x2, y2, ..)) = this_position
     {
-        edges.push(graph_edge_row(x1, y1, x2, y2, 1.0, 0));
+        edges.push(graph_edge_row(
+            x1,
+            y1,
+            x2,
+            y2,
+            1.0,
+            0,
+            edge_style(gateway_id),
+            false,
+        ));
     }
     for node in &layout.nodes {
         if node.gateway || node.this_computer || node.internet {
@@ -14319,12 +14488,30 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         if let Some(gateway_id) = gateway_id
             && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
         {
-            edges.push(graph_edge_row(x1, y1, x2, y2, 0.8, 0));
+            edges.push(graph_edge_row(
+                x1,
+                y1,
+                x2,
+                y2,
+                0.8,
+                0,
+                edge_style(&node.id),
+                false,
+            ));
         } else if let Some((x1, y1, ..)) = this_position {
             // Without a gateway the only honest topology statement is that this
             // computer observed the device; the UI text explicitly says these
             // logical lines are not physical wiring.
-            edges.push(graph_edge_row(x1, y1, x2, y2, 0.65, 0));
+            edges.push(graph_edge_row(
+                x1,
+                y1,
+                x2,
+                y2,
+                0.65,
+                0,
+                edge_style(&node.id),
+                false,
+            ));
         }
     }
     if app.get_network_graph_overlay_enabled() {
@@ -14337,7 +14524,9 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .and_then(|id| node_positions.get(id).copied())
                 .or(this_position);
             if let Some((x1, y1, ..)) = upstream {
-                edges.push(graph_edge_row(x1, y1, internet_x, internet_y, 1.25, 1));
+                edges.push(graph_edge_row(
+                    x1, y1, internet_x, internet_y, 1.25, 1, 0, false,
+                ));
             }
         }
         if let Some((this_x, this_y, ..)) = this_position {
@@ -14345,7 +14534,8 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .capture_state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut observations = HashMap::<String, (u32, u64)>::new();
+            let mut observations =
+                HashMap::<String, (u32, u64, network::graph_info::TrafficVolume)>::new();
             for conn in state.rows.values() {
                 if conn.remote_ip.is_empty() {
                     continue;
@@ -14353,31 +14543,37 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 let bytes = capture
                     .conn_bytes
                     .peek(&conn.key)
-                    .map(|bytes| bytes.rx.saturating_add(bytes.tx))
-                    .unwrap_or(0);
+                    .cloned()
+                    .unwrap_or_default();
+                let total_bytes = bytes.rx.saturating_add(bytes.tx);
                 let entry = observations.entry(conn.remote_ip.clone()).or_default();
                 entry.0 = entry.0.saturating_add(1);
-                entry.1 = entry.1.saturating_add(bytes);
+                entry.1 = entry.1.saturating_add(total_bytes);
+                entry.2.rx = entry.2.rx.saturating_add(bytes.rx);
+                entry.2.tx = entry.2.tx.saturating_add(bytes.tx);
             }
             drop(capture);
-            let mut device_traffic = BTreeMap::<String, (u32, u64)>::new();
+            let mut device_traffic =
+                BTreeMap::<String, (u32, u64, network::graph_info::TrafficVolume)>::new();
             for device in &devices {
-                let mut total = (0_u32, 0_u64);
+                let mut total = (0_u32, 0_u64, network::graph_info::TrafficVolume::default());
                 for address in device
                     .ipv4_addresses
                     .iter()
                     .chain(device.ipv6_addresses.iter())
                 {
-                    if let Some((connections, bytes)) = observations.get(address) {
+                    if let Some((connections, bytes, volume)) = observations.get(address) {
                         total.0 = total.0.saturating_add(*connections);
                         total.1 = total.1.saturating_add(*bytes);
+                        total.2.rx = total.2.rx.saturating_add(volume.rx);
+                        total.2.tx = total.2.tx.saturating_add(volume.tx);
                     }
                 }
                 if total.0 > 0 {
                     device_traffic.insert(device.id.clone(), total);
                 }
             }
-            for (device_id, (connections, bytes)) in device_traffic {
+            for (device_id, (connections, bytes, volume)) in device_traffic {
                 let Some((x2, y2, ..)) = node_positions.get(&device_id).copied() else {
                     continue;
                 };
@@ -14388,6 +14584,8 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     y2,
                     network::graph::traffic_thickness(connections, bytes),
                     2,
+                    edge_style(&device_id),
+                    volume.upload_dominant(),
                 ));
             }
         }
@@ -14421,7 +14619,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     app.set_network_graph_counts_text(counts.into());
     if !state.network_graph_layout_in_flight {
         app.set_network_graph_status_text(
-            "Drag nodes to pin positions locally; Auto layout clears pins. Traffic overlay thickness uses exact captured bytes when measured and otherwise only connection-count evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
+            "Drag nodes to pin positions locally; Auto layout clears pins. Hover builds the evidence card on demand, and Legend explains badges plus dashed/thickness semantics. Traffic overlay thickness uses exact captured bytes when measured and otherwise only connection-count evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
                 .into(),
         );
     }
@@ -17201,9 +17399,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         );
     }
 
-    if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
-        update_network_graph_model(app, state);
-    }
+    refresh_network_graph_if_visible(app, state);
     refresh_scorecard_table(app, state);
     apply_tray_panel_protection(panel, state);
     refresh_tray_protection_state();
@@ -17755,11 +17951,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("What you are seeing"),
                 detail_row(
                     "Nodes",
-                    "This computer, discovered local devices, gateways, and optionally one logical Internet placeholder. IP is above the device icon and the best local name is below it. Offline nodes are dimmed, use a sharper card shape, and carry an explicit offline text badge rather than relying on color alone.",
+                    "This computer, discovered local devices, gateways, and optionally one logical Internet placeholder. IP is above the device icon and the best local name is below it. Compact text badges report open Assistant findings/severity, threat-hit evidence, new devices, unmanaged forwarded devices, and open-service counts rather than relying on color alone. Hover a node for a bounded local evidence card. Offline nodes are dimmed, use a sharper card shape, and carry an explicit offline text badge.",
                 ),
                 detail_row(
                     "Logical lines",
-                    "Plain lines group devices behind the observed default gateway or, when no gateway is visible, behind this computer. They are logical visibility links, not physical wiring. The optional thicker overlay lines are current traffic from this computer to devices; thickness uses exact captured bytes when measured and otherwise bounded connection-count evidence.",
+                    "Plain lines group devices behind the observed default gateway or, when no gateway is visible, behind this computer. They are logical visibility links, not physical wiring. A dashed line means existing blocked-history or pending-prompt rows reference that device. The optional thicker overlay lines are current traffic from this computer to devices; thickness uses exact captured bytes when measured and otherwise bounded connection-count evidence, and an upload-direction marker appears only when measured upload exceeds download. The Legend button shows the exact local meanings.",
                 ),
                 detail_section("Layout and interaction"),
                 detail_row(

@@ -1778,6 +1778,11 @@ slint::slint! {
         in-out property <string> network_graph_status_text: "Network graph is waiting for device inventory";
         in-out property <string> network_graph_counts_text: "0 devices";
         in-out property <bool> network_graph_overlay_enabled: true;
+        in-out property <string> network_graph_hover_card_text: "";
+        in-out property <string> network_graph_legend_new_text: "";
+        in-out property <string> network_graph_legend_unmanaged_text: "";
+        in-out property <string> network_graph_legend_dashed_text: "";
+        in-out property <string> network_graph_legend_thickness_text: "";
         in-out property <float> network_graph_pan_x: 0;
         in-out property <float> network_graph_pan_y: 40;
         in-out property <float> network_graph_zoom: 1;
@@ -2024,6 +2029,7 @@ slint::slint! {
         callback scorecard_tray_changed(bool);
         callback scorecard_notify_changed(bool);
         callback network_graph_node_clicked(string);
+        callback network_graph_node_hover_changed(string, bool);
         callback network_graph_node_dragged(string, float, float);
         callback network_graph_node_drag_finished(string);
         callback network_graph_auto_layout();
@@ -4027,10 +4033,16 @@ slint::slint! {
                         status_text: root.network_graph_status_text;
                         counts_text: root.network_graph_counts_text;
                         overlay_enabled: root.network_graph_overlay_enabled;
+                        hover_card_text: root.network_graph_hover_card_text;
+                        legend_new_text: root.network_graph_legend_new_text;
+                        legend_unmanaged_text: root.network_graph_legend_unmanaged_text;
+                        legend_dashed_text: root.network_graph_legend_dashed_text;
+                        legend_thickness_text: root.network_graph_legend_thickness_text;
                         pan_x <=> root.network_graph_pan_x;
                         pan_y <=> root.network_graph_pan_y;
                         zoom <=> root.network_graph_zoom;
                         node_clicked(key) => { root.network_graph_node_clicked(key); }
+                        node_hover_changed(key, hovered) => { root.network_graph_node_hover_changed(key, hovered); }
                         node_dragged(key, dx, dy) => { root.network_graph_node_dragged(key, dx, dy); }
                         node_drag_finished(key) => { root.network_graph_node_drag_finished(key); }
                         auto_layout_requested() => { root.network_graph_auto_layout(); }
