@@ -17,6 +17,10 @@ use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
 use icons::IconCache;
 use models::{BlacklistEntry, Connection, Favorite, Snapshot};
+use network::device_sections::{
+    DeviceFindingCase, DeviceSectionEntry, DeviceSectionsInput, TRAFFIC_EMPTY, TRAFFIC_NOTE,
+    build_device_sections, visible_entries,
+};
 use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -2211,6 +2215,7 @@ struct CatalogCoverageUiState {
 }
 
 struct AppState {
+    db: Arc<Db>,
     rows: HashMap<String, Connection>,
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
     lan_devices: Vec<crate::models::LanDeviceInfo>,
@@ -2328,6 +2333,7 @@ struct AppState {
     network_graph_view_index: i32,
     network_graph_list_sort_column: i32,
     network_graph_list_sort_ascending: bool,
+    network_device_detail_expanded: BTreeSet<String>,
     lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
@@ -2336,6 +2342,7 @@ struct AppState {
 impl AppState {
     fn new(
         filter: String,
+        db: Arc<Db>,
         lan_discovery: network::discovery::SharedLanDiscoveryState,
         capture_state: crate::capture::SharedCaptureState,
         flow_state: crate::flow::SharedFlowCollectorState,
@@ -2343,6 +2350,7 @@ impl AppState {
         blacklist_snapshot_tx: Sender<u64>,
     ) -> Self {
         Self {
+            db,
             rows: HashMap::new(),
             interfaces: Vec::new(),
             lan_devices: Vec::new(),
@@ -2462,6 +2470,7 @@ impl AppState {
             network_graph_view_index: 0,
             network_graph_list_sort_column: 0,
             network_graph_list_sort_ascending: true,
+            network_device_detail_expanded: BTreeSet::new(),
             lan_discovery,
             capture_state,
             flow_state,
@@ -4392,6 +4401,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let state = Rc::new(RefCell::new(AppState::new(
         filter,
+        Arc::clone(&db),
         Arc::clone(&lan_discovery_state),
         Arc::clone(&capture_state),
         Arc::clone(&flow_state),
@@ -7171,6 +7181,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.network_graph_layout_applied_signature = 0;
             state.network_graph_selected_id = None;
             state.network_graph_assistant_highlights.clear();
+            state.network_device_detail_expanded.clear();
             db.log_event(
                 "settings",
                 &format!("cleared {removed} local LAN device records"),
@@ -7774,6 +7785,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.network_graph_selected_id = None;
             }
             state.network_graph_assistant_highlights.remove(&id);
+            let expansion_prefix = format!("{id}\u{1f}");
+            state
+                .network_device_detail_expanded
+                .retain(|key| !key.starts_with(&expansion_prefix));
             state.network_graph_layout_applied_signature = 0;
             app.set_details_visible(false);
             db.log_event(
@@ -8151,6 +8166,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         let firewall_tx = firewall_tx.clone();
         move |url| {
             let Some(app) = weak.upgrade() else { return };
+            if let Some(case_id) = url.strip_prefix("spacenetmon://assistant/case/") {
+                let mut state = state.borrow_mut();
+                open_assistant_case(&app, &mut state, case_id);
+                return;
+            }
+            if let Some(section) = url.strip_prefix("spacenetmon://network-device-section/") {
+                let mut state = state.borrow_mut();
+                if app.get_details_context_kind().as_str() == "network-device" {
+                    let device_id = app.get_details_item_key().to_string();
+                    let key = network_device_detail_expansion_key(&device_id, section);
+                    if !state.network_device_detail_expanded.insert(key.clone()) {
+                        state.network_device_detail_expanded.remove(&key);
+                    }
+                    if let Some(device) = detail_network_device(&app, &state) {
+                        show_network_device_details(&app, &mut state, &device);
+                    }
+                }
+                return;
+            }
             if let Some(target) = url.strip_prefix("spacenetmon://firewall/") {
                 if target == "rules/destination" || target == "rules/application" {
                     let filter = if target == "rules/destination" {
@@ -14994,9 +15028,180 @@ fn detail_network_device(app: &AppWindow, state: &AppState) -> Option<network::N
         .cloned()
 }
 
+fn network_device_ip_strings(device: &network::NetworkDevice) -> Vec<String> {
+    device
+        .ipv4_addresses
+        .iter()
+        .chain(device.ipv6_addresses.iter())
+        .filter_map(|address| {
+            address
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .ok()
+                .map(|parsed| parsed.to_string())
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn assistant_severity_text(severity: assistant::findings::Severity) -> &'static str {
+    match severity {
+        assistant::findings::Severity::Low => "Low",
+        assistant::findings::Severity::Medium => "Medium",
+        assistant::findings::Severity::High => "High",
+    }
+}
+
+fn network_device_finding_input(
+    state: &AppState,
+    device_id: &str,
+) -> (usize, String, Vec<DeviceFindingCase>) {
+    if !state.assistant_review_enabled {
+        return (0, String::new(), Vec::new());
+    }
+    let Some(result) = state.assistant_result.as_ref() else {
+        return (0, String::new(), Vec::new());
+    };
+    let Some(summary) = result.device_findings.get(device_id) else {
+        return (0, String::new(), Vec::new());
+    };
+    let severity = assistant_severity_text(summary.max_severity).to_string();
+    let case_ids = if summary.case_ids.is_empty() {
+        vec![summary.first_case_id.clone()]
+    } else {
+        summary.case_ids.clone()
+    };
+    let cases = case_ids
+        .into_iter()
+        .filter(|case_id| !case_id.is_empty())
+        .map(|case_id| {
+            if let Some(view) = result.findings.iter().find(|view| {
+                view.stable_key == case_id
+                    || view
+                        .finding_keys
+                        .iter()
+                        .any(|finding_key| finding_key == &case_id)
+            }) {
+                DeviceFindingCase {
+                    open_key: view.stable_key.clone(),
+                    severity_label: view.severity_label.clone(),
+                    title: view.title.clone(),
+                    present_in_review_panel: true,
+                }
+            } else {
+                DeviceFindingCase {
+                    open_key: case_id,
+                    severity_label: severity.clone(),
+                    title: String::new(),
+                    present_in_review_panel: false,
+                }
+            }
+        })
+        .collect();
+    (summary.count, severity, cases)
+}
+
+fn network_device_sections_input(
+    state: &AppState,
+    device: &network::NetworkDevice,
+) -> DeviceSectionsInput {
+    let addresses = network_device_ip_strings(device);
+    let activity_groups = state.db.connection_activity_groups_for_remote_ips_since(
+        &addresses,
+        now_unix().saturating_sub(24 * 60 * 60),
+    );
+    let (forwarded_talkers, forwarded_sample_pending, forwarded_idle_timeout_seconds): (
+        Vec<snm_core::ForwardedDeviceTrafficCounter>,
+        bool,
+        u32,
+    ) = firewall_ui::with_last_firewall_status(|status| {
+        status
+            .map(|status| {
+                (
+                    status.forwarding_traffic.top_talkers.clone(),
+                    status.forwarding_traffic.sample_pending,
+                    status.forwarding_traffic.top_talker_idle_timeout_seconds,
+                )
+            })
+            .unwrap_or_default()
+    });
+    let port_names = device
+        .open_ports
+        .iter()
+        .filter_map(|port| {
+            assistant::evidence::port_service_name(*port, "tcp")
+                .map(|name| (*port, name.to_string()))
+        })
+        .collect();
+    let (findings_count, findings_max_severity, findings) =
+        network_device_finding_input(state, &device.id);
+    DeviceSectionsInput {
+        activity_groups,
+        forwarded_talkers,
+        forwarded_sample_pending,
+        forwarded_idle_timeout_seconds,
+        port_names,
+        findings_count,
+        findings_max_severity,
+        findings,
+    }
+}
+
+fn network_device_detail_expansion_key(device_id: &str, section: &str) -> String {
+    format!("{device_id}\u{1f}{section}")
+}
+
+fn append_network_device_section_entries(
+    rows: &mut Vec<DetailRow>,
+    state: &AppState,
+    device_id: &str,
+    section: &str,
+    label: &str,
+    entries: &[DeviceSectionEntry],
+    empty_text: &str,
+) {
+    if entries.is_empty() {
+        rows.push(detail_row(label, empty_text));
+        return;
+    }
+    let key = network_device_detail_expansion_key(device_id, section);
+    let expanded = state.network_device_detail_expanded.contains(&key);
+    let (visible, hidden) = visible_entries(entries, expanded);
+    for entry in visible {
+        let mut row = detail_row(label, &entry.text);
+        if let Some(case_key) = entry.assistant_case_key {
+            row.action_url = format!("spacenetmon://assistant/case/{case_key}").into();
+            row.action_label = scorecard::OPEN_IN_ASSISTANT_LABEL.into();
+        }
+        rows.push(row);
+    }
+    let toggle_url = format!("spacenetmon://network-device-section/{section}");
+    if hidden > 0 {
+        let value = if expanded {
+            format!("{hidden} more outside the 50-entry detail cap")
+        } else {
+            format!("{hidden} more")
+        };
+        rows.push(detail_action_row(
+            label,
+            &value,
+            &toggle_url,
+            if expanded { "Show less" } else { "Show more" },
+        ));
+    } else if expanded && entries.len() > 5 {
+        rows.push(detail_action_row(
+            label,
+            &format!("Showing all {} entries", entries.len()),
+            &toggle_url,
+            "Show less",
+        ));
+    }
+}
+
 fn show_network_device_details(
     app: &AppWindow,
-    _state: &mut AppState,
+    state: &mut AppState,
     device: &network::NetworkDevice,
 ) {
     let keep_edit_open = app.get_details_context_kind().as_str() == "network-device"
@@ -15015,22 +15220,9 @@ fn show_network_device_details(
         .user_kind
         .map(network_graph_kind_label)
         .unwrap_or("automatic");
-    let services = if device.mdns_services.is_empty() {
-        "-".to_string()
-    } else {
-        device.mdns_services.join("\n")
-    };
-    let open_ports = if device.open_ports.is_empty() {
-        "none observed by active discovery".to_string()
-    } else {
-        device
-            .open_ports
-            .iter()
-            .map(u16::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let rows = vec![
+    let input = network_device_sections_input(state, device);
+    let sections = build_device_sections(device, &input);
+    let mut rows = vec![
         detail_section("Identity"),
         detail_row("Stable id", &device.id),
         detail_row("IPv4", &device.ipv4_addresses.join("\n")),
@@ -15040,7 +15232,6 @@ fn show_network_device_details(
         detail_row("Hostname", &device.hostname),
         detail_row("mDNS name", &device.mdns_name),
         detail_row("mDNS model", &device.mdns_model),
-        detail_row("mDNS services", &services),
         detail_row("Interface", &device.interface),
         detail_row("Cluster", &device.cluster),
         detail_row("Gateway", if device.gateway { "yes" } else { "no" }),
@@ -15056,18 +15247,107 @@ fn show_network_device_details(
             },
         ),
         detail_row("User type", user_kind),
-        detail_row("Open TCP ports", &open_ports),
-        detail_row("SSDP server", &device.ssdp_server),
-        detail_row("SSDP type", &device.ssdp_type),
-        detail_section("Presence and privacy"),
-        detail_row("Online", if device.online { "yes" } else { "no" }),
-        detail_row("First seen", &format_ts(device.first_seen)),
-        detail_row("Last seen", &format_ts(device.last_seen)),
-        detail_row(
-            "Limits",
-            "Visibility is limited to directly attached networks this computer can observe. The graph cannot show physical wiring, switches, access points, or other subnets. Vendor/type evidence is a guess, not proof of identity; MACs can be randomized or spoofed. Device data remains local.",
-        ),
     ];
+
+    rows.push(detail_section("Traffic (24h)"));
+    rows.push(detail_row("Scope", TRAFFIC_NOTE));
+    rows.push(detail_row(
+        "Count basis",
+        "Counts group distinct stored local connection rows, not repeated connect attempts.",
+    ));
+    let history_retention = history_retention_secs_for_index(state.history_index);
+    if history_retention < 24 * 60 * 60 {
+        rows.push(detail_row(
+            "History coverage",
+            &format!(
+                "Only {} hours of connection history are retained; older activity is unavailable.",
+                history_retention / 3600
+            ),
+        ));
+    }
+    if let Some(summary) = &sections.forwarded_summary {
+        rows.push(detail_row("Forwarded traffic", summary));
+    }
+    if let Some(limit) = &sections.forwarded_limit {
+        rows.push(detail_row("Forwarded limits", limit));
+    }
+    if sections.applications.is_empty() && sections.destinations.is_empty() {
+        rows.push(detail_row("Connections", TRAFFIC_EMPTY));
+    } else {
+        append_network_device_section_entries(
+            &mut rows,
+            state,
+            &device.id,
+            "traffic-applications",
+            "Applications",
+            &sections.applications,
+            "none in local 24-hour connection history",
+        );
+        append_network_device_section_entries(
+            &mut rows,
+            state,
+            &device.id,
+            "traffic-destinations",
+            "Destinations",
+            &sections.destinations,
+            "none in local 24-hour connection history",
+        );
+    }
+
+    rows.push(detail_section("Services"));
+    append_network_device_section_entries(
+        &mut rows,
+        state,
+        &device.id,
+        "service-open-ports",
+        "Open ports",
+        &sections.open_ports,
+        "none observed by active discovery",
+    );
+    append_network_device_section_entries(
+        &mut rows,
+        state,
+        &device.id,
+        "service-mdns",
+        "mDNS services",
+        &sections.mdns_services,
+        "none observed",
+    );
+    rows.push(detail_row("SSDP server", &sections.ssdp_server));
+    rows.push(detail_row("SSDP type", &sections.ssdp_type));
+
+    rows.push(detail_section("History"));
+    rows.push(detail_row("First seen", &sections.first_seen));
+    rows.push(detail_row("Last seen", &sections.last_seen));
+    rows.push(detail_row(
+        "Online/offline since",
+        &sections.online_offline_since,
+    ));
+    rows.push(detail_row("Address history", &sections.address_history));
+
+    rows.push(detail_section("Findings"));
+    if let Some(summary) = &sections.findings_summary {
+        rows.push(detail_row("Open findings", summary));
+    }
+    append_network_device_section_entries(
+        &mut rows,
+        state,
+        &device.id,
+        "findings",
+        "Assistant cases",
+        &sections.findings,
+        "No open Assistant findings for this device.",
+    );
+
+    rows.push(detail_section("Presence and privacy"));
+    rows.push(detail_row(
+        "Online",
+        if device.online { "yes" } else { "no" },
+    ));
+    rows.push(detail_row(
+        "Limits",
+        "Visibility is limited to directly attached networks this computer can observe. The graph cannot show physical wiring, switches, access points, or other subnets. Vendor/type evidence is a guess, not proof of identity; MACs can be randomized or spoofed. Device data remains local.",
+    ));
     app.set_details_title(device.display_name().into());
     app.set_details_subtitle(
         format!(
@@ -18275,7 +18555,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Node details",
-                    "Click a device for addresses, vendor, host/mDNS evidence, type confidence and actions to rename, override type, copy IP/MAC, show matching connections, open the forwarded-device rule editor with device/interface/direction prefilled when forwarding is enabled, or forget the local record. When forwarding is off the rule actions remain visible but disabled next to a direct hint.",
+                    "Click a device for identity evidence followed by Traffic (24 h), Services, History, and Findings sections, then rename/type/copy/connections/rule/forget actions. Traffic lists at most five locally retained application or destination groups and says explicitly when no connection was seen in the last 24 hours; forwarded-device kernel rows are only recent packet/byte counters, so no application or destination breakdown is claimed there. Long lists start collapsed with Show more. When forwarding is off the rule actions remain visible but disabled next to a direct hint.",
                 ),
                 detail_section("Honest limits"),
                 detail_row(
@@ -18292,7 +18572,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Privacy and retention",
-                    "Vendor lookup, icons, type inference, positions, labels, and scan evidence are local-only; no cloud lookup or network access is used for device identity or icons. Offline devices are removed after the configured retention period, with local JSON export and clear controls. Clearing application data removes these retained rows.",
+                    "Vendor lookup, icons, type inference, positions, labels, first/last-seen times, current-state transition time, and scan evidence are local-only; no cloud lookup or network access is used for device identity or icons. Offline devices are removed after the configured retention period, with local JSON export and clear controls. Clearing application data removes these retained rows.",
                 ),
             ],
         ),
@@ -20652,6 +20932,13 @@ fn detail_row(label: &str, value: &str) -> DetailRow {
 fn detail_link_row(label: &str, value: &str, url: &str) -> DetailRow {
     let mut row = detail_row(label, value);
     row.action_url = url.into();
+    row
+}
+
+fn detail_action_row(label: &str, value: &str, url: &str, action_label: &str) -> DetailRow {
+    let mut row = detail_row(label, value);
+    row.action_url = url.into();
+    row.action_label = action_label.into();
     row
 }
 

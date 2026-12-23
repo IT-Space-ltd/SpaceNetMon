@@ -57,6 +57,7 @@ mod tests {
             count,
             max_severity: severity,
             first_case_id: case_id.into(),
+            case_ids: vec![case_id.into()],
         }
     }
 

@@ -1,5 +1,6 @@
 use crate::models::{
-    BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic,
+    BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity,
+    StoredConnectionActivityGroup, StoredDeviceConnectionActivity, StoredHourlyTraffic,
     StoredTrafficSample,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS connection_activity (
     remote_ip TEXT, remote_port INTEGER, remote_host TEXT,
     state TEXT, is_local INTEGER, service TEXT, service_category TEXT);
 CREATE INDEX IF NOT EXISTS idx_connection_activity_seen ON connection_activity(last_seen);
+CREATE INDEX IF NOT EXISTS idx_connection_activity_remote_seen ON connection_activity(remote_ip,last_seen);
 CREATE TABLE IF NOT EXISTS flows (
     ts INTEGER NOT NULL,
     app TEXT NOT NULL,
@@ -948,6 +950,73 @@ impl Db {
         .unwrap_or_default()
     }
 
+    pub fn connection_activity_groups_for_remote_ips_since(
+        &self,
+        remote_ips: &[String],
+        cutoff: i64,
+    ) -> StoredDeviceConnectionActivity {
+        const MAX_DEVICE_ADDRESSES: usize = 64;
+        const MAX_TRAFFIC_GROUPS: usize = 5;
+        let mut unique = std::collections::BTreeSet::new();
+        for address in remote_ips {
+            let address = address.trim();
+            if !address.is_empty() {
+                unique.insert(address.to_string());
+            }
+        }
+        let remote_ips = unique
+            .into_iter()
+            .take(MAX_DEVICE_ADDRESSES)
+            .collect::<Vec<_>>();
+        if remote_ips.is_empty() {
+            return StoredDeviceConnectionActivity::default();
+        }
+        let placeholders = vec!["?"; remote_ips.len()].join(",");
+        let application_sql = format!(
+            "SELECT COALESCE(app,''),'', '', 0, '', '', COUNT(*), MAX(last_seen)
+             FROM connection_activity
+             WHERE last_seen >= ? AND remote_ip IN ({placeholders})
+             GROUP BY COALESCE(app,'')
+             ORDER BY COUNT(*) DESC, MAX(last_seen) DESC, COALESCE(app,'') ASC
+             LIMIT {MAX_TRAFFIC_GROUPS}"
+        );
+        let destination_sql = format!(
+            "SELECT '', MAX(COALESCE(remote_host,'')), COALESCE(remote_ip,''), COALESCE(remote_port,0), COALESCE(proto,''), MAX(COALESCE(service,'')), COUNT(*), MAX(last_seen)
+             FROM connection_activity
+             WHERE last_seen >= ? AND remote_ip IN ({placeholders})
+             GROUP BY COALESCE(remote_ip,''), COALESCE(remote_port,0), COALESCE(proto,'')
+             ORDER BY COUNT(*) DESC, MAX(last_seen) DESC, COALESCE(remote_ip,'') ASC, COALESCE(remote_port,0) ASC, COALESCE(proto,'') ASC
+             LIMIT {MAX_TRAFFIC_GROUPS}"
+        );
+        let conn = self.lock();
+        let query_groups = |sql: &str| -> Vec<StoredConnectionActivityGroup> {
+            let mut stmt = match conn.prepare(sql) {
+                Ok(stmt) => stmt,
+                Err(_) => return Vec::new(),
+            };
+            let mut values = vec![rusqlite::types::Value::Integer(cutoff)];
+            values.extend(remote_ips.iter().cloned().map(rusqlite::types::Value::Text));
+            stmt.query_map(params_from_iter(values), |row| {
+                Ok(StoredConnectionActivityGroup {
+                    app: row.get(0)?,
+                    remote_host: row.get(1)?,
+                    remote_ip: row.get(2)?,
+                    remote_port: row.get::<_, i64>(3)?.clamp(0, u16::MAX as i64) as u16,
+                    proto: row.get(4)?,
+                    service: row.get(5)?,
+                    connections: row.get::<_, i64>(6)?.max(0) as u64,
+                    last_seen: row.get(7)?,
+                })
+            })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+        };
+        StoredDeviceConnectionActivity {
+            applications: query_groups(&application_sql),
+            destinations: query_groups(&destination_sql),
+        }
+    }
+
     pub fn history_counts(&self) -> (usize, usize) {
         let conn = self.lock();
         let traffic = conn
@@ -1165,6 +1234,52 @@ pub fn db_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouped_device_activity_filters_addresses_and_cutoff_deterministically() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut first = crate::models::Connection {
+            key: "first".into(),
+            app: "browser".into(),
+            proto: "tcp".into(),
+            local_port: 41000,
+            remote_ip: "192.0.2.20".into(),
+            remote_port: 443,
+            remote_host: "device.example".into(),
+            service: "https".into(),
+            ..crate::models::Connection::default()
+        };
+        first.state = "ESTABLISHED".into();
+        let mut second = first.clone();
+        second.key = "second".into();
+        second.local_port = 41001;
+        let mut other_address = first.clone();
+        other_address.key = "other".into();
+        other_address.remote_ip = "192.0.2.21".into();
+        let mut old = first.clone();
+        old.key = "old".into();
+        old.local_port = 41002;
+        db.record_connection_activity(&[old], 500, 1000);
+        db.record_connection_activity(&[first, second, other_address], 2000, 1000);
+
+        let rows = db.connection_activity_groups_for_remote_ips_since(
+            &["192.0.2.20".to_string(), "192.0.2.20".to_string()],
+            1000,
+        );
+        assert_eq!(rows.applications.len(), 1);
+        assert_eq!(rows.applications[0].app, "browser");
+        assert_eq!(rows.applications[0].connections, 2);
+        assert_eq!(rows.applications[0].last_seen, 2000);
+        assert_eq!(rows.destinations.len(), 1);
+        assert_eq!(rows.destinations[0].remote_ip, "192.0.2.20");
+        assert_eq!(rows.destinations[0].remote_port, 443);
+        assert_eq!(rows.destinations[0].service, "https");
+        assert_eq!(rows.destinations[0].connections, 2);
+        assert_eq!(rows.destinations[0].last_seen, 2000);
+        let empty = db.connection_activity_groups_for_remote_ips_since(&[], 1000);
+        assert!(empty.applications.is_empty());
+        assert!(empty.destinations.is_empty());
+    }
 
     #[test]
     fn schema_migrates_legacy_database_with_assistant_tables() {

@@ -496,6 +496,16 @@ if [ "$ID" = "NGX02" ]; then
     run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx02-gui" || exit 1
 fi
 
+if [ "$ID" = "NGX03" ]; then
+    run_step cargo test -p snm-app --lib network::device_sections::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::grouped_device_activity_filters_addresses_and_cutoff_deterministically -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::model::tests::presence_since_tracks_observed_state_transitions -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib userdb::tests::network_devices_round_trip_preserves_user_metadata -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib userdb::tests::network_device_schema_is_migrated_additively -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::device_findings_index_fans_out_composite_device_facts_to_both_devices -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx03-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

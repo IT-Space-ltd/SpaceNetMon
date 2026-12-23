@@ -86,6 +86,24 @@ pub struct StoredConnectionActivity {
     pub conn: Connection,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredConnectionActivityGroup {
+    pub app: String,
+    pub remote_host: String,
+    pub remote_ip: String,
+    pub remote_port: u16,
+    pub proto: String,
+    pub service: String,
+    pub connections: u64,
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredDeviceConnectionActivity {
+    pub applications: Vec<StoredConnectionActivityGroup>,
+    pub destinations: Vec<StoredConnectionActivityGroup>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HistoryExport {
     pub version: u32,

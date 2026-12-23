@@ -679,6 +679,126 @@ slint::slint! {
                 Rectangle { horizontal-stretch: 1; }
             }
 
+            Rectangle {
+                height: 1px;
+                background: ItSpaceTheme.foreground.transparentize(0.88);
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0px;
+                    for row in root.detail_rows: Rectangle {
+                        property <bool> expanded: false;
+                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px + (row.history_heights.length > 0 ? 42px : 0px)));
+                        background: transparent;
+                        clip: true;
+                        if row.is_section: HorizontalLayout {
+                            padding-top: 9px;
+                            spacing: 7px;
+                            Text {
+                                text: row.label;
+                                color: ItSpaceTheme.foreground.transparentize(0.3);
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 1px;
+                                y: 15px;
+                                background: ItSpaceTheme.foreground.transparentize(0.9);
+                            }
+                        }
+                        if !row.is_section: HorizontalLayout {
+                            padding-left: 3px;
+                            padding-right: 2px;
+                            spacing: 8px;
+                            Text {
+                                text: row.label;
+                                width: 130px;
+                                color: ItSpaceTheme.foreground.transparentize(0.36);
+                                font-size: 14px;
+                                vertical-alignment: top;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                SelectableText {
+                                    text: row.value;
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    enabled: true;
+                                    font-size: 15.5px;
+                                }
+                                if row.history_heights.length > 0: Rectangle {
+                                    height: 38px;
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        for bar_height[index] in row.history_heights: Rectangle {
+                                            width: 5px;
+                                            height: 34px;
+                                            background: transparent;
+                                            Rectangle {
+                                                width: parent.width;
+                                                height: bar_height * 1px;
+                                                y: parent.height - self.height;
+                                                border-radius: 1.5px;
+                                                background: row.history_bands[index] == 2 ? ItSpaceTheme.danger : row.history_bands[index] == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if row.lines > 8: Rectangle {
+                                width: 58px;
+                                height: 20px;
+                                border-radius: 8px;
+                                background: expand_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.86) : ItSpaceTheme.foreground.transparentize(0.93);
+                                expand_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { expanded = !expanded; }
+                                }
+                                Text {
+                                    text: expanded ? "collapse" : "expand";
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: ItSpaceTheme.foreground.transparentize(0.34);
+                                    font-size: 10.5px;
+                                }
+                            }
+                            if row.action_url != "": Rectangle {
+                                width: max(44px, open_text.preferred-width + 8px);
+                                height: 20px;
+                                border-radius: 8px;
+                                background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
+                                open_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open_detail_link(row.action_url); }
+                                }
+                                open_text := Text {
+                                    text: row.action_label;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
+                                    font-size: 10px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.context_kind == "network-device": Rectangle {
+                height: 1px;
+                background: ItSpaceTheme.foreground.transparentize(0.88);
+            }
+
             if root.context_kind == "network-device": VerticalLayout {
                 spacing: 6px;
                 HorizontalLayout {
@@ -812,121 +932,6 @@ slint::slint! {
                             DetailActionButton {
                                 label: "Cancel";
                                 clicked => { root.network_edit_open = false; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: ItSpaceTheme.foreground.transparentize(0.88);
-            }
-
-            ScrollView {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    spacing: 0px;
-                    for row in root.detail_rows: Rectangle {
-                        property <bool> expanded: false;
-                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px + (row.history_heights.length > 0 ? 42px : 0px)));
-                        background: transparent;
-                        clip: true;
-                        if row.is_section: HorizontalLayout {
-                            padding-top: 9px;
-                            spacing: 7px;
-                            Text {
-                                text: row.label;
-                                color: ItSpaceTheme.foreground.transparentize(0.3);
-                                font-size: 12.5px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                height: 1px;
-                                y: 15px;
-                                background: ItSpaceTheme.foreground.transparentize(0.9);
-                            }
-                        }
-                        if !row.is_section: HorizontalLayout {
-                            padding-left: 3px;
-                            padding-right: 2px;
-                            spacing: 8px;
-                            Text {
-                                text: row.label;
-                                width: 130px;
-                                color: ItSpaceTheme.foreground.transparentize(0.36);
-                                font-size: 14px;
-                                vertical-alignment: top;
-                            }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 4px;
-                                SelectableText {
-                                    text: row.value;
-                                    horizontal-stretch: 1;
-                                    vertical-stretch: 1;
-                                    enabled: true;
-                                    font-size: 15.5px;
-                                }
-                                if row.history_heights.length > 0: Rectangle {
-                                    height: 38px;
-                                    HorizontalLayout {
-                                        spacing: 2px;
-                                        alignment: start;
-                                        for bar_height[index] in row.history_heights: Rectangle {
-                                            width: 5px;
-                                            height: 34px;
-                                            background: transparent;
-                                            Rectangle {
-                                                width: parent.width;
-                                                height: bar_height * 1px;
-                                                y: parent.height - self.height;
-                                                border-radius: 1.5px;
-                                                background: row.history_bands[index] == 2 ? ItSpaceTheme.danger : row.history_bands[index] == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if row.lines > 8: Rectangle {
-                                width: 58px;
-                                height: 20px;
-                                border-radius: 8px;
-                                background: expand_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.86) : ItSpaceTheme.foreground.transparentize(0.93);
-                                expand_touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { expanded = !expanded; }
-                                }
-                                Text {
-                                    text: expanded ? "collapse" : "expand";
-                                    width: parent.width;
-                                    height: parent.height;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: ItSpaceTheme.foreground.transparentize(0.34);
-                                    font-size: 10.5px;
-                                }
-                            }
-                            if row.action_url != "": Rectangle {
-                                width: row.action_label == "allow" ? 48px : 44px;
-                                height: 20px;
-                                border-radius: 8px;
-                                background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
-                                open_touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.open_detail_link(row.action_url); }
-                                }
-                                Text {
-                                    text: row.action_label;
-                                    width: parent.width;
-                                    height: parent.height;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
-                                    font-size: 10px;
-                                }
                             }
                         }
                     }

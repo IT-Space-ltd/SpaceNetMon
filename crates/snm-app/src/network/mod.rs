@@ -1,4 +1,5 @@
 mod classify;
+pub mod device_sections;
 pub mod discovery;
 pub mod graph;
 pub mod graph_filter;

@@ -109,6 +109,9 @@ pub struct NetworkDevice {
     pub first_seen: i64,
     pub last_seen: i64,
     pub online: bool,
+    /// Unix time when the current online/offline state was first observed by
+    /// local inventory. Zero means the state predates this additive tracking.
+    pub presence_since: i64,
     pub user_label: String,
     pub user_kind: Option<DeviceKind>,
     pub gateway: bool,
@@ -299,7 +302,15 @@ fn observed_device(id: String, now: i64) -> NetworkDevice {
         first_seen: now,
         last_seen: now,
         online: false,
+        presence_since: now,
         ..Default::default()
+    }
+}
+
+fn mark_device_online(device: &mut NetworkDevice, at: i64) {
+    if !device.online {
+        device.online = true;
+        device.presence_since = at;
     }
 }
 
@@ -438,6 +449,9 @@ fn apply_stored_identity(
             device.ssdp_type = previous.ssdp_type.clone();
         }
     }
+    if previous.online == device.online {
+        device.presence_since = previous.presence_since;
+    }
     device.user_label = previous.user_label.clone();
     device.user_kind = previous.user_kind;
 }
@@ -464,7 +478,7 @@ fn this_computer(
     let mut device = observed_device(THIS_COMPUTER_ID.into(), now);
     device.kind = DeviceKind::ThisComputer;
     device.confidence = 100;
-    device.online = true;
+    mark_device_online(&mut device, now);
     device.cluster = "host:this-computer".into();
     device.hostname = sysinfo::System::host_name().unwrap_or_default();
     for interface in interfaces {
@@ -547,8 +561,9 @@ pub fn build_inventory_with_active(
         if device.cluster.is_empty() || device.cluster == "unknown" {
             device.cluster = interface_cluster_key(&entry.interface);
         }
-        let entry_online = neighbor_state_is_online(&entry.state);
-        device.online |= entry_online;
+        if neighbor_state_is_online(&entry.state) {
+            mark_device_online(device, now);
+        }
         device.last_seen = now;
     }
 
@@ -580,12 +595,13 @@ pub fn build_inventory_with_active(
         }
         device.mdns_services.sort();
         device.mdns_services.dedup();
-        device.online = true;
-        device.last_seen = if evidence.last_seen > 0 {
+        let seen_at = if evidence.last_seen > 0 {
             device.last_seen.max(evidence.last_seen)
         } else {
             now
         };
+        mark_device_online(device, seen_at);
+        device.last_seen = seen_at;
         if device.cluster.is_empty() {
             device.cluster = "unknown".into();
         }
@@ -608,7 +624,7 @@ pub fn build_inventory_with_active(
         if device.cluster.is_empty() || device.cluster == "unknown" {
             device.cluster = interface_cluster_key(&gateway.interface);
         }
-        device.online = true;
+        mark_device_online(device, now);
         device.last_seen = now;
     }
 
@@ -640,12 +656,13 @@ pub fn build_inventory_with_active(
         if !evidence.ssdp_type.trim().is_empty() {
             device.ssdp_type = evidence.ssdp_type.trim().chars().take(160).collect();
         }
-        device.online = true;
-        device.last_seen = if evidence.last_seen > 0 {
+        let seen_at = if evidence.last_seen > 0 {
             device.last_seen.max(evidence.last_seen)
         } else {
             now
         };
+        mark_device_online(device, seen_at);
+        device.last_seen = seen_at;
     }
 
     for device in devices.values_mut() {
@@ -668,7 +685,10 @@ pub fn build_inventory_with_active(
             continue;
         }
         let mut offline = previous.clone();
-        offline.online = false;
+        if offline.online {
+            offline.online = false;
+            offline.presence_since = now;
+        }
         devices.insert(offline.id.clone(), offline);
     }
 
@@ -983,6 +1003,62 @@ mod tests {
                 .iter()
                 .any(|id| id == THIS_COMPUTER_ID)
         );
+    }
+
+    #[test]
+    fn presence_since_tracks_observed_state_transitions() {
+        let stored_online = NetworkDevice {
+            id: "ip:192.168.1.77".into(),
+            ipv4_addresses: vec!["192.168.1.77".into()],
+            first_seen: 1,
+            last_seen: 10,
+            online: true,
+            presence_since: 10,
+            ..Default::default()
+        };
+        let offline_inventory = build_inventory(&[], &[], &[], &[], &[stored_online], 20);
+        let offline = offline_inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.77")
+            .expect("offline carried device");
+        assert!(!offline.online);
+        assert_eq!(offline.presence_since, 20);
+
+        let mdns = vec![MdnsEvidence {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 77)),
+            name: "device".into(),
+            model: String::new(),
+            services: Vec::new(),
+            last_seen: 25,
+        }];
+        let online_inventory = build_inventory(&[], &[], &[], &mdns, &[offline.clone()], 30);
+        let online = online_inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.77")
+            .expect("online rediscovered device");
+        assert!(online.online);
+        assert_eq!(online.presence_since, 30);
+
+        let still_online = build_inventory(&[], &[], &[], &mdns, &[online.clone()], 40);
+        let still_online = still_online
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.77")
+            .expect("still-online device");
+        assert!(still_online.online);
+        assert_eq!(still_online.presence_since, 30);
+
+        let mut legacy = online.clone();
+        legacy.presence_since = 0;
+        let legacy_inventory = build_inventory(&[], &[], &[], &mdns, &[legacy], 50);
+        let legacy = legacy_inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.77")
+            .expect("legacy device");
+        assert_eq!(legacy.presence_since, 0);
     }
 
     #[test]

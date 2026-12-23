@@ -93,6 +93,7 @@ pub struct ItemFindingsSummary {
     pub count: usize,
     pub max_severity: Severity,
     pub first_case_id: String,
+    pub case_ids: Vec<String>,
 }
 
 fn findings_for_subject(
@@ -107,7 +108,7 @@ fn findings_for_subject(
     let cases = latest_completed_review?;
     let mut count = 0_usize;
     let mut max_severity: Option<Severity> = None;
-    let mut first_case_id: Option<String> = None;
+    let mut case_ids = Vec::<String>::new();
     for case in cases {
         if case.subject.kind != kind || case.subject.id != subject_id {
             continue;
@@ -115,11 +116,12 @@ fn findings_for_subject(
         count = count.saturating_add(case.findings.len());
         max_severity =
             Some(max_severity.map_or(case.severity, |current| current.max(case.severity)));
-        if first_case_id.is_none() {
-            first_case_id = case
-                .findings
-                .first()
-                .map(|finding| finding.stable_key().as_str().to_string());
+        if let Some(case_id) = case
+            .findings
+            .first()
+            .map(|finding| finding.stable_key().as_str().to_string())
+        {
+            case_ids.push(case_id);
         }
     }
     if count == 0 {
@@ -128,7 +130,8 @@ fn findings_for_subject(
     Some(ItemFindingsSummary {
         count,
         max_severity: max_severity?,
-        first_case_id: first_case_id?,
+        first_case_id: case_ids.first().cloned()?,
+        case_ids,
     })
 }
 
@@ -197,6 +200,10 @@ pub(crate) fn device_findings_index(
         .iter()
         .filter(|case| case.subject.kind == SubjectKind::Device)
     {
+        let case_id = case
+            .findings
+            .first()
+            .map(|finding| finding.stable_key().as_str().to_string());
         for finding in &case.findings {
             for device_id in device_targets_for_finding(finding) {
                 let summary =
@@ -206,11 +213,17 @@ pub(crate) fn device_findings_index(
                             count: 0,
                             max_severity: Severity::Low,
                             first_case_id: String::new(),
+                            case_ids: Vec::new(),
                         });
                 summary.count = summary.count.saturating_add(1);
                 summary.max_severity = summary.max_severity.max(finding.severity);
-                if summary.first_case_id.is_empty() {
-                    summary.first_case_id = finding.stable_key().as_str().to_string();
+                if let Some(case_id) = &case_id {
+                    if summary.first_case_id.is_empty() {
+                        summary.first_case_id = case_id.clone();
+                    }
+                    if !summary.case_ids.iter().any(|existing| existing == case_id) {
+                        summary.case_ids.push(case_id.clone());
+                    }
                 }
             }
         }
@@ -529,7 +542,7 @@ mod tests {
             );
         }
         let direct = finding("PB-N05", SubjectKind::Device, "device-a", Severity::Low, 50);
-        let cases = review_cases(vec![composite.clone(), direct]).expect("cases merge");
+        let cases = review_cases(vec![composite.clone(), direct.clone()]).expect("cases merge");
         let index = device_findings_index(&cases);
 
         assert!(!index.contains_key("address-conflict:192.0.2.8:device-a:device-b"));
@@ -539,12 +552,23 @@ mod tests {
         assert_eq!(first.count, 2);
         assert_eq!(first.max_severity, Severity::Medium);
         assert_eq!(first.first_case_id, composite.stable_key().as_str());
+        assert_eq!(
+            first.case_ids,
+            vec![
+                composite.stable_key().as_str().to_string(),
+                direct.stable_key().as_str().to_string()
+            ]
+        );
         let second = index
             .get("device-b")
             .expect("second composite device is indexed");
         assert_eq!(second.count, 1);
         assert_eq!(second.max_severity, Severity::Medium);
         assert_eq!(second.first_case_id, composite.stable_key().as_str());
+        assert_eq!(
+            second.case_ids,
+            vec![composite.stable_key().as_str().to_string()]
+        );
     }
 
     #[test]
@@ -553,6 +577,7 @@ mod tests {
             count: 1,
             max_severity: Severity::Medium,
             first_case_id: case_id.to_string(),
+            case_ids: vec![case_id.to_string()],
         };
         let mut item_findings = BTreeMap::from([
             ("item-removed".to_string(), summary("case-removed")),

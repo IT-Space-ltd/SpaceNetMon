@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS network_device (
     first_seen INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL DEFAULT 0,
     online INTEGER NOT NULL DEFAULT 0,
+    presence_since INTEGER NOT NULL DEFAULT 0,
     user_label TEXT NOT NULL DEFAULT '',
     user_kind TEXT NOT NULL DEFAULT '',
     gateway INTEGER NOT NULL DEFAULT 0,
@@ -268,6 +269,11 @@ impl UserDb {
                 "network_device",
                 "online",
                 "ALTER TABLE network_device ADD COLUMN online INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "presence_since",
+                "ALTER TABLE network_device ADD COLUMN presence_since INTEGER NOT NULL DEFAULT 0",
             ),
             (
                 "network_device",
@@ -490,8 +496,8 @@ impl UserDb {
                 "INSERT INTO network_device (
                     id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
                     open_ports,ssdp_server,ssdp_type,interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
-                    gateway,cluster_key,updated_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+                    gateway,cluster_key,updated_at,presence_since
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
                  ON CONFLICT(id) DO UPDATE SET
                     ipv4_addresses=excluded.ipv4_addresses,
                     ipv6_addresses=excluded.ipv6_addresses,
@@ -514,6 +520,10 @@ impl UserDb {
                     END,
                     last_seen=excluded.last_seen,
                     online=excluded.online,
+                    presence_since=CASE
+                        WHEN network_device.online=excluded.online AND network_device.presence_since>0 THEN network_device.presence_since
+                        ELSE excluded.presence_since
+                    END,
                     gateway=excluded.gateway,
                     cluster_key=excluded.cluster_key,
                     updated_at=excluded.updated_at",
@@ -542,6 +552,7 @@ impl UserDb {
                     i64::from(device.gateway),
                     bounded_text(&device.cluster, 256),
                     now(),
+                    device.presence_since,
                 ],
             );
         }
@@ -778,6 +789,7 @@ fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkD
         },
         gateway: row.get::<_, i64>(18)? != 0,
         cluster: row.get(19)?,
+        presence_since: row.get(23)?,
     })
 }
 
@@ -785,7 +797,7 @@ fn network_devices_locked(conn: &Connection) -> Vec<NetworkDevice> {
     let mut stmt = match conn.prepare(
         "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
                 interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
-                gateway,cluster_key,open_ports,ssdp_server,ssdp_type
+                gateway,cluster_key,open_ports,ssdp_server,ssdp_type,presence_since
          FROM network_device ORDER BY last_seen DESC, id LIMIT 1024",
     ) {
         Ok(stmt) => stmt,
@@ -892,6 +904,7 @@ mod tests {
             first_seen,
             last_seen: first_seen,
             online: true,
+            presence_since: first_seen,
             ..Default::default()
         }
     }
@@ -910,6 +923,7 @@ mod tests {
         updated.mdns_model = "MacBookPro18,3".into();
         updated.kind_reason = "mDNS workstation evidence".into();
         updated.last_seen = 300;
+        updated.presence_since = 200;
         db.upsert_network_devices(&[updated]);
 
         let devices = db.network_devices();
@@ -919,6 +933,7 @@ mod tests {
         assert_eq!(devices[0].kind_reason, "mDNS workstation evidence");
         assert_eq!(devices[0].first_seen, 100);
         assert_eq!(devices[0].last_seen, 300);
+        assert_eq!(devices[0].presence_since, 100);
         assert_eq!(devices[0].user_label, "Laptop");
         assert_eq!(devices[0].user_kind, Some(DeviceKind::Laptop));
         assert!(devices[0].online);
@@ -1018,6 +1033,7 @@ mod tests {
             "first_seen",
             "last_seen",
             "online",
+            "presence_since",
             "user_label",
             "user_kind",
             "gateway",

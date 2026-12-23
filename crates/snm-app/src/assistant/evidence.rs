@@ -445,6 +445,10 @@ fn service_name(port: u16, protocol: &str) -> Option<&'static str> {
     }
 }
 
+pub fn port_service_name(port: u16, protocol: &str) -> Option<&'static str> {
+    service_name(port, &protocol.to_ascii_lowercase())
+}
+
 pub fn format_port_list(text: &str, protocol: Option<&str>) -> String {
     text.split(',')
         .map(|part| format_port_token(part.trim(), protocol))

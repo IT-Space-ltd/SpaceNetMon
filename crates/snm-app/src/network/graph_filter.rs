@@ -276,6 +276,7 @@ mod tests {
             count,
             max_severity: Severity::Medium,
             first_case_id: "case".to_string(),
+            case_ids: vec!["case".to_string()],
         }
     }
 
