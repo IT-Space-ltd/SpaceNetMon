@@ -570,6 +570,10 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
             "Unusualness evidence",
             unusualness.evidence_text(),
         ));
+        let breakdown = unusualness.breakdown_text();
+        if !breakdown.is_empty() {
+            rows.push(detail_row("Unusualness breakdown", breakdown));
+        }
     } else {
         rows.push(detail_row(
             "Unusualness",
@@ -827,7 +831,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Learning state",
-            "Baseline factors and unusualness need at least 7 days and 50 learned connections for the same application. Until then those factors are listed as not checked instead of being hidden. Unusualness compares destination, port, network owner, and connection start hour using only local history. Novelty comparisons use completed prior UTC days, so a first contact today does not erase its own novelty when the ingest batch flushes.",
+            "Baseline factors and unusualness need at least 7 days and 50 learned connections for the same application. Until then those factors are listed as not checked instead of being hidden. Unusualness compares destination, port, network owner, and connection start hour using only local history; details show the largest weighted contributions as percentages. Novelty comparisons use completed prior UTC days, so a first contact today does not erase its own novelty when the ingest batch flushes.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -2423,6 +2427,32 @@ mod tests {
             total_conns: 412,
             port: 443,
             hour: 12,
+            components: vec![
+                crate::scorecard::UnusualnessComponent {
+                    id: "host",
+                    label: "Destination",
+                    surprise: 4.0,
+                    share_percent: 55,
+                },
+                crate::scorecard::UnusualnessComponent {
+                    id: "port",
+                    label: "Port",
+                    surprise: 2.0,
+                    share_percent: 15,
+                },
+                crate::scorecard::UnusualnessComponent {
+                    id: "asn",
+                    label: "Network owner",
+                    surprise: 1.0,
+                    share_percent: 5,
+                },
+                crate::scorecard::UnusualnessComponent {
+                    id: "hour",
+                    label: "Hour of day",
+                    surprise: 3.0,
+                    share_percent: 25,
+                },
+            ],
         });
         let (rows, _) = build_table_rows(
             std::slice::from_ref(&scored),
@@ -2445,6 +2475,10 @@ mod tests {
                     .value
                     .contains("3 of 412 learned connections used port 443")
                 && row.value.contains("started in hour 12")
+        }));
+        assert!(details.iter().any(|row| {
+            row.label == "Unusualness breakdown"
+                && row.value == "Mostly from: Destination 55%, Hour of day 25%, Port 15%."
         }));
         assert!(
             details

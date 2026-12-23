@@ -459,6 +459,14 @@ if [ "$ID" = "SX04" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx04-gui" || exit 1
 fi
 
+if [ "$ID" = "SX05" ]; then
+    run_step cargo test -p snm-app --lib scorecard::model::tests::known_counts_produce_the_exact_specified_unusualness -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests::weighted_components_use_largest_remainder_shares_and_sum_to_100 -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests::missing_asn_drops_and_renormalises_that_term -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::table_and_details_surface_unusualness_and_evidence -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx05-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

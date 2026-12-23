@@ -25,9 +25,9 @@ pub use history::{
 };
 pub use model::{
     PREFERENCE_FEATURE_COUNT, PREFERENCE_FEATURE_NAMES, PreferenceFeatures, PreferenceModel,
-    PreferenceSample, UNUSUALNESS_FACTOR_ID, Unusualness, insufficient_suggestion,
-    preference_features, preference_samples_fingerprint, suggestion_text, train_preference_model,
-    unusualness,
+    PreferenceSample, UNUSUALNESS_FACTOR_ID, Unusualness, UnusualnessComponent,
+    insufficient_suggestion, preference_features, preference_samples_fingerprint, suggestion_text,
+    train_preference_model, unusualness,
 };
 pub use rollup::{
     AppRollup, AppRollupInput, NEW_ITEM_DAYS, NEW_TAG_LABEL, NEW_THIS_WEEK_FILTER_LABEL,

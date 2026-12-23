@@ -11,6 +11,14 @@ const HOUR_WEIGHT: f64 = 0.2;
 const SURPRISE_SCALE: f64 = 8.0;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct UnusualnessComponent {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub surprise: f64,
+    pub share_percent: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Unusualness {
     pub value: u8,
     pub bonus: i32,
@@ -21,9 +29,33 @@ pub struct Unusualness {
     pub total_conns: u32,
     pub port: u16,
     pub hour: u8,
+    pub components: Vec<UnusualnessComponent>,
 }
 
 impl Unusualness {
+    pub fn breakdown_text(&self) -> String {
+        let mut components = self
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, component)| component.share_percent > 10)
+            .collect::<Vec<_>>();
+        components.sort_by(|(a_index, a), (b_index, b)| {
+            b.share_percent
+                .cmp(&a.share_percent)
+                .then_with(|| a_index.cmp(b_index))
+        });
+        if components.is_empty() {
+            return String::new();
+        }
+        let parts = components
+            .into_iter()
+            .map(|(_, component)| format!("{} {}%", component.label, component.share_percent))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("Mostly from: {parts}.")
+    }
+
     pub fn evidence_text(&self) -> String {
         let mut parts = vec![
             format!("destination seen {} times before", self.host_count),
@@ -59,6 +91,41 @@ fn format_hour_count(count: f32) -> String {
 fn surprise_term(count: f64, total: f64, distinct: usize) -> f64 {
     let probability = (count + ALPHA) / (total + ALPHA * (distinct as f64 + 1.0));
     -probability.ln()
+}
+
+fn largest_remainder_shares(contributions: &[f64]) -> Vec<u8> {
+    if contributions.is_empty() {
+        return Vec::new();
+    }
+    let total = contributions.iter().sum::<f64>();
+    if !total.is_finite() || total <= 0.0 {
+        let mut shares = vec![0; contributions.len()];
+        shares[0] = 100;
+        return shares;
+    }
+
+    let exact_shares = contributions
+        .iter()
+        .map(|contribution| (contribution / total) * 100.0)
+        .collect::<Vec<_>>();
+    let mut shares = exact_shares
+        .iter()
+        .map(|share| share.floor().clamp(0.0, 100.0) as u8)
+        .collect::<Vec<_>>();
+    let remaining = 100_i32 - i32::from(shares.iter().sum::<u8>());
+    if remaining > 0 {
+        let mut order = (0..contributions.len()).collect::<Vec<_>>();
+        order.sort_by(|a, b| {
+            exact_shares[*b]
+                .fract()
+                .total_cmp(&exact_shares[*a].fract())
+                .then_with(|| a.cmp(b))
+        });
+        for index in order.into_iter().take(remaining as usize) {
+            shares[index] = shares[index].saturating_add(1);
+        }
+    }
+    shares
 }
 
 /// Compute the local baseline unusualness value for one scored item.
@@ -130,17 +197,45 @@ pub fn unusualness(context: &ItemContext<'_>) -> Option<Unusualness> {
             0.0,
         )
     };
-    let surprise = host_weight * host_surprise
-        + port_weight * port_surprise
-        + hour_weight * hour_surprise
-        + if asn_count.is_some() {
-            ASN_WEIGHT * asn_surprise
-        } else {
-            0.0
-        };
+    let host_contribution = host_weight * host_surprise;
+    let port_contribution = port_weight * port_surprise;
+    let hour_contribution = hour_weight * hour_surprise;
+    let asn_contribution = if asn_count.is_some() {
+        ASN_WEIGHT * asn_surprise
+    } else {
+        0.0
+    };
+    let surprise = host_contribution + port_contribution + hour_contribution + asn_contribution;
     let scaled = 100.0 * (1.0 - (-surprise / SURPRISE_SCALE).exp());
     let value = scaled.round().clamp(0.0, 100.0) as u8;
     let bonus = (0.15 * f64::from(value)).round() as i32;
+
+    let mut component_parts = vec![
+        ("host", "Destination", host_surprise, host_contribution),
+        ("port", "Port", port_surprise, port_contribution),
+    ];
+    if asn_count.is_some() {
+        component_parts.push(("asn", "Network owner", asn_surprise, asn_contribution));
+    }
+    component_parts.push(("hour", "Hour of day", hour_surprise, hour_contribution));
+    let contributions = component_parts
+        .iter()
+        .map(|(_, _, _, contribution)| *contribution)
+        .collect::<Vec<_>>();
+    let shares = largest_remainder_shares(&contributions);
+    let components = component_parts
+        .into_iter()
+        .zip(shares)
+        .map(
+            |((id, label, surprise, _), share_percent)| UnusualnessComponent {
+                id,
+                label,
+                surprise,
+                share_percent,
+            },
+        )
+        .collect();
+
     Some(Unusualness {
         value,
         bonus,
@@ -151,6 +246,7 @@ pub fn unusualness(context: &ItemContext<'_>) -> Option<Unusualness> {
         total_conns: baseline.total_conns,
         port,
         hour,
+        components,
     })
 }
 
@@ -491,6 +587,71 @@ mod tests {
     }
 
     #[test]
+    fn weighted_components_use_largest_remainder_shares_and_sum_to_100() {
+        let baseline = baseline();
+        let context = context(&baseline);
+        let result = unusualness(&context).expect("mature baseline produces U");
+
+        assert_eq!(result.value, 24);
+        assert_eq!(result.bonus, 4);
+        assert_eq!(result.components.len(), 4);
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.id)
+                .collect::<Vec<_>>(),
+            vec!["host", "port", "asn", "hour"]
+        );
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.label)
+                .collect::<Vec<_>>(),
+            vec!["Destination", "Port", "Network owner", "Hour of day"]
+        );
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.share_percent)
+                .collect::<Vec<_>>(),
+            vec![50, 15, 14, 21]
+        );
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.share_percent)
+                .sum::<u8>(),
+            100
+        );
+
+        let host = &result.components[0];
+        let port = &result.components[1];
+        let network_owner = &result.components[2];
+        let hour = &result.components[3];
+        let epsilon = 1e-12;
+        assert!((host.surprise + (3.5_f64 / 51.5_f64).ln()).abs() < epsilon);
+        assert!((port.surprise + (10.5_f64 / 51.5_f64).ln()).abs() < epsilon);
+        assert!((network_owner.surprise + (10.5_f64 / 51.0_f64).ln()).abs() < epsilon);
+        assert!((hour.surprise + (5.5_f64 / 51.5_f64).ln()).abs() < epsilon);
+        assert_eq!(
+            result.breakdown_text(),
+            "Mostly from: Destination 50%, Hour of day 21%, Port 15%, Network owner 14%."
+        );
+
+        let mut filtered = result.clone();
+        filtered.components[0].share_percent = 54;
+        filtered.components[2].share_percent = 10;
+        assert_eq!(
+            filtered.breakdown_text(),
+            "Mostly from: Destination 54%, Hour of day 21%, Port 15%."
+        );
+    }
+
+    #[test]
     fn never_seen_host_raises_unusualness() {
         let baseline = baseline();
         let mut context = context(&baseline);
@@ -518,7 +679,37 @@ mod tests {
         let expected = (100.0 * (1.0 - (-surprise / 8.0).exp())).round() as u8;
         assert_eq!(expected, 25);
         assert_eq!(result.value, expected);
+        assert_eq!(result.bonus, 4);
         assert_eq!(result.asn_count, None);
+        assert_eq!(result.components.len(), 3);
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.id)
+                .collect::<Vec<_>>(),
+            vec!["host", "port", "hour"]
+        );
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.share_percent)
+                .collect::<Vec<_>>(),
+            vec![59, 17, 24]
+        );
+        assert_eq!(
+            result
+                .components
+                .iter()
+                .map(|component| component.share_percent)
+                .sum::<u8>(),
+            100
+        );
+        assert_eq!(
+            result.breakdown_text(),
+            "Mostly from: Destination 59%, Hour of day 24%, Port 17%."
+        );
     }
 
     #[test]
