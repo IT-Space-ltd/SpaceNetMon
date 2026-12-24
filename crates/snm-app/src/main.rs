@@ -38,7 +38,7 @@ use snm_core::{
     cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
@@ -47,6 +47,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
+static PROFILE_RENDER_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static PROFILE_RENDER_FRAME_REPORTED: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -2268,6 +2270,9 @@ struct AppState {
     domain_catalog_cache: LruCache<String, Option<CatalogMatch>>,
     process_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
+    profile_geo_lookup_us: Cell<u64>,
+    profile_catalog_lookup_us: Cell<u64>,
+    profile_icon_lookup_us: Cell<u64>,
     identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
     identity_full_inflight: RefCell<HashSet<String>>,
     metadata_request_states: RefCell<LruCache<String, MetadataUiRequestState>>,
@@ -2363,6 +2368,21 @@ struct AppState {
     flow_state: crate::flow::SharedFlowCollectorState,
 }
 
+fn add_profile_micros(cell: &Cell<u64>, started: Option<std::time::Instant>) {
+    if started.is_some() {
+        cell.set(
+            cell.get()
+                .saturating_add(snm_app::profile::micros_since(started)),
+        );
+    }
+}
+
+fn profile_render_frames_delta() -> u64 {
+    let frames = PROFILE_RENDER_FRAME_COUNT.load(Ordering::Relaxed);
+    let reported = PROFILE_RENDER_FRAME_REPORTED.swap(frames, Ordering::Relaxed);
+    frames.saturating_sub(reported)
+}
+
 impl AppState {
     fn new(
         filter: String,
@@ -2410,6 +2430,9 @@ impl AppState {
             domain_catalog_cache: LruCache::new(DOMAIN_CATALOG_CACHE_ENTRIES),
             process_catalog_cache: RefCell::new(LruCache::new(PROCESS_CATALOG_CACHE_ENTRIES)),
             port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
+            profile_geo_lookup_us: Cell::new(0),
+            profile_catalog_lookup_us: Cell::new(0),
+            profile_icon_lookup_us: Cell::new(0),
             identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
             identity_full_inflight: RefCell::new(HashSet::new()),
             metadata_request_states: RefCell::new(LruCache::new(METADATA_UI_CACHE_ENTRIES)),
@@ -2506,6 +2529,14 @@ impl AppState {
             capture_state,
             flow_state,
         }
+    }
+
+    fn geo_lookup_profiled(&self, ip: &str) -> geo::GeoInfo {
+        let profiling = snm_app::profile::phase_enabled();
+        let started = snm_app::profile::start(profiling);
+        let result = self.geo.lookup(ip);
+        add_profile_micros(&self.profile_geo_lookup_us, started);
+        result
     }
 
     fn mark_scorecard_presentation_changed(&mut self) {
@@ -3822,40 +3853,46 @@ fn start_ui_event_forwarder<T>(
 ) where
     T: Send + 'static,
 {
-    std::thread::spawn(move || {
-        while let Ok(message) = source.recv() {
-            if events.send(message).is_err() {
-                break;
-            }
-            let app = app.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = app.upgrade() {
-                    app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
+    std::thread::Builder::new()
+        .name("snm-ui-forward".into())
+        .spawn(move || {
+            while let Ok(message) = source.recv() {
+                if events.send(message).is_err() {
+                    break;
                 }
-            });
-        }
-    });
+                let app = app.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = app.upgrade() {
+                        app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
+                    }
+                });
+            }
+        })
+        .expect("cannot start UI forwarding worker thread");
 }
 
 fn start_identity_worker(
     requests: crossbeam_channel::Receiver<IdentityResolutionRequest>,
     results: crossbeam_channel::Sender<IdentityResolutionResult>,
 ) {
-    std::thread::spawn(move || {
-        while let Ok(request) = requests.recv() {
-            let identity =
-                crate::identify::collect_identity(request.pid, &request.app_name, &request.exe);
-            if results
-                .send(IdentityResolutionResult {
-                    key: request.key,
-                    identity,
-                })
-                .is_err()
-            {
-                break;
+    std::thread::Builder::new()
+        .name("snm-identity".into())
+        .spawn(move || {
+            while let Ok(request) = requests.recv() {
+                let identity =
+                    crate::identify::collect_identity(request.pid, &request.app_name, &request.exe);
+                if results
+                    .send(IdentityResolutionResult {
+                        key: request.key,
+                        identity,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
-        }
-    });
+        })
+        .expect("cannot start identity worker thread");
 }
 
 fn icon_preferences_from_db(db: &Db) -> icons::IconPreferences {
@@ -4099,15 +4136,42 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let app = AppWindow::new()?;
-    if snm_app::benchmark::enabled() {
-        match app.window().set_rendering_notifier(|state, _graphics_api| {
-            if matches!(state, slint::RenderingState::AfterRendering) {
-                eprintln!("benchmark metric=render_frame state=after_rendering");
+    let render_benchmark = snm_app::benchmark::enabled();
+    let render_profile = snm_app::profile::phase_enabled();
+    if render_benchmark || render_profile {
+        match app
+            .window()
+            .set_rendering_notifier(move |state, _graphics_api| {
+                if matches!(state, slint::RenderingState::AfterRendering) {
+                    if render_benchmark {
+                        eprintln!("benchmark metric=render_frame state=after_rendering");
+                    }
+                    if render_profile {
+                        PROFILE_RENDER_FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }) {
+            Ok(()) => {
+                if render_benchmark {
+                    eprintln!("benchmark metric=render_notifier state=installed");
+                }
+                if render_profile {
+                    eprintln!(
+                        "profile ts_unix_ms={} subject=ui-render-notifier state=installed",
+                        snm_app::profile::unix_millis()
+                    );
+                }
             }
-        }) {
-            Ok(()) => eprintln!("benchmark metric=render_notifier state=installed"),
             Err(error) => {
-                eprintln!("benchmark metric=render_notifier state=unavailable error={error}")
+                if render_benchmark {
+                    eprintln!("benchmark metric=render_notifier state=unavailable error={error}");
+                }
+                if render_profile {
+                    eprintln!(
+                        "profile ts_unix_ms={} subject=ui-render-notifier state=unavailable",
+                        snm_app::profile::unix_millis()
+                    );
+                }
             }
         }
     }
@@ -5201,7 +5265,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.selected_app = Some(conn.app.clone());
                     let icon =
                         icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let geo = state.geo_lookup_profiled(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
                     show_connection_details(
@@ -5272,7 +5336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.selected_app = Some(conn.app.clone());
                         let icon =
                             icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                        let geo = state.geo.lookup(&conn.remote_ip);
+                        let geo = state.geo_lookup_profiled(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
                             lookup_connection_capture_metadata(&state, &conn.key);
@@ -5378,7 +5442,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.selected_conn_key = Some(conn.key.clone());
             state.selected_app = Some(conn.app.clone());
             let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
             show_connection_details(
@@ -5434,7 +5498,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.selected_app = Some(conn.app.clone());
                         let icon =
                             icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                        let geo = state.geo.lookup(&conn.remote_ip);
+                        let geo = state.geo_lookup_profiled(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
                             lookup_connection_capture_metadata(&state, &conn.key);
@@ -5553,7 +5617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.selected_app = Some(conn.app.clone());
                     let icon =
                         icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let geo = state.geo_lookup_profiled(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
                     show_connection_details(
@@ -9799,7 +9863,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             };
             let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
             show_connection_details(
@@ -11031,7 +11095,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     }
                                 }
                                 window.set_destination_catalog_text(destination_text.into());
-                                let geo = state.geo.lookup(&prompt.destination);
+                                let geo = state.geo_lookup_profiled(&prompt.destination);
                                 let geo_text =
                                     match (geo.country_name.is_empty(), geo.asn_org.is_empty()) {
                                         (false, false) => format!(
@@ -11892,7 +11956,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_ui_wakeup({
         let process_ui_events = Rc::clone(&process_ui_events);
         move || {
+            let profiling = snm_app::profile::phase_enabled();
+            let started = snm_app::profile::start(profiling);
             (process_ui_events.borrow_mut())();
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=ui-drain trigger=event total_us={} frames={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(started),
+                    profile_render_frames_delta()
+                );
+            }
         }
     });
     // Channel events invoke `ui_wakeup` directly. This ten-second timer is only
@@ -11904,7 +11978,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     timer.start(TimerMode::Repeated, Duration::from_secs(10), {
         let process_ui_events = Rc::clone(&process_ui_events);
         move || {
+            let profiling = snm_app::profile::phase_enabled();
+            let started = snm_app::profile::start(profiling);
             (process_ui_events.borrow_mut())();
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=ui-drain trigger=housekeeping total_us={} frames={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(started),
+                    profile_render_frames_delta()
+                );
+            }
         }
     });
 
@@ -12944,7 +13028,7 @@ fn open_scorecard_item_details(
     state.selected_conn_key = Some(conn.key.clone());
     state.selected_app = Some(conn.app.clone());
     let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
-    let geo = state.geo.lookup(&conn.remote_ip);
+    let geo = state.geo_lookup_profiled(&conn.remote_ip);
     let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
     let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
     let capture = state
@@ -13019,7 +13103,7 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
                 return;
             };
             let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
             show_connection_details(
@@ -13098,10 +13182,14 @@ fn icon_for_process_cataloged(
     exe: &str,
     pid: u32,
 ) -> slint::Image {
+    let profiling = snm_app::profile::phase_enabled();
+    let started = snm_app::profile::start(profiling);
     let hints = process_icon_hints(state, pid, app_name, exe);
-    state
+    let result = state
         .icon_cache
-        .icon_for_process_with_hints(app_name, exe, pid, &hints)
+        .icon_for_process_with_hints(app_name, exe, pid, &hints);
+    add_profile_micros(&state.profile_icon_lookup_us, started);
+    result
 }
 
 fn icon_for_named_app(state: &mut AppState, app_name: &str) -> slint::Image {
@@ -13537,7 +13625,7 @@ fn update_intelligence_map(
     let mut incoming_countries: HashMap<String, bool> = HashMap::new();
     let mut country_times: HashMap<String, (i64, i64, u64)> = HashMap::new(); // first, last, conn-seconds
     for conn in public_connections {
-        let geo = state.geo.lookup(&conn.remote_ip);
+        let geo = state.geo_lookup_profiled(&conn.remote_ip);
         if geo.country_code.is_empty() || crate::map::country_centroid(&geo.country_code).is_none()
         {
             continue;
@@ -13941,7 +14029,7 @@ fn visible_source_connections(state: &AppState) -> Vec<Connection> {
     };
     if let Some(filter) = country_filter {
         base.into_iter()
-            .filter(|conn| state.geo.lookup(&conn.remote_ip).country_code == filter)
+            .filter(|conn| state.geo_lookup_profiled(&conn.remote_ip).country_code == filter)
             .collect()
     } else {
         base
@@ -13955,7 +14043,7 @@ fn connection_group(state: &AppState, conn: &Connection) -> (String, String, i32
             (format!("domain::{label}"), label, 1)
         }
         2 => {
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let label = if conn.is_local {
                 "Local/private networks".to_string()
             } else if geo.country_code.is_empty() {
@@ -14815,7 +14903,7 @@ fn live_internet_expansion_connections(
                 .peek(&conn.key)
                 .map(|bytes| bytes.rx.saturating_add(bytes.tx))
                 .unwrap_or_default();
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             Some(network::graph_expand::InternetExpansionConnection {
                 connection_key: conn.key.clone(),
                 app_key,
@@ -17195,6 +17283,34 @@ fn catalog_coverage_summary(
 }
 
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
+    let profiling = snm_app::profile::phase_enabled();
+    if profiling {
+        state.profile_geo_lookup_us.set(0);
+        state.profile_catalog_lookup_us.set(0);
+        state.profile_icon_lookup_us.set(0);
+    }
+    let started = snm_app::profile::start(profiling);
+    render_inner(app, state, db, tray, panel);
+    if profiling {
+        eprintln!(
+            "profile ts_unix_ms={} subject=ui-model total_us={} geo_lookup_us={} catalog_lookup_us={} icon_lookup_us={} visible_connections={}",
+            snm_app::profile::unix_millis(),
+            snm_app::profile::micros_since(started),
+            state.profile_geo_lookup_us.get(),
+            state.profile_catalog_lookup_us.get(),
+            state.profile_icon_lookup_us.get(),
+            state.visible_conns.len(),
+        );
+    }
+}
+
+fn render_inner(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tray: &tray::AppTray,
+    panel: &TrayPanel,
+) {
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
     let favorites = db.favorites();
@@ -17376,7 +17492,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         if expanded {
             for conn in conns {
                 let key = conn.key.clone();
-                let geo = state.geo.lookup(&conn.remote_ip);
+                let geo = state.geo_lookup_profiled(&conn.remote_ip);
                 let country = if conn.is_local {
                     "LAN".to_string()
                 } else if geo.country_code.is_empty() {
@@ -17677,7 +17793,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     for (name, count) in &top_host_values {
         let mut row = simple_row(state, "host", name, name, *count);
         if let Some(ip) = host_ips.get(name) {
-            let geo = state.geo.lookup(ip);
+            let geo = state.geo_lookup_profiled(ip);
             let (flag_x, flag_y) = flag_coordinates(&geo.country_code);
             row.flag_x = flag_x;
             row.flag_y = flag_y;
@@ -17821,7 +17937,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         if selected {
             selected_favorite = Some(favorite);
             for conn in &matches {
-                let geo = state.geo.lookup(&conn.remote_ip);
+                let geo = state.geo_lookup_profiled(&conn.remote_ip);
                 let bytes = lookup_connection_capture_bytes(state, &conn.key);
                 favorite_conn_rows.push(FavoriteConnRow {
                     key: conn.key.clone().into(),
@@ -18230,7 +18346,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     let enriched_connections = public_connections
         .iter()
         .filter(|conn| {
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             !geo.country_code.is_empty() || !geo.asn_org.is_empty()
         })
         .count();
@@ -19231,6 +19347,14 @@ fn lookup_connection_capture_bytes(state: &AppState, key: &str) -> crate::captur
 }
 
 fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch> {
+    let profiling = snm_app::profile::phase_enabled();
+    let started = snm_app::profile::start(profiling);
+    let result = cached_domain_lookup_inner(state, host);
+    add_profile_micros(&state.profile_catalog_lookup_us, started);
+    result
+}
+
+fn cached_domain_lookup_inner(state: &mut AppState, host: &str) -> Option<CatalogMatch> {
     let normalized = crate::identify::normalize_domain(host);
     if normalized.is_empty() || normalized == "-" {
         return None;
@@ -19409,6 +19533,19 @@ fn lookup_process_catalog_match(
     app_name: &str,
     exe: &str,
 ) -> Option<CatalogMatch> {
+    let profiling = snm_app::profile::phase_enabled();
+    let started = snm_app::profile::start(profiling);
+    let result = lookup_process_catalog_match_inner(state, pid, app_name, exe);
+    add_profile_micros(&state.profile_catalog_lookup_us, started);
+    result
+}
+
+fn lookup_process_catalog_match_inner(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> Option<CatalogMatch> {
     let identity = cached_catalog_identity(state, pid, app_name, exe);
     let item_key = identity.strongest_key();
     let key = format!(
@@ -19540,6 +19677,18 @@ fn firewall_prompt_metadata_fallback(
 }
 
 fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
+    let profiling = snm_app::profile::phase_enabled();
+    let started = snm_app::profile::start(profiling);
+    let result = lookup_port_catalog_match_inner(state, port, protocol);
+    add_profile_micros(&state.profile_catalog_lookup_us, started);
+    result
+}
+
+fn lookup_port_catalog_match_inner(
+    state: &AppState,
+    port: u16,
+    protocol: &str,
+) -> Option<CatalogMatch> {
     let key = format!("{port}/{}", protocol.to_lowercase());
     if let Some(cached) = state.port_catalog_cache.borrow_mut().get_cloned(&key) {
         return cached;
@@ -21392,7 +21541,7 @@ fn show_group_details(
     let countries = conns
         .iter()
         .filter_map(|conn| {
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             (!geo.country_code.is_empty())
                 .then(|| format!("{} {}", geo.country_code, geo.country_name))
         })

@@ -1148,22 +1148,25 @@ pub fn start_worker(
 ) -> (Sender<ScorecardRunRequest>, Receiver<ScorecardRunResult>) {
     let (request_tx, request_rx) = bounded::<ScorecardRunRequest>(1);
     let (result_tx, result_rx) = bounded::<ScorecardRunResult>(2);
-    std::thread::spawn(move || {
-        let mut resources: Option<WorkerResources> = None;
-        while let Ok(first_request) = request_rx.recv() {
-            // Coalesce queued requests before starting expensive work. Results
-            // produced after a newer request are still dropped by the UI run id.
-            let mut request = first_request;
-            while let Ok(newer) = request_rx.try_recv() {
-                request = newer;
+    std::thread::Builder::new()
+        .name("snm-scorecard".into())
+        .spawn(move || {
+            let mut resources: Option<WorkerResources> = None;
+            while let Ok(first_request) = request_rx.recv() {
+                // Coalesce queued requests before starting expensive work. Results
+                // produced after a newer request are still dropped by the UI run id.
+                let mut request = first_request;
+                while let Ok(newer) = request_rx.try_recv() {
+                    request = newer;
+                }
+                let resources = resources.get_or_insert_with(WorkerResources::load);
+                let result = run_scoring(&db, &capture_state, resources, &request);
+                if result_tx.send(result).is_err() {
+                    break;
+                }
             }
-            let resources = resources.get_or_insert_with(WorkerResources::load);
-            let result = run_scoring(&db, &capture_state, resources, &request);
-            if result_tx.send(result).is_err() {
-                break;
-            }
-        }
-    });
+        })
+        .expect("cannot start Scorecard worker thread");
     (request_tx, result_rx)
 }
 

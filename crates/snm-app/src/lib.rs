@@ -25,6 +25,7 @@ pub mod models;
 pub mod network;
 pub mod notifier;
 pub mod oui;
+pub mod profile;
 pub mod scorecard;
 pub mod security;
 pub mod services;

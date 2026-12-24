@@ -313,18 +313,21 @@ pub fn start_review_worker(
 ) {
     let (request_tx, request_rx) = bounded::<AssistantReviewRequest>(1);
     let (result_tx, result_rx) = bounded::<AssistantReviewResult>(2);
-    std::thread::spawn(move || {
-        while let Ok(first_request) = request_rx.recv() {
-            let mut request = first_request;
-            while let Ok(newer) = request_rx.try_recv() {
-                request = newer;
+    std::thread::Builder::new()
+        .name("snm-assistant".into())
+        .spawn(move || {
+            while let Ok(first_request) = request_rx.recv() {
+                let mut request = first_request;
+                while let Ok(newer) = request_rx.try_recv() {
+                    request = newer;
+                }
+                let result = run_review(&db, &request);
+                if result_tx.send(result).is_err() {
+                    break;
+                }
             }
-            let result = run_review(&db, &request);
-            if result_tx.send(result).is_err() {
-                break;
-            }
-        }
-    });
+        })
+        .expect("cannot start Assistant review worker thread");
     (request_tx, result_rx)
 }
 

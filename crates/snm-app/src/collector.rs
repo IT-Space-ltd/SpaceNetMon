@@ -162,6 +162,61 @@ struct SocketTableRow {
     listen: bool,
 }
 
+#[derive(Default)]
+struct CollectorPhaseProfile {
+    process_config_us: u64,
+    socket_enum_us: u64,
+    process_enum_us: u64,
+    row_loop_us: u64,
+    process_resolution_us: u64,
+    dns_host_us: u64,
+    service_lookup_us: u64,
+    network_interfaces_us: u64,
+    lan_refresh_us: u64,
+    snapshot_build_us: u64,
+    total_us: u64,
+    input_sockets: usize,
+    emitted_rows: usize,
+    full_process_refresh: bool,
+    lan_refreshed: bool,
+}
+
+impl CollectorPhaseProfile {
+    fn row_other_us(&self) -> u64 {
+        self.row_loop_us
+            .saturating_sub(self.process_resolution_us)
+            .saturating_sub(self.dns_host_us)
+            .saturating_sub(self.service_lookup_us)
+    }
+
+    fn log(&self, visibility: &str) {
+        eprintln!(
+            "profile ts_unix_ms={} subject=collector visibility={visibility} total_us={} process_config_us={} socket_enum_us={} process_enum_us={} process_refresh_mode={} row_loop_us={} process_resolution_us={} dns_host_us={} service_lookup_us={} row_other_us={} network_interfaces_us={} lan_refresh_us={} snapshot_build_us={} input_sockets={} emitted_rows={} lan_refreshed={}",
+            crate::profile::unix_millis(),
+            self.total_us,
+            self.process_config_us,
+            self.socket_enum_us,
+            self.process_enum_us,
+            if self.full_process_refresh {
+                "full"
+            } else {
+                "socket-owners"
+            },
+            self.row_loop_us,
+            self.process_resolution_us,
+            self.dns_host_us,
+            self.service_lookup_us,
+            self.row_other_us(),
+            self.network_interfaces_us,
+            self.lan_refresh_us,
+            self.snapshot_build_us,
+            self.input_sockets,
+            self.emitted_rows,
+            self.lan_refreshed,
+        );
+    }
+}
+
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
@@ -265,12 +320,15 @@ impl Collector {
         for _ in 0..2 {
             let rx = dns_rx.clone();
             let db = Arc::clone(&db);
-            std::thread::spawn(move || {
-                while let Ok(ip) = rx.recv() {
-                    let name = reverse_lookup_validated(&ip).unwrap_or_default();
-                    db.dns_put(&ip.to_string(), &name);
-                }
-            });
+            std::thread::Builder::new()
+                .name("snm-dns-reverse".into())
+                .spawn(move || {
+                    while let Ok(ip) = rx.recv() {
+                        let name = reverse_lookup_validated(&ip).unwrap_or_default();
+                        db.dns_put(&ip.to_string(), &name);
+                    }
+                })
+                .expect("cannot start reverse DNS worker thread");
         }
         let mut networks =
             Networks::new().unwrap_or_else(|_| Networks::new_with_refreshed_list().unwrap());
@@ -401,13 +459,26 @@ impl Collector {
         None
     }
 
-    pub fn snapshot(&mut self, show_listen: bool, selected_interface: &str) -> Snapshot {
+    pub fn snapshot(
+        &mut self,
+        show_listen: bool,
+        selected_interface: &str,
+        hidden: bool,
+    ) -> Snapshot {
+        let profiling = crate::profile::phase_enabled();
+        let total_started = crate::profile::start(profiling);
+        let mut profile = CollectorPhaseProfile::default();
+        let process_config_started = crate::profile::start(profiling);
         if self.last_process_config_refresh.elapsed() >= Duration::from_secs(20) {
             self.process_config = ProcessNormalizationConfig::load(&self.db);
             self.last_process_config_refresh = Instant::now();
         }
+        crate::profile::add_micros(&mut profile.process_config_us, process_config_started);
         let mut rows = HashMap::new();
+        let socket_enum_started = crate::profile::start(profiling);
         let sockets = socket_table_rows();
+        crate::profile::add_micros(&mut profile.socket_enum_us, socket_enum_started);
+        profile.input_sockets = sockets.len();
         let mut pids: Vec<Pid> = sockets
             .iter()
             .flat_map(|socket| socket.associated_pids.iter().copied())
@@ -418,10 +489,12 @@ impl Collector {
         let process_kind = ProcessRefreshKind::nothing()
             .with_exe(UpdateKind::OnlyIfNotSet)
             .with_cmd(UpdateKind::OnlyIfNotSet);
+        let process_enum_started = crate::profile::start(profiling);
         if self.last_process_refresh.elapsed() >= Duration::from_secs(15) {
             self.system
                 .refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
             self.last_process_refresh = Instant::now();
+            profile.full_process_refresh = true;
         } else {
             // Between full refreshes, update only processes that actually own
             // sockets instead of rescanning all of /proc every cycle.
@@ -431,7 +504,9 @@ impl Collector {
                 process_kind,
             );
         }
+        crate::profile::add_micros(&mut profile.process_enum_us, process_enum_started);
 
+        let row_loop_started = crate::profile::start(profiling);
         for socket in sockets {
             let SocketTableRow {
                 pid,
@@ -457,6 +532,7 @@ impl Collector {
                 continue;
             }
 
+            let process_resolution_started = crate::profile::start(profiling);
             let process = if pid != 0 {
                 self.system.process(Pid::from(pid as usize))
             } else {
@@ -474,6 +550,11 @@ impl Collector {
                         String::new(),
                     )
                 });
+            crate::profile::add_micros(
+                &mut profile.process_resolution_us,
+                process_resolution_started,
+            );
+            let dns_host_started = crate::profile::start(profiling);
             let remote_host = if remote_ip.is_empty() {
                 "-".into()
             } else if let Ok(ip) = remote_ip.parse::<IpAddr>() {
@@ -481,6 +562,8 @@ impl Collector {
             } else {
                 remote_ip.clone()
             };
+            crate::profile::add_micros(&mut profile.dns_host_us, dns_host_started);
+            let service_lookup_started = crate::profile::start(profiling);
             let proto_key = proto.to_lowercase();
             let local_service = self.db.service(local_port, &proto_key);
             let remote_service = if remote_port != 0 {
@@ -488,6 +571,7 @@ impl Collector {
             } else {
                 None
             };
+            crate::profile::add_micros(&mut profile.service_lookup_us, service_lookup_started);
             let use_local_service = remote_port == 0
                 || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
             let (service, service_category) = if use_local_service {
@@ -527,7 +611,10 @@ impl Collector {
                 },
             );
         }
+        crate::profile::add_micros(&mut profile.row_loop_us, row_loop_started);
+        profile.emitted_rows = rows.len();
 
+        let network_interfaces_started = crate::profile::start(profiling);
         self.networks.refresh(true);
         let elapsed = self.last_network_refresh.elapsed().as_secs_f64().max(0.1);
         self.last_network_refresh = Instant::now();
@@ -564,13 +651,21 @@ impl Collector {
                 }
             })
             .collect::<Vec<_>>();
+        crate::profile::add_micros(
+            &mut profile.network_interfaces_us,
+            network_interfaces_started,
+        );
+        let lan_refresh_started = crate::profile::start(profiling);
         if self.last_lan_refresh.elapsed() >= Duration::from_secs(30) {
             self.neighbor_entries = crate::network::read_neighbor_entries();
             self.lan_devices = crate::network::legacy_lan_devices(&self.neighbor_entries);
             self.gateways = crate::network::read_gateways();
             self.last_lan_refresh = Instant::now();
+            profile.lan_refreshed = true;
         }
-        Snapshot {
+        crate::profile::add_micros(&mut profile.lan_refresh_us, lan_refresh_started);
+        let snapshot_build_started = crate::profile::start(profiling);
+        let snapshot = Snapshot {
             rows,
             rx_rate: rx as f64 / elapsed,
             tx_rate: tx as f64 / elapsed,
@@ -578,7 +673,13 @@ impl Collector {
             lan_devices: self.lan_devices.clone(),
             neighbor_entries: self.neighbor_entries.clone(),
             gateways: self.gateways.clone(),
+        };
+        crate::profile::add_micros(&mut profile.snapshot_build_us, snapshot_build_started);
+        profile.total_us = crate::profile::micros_since(total_started);
+        if profiling {
+            profile.log(if hidden { "hidden" } else { "visible" });
         }
+        snapshot
     }
 }
 
@@ -827,7 +928,8 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
                 .lock()
                 .map(|interface| interface.clone())
                 .unwrap_or_default();
-            let snapshot = collector.snapshot(show_listen, &selected_interface);
+            let hidden = control.hidden.load(std::sync::atomic::Ordering::Relaxed);
+            let snapshot = collector.snapshot(show_listen, &selected_interface, hidden);
             // Snapshots are replaceable state, not a queue of events. If the UI
             // is suspended or overloaded, dropping the oldest sampling tick is
             // preferable to unbounded channel growth; the next tick carries a
@@ -979,5 +1081,26 @@ mod tests {
         );
         assert_eq!(name, "nightly");
         assert_eq!(exe, "/opt/jobs/nightly.py");
+    }
+
+    #[test]
+    fn collector_profile_row_other_is_a_bounded_residual() {
+        let profile = super::CollectorPhaseProfile {
+            row_loop_us: 100,
+            process_resolution_us: 30,
+            dns_host_us: 20,
+            service_lookup_us: 10,
+            ..Default::default()
+        };
+        assert_eq!(profile.row_other_us(), 40);
+
+        let overlapping = super::CollectorPhaseProfile {
+            row_loop_us: 10,
+            process_resolution_us: 8,
+            dns_host_us: 8,
+            service_lookup_us: 8,
+            ..Default::default()
+        };
+        assert_eq!(overlapping.row_other_us(), 0);
     }
 }

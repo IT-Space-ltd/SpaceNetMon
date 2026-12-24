@@ -110,15 +110,42 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     spawn_named("snm-fw-status", move || {
         let mut socket_tick = 4_u32;
         loop {
-            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
-            let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
-            let _ = tx.send(FirewallUiMessage::Prompts(
-                firewall_client::prompts().unwrap_or_default(),
-            ));
+            let profiling = snm_app::profile::phase_enabled();
+            let total_started = snm_app::profile::start(profiling);
+            let status_started = snm_app::profile::start(profiling);
+            let status = firewall_client::status();
+            let status_us = snm_app::profile::micros_since(status_started);
+            let _ = tx.send(FirewallUiMessage::Status(status));
+            let tls_status_started = snm_app::profile::start(profiling);
+            let tls_status = firewall_client::tls_status();
+            let tls_status_us = snm_app::profile::micros_since(tls_status_started);
+            let _ = tx.send(FirewallUiMessage::TlsStatus(tls_status));
+            let prompts_started = snm_app::profile::start(profiling);
+            let prompts = firewall_client::prompts().unwrap_or_default();
+            let prompts_us = snm_app::profile::micros_since(prompts_started);
+            let _ = tx.send(FirewallUiMessage::Prompts(prompts));
             socket_tick += 1;
+            let mut listen_scan_us = 0;
+            let mut listen_scanned = false;
             if socket_tick >= 5 {
                 socket_tick = 0;
-                let _ = tx.send(FirewallUiMessage::ListenSockets(scan_listen_sockets()));
+                let listen_scan_started = snm_app::profile::start(profiling);
+                let listen_sockets = scan_listen_sockets();
+                listen_scan_us = snm_app::profile::micros_since(listen_scan_started);
+                listen_scanned = true;
+                let _ = tx.send(FirewallUiMessage::ListenSockets(listen_sockets));
+            }
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=fw-status total_us={} status_us={} tls_status_us={} prompts_us={} listen_scan_us={} listen_scanned={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(total_started),
+                    status_us,
+                    tls_status_us,
+                    prompts_us,
+                    listen_scan_us,
+                    listen_scanned,
+                );
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -258,6 +285,9 @@ pub fn start_threat_sync_worker(
         let mut last_attempt = None::<std::time::Instant>;
         let mut last_error = String::new();
         loop {
+            let profiling = snm_app::profile::phase_enabled();
+            let total_started = snm_app::profile::start(profiling);
+            let db_poll_started = snm_app::profile::start(profiling);
             let enabled = db.get_setting("threat_firewall_enabled", "0") == "1";
             let key = (
                 enabled,
@@ -271,15 +301,21 @@ pub fn start_threat_sync_worker(
             // the next start keeps retrying the explicit disable instead of
             // leaving stale daemon-enforced indicators behind.
             let last_synced = db.get_setting("threat_firewall_last_sync", "");
+            let db_poll_us = snm_app::profile::micros_since(db_poll_started);
             let needs_sync =
                 synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
             let retry_due = last_attempt
                 .map(|attempt| attempt.elapsed() >= retry_interval)
                 .unwrap_or(true);
+            let mut sync_us = 0;
+            let mut sync_attempted = false;
             if needs_sync && retry_due {
                 last_attempt = Some(std::time::Instant::now());
+                sync_attempted = true;
+                let sync_started = snm_app::profile::start(profiling);
                 let result = threat_firewall_config_from_db(&db, enabled)
                     .and_then(firewall_client::set_threat_intel);
+                sync_us = snm_app::profile::micros_since(sync_started);
                 match result {
                     Ok(status) => {
                         db.set_setting(
@@ -304,6 +340,18 @@ pub fn start_threat_sync_worker(
                 // Disabled with no previously accepted enabled policy is the
                 // quiescent state; no daemon round-trip is needed.
                 synced_key = Some(key);
+            }
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=threat-sync total_us={} db_poll_us={} sync_us={} sync_attempted={} needs_sync={} retry_due={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(total_started),
+                    db_poll_us,
+                    sync_us,
+                    sync_attempted,
+                    needs_sync,
+                    retry_due,
+                );
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -357,6 +405,9 @@ pub fn start_dns_bypass_sync_worker(
         let mut last_attempt = None::<std::time::Instant>;
         let mut last_error = String::new();
         loop {
+            let profiling = snm_app::profile::phase_enabled();
+            let total_started = snm_app::profile::start(profiling);
+            let db_poll_started = snm_app::profile::start(profiling);
             let enabled = db.get_setting("dns_bypass_enabled", "0") == "1";
             let key = (
                 enabled,
@@ -364,15 +415,21 @@ pub fn start_dns_bypass_sync_worker(
                 db.get_setting("dns_bypass_exceptions", ""),
             );
             let last_synced = db.get_setting("dns_bypass_last_sync", "");
+            let db_poll_us = snm_app::profile::micros_since(db_poll_started);
             let needs_sync =
                 synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
             let retry_due = last_attempt
                 .map(|attempt| attempt.elapsed() >= retry_interval)
                 .unwrap_or(true);
+            let mut sync_us = 0;
+            let mut sync_attempted = false;
             if needs_sync && retry_due {
                 last_attempt = Some(std::time::Instant::now());
+                sync_attempted = true;
+                let sync_started = snm_app::profile::start(profiling);
                 let result =
                     dns_bypass_config_from_db(&db).and_then(firewall_client::set_dns_bypass);
+                sync_us = snm_app::profile::micros_since(sync_started);
                 match result {
                     Ok(status) => {
                         db.set_setting(
@@ -395,6 +452,18 @@ pub fn start_dns_bypass_sync_worker(
                 }
             } else if !needs_sync && synced_key.as_ref() != Some(&key) {
                 synced_key = Some(key);
+            }
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=dns-bypass total_us={} db_poll_us={} sync_us={} sync_attempted={} needs_sync={} retry_due={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(total_started),
+                    db_poll_us,
+                    sync_us,
+                    sync_attempted,
+                    needs_sync,
+                    retry_due,
+                );
             }
             std::thread::sleep(Duration::from_secs(2));
         }
