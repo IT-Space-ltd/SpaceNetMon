@@ -3025,4 +3025,123 @@ mod tests {
         assert!(!exe.is_empty());
         assert_eq!(client_exe_path(u32::MAX), None);
     }
+
+    #[test]
+    #[ignore = "release-build PF11 performance measurement"]
+    fn pf11_release_performance_dns_runtime_workload() {
+        let mut input = String::new();
+        for i in 0..20_000u32 {
+            input.push_str(&format!("d{i}.example{i}.com\n"));
+        }
+        let parsed = snm_core::filter::parse_filter_list(
+            &input,
+            1,
+            snm_core::filter::FilterRuleOrigin::Subscription,
+        );
+        let runtime = FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules));
+        let queries = (0..50_000u32)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("www.d{}.example{}.com", i % 20_000, i % 20_000)
+                } else {
+                    format!("www.unknown{}.example", i)
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let verdict_started = Instant::now();
+        let mut blocked = 0usize;
+        for name in &queries {
+            if runtime.protection_verdict_normalized(name).is_blocked() {
+                blocked += 1;
+            }
+        }
+        let verdict_elapsed = verdict_started.elapsed();
+
+        let query_objects = (0..1_024u32)
+            .map(|i| {
+                hickory_proto::rr::Name::from_ascii(format!("www.d{}.example{}.com.", i, i))
+                    .expect("synthetic DNS name")
+            })
+            .collect::<Vec<_>>();
+        let normalize_iterations = 50_000usize;
+        let normalize_started = Instant::now();
+        let mut normalized_checksum = 0u64;
+        for index in 0..normalize_iterations {
+            let mut name_buf = [0u8; 254];
+            let name = &query_objects[index % query_objects.len()];
+            if let Some(normalized) =
+                normalized_name_into(std::hint::black_box(name), &mut name_buf)
+            {
+                let bytes = std::hint::black_box(normalized.as_bytes());
+                normalized_checksum = normalized_checksum
+                    .rotate_left(1)
+                    .wrapping_add(bytes.len() as u64)
+                    .wrapping_add(u64::from(*bytes.first().unwrap_or(&0)))
+                    .wrapping_add(u64::from(*bytes.last().unwrap_or(&0)));
+            }
+        }
+        let normalize_elapsed = normalize_started.elapsed();
+        assert_ne!(normalized_checksum, 0);
+
+        let expiry = now_unix_ms() + 300_000;
+        let batches = (0..128u32)
+            .map(|batch| {
+                (0..32u32)
+                    .map(|index| {
+                        let unique = batch * 32 + index;
+                        (
+                            format!("cache{unique}.example.com"),
+                            IpAddr::V4(Ipv4Addr::new(
+                                192,
+                                0,
+                                (unique / 250) as u8,
+                                (unique % 250 + 1) as u8,
+                            )),
+                            expiry,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let cache_rounds = 2_048usize;
+        let cache_started = Instant::now();
+        let mut changed_batches = 0usize;
+        let mut revision_checksum = 0u64;
+        for round in 0..cache_rounds {
+            let batch = &batches[round % batches.len()];
+            let mut cache = runtime.answer_cache.lock().expect("answer cache lock");
+            if cache.record_batch(batch) {
+                changed_batches += 1;
+            }
+            if round % 32 == 0 {
+                revision_checksum = revision_checksum.wrapping_add(cache.revision());
+            }
+        }
+        let snapshot_size = {
+            let mut cache = runtime.answer_cache.lock().expect("answer cache lock");
+            cache.snapshot().1.len()
+        };
+        let cache_elapsed = cache_started.elapsed();
+
+        assert!(blocked > 0);
+        assert!(changed_batches > 0);
+        assert!(snapshot_size > 0);
+        eprintln!(
+            "pf11-benchmark workload=dns-runtime verdict_iterations={} verdict_total_ms={:.3} verdict_mean_ns={:.3} normalize_iterations={} normalize_total_ms={:.3} normalize_mean_ns={:.3} normalize_checksum={} cache_rounds={} cache_total_ms={:.3} cache_mean_us={:.3} blocked={} snapshot_names={} revision_checksum={}",
+            queries.len(),
+            verdict_elapsed.as_secs_f64() * 1000.0,
+            verdict_elapsed.as_secs_f64() * 1_000_000_000.0 / queries.len() as f64,
+            normalize_iterations,
+            normalize_elapsed.as_secs_f64() * 1000.0,
+            normalize_elapsed.as_secs_f64() * 1_000_000_000.0 / normalize_iterations as f64,
+            normalized_checksum,
+            cache_rounds,
+            cache_elapsed.as_secs_f64() * 1000.0,
+            cache_elapsed.as_secs_f64() * 1_000_000.0 / cache_rounds as f64,
+            blocked,
+            snapshot_size,
+            revision_checksum
+        );
+    }
 }

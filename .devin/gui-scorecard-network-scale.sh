@@ -10,8 +10,9 @@ OUT=${1:-$ROOT/.devin/verification/ql08-scale}
 mkdir -p "$OUT"
 cd "$ROOT"
 
-if [ ! -x "$ROOT/target/release/spacenetmon" ]; then
-    echo "gui-scorecard-network-scale: target/release/spacenetmon missing; build release first" >&2
+BINARY=${SNM_SCALE_BINARY:-$ROOT/target/release/spacenetmon}
+if [ ! -x "$BINARY" ]; then
+    echo "gui-scorecard-network-scale: release GUI binary missing or not executable: $BINARY" >&2
     exit 66
 fi
 missing=0
@@ -72,7 +73,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp "$ROOT/target/release/spacenetmon" "$tmp/spacenetmon-scale"
+cp "$BINARY" "$tmp/spacenetmon-scale"
 mkdir -p "$tmp/data"
 python3 "$ROOT/.devin/scale_fixture.py" init "$tmp/data"
 cat >"$tmp/launch.sh" <<LAUNCHER

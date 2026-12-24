@@ -6714,4 +6714,83 @@ mod tests {
             "RSS delta {rss_delta} bytes exceeds the 30 MB budget"
         );
     }
+
+    #[test]
+    #[ignore = "release-build PF11 performance measurement"]
+    fn pf11_release_performance_tls_metadata_workload() {
+        let hello = client_hello_records("example.com", None);
+        let headers = vec![
+            (b":method".to_vec(), b"GET".to_vec()),
+            (b":authority".to_vec(), b"example.com".to_vec()),
+            (b":path".to_vec(), b"/index.html".to_vec()),
+            (b":scheme".to_vec(), b"https".to_vec()),
+            (
+                b"accept".to_vec(),
+                b"text/html,application/xhtml+xml".to_vec(),
+            ),
+            (b"accept-encoding".to_vec(), b"gzip, deflate".to_vec()),
+            (b"accept-language".to_vec(), b"en-US,en;q=0.9".to_vec()),
+            (b"cache-control".to_vec(), b"no-cache".to_vec()),
+            (b"cookie".to_vec(), b"session=redacted".to_vec()),
+            (b"user-agent".to_vec(), b"SpaceNetMon-PF11/1.0".to_vec()),
+            (b"x-request-id".to_vec(), b"0123456789abcdef".to_vec()),
+        ];
+        let block = H2HeaderBlock {
+            stream_id: 1,
+            raw: Vec::new(),
+            fragment: vec![0; 256],
+            end_stream: true,
+            priority: None,
+        };
+        let iterations = 20_000usize;
+        let started = Instant::now();
+        let mut sni_bytes = 0usize;
+        let mut parsed_bytes = 0usize;
+        let mut encoded_bytes = 0usize;
+        let mut checksum = 0usize;
+        for _ in 0..iterations {
+            let (complete, sni) = parse_tls_client_hello_sni(std::hint::black_box(&hello));
+            if complete {
+                sni_bytes += sni.as_deref().unwrap_or_default().len();
+            }
+            let request = parse_h2_request_headers(std::hint::black_box(headers.as_slice()), true)
+                .expect("synthetic HTTP/2 request headers parse");
+            parsed_bytes += request.method.len()
+                + request.target.len()
+                + request.host.len()
+                + request.headers.len();
+            let mut encoded = Vec::new();
+            h2_encode_header_block(
+                headers
+                    .iter()
+                    .map(|(name, value)| (name.as_slice(), value.as_slice())),
+                &mut encoded,
+            );
+            encoded_bytes += encoded.len();
+            let mut forward = Vec::new();
+            emit_reencoded_block(
+                &mut forward,
+                &block,
+                headers
+                    .iter()
+                    .map(|(name, value)| (name.as_slice(), value.as_slice())),
+            );
+            checksum = checksum.wrapping_add(forward.len() + encoded.len() + request.method.len());
+        }
+        let elapsed = started.elapsed();
+        assert_eq!(sni_bytes, iterations * "example.com".len());
+        assert!(parsed_bytes > 0);
+        assert!(encoded_bytes > 0);
+        assert_ne!(checksum, 0);
+        eprintln!(
+            "pf11-benchmark workload=tls-metadata iterations={} total_ms={:.3} mean_ns={:.3} sni_bytes={} parsed_bytes={} encoded_bytes={} checksum={}",
+            iterations,
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.as_secs_f64() * 1_000_000_000.0 / iterations as f64,
+            sni_bytes,
+            parsed_bytes,
+            encoded_bytes,
+            checksum
+        );
+    }
 }

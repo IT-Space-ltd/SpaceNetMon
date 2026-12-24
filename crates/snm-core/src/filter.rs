@@ -1679,6 +1679,14 @@ mod tests {
         let hit_p99 = hit_times[(hit_times.len() * 99) / 100];
         let miss_p99 = miss_times[(miss_times.len() * 99) / 100];
         eprintln!("lookup p99: hit {hit_p99:?}, miss {miss_p99:?}");
+        eprintln!(
+            "pf11-benchmark workload=adblock-lookup rules={} compile_ms={:.3} hit_p99_us={:.3} miss_p99_us={:.3} fst_bytes={}",
+            parsed.domain_rules.len(),
+            compile_elapsed.as_secs_f64() * 1000.0,
+            hit_p99.as_secs_f64() * 1_000_000.0,
+            miss_p99.as_secs_f64() * 1_000_000.0,
+            fst_bytes
+        );
         assert!(compile_elapsed < std::time::Duration::from_secs(3));
         assert!(hit_p99 < std::time::Duration::from_micros(50));
         assert!(miss_p99 < std::time::Duration::from_micros(50));

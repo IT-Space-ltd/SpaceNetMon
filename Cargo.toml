@@ -32,6 +32,14 @@ incremental = false
 opt-level = 3
 strip = true
 
+[profile.release.package.snm-dns]
+opt-level = "s"
+strip = true
+
+[profile.release.package.snm-daemon]
+opt-level = "s"
+strip = true
+
 [profile.release]
 opt-level = "z"
 lto = "thin"

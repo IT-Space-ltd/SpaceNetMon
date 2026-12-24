@@ -4237,4 +4237,97 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
         );
         assert!(!script.contains("chain forward"), "{script}");
     }
+
+    #[test]
+    #[ignore = "release-build PF11 performance measurement"]
+    fn pf11_release_performance_firewall_render_workload() {
+        let rules = (0..128u32)
+            .map(|index| {
+                let remote_host = match index % 4 {
+                    0 => Some(format!("198.51.100.{}", index % 250 + 1)),
+                    1 => Some(format!("2001:db8::{index:x}")),
+                    2 => Some("192.0.2.0/24".to_string()),
+                    _ => None,
+                };
+                FirewallRule {
+                    id: format!("pf11-rule-{index}"),
+                    enabled: true,
+                    action: match index % 3 {
+                        0 => RuleAction::Block,
+                        1 => RuleAction::Allow,
+                        _ => RuleAction::Reject,
+                    },
+                    direction: match index % 5 {
+                        0 => RuleDirection::Both,
+                        1 | 3 => RuleDirection::Inbound,
+                        _ => RuleDirection::Outbound,
+                    },
+                    remote_host,
+                    remote_ports: vec![
+                        snm_core::PortRange::single(443),
+                        snm_core::PortRange {
+                            start: 10_000 + (index as u16 % 128),
+                            end: 10_000 + (index as u16 % 128) + 3,
+                        },
+                    ],
+                    protocol: Some(if index % 2 == 0 { "tcp" } else { "udp" }.into()),
+                    priority: if index % 7 == 0 {
+                        RulePriority::High
+                    } else {
+                        RulePriority::Normal
+                    },
+                    group: if index % 7 == 0 {
+                        "Essentials".into()
+                    } else {
+                        "User rules".into()
+                    },
+                    ..Default::default()
+                }
+            })
+            .collect::<Vec<_>>();
+        let threat = ThreatFirewallConfig {
+            enabled: true,
+            revision: 1,
+            ips: (0..256u32).map(|index| format!("10.0.0.{index}")).collect(),
+            cidrs: (0..64u32)
+                .map(|index| format!("10.{}.0.0/16", index + 1))
+                .collect(),
+            ipports: (0..64u32)
+                .map(|index| format!("203.0.113.{}:443", index + 1))
+                .collect(),
+            ..Default::default()
+        };
+        let iterations = 200usize;
+        let started = std::time::Instant::now();
+        let mut checksum = 0u64;
+        let mut rendered_bytes = 0usize;
+        for _ in 0..iterations {
+            let script = render_nftables_script_request(NftRenderRequest {
+                table: LINUX_NFT_TABLE,
+                rules: &rules,
+                input_policy: FirewallInputPolicy::Drop,
+                inbound_services: &[],
+                threat: Some(&threat),
+                ..Default::default()
+            })
+            .expect("synthetic firewall workload renders");
+            rendered_bytes = script.len();
+            checksum = checksum
+                .rotate_left(1)
+                .wrapping_add(script.len() as u64)
+                .wrapping_add(u64::from(*script.as_bytes().first().unwrap_or(&0)))
+                .wrapping_add(u64::from(*script.as_bytes().last().unwrap_or(&0)));
+        }
+        let elapsed = started.elapsed();
+        assert_ne!(checksum, 0);
+        assert!(rendered_bytes > 1024);
+        eprintln!(
+            "pf11-benchmark workload=firewall-render iterations={} total_ms={:.3} mean_us={:.3} rendered_bytes={} checksum={}",
+            iterations,
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.as_secs_f64() * 1_000_000.0 / iterations as f64,
+            rendered_bytes,
+            checksum
+        );
+    }
 }

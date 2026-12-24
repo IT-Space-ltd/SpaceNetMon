@@ -23,8 +23,10 @@ if [ "$DURATION" -lt 20 ]; then
     echo "pf08-profile: duration must be at least 20 seconds so hidden 10-second collector ticks are represented" >&2
     exit 64
 fi
-if [ ! -x "$ROOT/target/release/spacenetmon" ]; then
-    echo "pf08-profile: target/release/spacenetmon missing; build release first" >&2
+BINARY=${SNM_PF08_BINARY:-$ROOT/target/release/spacenetmon}
+DAEMON_BINARY=${SNM_PF08_DAEMON_BINARY:-$ROOT/target/release/spacenetmond}
+if [ ! -x "$BINARY" ]; then
+    echo "pf08-profile: release GUI binary missing or not executable: $BINARY" >&2
     exit 66
 fi
 missing=0
@@ -75,7 +77,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cp "$ROOT/target/release/spacenetmon" "$tmp/spacenetmon"
+cp "$BINARY" "$tmp/spacenetmon"
 mkdir -p "$tmp/data"
 # Keep the idle measurement deterministic/offline. The throwaway settings row
 # marks the one-time GeoIP auto-download complete, exactly as in the existing
@@ -341,9 +343,9 @@ done
 mkdir -p "$tmp/daemon"
 printf 'not-run\n' >"$tmp/daemon/pf03.status"
 printf 'not-run\n' >"$tmp/daemon/pf05.status"
-if [ -x "$ROOT/target/release/spacenetmond" ]; then
+if [ -x "$DAEMON_BINARY" ]; then
     set +e
-    timeout 45 "$ROOT/.devin/measure-pf03-daemon-idle.sh" "$ROOT/target/release/spacenetmond" 10 \
+    timeout 45 "$ROOT/.devin/measure-pf03-daemon-idle.sh" "$DAEMON_BINARY" 10 \
         >"$tmp/daemon/pf03.txt" 2>&1
     pf03_rc=$?
     set -e
@@ -360,7 +362,7 @@ if [ -x "$ROOT/target/release/spacenetmond" ]; then
         && command -v socat >/dev/null 2>&1 && command -v nft >/dev/null 2>&1 \
         && unshare -Urn true >/dev/null 2>&1; then
         set +e
-        timeout 75 "$ROOT/.devin/measure-pf05-protection-idle.sh" "$ROOT/target/release/spacenetmond" 10 "" \
+        timeout 75 "$ROOT/.devin/measure-pf05-protection-idle.sh" "$DAEMON_BINARY" 10 "" \
             >"$tmp/daemon/pf05.txt" 2>&1
         pf05_rc=$?
         set -e
@@ -378,8 +380,8 @@ if [ -x "$ROOT/target/release/spacenetmond" ]; then
         : >"$tmp/daemon/pf05.txt"
     fi
 else
-    printf 'skipped: target/release/spacenetmond missing\n' >"$tmp/daemon/pf03.status"
-    printf 'skipped: target/release/spacenetmond missing\n' >"$tmp/daemon/pf05.status"
+    printf 'skipped: daemon binary missing\n' >"$tmp/daemon/pf03.status"
+    printf 'skipped: daemon binary missing\n' >"$tmp/daemon/pf05.status"
     : >"$tmp/daemon/pf03.txt"
     : >"$tmp/daemon/pf05.txt"
 fi
@@ -392,7 +394,7 @@ cp "$tmp/gui.log" "$OUTDIR/pf08-gui.log" 2>/dev/null || true
 cp "$tmp/hidden-proof" "$OUTDIR/pf08-hidden-proof.txt" 2>/dev/null || true
 cp "$tmp/phases.csv" "$OUTDIR/pf08-phases.csv"
 
-binary_sha=$(sha256sum "$ROOT/target/release/spacenetmon" | awk '{print $1}')
+binary_sha=$(sha256sum "$BINARY" | awk '{print $1}')
 git_head=$(git rev-parse HEAD 2>/dev/null || echo unknown)
 git_dirty_count=$(git status --porcelain 2>/dev/null | wc -l | awk '{print $1}')
 kernel=$(uname -sr)

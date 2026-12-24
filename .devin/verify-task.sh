@@ -230,6 +230,31 @@ if [ "$ID" = "PF10" ]; then
     run_step ./.devin/gui-scorecard-network-scale.sh "$ROOT/.devin/verification/pf10-scale" || exit 1
 fi
 
+if [ "$ID" = "PF11" ]; then
+    run_step bash -n ./.devin/measure-pf11-optimization.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf11-optimization.py ./.devin/apply-pf11-selection.py ./.devin/check-pf11-final-size.py || exit 1
+    run_step ./.devin/measure-pf11-optimization.sh "$ROOT/.devin/verification/pf11-optimization" || exit 1
+    run_step python3 ./.devin/analyze-pf11-optimization.py "$ROOT/.devin/verification/pf11-optimization" "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Cargo package-level overrides cannot target capture, collector, scorecard, or layout modules' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Harness completeness: PASS' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Selected result:' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step python3 ./.devin/apply-pf11-selection.py "$ROOT/.devin/verification/pf11-optimization/selection.json" "$ROOT/Cargo.toml" "$ROOT/.devin/verification/pf11-optimization/apply-status.txt" || exit 1
+    pf11_selected=$(awk -F= '$1=="selected" {print $2}' "$ROOT/.devin/verification/pf11-optimization/apply-status.txt")
+    pf11_changed=$(awk -F= '$1=="changed" {print $2}' "$ROOT/.devin/verification/pf11-optimization/apply-status.txt")
+    echo "PF11 analyzer selection: $pf11_selected (manifest changed: $pf11_changed)"
+    if [ "$pf11_selected" != "none" ]; then
+        run_step grep -q '^\[profile\.release\.package\.snm-core\]$' "$ROOT/Cargo.toml" || exit 1
+        run_step grep -Eq '^\[profile\.release\.package\.snm-(dns|fw|daemon)\]$' "$ROOT/Cargo.toml" || exit 1
+    fi
+    if [ "$pf11_selected" != "none" ] || [ "$pf11_changed" = "1" ]; then
+        run_step cargo build --release || exit 1
+    fi
+    if [ "$pf11_selected" != "none" ]; then
+        run_step python3 ./.devin/check-pf11-final-size.py "$ROOT/.devin/verification/pf11-optimization" "$ROOT" || exit 1
+    fi
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
