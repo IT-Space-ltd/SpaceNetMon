@@ -131,6 +131,14 @@ Rules for the agent working this file:
 | DT18 | Assistant settings additions and threshold controls | done | 3 | Done: Settings→Assistant adds persisted Low/Normal/High sensitivity (missing or invalid values migrate/fail to Normal), ten default-on finding-group checkboxes, and a bounded Muted applications list (200 visible rows plus honest overflow) with per-key Unmute while keeping restore/reset/learn/clear controls. thresholds.rs centralizes the DET-21 defaults (unusual-hour no-traffic window 14 days, refused connections 20/minute, prompt fatigue 5/day) and scale_direct/scale_inverse; fire-when-high thresholds scale Low x2/Normal x1/High x0.5, inverse-direction confidence/renewal/recency thresholds scale oppositely, and card-wording evidence windows/sample-size/parser-shape limits remain fixed. Evaluator contexts receive sensitivity; group/Low-informational filtering happens before first-seen and coverage persistence; facts collection, ordering, enforcement, playbooks, and golden renders are unchanged. External verification PASS 2026-12-22T14:10:03+01:00: cargo fmt --check, workspace check 5.31s, workspace tests aggregate 1000 passed/0 failed/8 ignored across 25 result targets including the 95 namespace-enabled snm-fw tests, release build 7m31s, DT18 gate PASS, focused tests settings 10/10 + thresholds 3/3 + ui_glue 20/20 + rules 21/21 + threats/DNS/network/TLS 34/34 + store 9/9, playbook lint 150 cards and glossary lint 44 terms, Xvfb GUI smoke PASS (wide open 0.8861, Escape 0.0000, reduced review 0.8699, settings category diff 0.2048), Windows snm-fw cross-check correctly skipped, cgroup peak exactly 4096 MiB. Finalize did not rerun heavyweight verification; wording-only muted-cap, inverse-scaling, deferred-informational, and fact-collection corrections passed cargo fmt --check, git diff --check, and the read-only DT18 gate. Caveats: Linux compile/unit/Xvfb evidence only, no Windows/macOS runtime validation, Xvfb has no real tray host, smoke coordinates/pixel heuristics are not interactive correctness proof, the forced 700px settings capture is below the compiled 1280px minimum width and clips horizontally so it is abnormal-resize evidence only, muted rows beyond 200 require broad Restore dismissed rather than individual Unmute, Catalog/Protocol/Baseline/Purpose/Hygiene remain honest no-ops until blocked DT15-DT17 ship, and the direct/inverse/fixed threshold classification is documented implementation judgment rather than owner-verbatim wording. |
 | AI16 | Deterministic assistant coverage report, budgets, dependency documentation, and final docs | done | 2 | Done: deterministic Assistant closeout completed. Added source-derived coverage generator/report recording input hashes, exactly 150 embedded owner-approved cards, 126 implemented kinds, 24 original deferred cards with exact missing facts, family totals, and the local kind/count/last_seen runtime coverage boundary; offline cargo-metadata target-aware dependency/license generator/report with Linux 483/35, Windows 378/35, macOS Intel+ARM 397/36, FreeBSD 463/34 closure counts plus Slint/MPL exceptions and removed-model absence evidence; read-only closeout gate; Linux Xvfb budget harness and committed docs/assistant-budgets.md original+final measurements; full eviction-order regression test; verify-task AI16 block; Help/docs/README/REQUIREMENTS/HANDOVER updates. External verification PASS 2026-12-22T15:25:01+01:00: fmt, workspace check 33.37s, tests aggregate 1001 passed/0 failed/8 ignored/95 filtered across 25 targets, release build 6m55s, closeout PASS, playbook lint 150 cards, cards/golden byte-identity diff, eviction test 1/1, Xvfb budget PASS, security gate PASS, cgroup peak exactly 4096MiB. Final budget confirmation: first populated panel 62.053ms/content 57.620ms, repeat opens 59.594/62.103ms, review write 0.288s/UI 0.299s, paused closed 0.399%/7.94events/s vs open 0.349%/6.74events/s, logical assistant content 275817 bytes, physical SQLite 1849920 bytes, 178 coverage observations across 14 kinds. Finalize updated budget/HANDOVER closeout state and gate expectation only; lightweight validation PASS for git diff --check, Python/shell syntax, assistant-closeout. Caveats: Linux/Xvfb evidence only; whole-process CPU/RSS is not Assistant-only and short CPU measurements have quantization/attribution limits; 24 original cards remain deferred; Catalog/Protocol/Baseline/Purpose/Hygiene groups remain no-op pending owner-approved DT14 wording; Slint GPL/royalty-free route remains unresolved; the external GitHub model release/tag was not deleted because destructive remote cleanup requires separate confirmation/execution; raw Xvfb screenshots are not committed. |
 | QL07 | Final assistant quality gate | done | 4 | Done: final deterministic Assistant quality gate implemented and externally verified. Added unconditional .devin/assistant-final-quality-gate.sh selected by verify-task.sh plus read-only check-assistant-final.py; the gate sequences runnable-row/no-model/documentation preflight, fmt/workspace check/tests, playbook lint and approved byte identity, focused Assistant tests, AI16 closeout/catalog consistency, available Windows/macOS compile checks, TLS feature on/off checks, release build, installer/payload audit, staged Linux catalog lookup, all quality gates, reduced-width Assistant GUI smoke, Linux Xvfb budget harness, exact counts/sizes/hashes, owner decisions, terminal gaps, cross-compile skips, and committed QL07-FINAL.md. External repair history: the first full gate found two baseline collapsible_if clippy errors; the equivalent nested conditions were collapsed with let-chains without behavior change and the coverage report source hash regenerated, then the complete gate was rerun. Final external verification PASS 2026-12-22T16:16:32+01:00: preflight PASS; fmt PASS; workspace check PASS; workspace tests aggregate 1001 passed/0 failed/8 ignored/95 filtered across 25 targets; focused Assistant corpus 192 passed/0 failed; playbook lint 150 cards and glossary lint 44 terms; closeout/catalog consistency PASS; Windows and macOS snm-fw compile checks PASS; TLS feature-on/off checks/tests PASS; release build PASS in 352 s; packaging audit and staged Linux executable-relative catalog lookup PASS; static clippy, Valgrind leak, CPU, and security gates PASS; reduced-width Assistant release GUI smoke PASS; Linux Xvfb budget harness PASS; cgroup memory peak exactly 4096 MiB. Exact final artifacts: spacenetmon 50573048 bytes sha256 ff9d1c181fc66c44337fe082bdfec15d83886ac151586dd45c17cc832bd44bf5; spacenetmond 6617704 bytes sha256 a865f863691284e80c9998f3c926a26cdadd2e7c2ff54117e9822f854f32e8cf; catalog.sqlite 14172160 bytes sha256 916b0f704031fb0d7b26fa4a4ac927e75caa2645c434de229acdcc7a4d52dcc5; catalog-ccbysa.sqlite 118784 bytes sha256 9a9c6eeb142148ae64cc32a5249cbfa5e4974439514a5e1acf08596d3c49790d; icons.pack 2431055 bytes sha256 a31004b594964964660beb5e02a970bc6056d83e09c59b79af4d0bbb2d51dfbc. Resource/UI evidence: CPU average 2.97 percent, growth 0.07 points, peak RSS 179352 KiB, RSS growth 0.05 percent; GUI panel ratios 0.8861 open, 0.0000 after Escape, 0.8700 forced reduced width, Settings Assistant diff 0.2084; first populated panel visible 63.947 ms/content 59.447 ms, manual review write 0.291 s/UI 0.303 s, logical Assistant content 276007 of 10485760 bytes, physical SQLite 1858160 bytes, 182 coverage observations across 14 kinds. Finalize visually reviewed retained screenshots and updated only docs/notes/worklog plus whitespace cleanup; lightweight validation after edits passed shell/Python syntax, read-only preflight, and git diff --check; no heavyweight verification was rerun. Caveats: Linux compile/unit/Xvfb evidence only; Xvfb lacks a real tray/window manager and smoke pixel heuristics are not full interactive proof; forced 700 px width is below the compiled 1280 px minimum and is abnormal-resize robustness evidence only; full Windows daemon/app compile evidence is explicitly unavailable because no MinGW C compiler exists and full macOS daemon/app compile evidence is explicitly unavailable because no Darwin cross C/SDK driver exists, so those skips are not passes or runtime validation; packaging evidence is static plus staged Linux lookup, not locally built Windows/macOS installers; DT14 remains blocked-manual and DT15-DT17 blocked as terminal owner-wording gaps, 24 original cards remain deferred with exact missing facts, Catalog/Protocol/Baseline/Purpose/Hygiene groups remain no-op settings, Hungarian text is out of scope, historical FLAN-T5 evidence is archive-only, and external GitHub model release/tag cleanup is not claimed. |
+| PF08 | Profile idle CPU by thread and phase report only | pending | 0 |  |
+| PF09 | Delta collector refresh and hidden-window polling slowdown | pending | 0 |  |
+| PF10 | Heap profile memory breakdown and embedded-data loading optimization | pending | 0 |  |
+| PF11 | Per-package release optimization levels measured | pending | 0 |  |
+| PF12 | Scorecard cold-open warmup and chunked publication | pending | 0 |  |
+| PF13 | SQLite cache and optimize measurement | pending | 0 |  |
+| PF14 | Split main rs into modules behavior unchanged | pending | 0 |  |
+| PF15 | macOS idle energy and CPU measurement | pending | 0 |  |
 
 ## Task details
 
@@ -1776,3 +1784,163 @@ Run this only after QL08 and all feature rows are complete. Perform a second, in
 Implement only low-risk optimizations that preserve behavior and have measurable or clearly bounded benefit. Do not perform broad refactoring, change scoring weights/thresholds/card text/firewall behavior, add dependencies, add polling/timers/network access, or sacrifice readability for negligible gains. If no safe optimization is worthwhile, report that honestly with measurements.
 
 Use the existing external verification/capped workflow for heavyweight commands. Document before/after measurements where applicable, exact commands/results, remaining resource caveats, and any optimization ideas deliberately deferred.
+
+### PF08
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF08.
+
+Profile idle CPU by thread and by phase; this is a measurement/report row, not an optimization row. Do not change collector, firewall, daemon, UI refresh, polling, scoring, or rendering behavior in this row.
+
+Required work:
+
+- Use the existing `CPU.md`/PF05-style evidence as baseline, but produce a fresh post-QL09 profile because SX/NGX/QL09 changed the application.
+- Break down idle CPU and scheduler wakeups by thread and by phase where practical: collector socket enumeration, process enumeration, socket-to-process resolution, DNS/catalog/geo enrichment, firewall status worker, threat-sync worker, DNS-bypass-sync worker, UI event/render work, layout/scorecard workers, daemon/proxy threads, and unlabeled/other runtime work.
+- Measure visible and hidden-window behavior separately. Include exact sampling duration, host/kernel, whether the synthetic harness or real UI was used, and measurement uncertainty.
+- Attribute collector time by phase before proposing delta refresh. Use low-overhead instrumentation, `/proc` scheduler/stat data, `perf`, or existing timing instrumentation as appropriate. Any added instrumentation must be bounded, compile-time or explicitly opt-in, and must not become continuous production overhead.
+- Produce a committed report such as `.devin/PF08-IDLE-CPU-PROFILE.md` containing exact commands, raw summarized numbers, per-thread/per-phase attribution, and a ranked list of optimization opportunities mapped to PF09-PF15. Do not implement those optimizations here.
+- Explicitly validate or correct the baseline claims: collector about 25 CPU ticks in 30 s, idle GUI about 2.9 percent CPU, and steady-state scheduler events about 33/s. State if the current build differs.
+
+Constraints: no optimization behavior changes, no new polling/timers/network access, no daemon interface change, no permanent verbose logging, no heavy dependency. Heavy harness commands belong in external verification. Row notes/commit must distinguish measured facts from inference.
+
+### PF09
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF09. Depends on the PF08 written breakdown.
+
+Implement the safe idle-CPU optimizations in measured order:
+
+1. Make collector refresh delta-based so only new or changed sockets/processes are resolved again. Preserve exact removal handling, process identity correctness, connection lifecycle behavior, baseline learning input, catalog matching, threat attribution, firewall prompt identity, and existing sanitization. Define the socket/process identity key and invalidation rules precisely; stale identity is worse than a repeated lookup.
+2. Consider, using PF08 evidence, a slower baseline-collection refresh when neither Connections nor another consumer needs fresh rows. Do not stop baseline learning silently and do not make the visible Connections view stale.
+3. Change the threat-sync and DNS-bypass-sync workers from fixed two-second polling to waiting on a real change signal/revision/callback where the existing architecture can provide one. If no trustworthy signal exists for part of the state, document the exact missing signal and use the slowest honest fallback rather than pretending event-driven behavior exists.
+4. Slow status/sync work when the window is hidden, consistent with collector behavior, without delaying user-visible state when the window becomes visible again.
+5. Evaluate running collector/status/sync worker threads at background priority where the platform supports it safely. Implement only bounded low-risk support with documented platform behavior; do not add a heavy dependency merely for priority control.
+
+Daemon-interface boundary: merging the three firewall status calls into one daemon call adds a daemon/IPC interface and is **not approved merely by this queue entry**. Implement that merge only if explicit owner approval is recorded before implementation. Otherwise do not change daemon/core IPC; instead produce a concise committed proposal in the performance task-input directory naming the exact versioned IPC shape, migration/compatibility behavior, authorization implications, and measured benefit, and record in row notes that this subpart is deferred pending owner approval. Lack of that approval must not block completion of the non-daemon PF09 work.
+
+Performance targets to confirm after PF08/profiling: reduce steady-state idle scheduler events from about 33/s toward about 25/s or less, and idle GUI CPU from about 2.9 percent toward about 2 percent. Treat these as measured goals, not permission to degrade freshness or correctness.
+
+Tests/evidence: focused delta-key/change/removal tests; hidden/visible backoff tests; signal/no-poll behavior tests where practical; no regression in connection identity or baseline ingestion; before/after scheduler-event and CPU measurements using the existing harness; standard external verification. No firewall decision, scoring, daemon schema, or network-access behavior change except the explicitly approved conditional status interface.
+
+### PF10
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF10. Depends on PF08 and may use PF09 results.
+
+First take a heap/memory profile. Do not change embedded-data loading before the profile exists.
+
+Required profiling:
+
+- Produce a Linux heap/memory breakdown using `heaptrack`, Valgrind `massif`, or another available low-risk profiler. If a full GUI profile is impractical, document exactly what subset was profiled and supplement it with whole-process RSS/anonymous-memory phase measurements.
+- Attribute idle memory as far as evidence allows: embedded catalog bytes versus decoded catalog rows, icon pack encoded/decoded data, adblock/threat seed and compiled engine, OUI registry, world map, GeoIP data, SQLite cache/pages, Slint/femtovg/software-renderer graphics state, fonts, connection/device/scorecard models, Assistant data, and runtime caches.
+- Record binary resident-file-backed versus anonymous heap distinctions. Embedded `include_bytes!` data may be file-backed/rodata rather than heap; do not assume copying occurs without evidence.
+- Establish the post-profile idle RSS target in the report before optimizing.
+
+Then implement only measured low-risk improvements, in order of evidence:
+
+- lazy or bounded decoding of embedded data where a clear copy/cache is proven;
+- memory-mapped or shared immutable access where ownership/lifetime safety is clear;
+- avoiding duplicate decoded copies and releasing hidden UI row/icon caches where safe;
+- renderer/feature reduction only if compile support already exists or the change is small and does not remove required platform fallback behavior.
+
+Do not remove offline data, weaken offline behavior, add network access, or make first-use UI blocking/slow merely to reduce idle RSS. Do not add large profiling/runtime dependencies to the shipped application.
+
+Deliverables: committed memory-profile report with exact commands/artifacts summary, implemented changes or an honest no-change decision, before/after RSS/anonymous-memory numbers, and remaining unexplained memory. Standard external verification and GUI smoke/scale evidence are required.
+
+### PF11
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF11.
+
+Measure and, if justified, adjust release optimization levels. `opt-level = "z"` currently applies broadly except the measured `snm-core` exception. Evaluate `opt-level = 3` or `s` for performance-sensitive workspace packages such as `snm-dns`, `snm-fw`, and `snm-daemon`, while preserving small-size optimization for UI glue where practical.
+
+Important Cargo boundary: Cargo package-level profile overrides cannot target individual modules inside `snm-app` such as capture, collector, scorecard, or layout. First document this precisely. Do not perform a large crate split merely for optimization levels in this row. If existing package boundaries cannot express a proposed module-level optimization, record that as a dependency on architectural work such as PF14 and limit PF11 to valid package-level changes.
+
+Required measurements before accepting changes:
+
+- existing populated Scorecard worker timing;
+- collector tick/phase timing from PF08/PF09 instrumentation;
+- adblock benchmark or focused lookup workload already present in the repository;
+- relevant capture/TLS/layout micro or integration timings where already harnessed;
+- release binary sizes for `spacenetmon` and `spacenetmond` plus total artifact/package impact;
+- clean build time and, where practical, incremental rebuild time.
+
+Trade-off acceptance: no size regression beyond an agreed limit exists yet. Use profiling results to state a concrete size/performance trade-off. If no explicit owner-approved numeric size limit is available, be conservative: keep only changes with meaningful measured runtime benefit and document all rejected size increases. Do not regress the measured `snm-core` strip/debug-symbol invariant documented in `AGENTS.md`.
+
+Do not change algorithms, scoring weights, firewall behavior, UI behavior, dependency versions, or linker/toolchain configuration in this row. Standard external verification/release build required. Commit notes must include before/after benchmark and size tables plus exact host/context.
+
+### PF12
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF12.
+
+Optimize Scorecard cold first open. Current evidence: cold first publication about 906-959 ms while warm table rebuild is about 3 ms. Target after measurement: cold open under about 300 ms on the existing Linux scale harness, without hiding necessary work in a way that merely moves cost into user-visible jank.
+
+Required behavior:
+
+- Profile the cold-open path first enough to attribute icon decoding, catalog/geo/baseline prefetch, first scoring worker run, table-model construction, Slint model publication, and first render.
+- Add bounded background warm-up after startup settles. It must be one-shot or explicitly bounded, must not become a new continuous timer/polling loop, must yield to user-visible startup work, and must stop or remain harmless when the Scorecard is never opened. Document any idle CPU/memory trade-off against PF08-PF10.
+- Publish the first 50 rows immediately when a cold Scorecard run completes, then publish the remaining rows in later event-loop turns/chunks. Preserve deterministic ordering, filters, selection, details behavior, and stale-run dropping. Do not show partial rows as if complete; use existing honest loading/progress language where needed.
+- Reuse existing Scorecard worker/result infrastructure. Do not start duplicate scoring runs, score items on the UI thread, or weaken cancellation/hidden-tab rules.
+- Keep icon/cache warming bounded and shared with existing caches; do not preload the entire UI unconditionally if measurements show a memory regression contrary to PF10.
+
+Tests/evidence: deterministic chunk ordering/boundary tests, stale-run behavior, first-50 publication behavior, cancellation/hidden behavior, cold-open before/after measurements on the populated harness, warm-open regression check, memory impact, and GUI smoke. Standard external verification. No scoring weight, card text, filter semantics, or firewall behavior changes.
+
+### PF13
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF13.
+
+Test whether the SQLite cache and periodic optimization maintenance should change. Current configuration is approximately `cache_size = -512` (512 KiB), WAL, and `synchronous = NORMAL`; with history, baseline, marks, and Assistant tables this may be too small.
+
+Required measurement first:
+
+- Measure baseline maintenance runtime, relevant read latency, database page-cache behavior where measurable, database size, and memory impact before changing settings.
+- Exercise realistic post-SX/NGX data: scorecard history, scoped marks, baselines, Assistant findings/state, connection activity, device inventory, and graph positions. Use synthetic local fixtures; do not access the network.
+- Compare at least current 512 KiB cache versus approximately 4 MiB cache. Measure memory cost as well as speed. If results are ambiguous or workload-dependent, report that honestly.
+
+Implementation constraints:
+
+- Increase cache or add periodic `PRAGMA optimize` only if measurements show a meaningful benefit without unacceptable memory/write risk.
+- Tie `PRAGMA optimize` to existing maintenance/startup boundaries rather than adding a new timer or frequent per-write work. Respect SQLite guidance and document exact cadence.
+- Preserve WAL, synchronous semantics, migration behavior, clear/reset behavior, bounded retention, and corruption/error handling. Do not weaken durability for speed.
+- Keep this additive and small; no SQLite dependency upgrade or broad database abstraction rewrite in this row.
+
+Tests/evidence: before/after maintenance timing and read latency, memory impact, migration/open behavior, clear learned data/reset behavior, standard external verification. If no change is justified, commit the measurement report and close with a no-change result.
+
+### PF14
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF14.
+
+Split `crates/snm-app/src/main.rs` into cohesive modules with behavior unchanged. The file is roughly 20,900 lines and contributes to slow builds/tests and the 4 GiB memory pressure seen in the autonomous loop.
+
+Scope and constraints:
+
+- This is a build-architecture/refactoring row, not a feature rewrite. Preserve observable behavior, callback ordering, threading boundaries, UI state semantics, platform cfgs, and public/private boundaries exactly.
+- First map the current file into logical sections and choose a small number of cohesive modules, following existing architecture. Likely candidates include firewall UI glue, scorecard UI glue, network-graph UI glue, collector/refresh orchestration, settings/help, tray integration, details panel integration, and startup/shutdown orchestration. Validate actual boundaries against the current source rather than copying this list blindly.
+- Keep `snm-app-ui` as the separate Slint compile crate and preserve the load-bearing library/test partitioning documented in `AGENTS.md`. Do not fold generated UI expansion back into memory-constrained targets.
+- Prefer mechanical moves over logic edits. Any necessary visibility/type/interface adjustments must be minimal and explained. No scoring/firewall/daemon/card/golden behavior changes.
+- Do not use this row to implement PF09-PF13 optimizations; it must remain behavior unchanged.
+
+Also evaluate, but do not blindly adopt: `cargo nextest`, a faster linker, and `sccache`. They are developer/build infrastructure choices, not runtime features. Report measured or clearly bounded usefulness, disk/cache cost, platform support, license/supply-chain impact, and CI implications. Do not add a dependency or require new user machine setup without clear benefit.
+
+Measurements required:
+
+- clean debug check/test build time before/after as practical;
+- relevant incremental rebuild time;
+- test compile peak memory/cgroup peak where measurable;
+- release build time/binary size impact;
+- autonomous-loop relevant memory pressure evidence.
+
+Tests/evidence: standard external verification, workspace tests, release build, GUI smoke, static/clippy gate. Commit body must describe module boundaries, exact behavior-preservation argument, before/after build measurements, and remaining build bottlenecks.
+
+### PF15
+
+Source: `.devin/task-inputs/performance/02-POST-QL09-PERFORMANCE-OPTIMIZATION.md` row PF15.
+
+Add macOS idle energy and CPU measurement. This Linux host cannot execute or validate macOS energy behavior, so the row has two distinct parts: implement/compile any portable measurement support that can honestly be prepared here, then provide a manual MacBook measurement kit and mark the runtime portion `blocked-manual` if the owner or another macOS machine must run it.
+
+Required prepared artifacts:
+
+- A concise `docs/` measurement procedure for macOS using Activity Monitor Energy Impact and `powermetrics`, with exact sampling duration, idle visible/hidden cases, network-quiet baseline, what evidence to record, and privacy cautions.
+- If useful, a small existing-app debug/status surface or script-free commands that expose thread/wake timing already available cross-platform. Do not add a heavyweight profiling dependency or macOS-only runtime dependency merely for measurement.
+- Assess and, if not already handled in PF09, implement the smallest safe background-priority behavior for collector and polling/sync worker threads on platforms where supported. macOS behavior may be compile-only here; do not claim it was runtime-validated. Do not lower priority so far that visible UI freshness, baseline correctness, firewall prompts, or sync correctness suffer.
+- Document whether macOS Grand Central Dispatch/QoS, POSIX thread priority, or another existing Rust/platform mechanism is actually used. Avoid speculative APIs and unsafe process-wide priority changes.
+
+Required measurement report fields for the owner's MacBook: macOS version/hardware/power state, app version/commit, visible/hidden idle CPU percent, Energy Impact, `powermetrics` package/CPU wakeups where available, thread wakeup breakdown if available, memory/energy comparison before and after PF09-PF14, and exact command output summaries.
+
+Verification possible here: macOS cross-compile/check where the repository already supports it, Linux regression tests for any shared worker-priority abstraction, standard external verification, and documentation accuracy review. Do not claim real macOS numbers. After artifacts are committed/pushed, set the row `blocked-manual` with exact evidence that only owner execution on a MacBook remains, unless a real macOS runtime is somehow available and documented.
