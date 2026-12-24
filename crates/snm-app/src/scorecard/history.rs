@@ -1,7 +1,7 @@
 use super::score::ScoreBand;
 use super::store::learning_enabled;
 use crate::db::Db;
-use rusqlite::params;
+use rusqlite::{params, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
 pub const SCORECARD_HISTORY_DAYS: i64 = 30;
@@ -78,32 +78,78 @@ impl ScorecardHistoryWriter {
 }
 
 pub fn load_history(db: &Db, item_key: &str) -> rusqlite::Result<Vec<ScoreHistoryPoint>> {
-    db.with_connection(|conn| {
-        let mut stmt = conn.prepare(
-            "SELECT day,score,band FROM (
-               SELECT day,score,band FROM scorecard_history
-               WHERE item_key=?1 ORDER BY day DESC LIMIT ?2
-             ) ORDER BY day ASC",
-        )?;
-        let rows = stmt.query_map(params![item_key, SCORECARD_HISTORY_DAYS], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
-        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(day, score, band)| {
-                storage_band(band).map(|band| ScoreHistoryPoint {
-                    day,
-                    score: (score as i32).clamp(0, 100),
-                    band,
+    Ok(load_histories(db, [item_key])?
+        .remove(item_key)
+        .unwrap_or_default())
+}
+
+/// Load 30-day histories for one bounded scoring batch without one SQLite
+/// round trip per row. Keys are parameterized in small `IN` chunks; ordering
+/// and the latest-thirty-days cap exactly match `load_history` for every key.
+pub fn load_histories<'a>(
+    db: &Db,
+    item_keys: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashMap<String, Vec<ScoreHistoryPoint>>> {
+    let keys = item_keys
+        .into_iter()
+        .filter(|key| !key.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut grouped = HashMap::<String, Vec<(i64, i64, i64)>>::new();
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    db.with_connection(|conn| -> rusqlite::Result<()> {
+        for chunk in keys.chunks(200) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT item_key,day,score,band FROM (
+                   SELECT item_key,day,score,band,
+                          ROW_NUMBER() OVER (PARTITION BY item_key ORDER BY day DESC) AS recent_rank
+                   FROM scorecard_history WHERE item_key IN ({placeholders})
+                 ) WHERE recent_rank <= {SCORECARD_HISTORY_DAYS}
+                 ORDER BY item_key,day ASC"
+            );
+            let mut statement = conn.prepare(&sql)?;
+            let rows = statement.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (item_key, day, score, band) = row?;
+                grouped
+                    .entry(item_key)
+                    .or_default()
+                    .push((day, score, band));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(grouped
+        .into_iter()
+        .map(|(item_key, mut rows)| {
+            if rows.len() > SCORECARD_HISTORY_DAYS as usize {
+                let excess = rows.len() - SCORECARD_HISTORY_DAYS as usize;
+                rows.drain(..excess);
+            }
+            let points = rows
+                .into_iter()
+                .filter_map(|(day, score, band)| {
+                    storage_band(band).map(|band| ScoreHistoryPoint {
+                        day,
+                        score: (score as i32).clamp(0, 100),
+                        band,
+                    })
                 })
-            })
-            .collect())
-    })
+                .collect();
+            (item_key, points)
+        })
+        .collect())
 }
 
 pub fn trend_summary(points: &[ScoreHistoryPoint]) -> Option<TrendSummary> {
@@ -300,6 +346,47 @@ mod tests {
         assert_eq!(points.first().unwrap().day, 5);
         assert_eq!(points.last().unwrap().day, 34);
         assert!(points.windows(2).all(|pair| pair[0].day < pair[1].day));
+    }
+
+    #[test]
+    fn load_histories_batches_chunked_keys_with_single_item_semantics() {
+        let db = Db::open_in_memory().unwrap();
+        for offset in 0..35 {
+            write_row(&db, "app|many", offset, offset as i32, ScoreBand::Low);
+        }
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO scorecard_history (item_key,day,score,band) VALUES ('app|many',35,50,99)",
+                [],
+            )
+            .unwrap();
+        });
+        let mut keys = Vec::new();
+        for index in 0..205 {
+            let key = format!("app|chunk{index}");
+            write_row(&db, &key, 1, 10, ScoreBand::Low);
+            write_row(&db, &key, 2, 20, ScoreBand::Review);
+            keys.push(key);
+        }
+        keys.push("app|many".to_string());
+        keys.push("app|many".to_string());
+        keys.push(String::new());
+
+        let batch = load_histories(&db, keys.iter().map(String::as_str)).unwrap();
+        assert_eq!(batch.len(), 206);
+        let many = batch.get("app|many").unwrap();
+        let single = load_history(&db, "app|many").unwrap();
+        assert_eq!(many.as_slice(), single.as_slice());
+        assert_eq!(many.len(), 29);
+        assert_eq!(many.first().unwrap().day, 6);
+        assert_eq!(many.last().unwrap().day, 34);
+        for index in 0..205 {
+            let key = format!("app|chunk{index}");
+            let points = batch.get(&key).unwrap();
+            assert_eq!(points.len(), 2);
+            assert_eq!(points[0].day, 1);
+            assert_eq!(points[1].day, 2);
+        }
     }
 
     #[test]

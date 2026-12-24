@@ -98,6 +98,18 @@ if [ "$ID" = "QL08" ]; then
     exit 0
 fi
 
+# QL09 is the owner's second independent post-completion audit. Its dedicated
+# runner owns the queue/security/optimization preflight, full compile/test/
+# release sequence, canonical quality gate, populated before/after scale
+# measurement, artifact validation, and QL09-FINAL.md evidence. It must remain
+# unconditional because the row is an audit rather than an ordinary diff-scoped change.
+if [ "$ID" = "QL09" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL09 ./.devin/post-completion-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
 code_changed=0
 if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
     code_changed=1

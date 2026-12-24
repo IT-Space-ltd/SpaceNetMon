@@ -18,7 +18,7 @@ use super::context_lines::{
     expected_destination_fact, install_folder_fact, program_file_changed_fact,
 };
 use super::factors::{factor_title, malware_port_description};
-use super::history::{ScoreHistoryPoint, history_day_label, load_history, trend_summary};
+use super::history::{ScoreHistoryPoint, history_day_label, load_histories, trend_summary};
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
 };
@@ -290,13 +290,17 @@ pub fn merge_stable_order(
 }
 
 pub fn item_matches_filter(item: &ScoredItem, query: &str) -> bool {
+    item_matches_filter_destination(item, &item.destination, query)
+}
+
+fn item_matches_filter_destination(item: &ScoredItem, destination: &str, query: &str) -> bool {
     let query = query.trim();
     if query.is_empty() {
         return true;
     }
     let haystack = format!(
         "{} {} {} {} {} {}",
-        item.app_name, item.destination, item.remote_ip, item.proto, item.service, item.asn
+        item.app_name, destination, item.remote_ip, item.proto, item.service, item.asn
     )
     .to_lowercase();
     for token in query.split_whitespace() {
@@ -305,7 +309,7 @@ pub fn item_matches_filter(item: &ScoredItem, query: &str) -> bool {
             item.app_name.to_lowercase().contains(value)
                 || item.app_key.to_lowercase().contains(value)
         } else if let Some(value) = lower.strip_prefix("host:") {
-            item.destination.to_lowercase().contains(value)
+            destination.to_lowercase().contains(value)
                 || item.host_key.to_lowercase().contains(value)
                 || item.remote_ip.to_lowercase().contains(value)
         } else if let Some(value) = lower.strip_prefix("port:") {
@@ -389,7 +393,25 @@ fn presentation_control_filter(
         && (!new_this_week_only || is_new)
 }
 
-fn application_presentations(items: &[ScoredItem]) -> Vec<(ScoredItem, AppRollup)> {
+struct PresentedScoreItem<'a> {
+    item: &'a ScoredItem,
+    rollup: Option<AppRollup>,
+    destination_override: Option<String>,
+}
+
+impl PresentedScoreItem<'_> {
+    fn destination(&self) -> &str {
+        self.destination_override
+            .as_deref()
+            .unwrap_or(&self.item.destination)
+    }
+}
+
+/// Group application rows without cloning the underlying scored items. Only
+/// the small fields required by the final row model are copied after filtering;
+/// connection details, context facts, history, and catalog metadata stay in
+/// the canonical ScoredItem vector.
+fn application_presentations(items: &[ScoredItem]) -> Vec<PresentedScoreItem<'_>> {
     let rollup_inputs = items
         .iter()
         .map(|item| AppRollupInput {
@@ -401,30 +423,35 @@ fn application_presentations(items: &[ScoredItem]) -> Vec<(ScoredItem, AppRollup
         })
         .collect::<Vec<_>>();
     let rollups = app_rollups(rollup_inputs);
-    let mut best = HashMap::<String, ScoredItem>::new();
-    for item in items {
-        best.entry(item.app_key.clone())
-            .and_modify(|current| {
-                if item.result.attention_score > current.result.attention_score
+    let mut best = HashMap::<&str, usize>::new();
+    for (index, item) in items.iter().enumerate() {
+        let replace = best
+            .get(item.app_key.as_str())
+            .is_some_and(|current_index| {
+                let current = &items[*current_index];
+                item.result.attention_score > current.result.attention_score
                     || (item.result.attention_score == current.result.attention_score
                         && item.destination < current.destination)
-                {
-                    *current = item.clone();
-                }
-            })
-            .or_insert_with(|| item.clone());
-    }
-    let mut output = Vec::with_capacity(rollups.len());
-    for rollup in rollups {
-        let Some(mut item) = best.remove(&rollup.app_key) else {
-            continue;
-        };
-        if rollup.items > 1 {
-            item.destination = format!("{} scored destinations", rollup.items);
+            });
+        if replace {
+            best.insert(item.app_key.as_str(), index);
+        } else {
+            best.entry(item.app_key.as_str()).or_insert(index);
         }
-        output.push((item, rollup));
     }
-    output
+    rollups
+        .into_iter()
+        .filter_map(|rollup| {
+            let index = best.get(rollup.app_key.as_str()).copied()?;
+            let destination_override =
+                (rollup.items > 1).then(|| format!("{} scored destinations", rollup.items));
+            Some(PresentedScoreItem {
+                item: &items[index],
+                rollup: Some(rollup),
+                destination_override,
+            })
+        })
+        .collect()
 }
 
 pub fn build_table_rows(
@@ -436,34 +463,42 @@ pub fn build_table_rows(
     now_unix: i64,
     mode: PresentationMode,
 ) -> (Vec<ScoreRowData>, usize) {
-    let presented: Vec<(ScoredItem, Option<AppRollup>)> = if mode == PresentationMode::Destinations
-    {
-        items.iter().cloned().map(|item| (item, None)).collect()
+    let presented: Vec<PresentedScoreItem<'_>> = if mode == PresentationMode::Destinations {
+        items
+            .iter()
+            .map(|item| PresentedScoreItem {
+                item,
+                rollup: None,
+                destination_override: None,
+            })
+            .collect()
     } else {
         application_presentations(items)
-            .into_iter()
-            .map(|(item, rollup)| (item, Some(rollup)))
-            .collect()
     };
     let matching = presented
         .into_iter()
-        .filter(|(item, rollup)| {
+        .filter(|presentation| {
             presentation_control_filter(
-                item,
-                rollup.as_ref(),
+                presentation.item,
+                presentation.rollup.as_ref(),
                 band_filter,
                 needs_review_only,
                 new_this_week_only,
                 now_unix,
             )
         })
-        .filter(|(item, _)| item_matches_filter(item, query))
+        .filter(|presentation| {
+            item_matches_filter_destination(presentation.item, presentation.destination(), query)
+        })
         .collect::<Vec<_>>();
     let total = matching.len();
     let rows = matching
         .into_iter()
         .take(MAX_SCORECARD_ROWS)
-        .map(|(item, rollup)| {
+        .map(|presentation| {
+            let destination = presentation.destination().to_string();
+            let item = presentation.item;
+            let rollup = presentation.rollup;
             let (score, band) = rollup
                 .as_ref()
                 .map(|rollup| (rollup.max_score, band_index(rollup.highest_band())))
@@ -473,7 +508,7 @@ pub fn build_table_rows(
                 score,
                 band,
                 app: item.app_name.clone(),
-                destination: item.destination.clone(),
+                destination,
                 reason: item.main_reason(),
                 unusual: item
                     .result
@@ -1374,7 +1409,7 @@ fn run_scoring(
                             .catalog
                             .additive_facts_for_entry(&catalog_entry_name)
                     })
-                    .clone()
+                    .as_ref()
             };
             let catalog_file_name_match = if catalog_entry_name.is_empty() {
                 false
@@ -1390,7 +1425,6 @@ fn run_scoring(
                     })
             };
             let catalog_expected_domain_suffixes: Vec<String> = catalog_additive_facts
-                .as_ref()
                 .map(|facts| {
                     facts
                         .expected_domains
@@ -1400,7 +1434,6 @@ fn run_scoring(
                 })
                 .unwrap_or_default();
             let prepared_install_folders = catalog_additive_facts
-                .as_ref()
                 .map(|facts| {
                     prepare_install_folder_hints(
                         &facts.location_hints,
@@ -1446,9 +1479,7 @@ fn run_scoring(
                     &catalog_expected_domain_suffixes,
                 ),
                 destination_purposes,
-                dual_use: catalog_additive_facts
-                    .as_ref()
-                    .is_some_and(|facts| facts.dual_use),
+                dual_use: catalog_additive_facts.is_some_and(|facts| facts.dual_use),
                 remote_access: catalog_category.eq_ignore_ascii_case("remote-access"),
                 security_program: catalog_category.eq_ignore_ascii_case("security"),
                 install_folder_usual: install_folder_fact(
@@ -1488,15 +1519,12 @@ fn run_scoring(
                     catalog.confidence == CatalogConfidence::ProtectedExePath
                 }),
                 catalog_file_name_match,
-                catalog_dual_use: catalog_additive_facts
-                    .as_ref()
-                    .is_some_and(|facts| facts.dual_use),
+                catalog_dual_use: catalog_additive_facts.is_some_and(|facts| facts.dual_use),
                 catalog_install_folders: prepared_install_folders.folders,
                 catalog_location_hint_count: prepared_install_folders.current_os_hint_count,
                 catalog_unresolved_location_hint_count: prepared_install_folders
                     .unresolved_hint_count,
                 catalog_background_class: catalog_additive_facts
-                    .as_ref()
                     .map(|facts| facts.background_class.clone())
                     .unwrap_or_default(),
                 catalog_domain_purpose_tags,
@@ -1524,8 +1552,10 @@ fn run_scoring(
             }
         })
         .collect::<Vec<_>>();
+    let mut histories =
+        load_histories(db, items.iter().map(|item| item.item_key.as_str())).unwrap_or_default();
     for item in &mut items {
-        item.history = load_history(db, &item.item_key).unwrap_or_default();
+        item.history = histories.remove(&item.item_key).unwrap_or_default();
     }
     items = sorted_items(items, ScoreSort::Score);
     let low_count = items
@@ -2152,10 +2182,11 @@ mod tests {
         assert!(presentation_control_filter(
             &low, None, 3, false, false, 1_000
         ));
-        let presented = application_presentations(&[low, review]);
+        let items = [low, review];
+        let presented = application_presentations(&items);
         assert_eq!(presented.len(), 1);
-        assert_eq!(presented[0].0.destination, "2 scored destinations");
-        assert_eq!(presented[0].0.result.attention_score, 30);
+        assert_eq!(presented[0].destination(), "2 scored destinations");
+        assert_eq!(presented[0].item.result.attention_score, 30);
     }
 
     #[test]
@@ -2282,6 +2313,38 @@ mod tests {
                 .iter()
                 .all(|row| row.review_text.is_empty() && !row.is_new)
         );
+    }
+
+    #[test]
+    fn application_filtering_uses_the_presented_group_destination_text() {
+        let first = item("app|one", "App", "one.example", 30);
+        let second = item("app|two", "App", "two.example", 40);
+        let items = vec![first, second];
+
+        let (application_rows, application_total) = build_table_rows(
+            &items,
+            "host:scored",
+            0,
+            false,
+            false,
+            10,
+            PresentationMode::Applications,
+        );
+        assert_eq!(application_total, 1);
+        assert_eq!(application_rows.len(), 1);
+        assert_eq!(application_rows[0].destination, "2 scored destinations");
+
+        let (destination_rows, destination_total) = build_table_rows(
+            &items,
+            "host:scored",
+            0,
+            false,
+            false,
+            10,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(destination_total, 0);
+        assert!(destination_rows.is_empty());
     }
 
     #[test]
@@ -2414,13 +2477,14 @@ mod tests {
         let first_low = item("app|low", "App", "alow.example", 5);
         let first_high = item("app|high", "App", "ahigh.example", 30);
         let second_app = item("other|host", "Other", "other.example", 10);
-        let presented = application_presentations(&[first_low, first_high, second_app]);
+        let items = [first_low, first_high, second_app];
+        let presented = application_presentations(&items);
         assert_eq!(presented.len(), 2);
-        assert_eq!(presented[0].0.app_name, "App");
-        assert_eq!(presented[0].0.result.attention_score, 30);
-        assert_eq!(presented[0].0.destination, "2 scored destinations");
-        assert_eq!(presented[0].1.items, 2);
-        assert_eq!(presented[1].0.app_name, "Other");
+        assert_eq!(presented[0].item.app_name, "App");
+        assert_eq!(presented[0].item.result.attention_score, 30);
+        assert_eq!(presented[0].destination(), "2 scored destinations");
+        assert_eq!(presented[0].rollup.as_ref().unwrap().items, 2);
+        assert_eq!(presented[1].item.app_name, "Other");
     }
 
     #[test]

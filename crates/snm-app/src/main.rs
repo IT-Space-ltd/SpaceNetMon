@@ -12840,8 +12840,8 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
         .iter()
         .map(|item| {
             (
-                item.item_key.clone(),
-                (item.app_name.clone(), item.exe.clone(), item.conn.pid),
+                item.item_key.as_str(),
+                (item.app_name.as_str(), item.exe.as_str(), item.conn.pid),
             )
         })
         .collect::<HashMap<_, _>>();
@@ -12863,9 +12863,15 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
     let mut ui_rows = Vec::with_capacity(rows.len());
     for (row, assistant_badge) in rows.into_iter().zip(assistant_badges) {
         let item = items_by_key.get(row.item_key.as_str());
-        let icon = item
-            .map(|(app_name, exe, pid)| icon_for_process_cataloged(state, app_name, exe, *pid))
-            .unwrap_or_else(|| icons::letter_tile_icon(&row.item_key));
+        let icon = match item {
+            Some(&(app_name, exe, pid)) => {
+                let hints = process_icon_hints(state, pid, app_name, exe);
+                state
+                    .icon_cache
+                    .icon_for_process_with_hints(app_name, exe, pid, &hints)
+            }
+            None => icons::letter_tile_icon(&row.item_key),
+        };
         ui_rows.push(ScoreRow {
             item_key: row.item_key.clone().into(),
             score: row.score,
@@ -14987,11 +14993,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     refresh_network_graph_expansion(app, state);
     ensure_network_graph_layout(app, state);
     sync_network_graph_view_properties(app, state);
-    let devices = state.network_devices.clone();
+    let devices = state.network_devices.as_slice();
     let include_traffic = state.network_graph_view_index == 1;
-    let graph_info = network_graph_info_context(state, &devices, include_traffic);
+    let graph_info = network_graph_info_context(state, devices, include_traffic);
     let (list_rows, matched_devices, omitted_list_rows) = build_network_graph_list_rows(
-        &devices,
+        devices,
         &state.network_graph_filter,
         &graph_info,
         state.network_graph_list_sort_column,
@@ -15016,7 +15022,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         }
         .into(),
     );
-    let Some(layout) = state.network_graph_layout.clone() else {
+    let Some(layout) = state.network_graph_layout.as_ref() else {
         set_model(
             app,
             "network_graph_nodes",
@@ -15045,13 +15051,13 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
     };
     let device_by_id = devices
         .iter()
-        .map(|device| (device.id.clone(), device.clone()))
+        .map(|device| (device.id.as_str(), device))
         .collect::<HashMap<_, _>>();
-    let expansion = state.network_graph_expansion.clone();
+    let expansion = &state.network_graph_expansion;
     let mut rows = Vec::with_capacity(layout.nodes.len());
     for node in &layout.nodes {
         let is_virtual = node.virtual_kind != network::graph::GraphVirtualKind::None;
-        if !node.internet && !is_virtual && !device_by_id.contains_key(&node.id) {
+        if !node.internet && !is_virtual && !device_by_id.contains_key(node.id.as_str()) {
             continue;
         }
         if is_virtual
@@ -15085,12 +15091,20 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 application.app_name.clone(),
                 expansion_band_label(application.band_index).to_string(),
                 assistant::settings::format_bytes(application.bytes),
-                icon_for_process_cataloged(
-                    state,
-                    &application.app_name,
-                    &application.exe,
-                    application.pid,
-                ),
+                {
+                    let hints = process_icon_hints(
+                        state,
+                        application.pid,
+                        &application.app_name,
+                        &application.exe,
+                    );
+                    state.icon_cache.icon_for_process_with_hints(
+                        &application.app_name,
+                        &application.exe,
+                        application.pid,
+                        &hints,
+                    )
+                },
                 application.band_index.unwrap_or(-1),
             )
         } else if let Some(destination) = expansion.destinations.get(&node.id) {
@@ -15111,7 +15125,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 icons::letter_tile_icon("+"),
                 -1,
             )
-        } else if let Some(device) = device_by_id.get(&node.id) {
+        } else if let Some(device) = device_by_id.get(node.id.as_str()) {
             let effective_kind = device.effective_kind();
             (
                 device
@@ -15143,18 +15157,18 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         let row_offline = !node.internet
             && !is_virtual
             && device_by_id
-                .get(&node.id)
+                .get(node.id.as_str())
                 .is_some_and(|device| !device.online);
         let visuals = network::graph::node_visuals(row_offline);
         let badges = device_by_id
-            .get(&node.id)
+            .get(node.id.as_str())
             .map(|device| network::graph_info::node_badges(device, &graph_info))
             .unwrap_or_default();
         let filtered_out = if node.internet || is_virtual {
             !state.network_graph_filter.is_empty()
         } else {
             device_by_id
-                .get(&node.id)
+                .get(node.id.as_str())
                 .is_some_and(|device| !state.network_graph_filter.matches(device, &graph_info))
         };
         let virtual_kind_index = match node.virtual_kind {
@@ -15203,11 +15217,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         .filter(|node| {
             node.internet
                 || node.virtual_kind != network::graph::GraphVirtualKind::None
-                || device_by_id.contains_key(&node.id)
+                || device_by_id.contains_key(node.id.as_str())
         })
         .map(|node| {
             (
-                node.id.clone(),
+                node.id.as_str(),
                 (
                     node.x,
                     node.y,
@@ -15234,7 +15248,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         .nodes
         .iter()
         .filter(|node| node.gateway)
-        .map(|node| node.id.clone())
+        .map(|node| node.id.as_str())
         .collect::<Vec<_>>();
     let this_position = node_positions.get(network::THIS_COMPUTER_ID).copied();
     if let Some(gateway_id) = gateway_ids.first()
@@ -15257,7 +15271,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         {
             continue;
         }
-        let Some((x2, y2, ..)) = node_positions.get(&node.id).copied() else {
+        let Some((x2, y2, ..)) = node_positions.get(node.id.as_str()).copied() else {
             continue;
         };
         let matching_gateway = gateway_ids.iter().find(|id| {
@@ -15319,7 +15333,9 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             .copied()
         {
             for application in expansion.applications.values() {
-                if let Some((x2, y2, ..)) = node_positions.get(&application.node_id).copied() {
+                if let Some((x2, y2, ..)) =
+                    node_positions.get(application.node_id.as_str()).copied()
+                {
                     edges.push(graph_edge_row(
                         network::graph::edge_geometry(internet_x, internet_y, x2, y2),
                         network::graph::traffic_thickness(
@@ -15333,8 +15349,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 }
             }
             for destination in expansion.destinations.values() {
-                if let Some((x1, y1, ..)) = node_positions.get(&destination.parent_node_id).copied()
-                    && let Some((x2, y2, ..)) = node_positions.get(&destination.node_id).copied()
+                if let Some((x1, y1, ..)) = node_positions
+                    .get(destination.parent_node_id.as_str())
+                    .copied()
+                    && let Some((x2, y2, ..)) =
+                        node_positions.get(destination.node_id.as_str()).copied()
                 {
                     edges.push(graph_edge_row(
                         network::graph::edge_geometry(x1, y1, x2, y2),
@@ -15368,7 +15387,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let mut observations =
-                HashMap::<String, (u32, u64, network::graph_info::TrafficVolume)>::new();
+                HashMap::<&str, (u32, u64, network::graph_info::TrafficVolume)>::new();
             for conn in state.rows.values() {
                 if conn.remote_ip.is_empty() {
                     continue;
@@ -15379,7 +15398,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     .cloned()
                     .unwrap_or_default();
                 let total_bytes = bytes.rx.saturating_add(bytes.tx);
-                let entry = observations.entry(conn.remote_ip.clone()).or_default();
+                let entry = observations.entry(conn.remote_ip.as_str()).or_default();
                 entry.0 = entry.0.saturating_add(1);
                 entry.1 = entry.1.saturating_add(total_bytes);
                 entry.2.rx = entry.2.rx.saturating_add(bytes.rx);
@@ -15387,15 +15406,15 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             }
             drop(capture);
             let mut device_traffic =
-                BTreeMap::<String, (u32, u64, network::graph_info::TrafficVolume)>::new();
-            for device in &devices {
+                BTreeMap::<&str, (u32, u64, network::graph_info::TrafficVolume)>::new();
+            for device in devices {
                 let mut total = (0_u32, 0_u64, network::graph_info::TrafficVolume::default());
                 for address in device
                     .ipv4_addresses
                     .iter()
                     .chain(device.ipv6_addresses.iter())
                 {
-                    if let Some((connections, bytes, volume)) = observations.get(address) {
+                    if let Some((connections, bytes, volume)) = observations.get(address.as_str()) {
                         total.0 = total.0.saturating_add(*connections);
                         total.1 = total.1.saturating_add(*bytes);
                         total.2.rx = total.2.rx.saturating_add(volume.rx);
@@ -15403,18 +15422,18 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     }
                 }
                 if total.0 > 0 {
-                    device_traffic.insert(device.id.clone(), total);
+                    device_traffic.insert(device.id.as_str(), total);
                 }
             }
             for (device_id, (connections, bytes, volume)) in device_traffic {
-                let Some((x2, y2, ..)) = node_positions.get(&device_id).copied() else {
+                let Some((x2, y2, ..)) = node_positions.get(device_id).copied() else {
                     continue;
                 };
                 edges.push(graph_edge_row(
                     network::graph::edge_geometry(this_x, this_y, x2, y2),
                     network::graph::traffic_thickness(connections, bytes),
                     2,
-                    edge_style(&device_id),
+                    edge_style(device_id),
                     volume.upload_dominant(),
                 ));
             }
