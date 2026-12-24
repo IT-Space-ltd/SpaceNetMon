@@ -1,4 +1,5 @@
 mod firewall_ui;
+mod render_backend;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
@@ -4143,6 +4144,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         // placement works even when the desktop session itself is Wayland.
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
         eprintln!("legacy tray selected: using X11 windows for tray-adjacent positioning");
+    }
+
+    match render_backend::select_software_renderer_if_unaccelerated() {
+        Ok(true) => {
+            eprintln!(
+                "display OpenGL appears unaccelerated: using the software renderer (set SLINT_BACKEND to override)"
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!(
+                "software renderer selection failed; using the default Slint renderer: {error}"
+            );
+        }
     }
 
     let app = AppWindow::new()?;

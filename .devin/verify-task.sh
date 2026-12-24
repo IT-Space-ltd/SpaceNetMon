@@ -217,6 +217,19 @@ if [ "$ID" = "PF09" ]; then
     run_step test -s "$ROOT/.devin/PF09-PERFORMANCE-COMPARISON.md" || exit 1
 fi
 
+if [ "$ID" = "PF10" ]; then
+    run_step bash -n ./.devin/measure-pf10-memory.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf10-memory.py || exit 1
+    run_step test -s "$ROOT/.devin/verification/pf10-geo-input/dbip-country-lite.mmdb" || exit 1
+    run_step test -s "$ROOT/.devin/verification/pf10-geo-input/dbip-asn-lite.mmdb" || exit 1
+    run_step ./.devin/measure-pf10-memory.sh "$ROOT/target/release/spacenetmon" "$ROOT/.devin/verification/pf10-memory" "$ROOT/.devin/verification/pf10-geo-input" || exit 1
+    run_step python3 ./.devin/analyze-pf10-memory.py "$ROOT/.devin/verification/pf10-memory" "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step grep -q '## External after-implementation measurement' "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step grep -q 'PASS: automatic final memory met the post-profile 110 MiB RSS / 60 MiB anonymous target' "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step ./.devin/gui-scorecard-network-scale.sh "$ROOT/.devin/verification/pf10-scale" || exit 1
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

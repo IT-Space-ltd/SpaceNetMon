@@ -1,13 +1,37 @@
 use crate::db::db_path;
 use flate2::read::GzDecoder;
 use maxminddb::{Reader, geoip2};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::PathBuf;
 
 pub struct GeoResolver {
-    country: Option<Reader<Vec<u8>>>,
-    asn: Option<Reader<Vec<u8>>>,
+    country: Option<GeoReader>,
+    asn: Option<GeoReader>,
+}
+
+enum GeoReader {
+    #[cfg(target_os = "linux")]
+    Mapped(Reader<maxminddb::Mmap>),
+    Heap(Reader<Vec<u8>>),
+}
+
+impl GeoReader {
+    fn country(&self, ip: IpAddr) -> Option<geoip2::Country<'_>> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Mapped(reader) => reader.lookup(ip).ok()?.decode().ok()?,
+            Self::Heap(reader) => reader.lookup(ip).ok()?.decode().ok()?,
+        }
+    }
+
+    fn asn(&self, ip: IpAddr) -> Option<geoip2::Asn<'_>> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Mapped(reader) => reader.lookup(ip).ok()?.decode().ok()?,
+            Self::Heap(reader) => reader.lookup(ip).ok()?.decode().ok()?,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -54,15 +78,13 @@ impl GeoResolver {
         };
         let mut info = GeoInfo::default();
         if let Some(reader) = &self.country
-            && let Ok(result) = reader.lookup(ip)
-            && let Ok(Some(record)) = result.decode::<geoip2::Country>()
+            && let Some(record) = reader.country(ip)
         {
             info.country_code = record.country.iso_code.unwrap_or_default().to_string();
             info.country_name = record.country.names.english.unwrap_or_default().to_string();
         }
         if let Some(reader) = &self.asn
-            && let Ok(result) = reader.lookup(ip)
-            && let Ok(Some(record)) = result.decode::<geoip2::Asn>()
+            && let Some(record) = reader.asn(ip)
         {
             let number = record
                 .autonomous_system_number
@@ -75,11 +97,28 @@ impl GeoResolver {
     }
 }
 
-fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<Reader<Vec<u8>>> {
+#[cfg(target_os = "linux")]
+fn open_reader(path: PathBuf) -> Option<GeoReader> {
+    // SAFETY: SpaceNetMon treats MMDB files in its data directory as immutable
+    // while they are open. Its download/import paths write a temporary sibling
+    // and then replace the directory entry; they never modify or truncate the
+    // file object backing an existing mapping in place.
+    match unsafe { Reader::open_mmap(&path) } {
+        Ok(reader) => Some(GeoReader::Mapped(reader)),
+        Err(_) => Reader::open_readfile(path).ok().map(GeoReader::Heap),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_reader(path: PathBuf) -> Option<GeoReader> {
+    Reader::open_readfile(path).ok().map(GeoReader::Heap)
+}
+
+fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<GeoReader> {
     names
         .iter()
         .map(|name| dir.join(name))
-        .find_map(|path| Reader::open_readfile(path).ok())
+        .find_map(open_reader)
 }
 
 pub fn geo_dir() -> PathBuf {
@@ -99,7 +138,7 @@ pub fn download_dbip_databases() -> Result<String, String> {
     ))
 }
 
-fn download_one(kind: &str, destination: &PathBuf) -> Result<f64, String> {
+fn download_one(kind: &str, destination: &std::path::Path) -> Result<f64, String> {
     let mut last_error = String::new();
     for (year, month) in current_and_previous_month() {
         let url = format!(
@@ -127,7 +166,7 @@ fn current_and_previous_month() -> Vec<(i32, u32)> {
     vec![current, (year, month)]
 }
 
-fn download_gzip(url: &str, destination: &PathBuf) -> Result<usize, String> {
+fn download_gzip(url: &str, destination: &std::path::Path) -> Result<usize, String> {
     let response = crate::http::agent(std::time::Duration::from_secs(90))
         .get(url)
         .call()
@@ -146,8 +185,106 @@ fn download_gzip(url: &str, destination: &PathBuf) -> Result<usize, String> {
     if plain.len() < 100_000 {
         return Err("downloaded database is unexpectedly small".into());
     }
-    std::fs::write(destination, &plain).map_err(|err| err.to_string())?;
-    Ok(plain.len())
+    write_file_replacing(destination, |file| {
+        file.write_all(&plain).map_err(|err| err.to_string())?;
+        Ok(plain.len())
+    })
+}
+
+fn write_file_replacing<T>(
+    destination: &std::path::Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<T, String>,
+) -> Result<T, String> {
+    let directory = destination
+        .parent()
+        .ok_or_else(|| "destination has no parent directory".to_string())?;
+    let name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "destination file name is not valid UTF-8".to_string())?;
+    let mut last_error = String::new();
+    for attempt in 0..100_u32 {
+        let temporary = directory.join(format!(".{name}.tmp-{}-{attempt}", std::process::id()));
+        let file_result = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary);
+        let mut file = match file_result {
+            Ok(file) => file,
+            Err(err) => {
+                last_error = err.to_string();
+                continue;
+            }
+        };
+        let written = write(&mut file).and_then(|value| {
+            file.sync_all().map_err(|err| err.to_string())?;
+            Ok(value)
+        });
+        drop(file);
+        let value = match written {
+            Ok(value) => value,
+            Err(err) => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(err);
+            }
+        };
+        return match replace_completed_file(&temporary, destination) {
+            Ok(()) => Ok(value),
+            Err(err) => {
+                let _ = std::fs::remove_file(&temporary);
+                Err(format!(
+                    "could not replace {}: {err}",
+                    destination.display()
+                ))
+            }
+        };
+    }
+    Err(format!(
+        "could not create a unique temporary file for {}: {last_error}",
+        destination.display()
+    ))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn replace_completed_file(
+    temporary: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::rename(temporary, destination)
+}
+
+#[cfg(target_os = "windows")]
+fn replace_completed_file(
+    temporary: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let wide = |path: &std::path::Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>()
+    };
+    let temporary_wide = wide(temporary);
+    let destination_wide = wide(destination);
+    // SAFETY: both pointers are valid NUL-terminated wide strings that live for
+    // the duration of the call. MoveFileExW performs the replacement itself.
+    let result = unsafe {
+        MoveFileExW(
+            temporary_wide.as_ptr(),
+            destination_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 pub fn import_mmdb(path: &std::path::Path) -> Result<String, String> {
@@ -166,7 +303,11 @@ pub fn import_mmdb(path: &std::path::Path) -> Result<String, String> {
     let dir = geo_dir();
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let destination = dir.join(target);
-    std::fs::copy(path, &destination).map_err(|err| err.to_string())?;
+    write_file_replacing(&destination, |file| {
+        let mut source = std::fs::File::open(path).map_err(|err| err.to_string())?;
+        std::io::copy(&mut source, file).map_err(|err| err.to_string())?;
+        Ok(())
+    })?;
     Ok(format!("Imported {}", destination.display()))
 }
 
@@ -185,5 +326,42 @@ mod tests {
     fn geo_resolver_is_thread_shareable() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<super::GeoResolver>();
+    }
+
+    #[test]
+    fn write_file_replacing_writes_new_contents_and_replaces_existing_file() {
+        let directory =
+            std::env::temp_dir().join(format!("spacenetmon-geo-write-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create temporary test directory");
+        let destination = directory.join("dbip-country-lite.mmdb");
+        let previous_inode = directory.join("previous-inode.mmdb");
+        std::fs::write(&destination, b"old").expect("write original test file");
+        std::fs::hard_link(&destination, &previous_inode).expect("hard-link original test file");
+        super::write_file_replacing(&destination, |file| {
+            use std::io::Write;
+            file.write_all(b"new-geo-data")
+                .map_err(|err| err.to_string())
+        })
+        .expect("replace test file");
+        assert_eq!(
+            std::fs::read(&destination).expect("read replaced test file"),
+            b"new-geo-data"
+        );
+        assert_eq!(
+            std::fs::read(&previous_inode).expect("read previous inode test file"),
+            b"old",
+            "replacement must not modify the previously mapped file object in place",
+        );
+        assert_eq!(
+            std::fs::read_dir(&directory)
+                .expect("list test directory")
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+                .count(),
+            0,
+            "temporary replacement files must be cleaned up",
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

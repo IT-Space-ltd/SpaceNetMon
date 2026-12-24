@@ -58,6 +58,7 @@
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering
 - `crates/snm-app/src/icons.rs` — cross-platform icon resolution, offline bundled glyph fallback, coverage accounting, and generated fallbacks; `src/iconpack.rs` validates/lazily decodes the embedded offline pack
 - `crates/snm-app/src/chart.rs` — software-rendered smoothed traffic chart and tray icon
+- `crates/snm-app/src/render_backend.rs` — binary-local Slint renderer selection; on Linux it chooses the already-compiled software renderer only with positive unaccelerated-display evidence while preserving explicit `SLINT_BACKEND` and accelerated defaults. Keep it out of the Slint-independent library target.
 - `crates/snm-app/src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `crates/snm-app/src/services.rs` — curated service/malware-port metadata

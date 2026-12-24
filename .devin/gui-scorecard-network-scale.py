@@ -16,6 +16,8 @@ from Xlib import X, display
 from Xlib.ext import xinput, xtest
 
 REPO = Path(__file__).resolve().parents[1]
+POPULATED_GRAPH_MIN_UNIQUE_COLORS = 1000
+POPULATED_GRAPH_MIN_EDGE_DENSITY = 0.12
 
 
 def parse_args():
@@ -200,11 +202,58 @@ def main():
         now = win.get_geometry()
         return now.width, now.height
 
+    def decode_x11_image(image_reply, width, height):
+        depth = image_reply.depth
+        visual = visual_for_depth(depth, image_reply.visual)
+        pixmap_format = next((item for item in disp.display.info.pixmap_formats if item["depth"] == depth), None)
+        if visual is None or pixmap_format is None:
+            raise SystemExit(f"ql08-scale: unsupported X11 visual/depth {image_reply.visual}/{depth}")
+        bpp = pixmap_format["bits_per_pixel"]
+        if bpp not in (16, 24, 32):
+            raise SystemExit(f"ql08-scale: unsupported X11 bits-per-pixel {bpp}")
+        pad = disp.display.info.bitmap_format_scanline_pad
+        stride_bits = ((width * bpp + pad - 1) // pad) * pad
+        stride = stride_bits // 8
+        pixel_bytes = (bpp + 7) // 8
+        raw = bytes(image_reply.data)
+        if len(raw) < stride * height:
+            raise SystemExit(f"ql08-scale: short X11 image reply ({len(raw)} bytes)")
+        byteorder = "little" if disp.display.info.image_byte_order == 0 else "big"
+        truecolor_masks = (
+            visual["red_mask"] == 0xFF0000
+            and visual["green_mask"] == 0xFF00
+            and visual["blue_mask"] == 0xFF
+        )
+        if truecolor_masks and bpp == 32:
+            raw_mode = "BGRX" if byteorder == "little" else "XRGB"
+            return Image.frombytes("RGB", (width, height), raw, "raw", raw_mode, stride, 1)
+        if truecolor_masks and bpp == 24:
+            raw_mode = "BGR" if byteorder == "little" else "RGB"
+            return Image.frombytes("RGB", (width, height), raw, "raw", raw_mode, stride, 1)
+        pixels = bytearray(width * height * 3)
+        write = 0
+        for row in range(height):
+            base = row * stride
+            for col in range(width):
+                start = base + col * pixel_bytes
+                value = int.from_bytes(raw[start:start + pixel_bytes], byteorder)
+                pixels[write] = mask_to_8bit(value, visual["red_mask"])
+                pixels[write + 1] = mask_to_8bit(value, visual["green_mask"])
+                pixels[write + 2] = mask_to_8bit(value, visual["blue_mask"])
+                write += 3
+        return Image.frombytes("RGB", (width, height), bytes(pixels))
+
     def raw_capture_region(x=0, y=100, width=1280, height=620):
         width = min(width, geom.width - x)
         height = min(height, geom.height - y)
         reply = win.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF)
         return bytes(reply.data)
+
+    def capture_visual_state(x=0, y=100, width=1280, height=620):
+        width = min(width, geom.width - x)
+        height = min(height, geom.height - y)
+        reply = win.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF)
+        return bytes(reply.data), decode_x11_image(reply, width, height)
 
     def sampled_difference_ratio(first, second, stride=127):
         length = min(len(first), len(second))
@@ -229,39 +278,42 @@ def main():
             time.sleep(0.03)
         return best if best > 0.03 else 0.0
 
+    def populated_graph_complexity(image):
+        graph_crop = image.crop((8, 110, 1272, 590)).resize((316, 120), Image.NEAREST)
+        color_entries = graph_crop.getcolors(1000000)
+        color_count = len(color_entries) if color_entries is not None else 1000000
+        gray = graph_crop.convert("L")
+        pixels = gray.load()
+        edges = 0
+        total = 0
+        for row in range(gray.height):
+            for col in range(gray.width - 1):
+                total += 1
+                if abs(pixels[col, row] - pixels[col + 1, row]) > 12:
+                    edges += 1
+        return color_count, edges / total if total else 0.0
+
+    def wait_populated_graph_visual(reference, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        best_ratio = 0.0
+        color_count = 0
+        edge_density = 0.0
+        while time.monotonic() < deadline:
+            current, image = capture_visual_state()
+            ratio = sampled_difference_ratio(reference, current)
+            best_ratio = max(best_ratio, ratio)
+            color_count, edge_density = populated_graph_complexity(image)
+            if color_count >= POPULATED_GRAPH_MIN_UNIQUE_COLORS and edge_density >= POPULATED_GRAPH_MIN_EDGE_DENSITY:
+                return ratio, color_count, edge_density, True
+            time.sleep(0.03)
+        return best_ratio if best_ratio > 0.03 else 0.0, color_count, edge_density, False
+
     def capture_png(label):
         png_path = out / f"{label}.png"
         wait_until_viewable(f"{label} capture", timeout=5)
         width, height = image_geometry()
         image_reply = win.get_image(0, 0, width, height, X.ZPixmap, 0xFFFFFFFF)
-        depth = image_reply.depth
-        visual = visual_for_depth(depth, image_reply.visual)
-        pixmap_format = next((item for item in disp.display.info.pixmap_formats if item["depth"] == depth), None)
-        if visual is None or pixmap_format is None:
-            raise SystemExit(f"ql08-scale: unsupported X11 visual/depth {image_reply.visual}/{depth}")
-        bpp = pixmap_format["bits_per_pixel"]
-        if bpp not in (16, 24, 32):
-            raise SystemExit(f"ql08-scale: unsupported X11 bits-per-pixel {bpp}")
-        pad = disp.display.info.bitmap_format_scanline_pad
-        stride_bits = ((width * bpp + pad - 1) // pad) * pad
-        stride = stride_bits // 8
-        pixel_bytes = (bpp + 7) // 8
-        raw = image_reply.data
-        if len(raw) < stride * height:
-            raise SystemExit(f"ql08-scale: short X11 image reply ({len(raw)} bytes)")
-        byteorder = "little" if disp.display.info.image_byte_order == 0 else "big"
-        pixels = bytearray(width * height * 3)
-        write = 0
-        for row in range(height):
-            base = row * stride
-            for col in range(width):
-                start = base + col * pixel_bytes
-                value = int.from_bytes(raw[start:start + pixel_bytes], byteorder)
-                pixels[write] = mask_to_8bit(value, visual["red_mask"])
-                pixels[write + 1] = mask_to_8bit(value, visual["green_mask"])
-                pixels[write + 2] = mask_to_8bit(value, visual["blue_mask"])
-                write += 3
-        rgb = Image.frombytes("RGB", (width, height), bytes(pixels))
+        rgb = decode_x11_image(image_reply, width, height)
         rgb.save(png_path)
         probe = rgb.resize((160, 90))
         colors = len(set(probe.getdata()))
@@ -484,10 +536,24 @@ def main():
     if notifier_available:
         wait_post_update_frame(graph_update["line_index"])
         graph_frame_ms = (time.monotonic() - graph_click_started) * 1000.0
-    graph_visual_ratio = wait_visual_change(graph_placeholder_raw, timeout=2.0)
+    graph_visual_colors = None
+    graph_visual_edge_density = None
+    if notifier_available:
+        graph_visual_ratio = wait_visual_change(graph_placeholder_raw, timeout=2.0)
+        graph_visual_content = graph_visual_ratio > 0.0
+    else:
+        (
+            graph_visual_ratio,
+            graph_visual_colors,
+            graph_visual_edge_density,
+            graph_visual_content,
+        ) = wait_populated_graph_visual(pre_graph_raw, timeout=2.0)
     graph_visible_ms = (time.monotonic() - graph_click_started) * 1000.0
-    if graph_visual_ratio <= 0.0 and graph_frame_ms is None:
-        raise SystemExit("ql08-scale: populated Network graph repaint/frame completion was not detected")
+    if not graph_visual_content and graph_frame_ms is None:
+        raise SystemExit(
+            "ql08-scale: populated Network graph repaint/frame completion was not detected "
+            f"(visual_colors={graph_visual_colors} edge_density={graph_visual_edge_density})"
+        )
     post_graph_memory = process_memory(app_pid)
     capture_png("04-network-graph-500-nodes")
     populated_update_line = graph_update["line_index"]
@@ -513,6 +579,12 @@ def main():
     if not update_durations:
         raise SystemExit("ql08-scale: no collector-driven populated 500-node Network graph update durations were recorded")
     post_update_memory = process_memory(app_pid)
+    if graph_visual_colors is not None:
+        evidence.append(
+            "network graph populated visual fallback: "
+            f"colors={graph_visual_colors} edge_density={graph_visual_edge_density:.5f} "
+            f"sample_difference_ratio={graph_visual_ratio:.5f}"
+        )
 
     evidence.append(
         "network graph scale: "
@@ -555,8 +627,10 @@ def main():
                 "click_to_model_publication_upper_ms": round(graph_update_wall_ms, 3),
                 "click_to_visible_update_upper_ms": round(graph_visible_ms, 3),
                 "post_update_rendered_frame_upper_ms": None if graph_frame_ms is None else round(graph_frame_ms, 3),
-                "frame_measurement_method": "slint-after-rendering" if graph_frame_ms is not None else "x11-visual-difference-fallback",
+                "frame_measurement_method": "slint-after-rendering" if graph_frame_ms is not None else "x11-populated-content-fallback",
                 "visual_sample_difference_ratio": round(graph_visual_ratio, 5),
+                "visual_unique_color_count": graph_visual_colors,
+                "visual_edge_density": None if graph_visual_edge_density is None else round(graph_visual_edge_density, 5),
                 "memory_before": pre_graph_memory,
                 "memory_after": post_graph_memory,
                 "memory_delta": memory_delta(post_graph_memory, pre_graph_memory),
