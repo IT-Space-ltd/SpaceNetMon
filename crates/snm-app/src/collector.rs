@@ -1,11 +1,14 @@
 use crate::db::Db;
 use crate::models::{Connection, LanDeviceInfo, NetworkInterfaceInfo, Snapshot};
 use crossbeam_channel::{Sender, bounded};
-#[cfg(any(
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos",
-    target_os = "windows"
+#[cfg(all(
+    any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    ),
+    not(any(target_os = "linux", target_os = "android"))
 ))]
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use snm_core::cache::LruCache;
@@ -57,7 +60,7 @@ fn reverse_lookup_validated(ip: &IpAddr) -> Option<String> {
     confirmed.then_some(reverse)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProcessNormalizationConfig {
     pub aliases: Vec<(String, String)>,
     pub runtime_processes: HashSet<String>,
@@ -72,6 +75,154 @@ impl ProcessNormalizationConfig {
             helper_processes: parse_process_list(&db.get_setting("helper_processes", "")),
         }
     }
+}
+
+/// Exact executable identity used by connection-resolution caching. PID reuse
+/// is not enough: start time, executable, and command line are part of the key
+/// so a recycled PID or a process that execs a different program cannot inherit
+/// stale attribution. Normalization settings participate through a generation
+/// counter because aliases/runtime lists alter the derived display identity.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ProcessIdentityKey {
+    pid: u32,
+    start_time: u64,
+    raw_name: String,
+    exe: String,
+    cmd: Vec<String>,
+    config_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ConnectionResolutionKey {
+    pid: u32,
+    proto: String,
+    local_ip: String,
+    local_port: u16,
+    remote_ip: String,
+    remote_port: u16,
+    process: Option<Arc<ProcessIdentityKey>>,
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedSocketIdentity {
+    app: String,
+    exe: String,
+    service: String,
+    service_category: String,
+}
+
+#[derive(Clone, Debug)]
+struct CachedConnectionResolution {
+    key: ConnectionResolutionKey,
+    identity: ResolvedSocketIdentity,
+}
+
+fn same_process_identity(
+    cached: &Option<Arc<ProcessIdentityKey>>,
+    current: &Option<Arc<ProcessIdentityKey>>,
+) -> bool {
+    match (cached, current) {
+        (Some(cached), Some(current)) => {
+            Arc::ptr_eq(cached, current) || cached.as_ref() == current.as_ref()
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn cached_connection_resolution_matches(
+    cached: &CachedConnectionResolution,
+    socket: &SocketTableRow,
+    process: &Option<Arc<ProcessIdentityKey>>,
+) -> bool {
+    cached.key.pid == socket.pid
+        && cached.key.proto == socket.proto
+        && cached.key.local_ip == socket.local_ip
+        && cached.key.local_port == socket.local_port
+        && cached.key.remote_ip == socket.remote_ip
+        && cached.key.remote_port == socket.remote_port
+        && same_process_identity(&cached.key.process, process)
+}
+
+fn process_identity_key(process: &sysinfo::Process, config_generation: u64) -> ProcessIdentityKey {
+    ProcessIdentityKey {
+        pid: process.pid().as_u32(),
+        start_time: process.start_time(),
+        raw_name: process.name().to_string_lossy().into_owned(),
+        exe: process
+            .exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        cmd: process
+            .cmd()
+            .iter()
+            .map(|part| part.to_string_lossy().into_owned())
+            .collect(),
+        config_generation,
+    }
+}
+
+fn process_identity_matches(
+    identity: &ProcessIdentityKey,
+    process: &sysinfo::Process,
+    config_generation: u64,
+) -> bool {
+    if identity.pid != process.pid().as_u32()
+        || identity.start_time != process.start_time()
+        || identity.config_generation != config_generation
+    {
+        return false;
+    }
+    if identity.raw_name.as_str() != process.name().to_string_lossy().as_ref() {
+        return false;
+    }
+    let exe = process
+        .exe()
+        .map(|path| path.to_string_lossy())
+        .unwrap_or_default();
+    if identity.exe.as_str() != exe.as_ref() {
+        return false;
+    }
+    let cmd = process.cmd();
+    identity.cmd.len() == cmd.len()
+        && identity
+            .cmd
+            .iter()
+            .zip(cmd.iter())
+            .all(|(expected, current)| expected.as_str() == current.to_string_lossy().as_ref())
+}
+
+fn current_process_identity(
+    identities: &mut HashMap<u32, Arc<ProcessIdentityKey>>,
+    process: &sysinfo::Process,
+    config_generation: u64,
+) -> Arc<ProcessIdentityKey> {
+    let pid = process.pid().as_u32();
+    if let Some(existing) = identities.get(&pid)
+        && process_identity_matches(existing, process, config_generation)
+    {
+        return Arc::clone(existing);
+    }
+    let identity = Arc::new(process_identity_key(process, config_generation));
+    identities.insert(pid, Arc::clone(&identity));
+    identity
+}
+
+fn retain_active_keys<K, V>(entries: &mut HashMap<K, V>, active: &HashSet<K>)
+where
+    K: Eq + std::hash::Hash,
+{
+    entries.retain(|key, _| active.contains(key));
+}
+
+fn connection_row_key(
+    pid: u32,
+    proto: &str,
+    local_port: u16,
+    remote_ip: &str,
+    remote_port: u16,
+) -> String {
+    format!("{pid}|{proto}|{local_port}|{remote_ip}|{remote_port}")
 }
 
 fn parse_process_list(text: &str) -> HashSet<String> {
@@ -150,9 +301,11 @@ fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalization
     }
 }
 
+#[derive(Clone, Debug)]
 struct SocketTableRow {
     pid: u32,
     associated_pids: Vec<u32>,
+    inode: u32,
     proto: String,
     local_ip: String,
     local_port: u16,
@@ -160,6 +313,406 @@ struct SocketTableRow {
     remote_port: u16,
     state: String,
     listen: bool,
+}
+
+const SOCKET_OWNER_REVALIDATE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Stable ownership identity for one kernel socket. TCP state is deliberately
+/// excluded because SYN_SENT/ESTABLISHED/CLOSE_WAIT transitions are the same
+/// socket and must not force owner rediscovery. The inode plus protocol and
+/// local/remote tuple identify the kernel object; Linux owner associations are
+/// still revalidated periodically because file descriptors can be inherited or
+/// passed between processes without changing that tuple.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SocketOwnershipKey {
+    inode: u32,
+    proto: String,
+    local_ip: String,
+    local_port: u16,
+    remote_ip: String,
+    remote_port: u16,
+}
+
+#[derive(Default)]
+struct SocketOwnershipCache {
+    entries: HashMap<SocketOwnershipKey, Vec<u32>>,
+    validated_at: Option<Instant>,
+}
+
+impl SocketOwnershipCache {
+    fn scan_needed(&self, keys: &[SocketOwnershipKey], now: Instant) -> bool {
+        // Inode zero is not a process file-descriptor socket (for example a
+        // kernel-held TIME_WAIT endpoint), so scanning /proc can never resolve
+        // it. Treat it as ownerless instead of letting ephemeral kernel rows
+        // force a full ownership scan on every collector tick.
+        let has_owned_socket_keys = keys.iter().any(|key| key.inode != 0);
+        let validation_expired = has_owned_socket_keys
+            && self.validated_at.is_none_or(|validated_at| {
+                now.checked_duration_since(validated_at)
+                    .is_none_or(|elapsed| elapsed >= SOCKET_OWNER_REVALIDATE_INTERVAL)
+            });
+        validation_expired
+            || keys
+                .iter()
+                .any(|key| key.inode != 0 && !self.entries.contains_key(key))
+    }
+}
+
+#[derive(Default)]
+struct SocketOwnerStats {
+    scan_us: u64,
+    scanned: bool,
+    cache_hits: usize,
+}
+
+fn socket_ownership_key(row: &SocketTableRow) -> SocketOwnershipKey {
+    SocketOwnershipKey {
+        inode: row.inode,
+        proto: row.proto.clone(),
+        local_ip: row.local_ip.clone(),
+        local_port: row.local_port,
+        remote_ip: row.remote_ip.clone(),
+        remote_port: row.remote_port,
+    }
+}
+
+fn socket_row_can_be_emitted(row: &SocketTableRow, show_listen: bool) -> bool {
+    if row.remote_ip.is_empty() && !(row.listen && show_listen) {
+        return false;
+    }
+    if row.listen && !show_listen {
+        return false;
+    }
+    row.state != "TIME_WAIT"
+}
+
+#[cfg(all(
+    any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    ),
+    not(any(target_os = "linux", target_os = "android"))
+))]
+fn socket_row_from_info(
+    protocol_socket_info: &ProtocolSocketInfo,
+    inode: u32,
+    associated_pids: Vec<u32>,
+) -> SocketTableRow {
+    let pid = associated_pids.first().copied().unwrap_or(0);
+    let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) =
+        match protocol_socket_info {
+            ProtocolSocketInfo::Tcp(tcp) => {
+                let unspecified = tcp.remote_addr.is_unspecified();
+                let remote_ip = if unspecified {
+                    String::new()
+                } else {
+                    tcp.remote_addr.to_string()
+                };
+                (
+                    "TCP".to_string(),
+                    tcp.local_addr.to_string(),
+                    tcp.local_port,
+                    remote_ip,
+                    if unspecified { 0 } else { tcp.remote_port },
+                    tcp.state.to_string(),
+                    tcp.state == TcpState::Listen,
+                )
+            }
+            ProtocolSocketInfo::Udp(udp) => (
+                "UDP".to_string(),
+                udp.local_addr.to_string(),
+                udp.local_port,
+                String::new(),
+                0,
+                "UDP".to_string(),
+                false,
+            ),
+        };
+    SocketTableRow {
+        pid,
+        associated_pids,
+        inode,
+        proto,
+        local_ip,
+        local_port,
+        remote_ip,
+        remote_port,
+        state,
+        listen,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn proc_hex_u32(hex: &[u8]) -> Option<u32> {
+    hex.iter().try_fold(0u32, |value, digit| {
+        let digit = match *digit {
+            b'0'..=b'9' => *digit - b'0',
+            b'a'..=b'f' => *digit - b'a' + 10,
+            b'A'..=b'F' => *digit - b'A' + 10,
+            _ => return None,
+        } as u32;
+        Some((value << 4) | digit)
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn proc_wire_word(hex: &[u8]) -> Option<u32> {
+    let value = proc_hex_u32(hex)?;
+    Some(if cfg!(target_endian = "little") {
+        value.swap_bytes()
+    } else {
+        value
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_proc_socket_address(field: &[u8], ipv6: bool) -> Option<(IpAddr, u16)> {
+    let colon = field.iter().position(|byte| *byte == b':')?;
+    let address_hex = &field[..colon];
+    let port_hex = &field[colon + 1..];
+    if port_hex.len() != 4 {
+        return None;
+    }
+    let port = u16::try_from(proc_hex_u32(port_hex)?).ok()?;
+    let ip = if ipv6 {
+        if address_hex.len() != 32 {
+            return None;
+        }
+        let mut bytes = [0u8; 16];
+        for index in 0..4 {
+            let word = proc_wire_word(&address_hex[index * 8..(index + 1) * 8])?;
+            bytes[index * 4..(index + 1) * 4].copy_from_slice(&word.to_be_bytes());
+        }
+        IpAddr::V6(std::net::Ipv6Addr::from(bytes))
+    } else {
+        if address_hex.len() != 8 {
+            return None;
+        }
+        IpAddr::V4(std::net::Ipv4Addr::from(proc_wire_word(address_hex)?))
+    };
+    Some((ip, port))
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn proc_tcp_state(field: &[u8]) -> &'static str {
+    match proc_hex_u32(field).unwrap_or(u32::MAX) {
+        1 => "ESTABLISHED",
+        2 => "SYN_SENT",
+        3 => "SYN_RCVD",
+        4 => "FIN_WAIT_1",
+        5 => "FIN_WAIT_2",
+        6 => "TIME_WAIT",
+        7 => "CLOSED",
+        8 => "CLOSE_WAIT",
+        9 => "LAST_ACK",
+        10 => "LISTEN",
+        11 => "CLOSING",
+        _ => "__UNKNOWN",
+    }
+}
+
+/// Parse one Linux procfs socket-table row using the same public shape that
+/// the netlink backend exposes. UDP remote endpoints are intentionally not
+/// interpreted because the cross-platform `netstat2` row type has never
+/// surfaced them to the collector; retaining that boundary avoids introducing
+/// newly visible UDP rows in a performance-only change.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn parse_proc_socket_line(line: &[u8], ipv6: bool, tcp: bool) -> Option<SocketTableRow> {
+    let mut fields = line
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty());
+    let _slot = fields.next()?;
+    let local = fields.next()?;
+    let remote = fields.next()?;
+    let state = fields.next()?;
+    for _ in 0..5 {
+        fields.next()?;
+    }
+    let inode = std::str::from_utf8(fields.next()?)
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    let (local_addr, local_port) = parse_proc_socket_address(local, ipv6)?;
+    if tcp {
+        let (remote_addr, parsed_remote_port) = parse_proc_socket_address(remote, ipv6)?;
+        let unspecified = remote_addr.is_unspecified();
+        let state = proc_tcp_state(state);
+        Some(SocketTableRow {
+            pid: 0,
+            associated_pids: Vec::new(),
+            inode,
+            proto: "TCP".to_string(),
+            local_ip: local_addr.to_string(),
+            local_port,
+            remote_ip: if unspecified {
+                String::new()
+            } else {
+                remote_addr.to_string()
+            },
+            remote_port: if unspecified { 0 } else { parsed_remote_port },
+            state: state.to_string(),
+            listen: state == "LISTEN",
+        })
+    } else {
+        Some(SocketTableRow {
+            pid: 0,
+            associated_pids: Vec::new(),
+            inode,
+            proto: "UDP".to_string(),
+            local_ip: local_addr.to_string(),
+            local_port,
+            remote_ip: String::new(),
+            remote_port: 0,
+            state: "UDP".to_string(),
+            listen: false,
+        })
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_proc_socket_table(rows: &mut Vec<SocketTableRow>, path: &str, ipv6: bool, tcp: bool) {
+    let Ok(data) = std::fs::read(path) else {
+        return;
+    };
+    for line in data.split(|byte| *byte == b'\n').skip(1) {
+        if let Some(row) = parse_proc_socket_line(line, ipv6, tcp) {
+            rows.push(row);
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn scan_proc_socket_owner_inodes() -> Option<HashMap<u32, Vec<u32>>> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut pids = entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .collect::<Vec<_>>();
+    pids.sort_unstable();
+    let mut by_inode: HashMap<u32, std::collections::BTreeSet<u32>> = HashMap::new();
+    for pid in pids {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            let Ok(target) = std::fs::read_link(fd.path()) else {
+                continue;
+            };
+            let Some(target) = target.to_str() else {
+                continue;
+            };
+            let Some(inode) = target
+                .strip_prefix("socket:[")
+                .and_then(|value| value.strip_suffix(']'))
+                .and_then(|value| value.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            by_inode.entry(inode).or_default().insert(pid);
+        }
+    }
+    Some(
+        by_inode
+            .into_iter()
+            .map(|(inode, pids)| (inode, pids.into_iter().collect()))
+            .collect(),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn socket_table_rows(
+    cache: &mut SocketOwnershipCache,
+    show_listen: bool,
+) -> (Vec<SocketTableRow>, SocketOwnerStats) {
+    // Linux sock_diag performs a kernel table walk synchronously for every
+    // address-family/protocol request. Four such requests each collector tick
+    // were the dominant PF09 cost even after owner-PID scans were amortized.
+    // Procfs exposes the same socket shape in two inexpensive TCP table reads
+    // (plus the legacy UDP rows, which remain non-emittable as before), so the
+    // collector reads it directly while keeping proc owner-inode scanning as
+    // the separate, cached ownership step.
+    let mut rows = Vec::new();
+    read_proc_socket_table(&mut rows, "/proc/net/tcp", false, true);
+    read_proc_socket_table(&mut rows, "/proc/net/udp", false, false);
+    read_proc_socket_table(&mut rows, "/proc/net/tcp6", true, true);
+    read_proc_socket_table(&mut rows, "/proc/net/udp6", true, false);
+    rows.retain(|row| socket_row_can_be_emitted(row, show_listen));
+    let keys = rows.iter().map(socket_ownership_key).collect::<Vec<_>>();
+    let mut stats = SocketOwnerStats::default();
+    if cache.scan_needed(&keys, Instant::now()) {
+        let scan_started = Instant::now();
+        let (owners, scan_complete) = scan_proc_socket_owner_inodes()
+            .map(|owners| (owners, true))
+            .unwrap_or_else(|| (HashMap::new(), false));
+        stats.scan_us = scan_started.elapsed().as_micros() as u64;
+        stats.scanned = true;
+        cache.entries.clear();
+        for row in &mut rows {
+            let key = socket_ownership_key(row);
+            let pids = owners.get(&row.inode).cloned().unwrap_or_default();
+            row.pid = pids.first().copied().unwrap_or(0);
+            row.associated_pids = pids.clone();
+            cache.entries.insert(key, pids);
+        }
+        if scan_complete {
+            cache.validated_at = Some(Instant::now());
+        }
+    } else {
+        let current = keys.iter().cloned().collect::<HashSet<_>>();
+        retain_active_keys(&mut cache.entries, &current);
+        for row in &mut rows {
+            let key = socket_ownership_key(row);
+            if let Some(pids) = cache.entries.get(&key).cloned() {
+                row.pid = pids.first().copied().unwrap_or(0);
+                row.associated_pids = pids;
+                stats.cache_hits += 1;
+            }
+        }
+    }
+    (rows, stats)
+}
+
+#[cfg(all(
+    any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "windows"
+    ),
+    not(any(target_os = "linux", target_os = "android"))
+))]
+fn socket_table_rows(
+    cache: &mut SocketOwnershipCache,
+    show_listen: bool,
+) -> (Vec<SocketTableRow>, SocketOwnerStats) {
+    let _ = cache;
+    let mut rows = get_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP | ProtocolFlags::UDP,
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .map(|socket| socket_row_from_info(&socket.protocol_socket_info, 0, socket.associated_pids))
+    .collect::<Vec<_>>();
+    rows.retain(|row| socket_row_can_be_emitted(row, show_listen));
+    let stats = SocketOwnerStats::default();
+    (rows, stats)
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+)))]
+fn socket_table_rows(
+    cache: &mut SocketOwnershipCache,
+    show_listen: bool,
+) -> (Vec<SocketTableRow>, SocketOwnerStats) {
+    let _ = cache;
+    let _ = show_listen;
+    (Vec::new(), SocketOwnerStats::default())
 }
 
 #[derive(Default)]
@@ -179,6 +732,11 @@ struct CollectorPhaseProfile {
     emitted_rows: usize,
     full_process_refresh: bool,
     lan_refreshed: bool,
+    owner_scan_us: u64,
+    owner_scanned: bool,
+    owner_cache_hits: usize,
+    process_cache_hits: usize,
+    resolution_cache_hits: usize,
 }
 
 impl CollectorPhaseProfile {
@@ -191,7 +749,7 @@ impl CollectorPhaseProfile {
 
     fn log(&self, visibility: &str) {
         eprintln!(
-            "profile ts_unix_ms={} subject=collector visibility={visibility} total_us={} process_config_us={} socket_enum_us={} process_enum_us={} process_refresh_mode={} row_loop_us={} process_resolution_us={} dns_host_us={} service_lookup_us={} row_other_us={} network_interfaces_us={} lan_refresh_us={} snapshot_build_us={} input_sockets={} emitted_rows={} lan_refreshed={}",
+            "profile ts_unix_ms={} subject=collector visibility={visibility} total_us={} process_config_us={} socket_enum_us={} process_enum_us={} process_refresh_mode={} row_loop_us={} process_resolution_us={} dns_host_us={} service_lookup_us={} row_other_us={} network_interfaces_us={} lan_refresh_us={} snapshot_build_us={} input_sockets={} emitted_rows={} lan_refreshed={} owner_scan_us={} owner_scanned={} owner_cache_hits={} process_cache_hits={} resolution_cache_hits={}",
             crate::profile::unix_millis(),
             self.total_us,
             self.process_config_us,
@@ -213,78 +771,13 @@ impl CollectorPhaseProfile {
             self.input_sockets,
             self.emitted_rows,
             self.lan_refreshed,
+            self.owner_scan_us,
+            self.owner_scanned,
+            self.owner_cache_hits,
+            self.process_cache_hits,
+            self.resolution_cache_hits,
         );
     }
-}
-
-#[cfg(any(
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos",
-    target_os = "windows"
-))]
-fn socket_table_rows() -> Vec<SocketTableRow> {
-    get_sockets_info(
-        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
-        ProtocolFlags::TCP | ProtocolFlags::UDP,
-    )
-    .unwrap_or_default()
-    .into_iter()
-    .map(|socket| {
-        let pid = socket.associated_pids.first().copied().unwrap_or(0);
-        let associated_pids = socket.associated_pids;
-        let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) =
-            match socket.protocol_socket_info {
-                ProtocolSocketInfo::Tcp(tcp) => {
-                    let unspecified = tcp.remote_addr.is_unspecified();
-                    let remote_ip = if unspecified {
-                        String::new()
-                    } else {
-                        tcp.remote_addr.to_string()
-                    };
-                    (
-                        "TCP".to_string(),
-                        tcp.local_addr.to_string(),
-                        tcp.local_port,
-                        remote_ip,
-                        if unspecified { 0 } else { tcp.remote_port },
-                        tcp.state.to_string(),
-                        tcp.state == TcpState::Listen,
-                    )
-                }
-                ProtocolSocketInfo::Udp(udp) => (
-                    "UDP".to_string(),
-                    udp.local_addr.to_string(),
-                    udp.local_port,
-                    String::new(),
-                    0,
-                    "UDP".to_string(),
-                    false,
-                ),
-            };
-        SocketTableRow {
-            pid,
-            associated_pids,
-            proto,
-            local_ip,
-            local_port,
-            remote_ip,
-            remote_port,
-            state,
-            listen,
-        }
-    })
-    .collect()
-}
-
-#[cfg(not(any(
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos",
-    target_os = "windows"
-)))]
-fn socket_table_rows() -> Vec<SocketTableRow> {
-    Vec::new()
 }
 
 pub struct Collector {
@@ -301,7 +794,14 @@ pub struct Collector {
     last_process_refresh: Instant,
     last_lan_refresh: Instant,
     process_config: ProcessNormalizationConfig,
+    process_config_generation: u64,
     last_process_config_refresh: Instant,
+    socket_owners: SocketOwnershipCache,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    socket_owner_start_times: HashMap<u32, u64>,
+    process_identities: HashMap<u32, Arc<ProcessIdentityKey>>,
+    process_attributions: HashMap<Arc<ProcessIdentityKey>, (String, String)>,
+    resolution_cache: HashMap<u32, CachedConnectionResolution>,
 }
 
 pub fn interface_is_selected(selection: &str, name: &str) -> bool {
@@ -352,7 +852,14 @@ impl Collector {
                 .checked_sub(Duration::from_secs(3600))
                 .unwrap_or_else(Instant::now),
             process_config,
+            process_config_generation: 0,
             last_process_config_refresh: Instant::now(),
+            socket_owners: SocketOwnershipCache::default(),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            socket_owner_start_times: HashMap::new(),
+            process_identities: HashMap::new(),
+            process_attributions: HashMap::new(),
+            resolution_cache: HashMap::new(),
         }
     }
 
@@ -403,30 +910,72 @@ impl Collector {
         ip_string
     }
 
-    fn process_attribution(&self, process: &sysinfo::Process) -> (String, String) {
-        let raw_name = process.name().to_string_lossy().into_owned();
-        let exe = process
-            .exe()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let cmd = process
-            .cmd()
-            .iter()
-            .map(|part| part.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let (base_name, normalized_exe) =
-            normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
-        if !is_helper_process_configured(&base_name, &self.process_config) {
-            return (base_name, normalized_exe);
+    /// Resolve process display identity, caching only exact immutable process
+    /// identity keys. Helper processes are deliberately not cached at this
+    /// layer because their useful identity depends on the current parent chain;
+    /// caching that relationship could survive a parent exit/reuse and produce
+    /// precisely the stale attribution PF09 must avoid.
+    fn process_attribution(
+        system: &System,
+        process: &sysinfo::Process,
+        identity: &Arc<ProcessIdentityKey>,
+        config: &ProcessNormalizationConfig,
+        process_attributions: &mut HashMap<Arc<ProcessIdentityKey>, (String, String)>,
+    ) -> (String, String, bool, bool) {
+        if let Some((app, exe)) = process_attributions.get(identity) {
+            return (app.clone(), exe.clone(), true, true);
         }
-        if let Some(parent) = self.interesting_parent(process, &base_name) {
-            (format!("{parent} via {base_name}"), normalized_exe)
+        let (base_name, normalized_exe) = normalize_process_fields_configured(
+            &identity.raw_name,
+            &identity.exe,
+            &identity.cmd,
+            config,
+        );
+        let helper = is_helper_process_configured(&base_name, config);
+        let (app, exe) = if helper {
+            if let Some(parent) = Self::interesting_parent(system, config, process, &base_name) {
+                (format!("{parent} via {base_name}"), normalized_exe)
+            } else {
+                (base_name, normalized_exe)
+            }
         } else {
             (base_name, normalized_exe)
+        };
+        if !helper {
+            process_attributions.insert(identity.clone(), (app.clone(), exe.clone()));
         }
+        (app, exe, !helper, false)
     }
 
-    fn interesting_parent(&self, process: &sysinfo::Process, child_name: &str) -> Option<String> {
+    fn service_identity(
+        &self,
+        proto: &str,
+        local_port: u16,
+        remote_port: u16,
+    ) -> (String, String, bool) {
+        let proto_key = proto.to_lowercase();
+        let local_service = self.db.service(local_port, &proto_key);
+        let remote_service = if remote_port != 0 {
+            self.db.service(remote_port, &proto_key)
+        } else {
+            None
+        };
+        let use_local_service = remote_port == 0
+            || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
+        let (service, service_category) = if use_local_service {
+            local_service.or(remote_service).unwrap_or_default()
+        } else {
+            remote_service.or(local_service).unwrap_or_default()
+        };
+        (service, service_category, use_local_service)
+    }
+
+    fn interesting_parent(
+        system: &System,
+        config: &ProcessNormalizationConfig,
+        process: &sysinfo::Process,
+        child_name: &str,
+    ) -> Option<String> {
         let mut parent_pid = process.parent();
         let mut visited = HashSet::new();
         for _ in 0..8 {
@@ -434,7 +983,7 @@ impl Collector {
             if !visited.insert(pid) {
                 return None;
             }
-            let parent = self.system.process(pid)?;
+            let parent = system.process(pid)?;
             let raw_name = parent.name().to_string_lossy().into_owned();
             let exe = parent
                 .exe()
@@ -446,7 +995,7 @@ impl Collector {
                 .map(|part| part.to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
             let (parent_name, _) =
-                normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
+                normalize_process_fields_configured(&raw_name, &exe, &cmd, config);
             if is_app_manager(&parent_name) {
                 return None;
             }
@@ -470,15 +1019,25 @@ impl Collector {
         let mut profile = CollectorPhaseProfile::default();
         let process_config_started = crate::profile::start(profiling);
         if self.last_process_config_refresh.elapsed() >= Duration::from_secs(20) {
-            self.process_config = ProcessNormalizationConfig::load(&self.db);
+            let loaded = ProcessNormalizationConfig::load(&self.db);
+            if loaded != self.process_config {
+                self.process_config_generation = self.process_config_generation.wrapping_add(1);
+                self.process_identities.clear();
+                self.process_attributions.clear();
+                self.resolution_cache.clear();
+            }
+            self.process_config = loaded;
             self.last_process_config_refresh = Instant::now();
         }
         crate::profile::add_micros(&mut profile.process_config_us, process_config_started);
         let mut rows = HashMap::new();
         let socket_enum_started = crate::profile::start(profiling);
-        let sockets = socket_table_rows();
+        let (mut sockets, owner_stats) = socket_table_rows(&mut self.socket_owners, show_listen);
         crate::profile::add_micros(&mut profile.socket_enum_us, socket_enum_started);
         profile.input_sockets = sockets.len();
+        profile.owner_scan_us = owner_stats.scan_us;
+        profile.owner_scanned = owner_stats.scanned;
+        profile.owner_cache_hits = owner_stats.cache_hits;
         let mut pids: Vec<Pid> = sockets
             .iter()
             .flat_map(|socket| socket.associated_pids.iter().copied())
@@ -486,9 +1045,13 @@ impl Collector {
             .collect();
         pids.sort();
         pids.dedup();
+        // Executable path and command line are explicit process-identity key
+        // inputs. They must be refreshed every time a socket-owning process is
+        // refreshed; OnlyIfNotSet could retain pre-exec identity after a
+        // process replaces its image and would make the delta cache unsafe.
         let process_kind = ProcessRefreshKind::nothing()
-            .with_exe(UpdateKind::OnlyIfNotSet)
-            .with_cmd(UpdateKind::OnlyIfNotSet);
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always);
         let process_enum_started = crate::profile::start(profiling);
         if self.last_process_refresh.elapsed() >= Duration::from_secs(15) {
             self.system
@@ -506,111 +1069,252 @@ impl Collector {
         }
         crate::profile::add_micros(&mut profile.process_enum_us, process_enum_started);
 
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            // A cached owner PID that sysinfo has just proved dead cannot be
+            // precise identity. Neither can a numeric PID whose start time
+            // changed: that is a reused PID, not the process observed when the
+            // ownership association was validated. Re-scan ownership
+            // immediately in either case; the slower periodic scan remains
+            // only for the rare case where a descriptor moves while the
+            // original process remains alive.
+            let stale_owner_identity = sockets.iter().any(|socket| {
+                socket.associated_pids.iter().any(|pid| {
+                    match self.system.process(Pid::from(*pid as usize)) {
+                        None => true,
+                        Some(process) => self
+                            .socket_owner_start_times
+                            .get(pid)
+                            .is_some_and(|start_time| *start_time != process.start_time()),
+                    }
+                })
+            });
+            if stale_owner_identity {
+                let scan_started = Instant::now();
+                if let Some(owners) = scan_proc_socket_owner_inodes() {
+                    profile.owner_scan_us = profile
+                        .owner_scan_us
+                        .saturating_add(scan_started.elapsed().as_micros() as u64);
+                    profile.owner_scanned = true;
+                    let mut refresh_pids = Vec::new();
+                    for row in &mut sockets {
+                        let key = socket_ownership_key(row);
+                        let pids = owners.get(&row.inode).cloned().unwrap_or_default();
+                        row.pid = pids.first().copied().unwrap_or(0);
+                        row.associated_pids = pids.clone();
+                        refresh_pids.extend(pids.iter().map(|pid| Pid::from(*pid as usize)));
+                        self.socket_owners.entries.insert(key, pids);
+                    }
+                    self.socket_owners.validated_at = Some(Instant::now());
+                    refresh_pids.sort();
+                    refresh_pids.dedup();
+                    if !refresh_pids.is_empty() {
+                        self.system.refresh_processes_specifics(
+                            ProcessesToUpdate::Some(&refresh_pids),
+                            true,
+                            process_kind,
+                        );
+                    }
+                }
+            }
+            self.socket_owner_start_times = sockets
+                .iter()
+                .flat_map(|socket| socket.associated_pids.iter().copied())
+                .filter_map(|pid| {
+                    self.system
+                        .process(Pid::from(pid as usize))
+                        .map(|process| (pid, process.start_time()))
+                })
+                .collect();
+        }
+
         let row_loop_started = crate::profile::start(profiling);
+        let mut seen_resolution_inodes = HashSet::new();
+        let mut seen_process_keys = HashSet::new();
+        let mut seen_process_ids = HashSet::new();
+        let mut tick_process_keys: HashMap<u32, Option<Arc<ProcessIdentityKey>>> = HashMap::new();
         for socket in sockets {
-            let SocketTableRow {
-                pid,
-                proto,
-                local_ip,
-                local_port,
-                remote_ip,
-                remote_port,
-                state,
-                listen,
-                ..
-            } = socket;
-            if remote_ip.is_empty() && !(listen && show_listen) {
+            if socket.remote_ip.is_empty() && !(socket.listen && show_listen) {
                 continue;
             }
-            if listen && !show_listen {
+            if socket.listen && !show_listen {
                 continue;
             }
             // TIME_WAIT sockets are kernel-held endings rather than live process connections.
             // They usually have no owning PID, so displaying them creates a large misleading
             // synthetic "system" application and makes active-connection lists unstable.
-            if state == "TIME_WAIT" {
+            if socket.state == "TIME_WAIT" {
                 continue;
             }
 
             let process_resolution_started = crate::profile::start(profiling);
-            let process = if pid != 0 {
-                self.system.process(Pid::from(pid as usize))
+            let process = if socket.pid != 0 {
+                self.system.process(Pid::from(socket.pid as usize))
             } else {
                 None
             };
-            let (app, exe) = process
-                .map(|process| self.process_attribution(process))
-                .unwrap_or_else(|| {
-                    (
-                        if pid == 0 {
-                            "system".into()
-                        } else {
-                            format!("pid {pid}")
-                        },
-                        String::new(),
+            let process_key = if socket.pid == 0 {
+                None
+            } else if let Some(process_key) = tick_process_keys.get(&socket.pid) {
+                process_key.clone()
+            } else {
+                let process_key = process.map(|process| {
+                    current_process_identity(
+                        &mut self.process_identities,
+                        process,
+                        self.process_config_generation,
                     )
                 });
-            crate::profile::add_micros(
-                &mut profile.process_resolution_us,
-                process_resolution_started,
-            );
+                tick_process_keys.insert(socket.pid, process_key.clone());
+                process_key
+            };
+            let cached_resolution = if socket.inode == 0 {
+                None
+            } else {
+                self.resolution_cache
+                    .get(&socket.inode)
+                    .filter(|cached| {
+                        cached_connection_resolution_matches(cached, &socket, &process_key)
+                    })
+                    .map(|cached| cached.identity.clone())
+            };
+            let (mut app, exe, cacheable_resolution, process_cache_hit, cached_service) =
+                if let Some(identity) = cached_resolution {
+                    crate::profile::add_micros(
+                        &mut profile.process_resolution_us,
+                        process_resolution_started,
+                    );
+                    profile.resolution_cache_hits += 1;
+                    (
+                        identity.app,
+                        identity.exe,
+                        true,
+                        false,
+                        Some((identity.service, identity.service_category)),
+                    )
+                } else {
+                    let (app, exe, cacheable, process_hit) = match (process, process_key.as_ref()) {
+                        (Some(process), Some(identity)) => Self::process_attribution(
+                            &self.system,
+                            process,
+                            identity,
+                            &self.process_config,
+                            &mut self.process_attributions,
+                        ),
+                        _ => (
+                            if socket.pid == 0 {
+                                "system".into()
+                            } else {
+                                format!("pid {pid}", pid = socket.pid)
+                            },
+                            String::new(),
+                            true,
+                            false,
+                        ),
+                    };
+                    crate::profile::add_micros(
+                        &mut profile.process_resolution_us,
+                        process_resolution_started,
+                    );
+                    (app, exe, cacheable, process_hit, None)
+                };
+            if process_cache_hit {
+                profile.process_cache_hits += 1;
+            }
+            if let Some(process_key) = process_key.as_ref() {
+                seen_process_ids.insert(process_key.pid);
+                seen_process_keys.insert(Arc::clone(process_key));
+            }
+            if socket.inode != 0 {
+                seen_resolution_inodes.insert(socket.inode);
+            }
+
             let dns_host_started = crate::profile::start(profiling);
-            let remote_host = if remote_ip.is_empty() {
+            let remote_host = if socket.remote_ip.is_empty() {
                 "-".into()
-            } else if let Ok(ip) = remote_ip.parse::<IpAddr>() {
+            } else if let Ok(ip) = socket.remote_ip.parse::<IpAddr>() {
                 self.host(ip)
             } else {
-                remote_ip.clone()
+                socket.remote_ip.clone()
             };
             crate::profile::add_micros(&mut profile.dns_host_us, dns_host_started);
-            let service_lookup_started = crate::profile::start(profiling);
-            let proto_key = proto.to_lowercase();
-            let local_service = self.db.service(local_port, &proto_key);
-            let remote_service = if remote_port != 0 {
-                self.db.service(remote_port, &proto_key)
+
+            let (service, service_category) = if let Some(cached) = cached_service {
+                cached
             } else {
-                None
+                let service_lookup_started = crate::profile::start(profiling);
+                let (service, service_category, use_local_service) =
+                    self.service_identity(&socket.proto, socket.local_port, socket.remote_port);
+                crate::profile::add_micros(&mut profile.service_lookup_us, service_lookup_started);
+                app = inferred_system_service_name(&app, &service, use_local_service);
+                if cacheable_resolution && socket.inode != 0 {
+                    self.resolution_cache.insert(
+                        socket.inode,
+                        CachedConnectionResolution {
+                            key: ConnectionResolutionKey {
+                                pid: socket.pid,
+                                proto: socket.proto.clone(),
+                                local_ip: socket.local_ip.clone(),
+                                local_port: socket.local_port,
+                                remote_ip: socket.remote_ip.clone(),
+                                remote_port: socket.remote_port,
+                                process: process_key.clone(),
+                            },
+                            identity: ResolvedSocketIdentity {
+                                app: app.clone(),
+                                exe: exe.clone(),
+                                service: service.clone(),
+                                service_category: service_category.clone(),
+                            },
+                        },
+                    );
+                }
+                (service, service_category)
             };
-            crate::profile::add_micros(&mut profile.service_lookup_us, service_lookup_started);
-            let use_local_service = remote_port == 0
-                || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
-            let (service, service_category) = if use_local_service {
-                local_service
-                    .clone()
-                    .or(remote_service.clone())
-                    .unwrap_or_default()
-            } else {
-                remote_service
-                    .clone()
-                    .or(local_service.clone())
-                    .unwrap_or_default()
-            };
-            let app = inferred_system_service_name(&app, &service, use_local_service);
-            let is_local = remote_ip
+
+            let is_local = socket
+                .remote_ip
                 .parse::<IpAddr>()
                 .map(is_private_or_local)
                 .unwrap_or(false);
-            let key = format!("{pid}|{proto}|{local_port}|{remote_ip}|{remote_port}");
+            // Keep the established five-field public key format byte-for-byte.
+            // Local IP belongs to the internal resolution key, but changing the
+            // persisted/activity key shape would split connection lifecycle
+            // history outside this performance row's scope.
+            let key = connection_row_key(
+                socket.pid,
+                &socket.proto,
+                socket.local_port,
+                &socket.remote_ip,
+                socket.remote_port,
+            );
             rows.insert(
                 key.clone(),
                 Connection {
                     key,
                     app,
                     exe,
-                    pid,
-                    proto,
-                    local_ip,
-                    local_port,
-                    remote_ip,
-                    remote_port,
+                    pid: socket.pid,
+                    proto: socket.proto,
+                    local_ip: socket.local_ip,
+                    local_port: socket.local_port,
+                    remote_ip: socket.remote_ip,
+                    remote_port: socket.remote_port,
                     remote_host,
-                    state,
+                    state: socket.state,
                     is_local,
                     service,
                     service_category,
                 },
             );
         }
+        // Resolution state is a delta cache for live rows, not historical truth.
+        // Entries for sockets/processes absent from this snapshot are removed
+        // immediately; a later identical tuple is resolved from current process
+        // identity instead of resurrecting stale attribution.
+        retain_active_keys(&mut self.resolution_cache, &seen_resolution_inodes);
+        retain_active_keys(&mut self.process_attributions, &seen_process_keys);
+        retain_active_keys(&mut self.process_identities, &seen_process_ids);
         crate::profile::add_micros(&mut profile.row_loop_us, row_loop_started);
         profile.emitted_rows = rows.len();
 
@@ -914,9 +1618,19 @@ fn is_app_manager(name: &str) -> bool {
     )
 }
 
+fn collector_interval_ms(configured_interval_ms: u64, hidden: bool) -> u64 {
+    if hidden {
+        configured_interval_ms.max(10_000)
+    } else {
+        configured_interval_ms
+    }
+}
+
 pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::ControlState>) {
+    let _priority_applied = crate::background_worker_priority();
     let mut collector = Collector::new(db);
     loop {
+        let visibility_revision = control.visibility_revision();
         let started = Instant::now();
         let paused = control.paused.load(std::sync::atomic::Ordering::Relaxed);
         if !paused {
@@ -939,16 +1653,14 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
         let configured_interval = control
             .interval_ms
             .load(std::sync::atomic::Ordering::Relaxed);
-        let interval = Duration::from_millis(
-            if control.hidden.load(std::sync::atomic::Ordering::Relaxed) {
-                configured_interval.max(10_000)
-            } else {
-                configured_interval
-            },
-        );
+        let hidden = control.hidden.load(std::sync::atomic::Ordering::Relaxed);
+        let interval = Duration::from_millis(collector_interval_ms(configured_interval, hidden));
         let spent = started.elapsed();
         if spent < interval {
-            std::thread::sleep(interval - spent);
+            // Visibility transitions are rare genuine signals. Waiting on the
+            // revision instead of blindly sleeping prevents a just-shown window
+            // from inheriting the remainder of a ten-second hidden backoff.
+            let _ = control.wait_for_visibility_change(visibility_revision, Some(interval - spent));
         }
     }
 }
@@ -1102,5 +1814,381 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(overlapping.row_other_us(), 0);
+    }
+
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        target_endian = "little"
+    ))]
+    #[test]
+    fn pf09_linux_proc_socket_rows_match_the_netlink_shape() {
+        let tcp = super::parse_proc_socket_line(
+            b"0: 0100007F:9C46 02000080:01BB 01 00000000:00000000 00:00000000 00000000 1000 0 123456 1 0000000000000000 100 0 0 10 0",
+            false,
+            true,
+        )
+        .expect("valid TCP row");
+        assert_eq!(tcp.proto, "TCP");
+        assert_eq!(tcp.local_ip, "127.0.0.1");
+        assert_eq!(tcp.local_port, 40006);
+        assert_eq!(tcp.remote_ip, "128.0.0.2");
+        assert_eq!(tcp.remote_port, 443);
+        assert_eq!(tcp.state, "ESTABLISHED");
+        assert_eq!(tcp.inode, 123456);
+        assert!(!tcp.listen);
+
+        let tcp6 = super::parse_proc_socket_line(
+            b"2: 0000000000000000FFFF00000100007F:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 1923809 1 0000000000000000 100 0 0 10 0",
+            true,
+            true,
+        )
+        .expect("valid TCP6 row");
+        assert_eq!(tcp6.local_ip, "::ffff:127.0.0.1");
+        assert_eq!(tcp6.local_port, 80);
+        assert_eq!(tcp6.remote_ip, "");
+        assert_eq!(tcp6.remote_port, 0);
+        assert_eq!(tcp6.state, "LISTEN");
+        assert!(tcp6.listen);
+
+        let udp = super::parse_proc_socket_line(
+            b"0: 0100007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000 1000 0 4567 1 0000000000000000 100 0 0 10 0",
+            false,
+            false,
+        )
+        .expect("valid UDP row");
+        assert_eq!(udp.proto, "UDP");
+        assert_eq!(udp.remote_ip, "");
+        assert_eq!(udp.remote_port, 0);
+        assert_eq!(udp.state, "UDP");
+        assert!(!udp.listen);
+
+        assert!(
+            super::parse_proc_socket_line(b"0: 0100007F:0035", false, true).is_none(),
+            "truncated kernel-shaped rows fail closed instead of inventing identity"
+        );
+    }
+
+    #[test]
+    fn pf09_cached_resolution_lookup_still_validates_the_complete_identity() {
+        let process = std::sync::Arc::new(super::ProcessIdentityKey {
+            pid: 42,
+            start_time: 100,
+            raw_name: "app".into(),
+            exe: "/usr/bin/app".into(),
+            cmd: vec!["app".into()],
+            config_generation: 3,
+        });
+        let key = super::ConnectionResolutionKey {
+            pid: 42,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.2".into(),
+            local_port: 41000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+            process: Some(process),
+        };
+        let cached = super::CachedConnectionResolution {
+            key: key.clone(),
+            identity: super::ResolvedSocketIdentity {
+                app: "app".into(),
+                exe: "/usr/bin/app".into(),
+                service: "https".into(),
+                service_category: "web".into(),
+            },
+        };
+        let socket = super::SocketTableRow {
+            pid: 42,
+            associated_pids: vec![42],
+            inode: 100,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.2".into(),
+            local_port: 41000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+            state: "ESTABLISHED".into(),
+            listen: false,
+        };
+        assert!(super::cached_connection_resolution_matches(
+            &cached,
+            &socket,
+            &key.process
+        ));
+        for changed in [
+            super::SocketTableRow {
+                local_ip: "192.168.1.3".into(),
+                ..socket.clone()
+            },
+            super::SocketTableRow {
+                remote_ip: "192.0.2.11".into(),
+                ..socket.clone()
+            },
+            super::SocketTableRow {
+                remote_port: 444,
+                ..socket.clone()
+            },
+            super::SocketTableRow {
+                pid: 43,
+                ..socket.clone()
+            },
+        ] {
+            assert!(
+                !super::cached_connection_resolution_matches(&cached, &changed, &key.process),
+                "integer inode lookup is only an index, never a replacement for exact identity validation"
+            );
+        }
+        assert!(
+            !super::cached_connection_resolution_matches(&cached, &socket, &None),
+            "process identity remains part of the validation"
+        );
+    }
+
+    #[test]
+    fn pf09_socket_ownership_key_is_precise_but_state_independent() {
+        fn row(inode: u32, local_ip: &str, remote_port: u16, state: &str) -> super::SocketTableRow {
+            super::SocketTableRow {
+                pid: 42,
+                associated_pids: vec![42],
+                inode,
+                proto: "TCP".into(),
+                local_ip: local_ip.into(),
+                local_port: 41000,
+                remote_ip: "192.0.2.10".into(),
+                remote_port,
+                state: state.into(),
+                listen: false,
+            }
+        }
+
+        let established = row(100, "192.168.1.2", 443, "ESTABLISHED");
+        let closing = row(100, "192.168.1.2", 443, "CLOSE_WAIT");
+        assert_eq!(
+            super::socket_ownership_key(&established),
+            super::socket_ownership_key(&closing),
+            "TCP state transitions remain the same kernel socket"
+        );
+        assert_ne!(
+            super::socket_ownership_key(&established),
+            super::socket_ownership_key(&row(101, "192.168.1.2", 443, "ESTABLISHED")),
+            "socket inode changes invalidate owner reuse"
+        );
+        assert_ne!(
+            super::socket_ownership_key(&established),
+            super::socket_ownership_key(&row(100, "192.168.1.3", 443, "ESTABLISHED")),
+            "local bind address is part of precise socket identity"
+        );
+        assert_ne!(
+            super::socket_ownership_key(&established),
+            super::socket_ownership_key(&row(100, "192.168.1.2", 444, "ESTABLISHED")),
+            "remote tuple changes invalidate owner reuse"
+        );
+    }
+
+    #[test]
+    fn pf09_rows_that_cannot_be_emitted_do_not_request_owner_identity() {
+        fn row(remote_ip: &str, state: &str, listen: bool) -> super::SocketTableRow {
+            super::SocketTableRow {
+                pid: 42,
+                associated_pids: vec![42],
+                inode: 100,
+                proto: "TCP".into(),
+                local_ip: "192.168.1.2".into(),
+                local_port: 41000,
+                remote_ip: remote_ip.into(),
+                remote_port: if remote_ip.is_empty() { 0 } else { 443 },
+                state: state.into(),
+                listen,
+            }
+        }
+
+        assert!(super::socket_row_can_be_emitted(
+            &row("192.0.2.10", "ESTABLISHED", false),
+            false
+        ));
+        assert!(super::socket_row_can_be_emitted(
+            &row("", "LISTEN", true),
+            true
+        ));
+        assert!(!super::socket_row_can_be_emitted(
+            &row("", "LISTEN", true),
+            false
+        ));
+        assert!(!super::socket_row_can_be_emitted(
+            &row("", "UDP", false),
+            true
+        ));
+        assert!(!super::socket_row_can_be_emitted(
+            &row("192.0.2.10", "TIME_WAIT", false),
+            false
+        ));
+    }
+
+    #[test]
+    fn pf09_owner_scan_needed_only_for_unknown_or_expired_socket_keys() {
+        let key = super::SocketOwnershipKey {
+            inode: 10,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.2".into(),
+            local_port: 40000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+        };
+        let mut cache = super::SocketOwnershipCache::default();
+        let now = std::time::Instant::now();
+        assert!(cache.scan_needed(&[key.clone()], now));
+        cache.entries.insert(key.clone(), vec![42]);
+        cache.validated_at = Some(now);
+        assert!(!cache.scan_needed(&[key.clone()], now));
+
+        let unknown = super::SocketOwnershipKey {
+            inode: 11,
+            ..key.clone()
+        };
+        assert!(cache.scan_needed(&[key.clone(), unknown], now));
+
+        let ownerless = super::SocketOwnershipKey {
+            inode: 0,
+            ..key.clone()
+        };
+        assert!(
+            !cache.scan_needed(&[ownerless], now),
+            "inode-zero rows are kernel-owned endpoints that /proc fd scans cannot resolve"
+        );
+        let unvalidated_ownerless = super::SocketOwnershipCache::default();
+        assert!(
+            !unvalidated_ownerless.scan_needed(
+                &[super::SocketOwnershipKey {
+                    inode: 0,
+                    ..key.clone()
+                }],
+                now
+            ),
+            "a table containing only inode-zero rows never needs an ownership scan"
+        );
+
+        assert!(
+            cache.scan_needed(&[key], now + super::SOCKET_OWNER_REVALIDATE_INTERVAL),
+            "periodic revalidation detects ownership transfer without tuple change"
+        );
+    }
+
+    #[test]
+    fn pf09_process_identity_invalidation_inputs_are_exact() {
+        let base = super::ProcessIdentityKey {
+            pid: 42,
+            start_time: 100,
+            raw_name: "app".into(),
+            exe: "/usr/bin/app".into(),
+            cmd: vec!["app".into()],
+            config_generation: 3,
+        };
+        for changed in [
+            super::ProcessIdentityKey {
+                pid: 43,
+                ..base.clone()
+            },
+            super::ProcessIdentityKey {
+                start_time: 101,
+                ..base.clone()
+            },
+            super::ProcessIdentityKey {
+                raw_name: "other".into(),
+                ..base.clone()
+            },
+            super::ProcessIdentityKey {
+                exe: "/usr/bin/other".into(),
+                ..base.clone()
+            },
+            super::ProcessIdentityKey {
+                cmd: vec!["app".into(), "--other".into()],
+                ..base.clone()
+            },
+            super::ProcessIdentityKey {
+                config_generation: 4,
+                ..base.clone()
+            },
+        ] {
+            assert_ne!(base, changed);
+        }
+    }
+
+    #[test]
+    fn pf09_connection_resolution_key_includes_exact_tuple_and_process_identity() {
+        let process = std::sync::Arc::new(super::ProcessIdentityKey {
+            pid: 42,
+            start_time: 100,
+            raw_name: "app".into(),
+            exe: "/usr/bin/app".into(),
+            cmd: vec!["app".into()],
+            config_generation: 3,
+        });
+        let base = super::ConnectionResolutionKey {
+            pid: 42,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.2".into(),
+            local_port: 41000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+            process: Some(std::sync::Arc::clone(&process)),
+        };
+        assert_eq!(
+            base,
+            super::ConnectionResolutionKey {
+                process: Some(process),
+                ..base.clone()
+            },
+            "the same exact process identity remains cacheable"
+        );
+        for changed in [
+            super::ConnectionResolutionKey {
+                local_ip: "192.168.1.3".into(),
+                ..base.clone()
+            },
+            super::ConnectionResolutionKey {
+                local_port: 41001,
+                ..base.clone()
+            },
+            super::ConnectionResolutionKey {
+                remote_ip: "192.0.2.11".into(),
+                ..base.clone()
+            },
+            super::ConnectionResolutionKey {
+                remote_port: 444,
+                ..base.clone()
+            },
+            super::ConnectionResolutionKey {
+                process: None,
+                ..base.clone()
+            },
+        ] {
+            assert_ne!(base, changed);
+        }
+    }
+
+    #[test]
+    fn pf09_active_key_retention_removes_only_missing_socket_or_process_entries() {
+        let mut entries = std::collections::HashMap::from([(1, "live"), (2, "stale")]);
+        let active = std::collections::HashSet::from([1]);
+        super::retain_active_keys(&mut entries, &active);
+        assert_eq!(entries.get(&1), Some(&"live"));
+        assert!(!entries.contains_key(&2));
+    }
+
+    #[test]
+    fn pf09_connection_row_key_preserves_the_established_five_field_shape() {
+        let key = super::connection_row_key(42, "TCP", 41000, "192.0.2.10", 443);
+        let fields = key.split('|').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields[0], "42");
+        assert_eq!(fields[1], "TCP");
+        assert_eq!(fields[2], "41000");
+        assert_eq!(fields[3], "192.0.2.10");
+        assert_eq!(fields[4], "443");
+    }
+
+    #[test]
+    fn pf09_collector_hidden_backoff_preserves_visible_and_longer_intervals() {
+        assert_eq!(super::collector_interval_ms(2_000, false), 2_000);
+        assert_eq!(super::collector_interval_ms(2_000, true), 10_000);
+        assert_eq!(super::collector_interval_ms(30_000, true), 30_000);
     }
 }

@@ -2284,6 +2284,7 @@ struct AppState {
     first_pass: bool,
     filter: String,
     history: History,
+    chart_visual_signature: Cell<Option<u64>>,
     icon_cache: IconCache,
     icon_preferences: icons::IconPreferences,
     geo: Arc<GeoResolver>,
@@ -2444,6 +2445,7 @@ impl AppState {
             first_pass: true,
             filter,
             history: History::new(),
+            chart_visual_signature: Cell::new(None),
             icon_cache: IconCache::default(),
             icon_preferences: icons::IconPreferences::default(),
             geo: Arc::new(GeoResolver::load_default()),
@@ -4061,9 +4063,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_adblock_status_worker(adblock_tx.clone());
     let (firewall_tx, firewall_source_rx) = bounded::<FirewallUiMessage>(32);
     let (firewall_event_tx, firewall_rx) = bounded::<FirewallUiMessage>(32);
-    firewall_ui::start_status_worker(firewall_tx.clone());
-    firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
-    firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
+    firewall_ui::start_status_worker(firewall_tx.clone(), Arc::clone(&control));
+    firewall_ui::start_threat_sync_worker(
+        Arc::clone(&db),
+        firewall_tx.clone(),
+        Arc::clone(&control),
+    );
+    firewall_ui::start_dns_bypass_sync_worker(
+        Arc::clone(&db),
+        firewall_tx.clone(),
+        Arc::clone(&control),
+    );
     let (geo_tx, geo_source_rx) = bounded::<Result<String, String>>(4);
     let (geo_event_tx, geo_rx) = bounded::<Result<String, String>>(4);
     let (scorecard_tx, scorecard_source_rx) =
@@ -4991,7 +5001,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             if let Some(app) = weak.upgrade() {
                 let _ = app.hide();
-                control.hidden.store(true, Ordering::Relaxed);
+                control.set_hidden(true);
                 app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
         }
@@ -10189,7 +10199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let main_window_visible = app.window().is_visible();
             let panel_visible = panel.window().is_visible();
             let window_visible = main_window_visible || panel_visible;
-            control.hidden.store(!window_visible, Ordering::Relaxed);
+            control.set_hidden(!window_visible);
             if !window_visible {
                 // Release immediately on the hide event rather than waiting for
                 // the collector's deliberately slowed hidden snapshot cadence.
@@ -11842,16 +11852,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     refresh_tray_protection_state();
                     tray.update(&state.history);
                 } else {
-                    app.set_bandwidth_text(
-                        format!(
-                            "▼ {}   ▲ {}",
-                            fmt_rate(snapshot.rx_rate),
-                            fmt_rate(snapshot.tx_rate)
-                        )
-                        .into(),
+                    let bandwidth_text = format!(
+                        "▼ {}   ▲ {}",
+                        fmt_rate(snapshot.rx_rate),
+                        fmt_rate(snapshot.tx_rate)
                     );
-                    app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
-                    app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
+                    if app.get_bandwidth_text().as_str() != bandwidth_text.as_str() {
+                        app.set_bandwidth_text(bandwidth_text.into());
+                    }
+                    let download_text = format!("▼ {}", fmt_rate(snapshot.rx_rate));
+                    if app.get_download_text().as_str() != download_text.as_str() {
+                        app.set_download_text(download_text.into());
+                    }
+                    let upload_text = format!("▲ {}", fmt_rate(snapshot.tx_rate));
+                    if app.get_upload_text().as_str() != upload_text.as_str() {
+                        app.set_upload_text(upload_text.into());
+                    }
                     let signature = render_signature(&state);
                     let structural_change = signature != state.last_render_signature;
                     if structural_change
@@ -11864,7 +11880,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         // Light refresh: live chart and rate readouts update every
                         // tick, but the expensive table/model rebuild only runs on
-                        // structural change or a 5-second cadence.
+                        // structural change or every fifth collector snapshot.
                         let chart_range_index = db
                             .get_setting("chart_range_index", "0")
                             .parse::<i32>()
@@ -11875,19 +11891,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                         } else {
                             chart_visible_history(&state)
                         };
-                        let chart = render_chart(&chart_history, app.get_dark_theme());
-                        app.set_chart_image(chart.clone());
-                        panel.set_chart_image(chart);
-                        panel.set_bandwidth_text(app.get_bandwidth_text());
-                        panel.set_download_rate_text(
-                            app.get_download_text()
-                                .trim_start_matches('▼')
-                                .trim()
-                                .into(),
+                        publish_chart_if_changed(
+                            &app,
+                            &panel,
+                            &state.chart_visual_signature,
+                            chart_history.as_ref(),
                         );
-                        panel.set_upload_rate_text(
-                            app.get_upload_text().trim_start_matches('▲').trim().into(),
-                        );
+                        let panel_bandwidth = app.get_bandwidth_text();
+                        if panel.get_bandwidth_text().as_str() != panel_bandwidth.as_str() {
+                            panel.set_bandwidth_text(panel_bandwidth);
+                        }
+                        let panel_download = app
+                            .get_download_text()
+                            .trim_start_matches('▼')
+                            .trim()
+                            .to_string();
+                        if panel.get_download_rate_text().as_str() != panel_download.as_str() {
+                            panel.set_download_rate_text(panel_download.into());
+                        }
+                        let panel_upload = app
+                            .get_upload_text()
+                            .trim_start_matches('▲')
+                            .trim()
+                            .to_string();
+                        if panel.get_upload_rate_text().as_str() != panel_upload.as_str() {
+                            panel.set_upload_rate_text(panel_upload.into());
+                        }
                         refresh_tray_protection_state();
                         tray.update(&state.history);
                     }
@@ -13432,6 +13461,63 @@ fn longterm_chart_history(db: &Db, range_index: i32) -> History {
         });
     }
     history
+}
+
+fn chart_visual_signature(history: &History, dark: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    dark.hash(&mut hasher);
+    if history.len() < 2 {
+        0_u8.hash(&mut hasher);
+        return hasher.finish();
+    }
+    let first = history.front().copied().unwrap_or_default();
+    let uniform = history.iter().all(|sample| {
+        sample.rx.to_bits() == first.rx.to_bits() && sample.tx.to_bits() == first.tx.to_bits()
+    });
+    if uniform {
+        1_u8.hash(&mut hasher);
+        first.rx.to_bits().hash(&mut hasher);
+        first.tx.to_bits().hash(&mut hasher);
+    } else {
+        2_u8.hash(&mut hasher);
+        history.len().hash(&mut hasher);
+        for sample in history {
+            sample.rx.to_bits().hash(&mut hasher);
+            sample.tx.to_bits().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn chart_images_equal(left: &slint::Image, right: &slint::Image) -> bool {
+    let (Some(left), Some(right)) = (left.to_rgba8(), right.to_rgba8()) else {
+        return false;
+    };
+    left.width() == right.width()
+        && left.height() == right.height()
+        && left.as_bytes() == right.as_bytes()
+}
+
+fn publish_chart_if_changed(
+    app: &AppWindow,
+    panel: &TrayPanel,
+    cached_signature: &Cell<Option<u64>>,
+    history: &History,
+) {
+    let signature = chart_visual_signature(history, app.get_dark_theme());
+    if cached_signature.get() == Some(signature) {
+        return;
+    }
+    let chart = render_chart(history, app.get_dark_theme());
+    if !chart_images_equal(&app.get_chart_image(), &chart) {
+        app.set_chart_image(chart.clone());
+    }
+    if !chart_images_equal(&panel.get_chart_image(), &chart) {
+        panel.set_chart_image(chart);
+    }
+    cached_signature.set(Some(signature));
 }
 
 fn chart_visible_history(state: &AppState) -> Cow<'_, History> {
@@ -18485,9 +18571,12 @@ fn render_inner(
         update_time_axis(app, state);
     }
 
-    let chart = render_chart(&chart_history, app.get_dark_theme());
-    app.set_chart_image(chart.clone());
-    panel.set_chart_image(chart);
+    publish_chart_if_changed(
+        app,
+        panel,
+        &state.chart_visual_signature,
+        chart_history.as_ref(),
+    );
     {
         let (hours, rx_bytes, tx_bytes, oldest) = db.traffic_hourly_summary();
         app.set_history_hourly_count(hours.to_string().into());
@@ -19083,6 +19172,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Overview",
                     "Shows daemon and backend state and contains the enforcement switch, Refresh and confirmed Disable-all actions, inbound policy, outbound mode, prompt timeout, daemon-down fail-open behavior, remote-access acknowledgement, and timed Apply/Revert buttons when a rollback is pending.",
+                ),
+                detail_row(
+                    "Status refresh",
+                    "Daemon status normally refreshes every two seconds while a SpaceNetMon window is visible. When all windows are hidden it uses a ten-second cadence outside Ask mode and wakes immediately when a window returns; Ask mode remains at two seconds because prompts can expire in as little as five seconds. Threat and DNS-bypass synchronization reacts to application changes immediately, but edits made by another process are only rechecked on slow integrity passes (30 seconds visible, 120 seconds hidden).",
                 ),
                 detail_row(
                     "Rules",
@@ -23065,6 +23158,61 @@ mod tests {
             .expect("canonical ip hit row is indexed");
         assert_eq!(indicator.row_ids.len(), 1);
         assert_eq!(indicator.sources.len(), 1);
+    }
+
+    #[test]
+    fn pf09_chart_image_comparison_uses_pixels_not_allocation_identity() {
+        let history = (0..5)
+            .map(|_| chart::TrafficSample {
+                rx: 0.0,
+                tx: 0.0,
+                at: std::time::Instant::now(),
+            })
+            .collect::<History>();
+        let first = render_chart(&history, true);
+        let second = render_chart(&history, true);
+        assert!(chart_images_equal(&first, &second));
+
+        let mut changed = history.clone();
+        changed[2].rx = 10_000.0;
+        assert!(!chart_images_equal(&first, &render_chart(&changed, true)));
+    }
+
+    #[test]
+    fn pf09_uniform_chart_input_has_length_independent_visual_signature() {
+        fn history(len: usize, rx: f64) -> History {
+            (0..len)
+                .map(|_| chart::TrafficSample {
+                    rx,
+                    tx: 0.0,
+                    at: std::time::Instant::now(),
+                })
+                .collect()
+        }
+
+        assert_eq!(
+            chart_visual_signature(&history(2, 0.0), true),
+            chart_visual_signature(&history(20, 0.0), true)
+        );
+        assert_ne!(
+            chart_visual_signature(&history(20, 0.0), true),
+            chart_visual_signature(&history(20, 1.0), true)
+        );
+        assert_ne!(
+            chart_visual_signature(&history(20, 0.0), true),
+            chart_visual_signature(&history(20, 0.0), false)
+        );
+
+        let mut varied = history(20, 0.0);
+        varied[10].rx = 20.0;
+        assert_ne!(
+            chart_visual_signature(&varied, true),
+            chart_visual_signature(&history(20, 0.0), true)
+        );
+        assert_eq!(
+            chart_visual_signature(&History::new(), true),
+            chart_visual_signature(&history(1, 100.0), true)
+        );
     }
 
     #[test]

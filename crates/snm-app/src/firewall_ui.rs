@@ -1,7 +1,9 @@
 use crate::firewall_client;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use snm_app::spawn_named;
+use snm_app::{
+    ControlState, background_worker_priority, firewall_state_change_signal, spawn_named,
+};
 use snm_app_ui::{
     AppWindow, FirewallBlockedRow, FirewallDeviceRuleRow, FirewallExternalFirewallRow,
     FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
@@ -106,24 +108,110 @@ fn parse_firewall_group_import(text: &str) -> Result<FirewallGroupImport, String
     Ok(import)
 }
 
-pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
+const FIREWALL_STATUS_VISIBLE_WAIT: Duration = Duration::from_secs(2);
+const FIREWALL_STATUS_HIDDEN_WAIT: Duration = Duration::from_secs(10);
+const SYNC_VISIBLE_FALLBACK_WAIT: Duration = Duration::from_secs(30);
+const SYNC_HIDDEN_FALLBACK_WAIT: Duration = Duration::from_secs(120);
+const SYNC_RETRY_WAIT: Duration = Duration::from_secs(15);
+
+fn firewall_status_wait(hidden: bool, prompt_sensitive: bool) -> Duration {
+    // Ask mode holds packets only until the configured prompt timeout (which
+    // can be as low as five seconds). There is no daemon prompt-change signal,
+    // so that mode cannot honestly use the ten-second hidden cadence without
+    // potentially hiding a prompt until after it expired.
+    if hidden && !prompt_sensitive {
+        FIREWALL_STATUS_HIDDEN_WAIT
+    } else {
+        FIREWALL_STATUS_VISIBLE_WAIT
+    }
+}
+
+/// Persistent policy writes made inside this application notify the shared
+/// firewall-state condvar. SQLite is not cross-process change notification,
+/// however, so quiescent workers retain a deliberately slow integrity fallback
+/// for unsupported external/database-writer changes. A pending failed daemon
+/// synchronization always uses the shorter explicit retry deadline instead.
+fn sync_wait_interval(hidden: bool, retry_in: Option<Duration>) -> Duration {
+    if let Some(retry_in) = retry_in {
+        return retry_in;
+    }
+    if hidden {
+        SYNC_HIDDEN_FALLBACK_WAIT
+    } else {
+        SYNC_VISIBLE_FALLBACK_WAIT
+    }
+}
+
+fn wait_for_firewall_state_change(revision: u64, timeout: Duration) {
+    let _ = firewall_state_change_signal().wait_for_change(revision, Some(timeout));
+}
+
+fn should_forward_daemon_result<T>(
+    result: &Result<T, String>,
+    last_error: &mut Option<String>,
+) -> bool {
+    match result {
+        Ok(_) => {
+            *last_error = None;
+            true
+        }
+        Err(error) => {
+            if last_error.as_deref() == Some(error.as_str()) {
+                false
+            } else {
+                *last_error = Some(error.clone());
+                true
+            }
+        }
+    }
+}
+
+fn should_forward_prompts(prompts_empty: bool, last_was_empty: &mut bool) -> bool {
+    let forward = !prompts_empty || !*last_was_empty;
+    *last_was_empty = prompts_empty;
+    forward
+}
+
+pub fn start_status_worker(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    control: Arc<ControlState>,
+) {
     spawn_named("snm-fw-status", move || {
+        let _priority_applied = background_worker_priority();
         let mut socket_tick = 4_u32;
+        let mut prompt_sensitive = false;
+        let mut last_status_error = None::<String>;
+        let mut last_tls_error = None::<String>;
+        let mut last_prompts_were_empty = false;
         loop {
+            let state_revision = firewall_state_change_signal().revision();
             let profiling = snm_app::profile::phase_enabled();
             let total_started = snm_app::profile::start(profiling);
             let status_started = snm_app::profile::start(profiling);
             let status = firewall_client::status();
             let status_us = snm_app::profile::micros_since(status_started);
-            let _ = tx.send(FirewallUiMessage::Status(status));
+            if let Ok(status) = &status {
+                prompt_sensitive = status.enabled && status.mode == "ask";
+            }
+            let send_status = should_forward_daemon_result(&status, &mut last_status_error);
+            if send_status {
+                let _ = tx.send(FirewallUiMessage::Status(status));
+            }
             let tls_status_started = snm_app::profile::start(profiling);
             let tls_status = firewall_client::tls_status();
             let tls_status_us = snm_app::profile::micros_since(tls_status_started);
-            let _ = tx.send(FirewallUiMessage::TlsStatus(tls_status));
+            let send_tls_status = should_forward_daemon_result(&tls_status, &mut last_tls_error);
+            if send_tls_status {
+                let _ = tx.send(FirewallUiMessage::TlsStatus(tls_status));
+            }
             let prompts_started = snm_app::profile::start(profiling);
             let prompts = firewall_client::prompts().unwrap_or_default();
             let prompts_us = snm_app::profile::micros_since(prompts_started);
-            let _ = tx.send(FirewallUiMessage::Prompts(prompts));
+            let send_prompts =
+                should_forward_prompts(prompts.is_empty(), &mut last_prompts_were_empty);
+            if send_prompts {
+                let _ = tx.send(FirewallUiMessage::Prompts(prompts));
+            }
             socket_tick += 1;
             let mut listen_scan_us = 0;
             let mut listen_scanned = false;
@@ -147,7 +235,11 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
                     listen_scanned,
                 );
             }
-            std::thread::sleep(Duration::from_secs(2));
+            let hidden = control.hidden.load(std::sync::atomic::Ordering::Relaxed);
+            wait_for_firewall_state_change(
+                state_revision,
+                firewall_status_wait(hidden, prompt_sensitive),
+            );
         }
     });
 }
@@ -278,13 +370,16 @@ fn threat_firewall_config_from_db(
 pub fn start_threat_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    control: Arc<ControlState>,
 ) {
     spawn_named("snm-threat-sync", move || {
-        let retry_interval = Duration::from_secs(15);
+        let _priority_applied = background_worker_priority();
+        let retry_interval = SYNC_RETRY_WAIT;
         let mut synced_key = None::<(bool, u64, String)>;
         let mut last_attempt = None::<std::time::Instant>;
         let mut last_error = String::new();
         loop {
+            let state_revision = firewall_state_change_signal().revision();
             let profiling = snm_app::profile::phase_enabled();
             let total_started = snm_app::profile::start(profiling);
             let db_poll_started = snm_app::profile::start(profiling);
@@ -322,7 +417,7 @@ pub fn start_threat_sync_worker(
                             "threat_firewall_last_sync",
                             &format!("{}:{}", if enabled { 1 } else { 0 }, key.1),
                         );
-                        synced_key = Some(key);
+                        synced_key = Some(key.clone());
                         if !last_error.is_empty() {
                             last_error.clear();
                             let _ = tx.send(FirewallUiMessage::ThreatSyncError(String::new()));
@@ -339,7 +434,7 @@ pub fn start_threat_sync_worker(
             } else if !needs_sync && synced_key.as_ref() != Some(&key) {
                 // Disabled with no previously accepted enabled policy is the
                 // quiescent state; no daemon round-trip is needed.
-                synced_key = Some(key);
+                synced_key = Some(key.clone());
             }
             if profiling {
                 eprintln!(
@@ -353,7 +448,19 @@ pub fn start_threat_sync_worker(
                     retry_due,
                 );
             }
-            std::thread::sleep(Duration::from_secs(2));
+            let pending_sync =
+                synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
+            let retry_in = if pending_sync {
+                let elapsed = last_attempt.map(|attempt| attempt.elapsed());
+                Some(match elapsed {
+                    Some(elapsed) if elapsed < retry_interval => retry_interval - elapsed,
+                    _ => Duration::ZERO,
+                })
+            } else {
+                None
+            };
+            let hidden = control.hidden.load(std::sync::atomic::Ordering::Relaxed);
+            wait_for_firewall_state_change(state_revision, sync_wait_interval(hidden, retry_in));
         }
     });
 }
@@ -398,13 +505,16 @@ fn dns_bypass_config_from_db(db: &crate::db::Db) -> Result<snm_core::DnsBypassCo
 pub fn start_dns_bypass_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    control: Arc<ControlState>,
 ) {
     spawn_named("snm-dns-bypass", move || {
-        let retry_interval = Duration::from_secs(15);
+        let _priority_applied = background_worker_priority();
+        let retry_interval = SYNC_RETRY_WAIT;
         let mut synced_key = None::<(bool, bool, String)>;
         let mut last_attempt = None::<std::time::Instant>;
         let mut last_error = String::new();
         loop {
+            let state_revision = firewall_state_change_signal().revision();
             let profiling = snm_app::profile::phase_enabled();
             let total_started = snm_app::profile::start(profiling);
             let db_poll_started = snm_app::profile::start(profiling);
@@ -436,7 +546,7 @@ pub fn start_dns_bypass_sync_worker(
                             "dns_bypass_last_sync",
                             &format!("{}:{}", if enabled { 1 } else { 0 }, key.1 as u8),
                         );
-                        synced_key = Some(key);
+                        synced_key = Some(key.clone());
                         if !last_error.is_empty() {
                             last_error.clear();
                             let _ = tx.send(FirewallUiMessage::DnsBypassSyncError(String::new()));
@@ -451,7 +561,7 @@ pub fn start_dns_bypass_sync_worker(
                     }
                 }
             } else if !needs_sync && synced_key.as_ref() != Some(&key) {
-                synced_key = Some(key);
+                synced_key = Some(key.clone());
             }
             if profiling {
                 eprintln!(
@@ -465,7 +575,19 @@ pub fn start_dns_bypass_sync_worker(
                     retry_due,
                 );
             }
-            std::thread::sleep(Duration::from_secs(2));
+            let pending_sync =
+                synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
+            let retry_in = if pending_sync {
+                let elapsed = last_attempt.map(|attempt| attempt.elapsed());
+                Some(match elapsed {
+                    Some(elapsed) if elapsed < retry_interval => retry_interval - elapsed,
+                    _ => Duration::ZERO,
+                })
+            } else {
+                None
+            };
+            let hidden = control.hidden.load(std::sync::atomic::Ordering::Relaxed);
+            wait_for_firewall_state_change(state_revision, sync_wait_interval(hidden, retry_in));
         }
     });
 }
@@ -7259,5 +7381,55 @@ mod tests {
         let text =
             firewall_error_message_for_display("rule validation failed: port range is invalid");
         assert_eq!(text, "rule validation failed: port range is invalid");
+    }
+
+    #[test]
+    fn pf09_repeated_identical_daemon_errors_are_not_ui_events() {
+        let mut last_error = None;
+        let first: Result<(), String> = Err("unavailable".into());
+        assert!(should_forward_daemon_result(&first, &mut last_error));
+        assert!(!should_forward_daemon_result(&first, &mut last_error));
+
+        let changed: Result<(), String> = Err("permission denied".into());
+        assert!(should_forward_daemon_result(&changed, &mut last_error));
+        let recovered: Result<(), String> = Ok(());
+        assert!(should_forward_daemon_result(&recovered, &mut last_error));
+        assert_eq!(last_error, None);
+        assert!(should_forward_daemon_result(&first, &mut last_error));
+    }
+
+    #[test]
+    fn pf09_only_repeated_empty_prompt_lists_are_collapsed() {
+        let mut last_empty = false;
+        assert!(should_forward_prompts(true, &mut last_empty));
+        assert!(!should_forward_prompts(true, &mut last_empty));
+        assert!(should_forward_prompts(false, &mut last_empty));
+        assert!(
+            should_forward_prompts(false, &mut last_empty),
+            "live prompts keep their countdown refreshes"
+        );
+        assert!(should_forward_prompts(true, &mut last_empty));
+        assert!(!should_forward_prompts(true, &mut last_empty));
+    }
+
+    #[test]
+    fn pf09_status_worker_uses_visible_fast_and_hidden_slow_waits() {
+        assert_eq!(firewall_status_wait(false, false), Duration::from_secs(2));
+        assert_eq!(firewall_status_wait(true, false), Duration::from_secs(10));
+        assert_eq!(
+            firewall_status_wait(true, true),
+            Duration::from_secs(2),
+            "Ask-mode prompts can expire before a ten-second hidden poll"
+        );
+    }
+
+    #[test]
+    fn pf09_sync_worker_prefers_retry_deadline_then_hidden_backoff() {
+        assert_eq!(
+            sync_wait_interval(false, Some(Duration::from_millis(250))),
+            Duration::from_millis(250)
+        );
+        assert_eq!(sync_wait_interval(false, None), Duration::from_secs(30));
+        assert_eq!(sync_wait_interval(true, None), Duration::from_secs(120));
     }
 }

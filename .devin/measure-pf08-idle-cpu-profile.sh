@@ -15,7 +15,7 @@ fi
 DURATION=${1:-${SNM_PF08_SECONDS:-30}}
 REPORT=${2:-$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md}
 OUTDIR=${3:-$ROOT/.devin/verification/pf08-profile}
-COMMAND_TEXT="$0 $*"
+COMMAND_TEXT="env SNM_IDLE_PROFILE_MODE=${SNM_IDLE_PROFILE_MODE:-PF08} $0 $*"
 case "$DURATION" in
     ''|*[!0-9]*) echo "pf08-profile: duration must be whole seconds" >&2; exit 64 ;;
 esac
@@ -409,6 +409,7 @@ SNM_PF08_KERNEL="$kernel" \
 SNM_PF08_MACHINE="$machine" \
 SNM_PF08_CPU_MODEL="$cpu_model" \
 SNM_PF08_MEMORY_KIB="$memory_kib" \
+SNM_IDLE_PROFILE_MODE="${SNM_IDLE_PROFILE_MODE:-PF08}" \
 python3 - "$tmp" "$OUTDIR" "$REPORT" "$DURATION" "$clock" "$app_pid" <<'PY'
 import os
 import sys
@@ -422,6 +423,8 @@ report_path = Path(sys.argv[3])
 duration = int(sys.argv[4])
 clock = int(sys.argv[5])
 app_pid = sys.argv[6]
+profile_mode = os.environ.get("SNM_IDLE_PROFILE_MODE", "PF08")
+pf09_mode = profile_mode == "PF09"
 
 phases = {}
 for line in (tmp / "phases.csv").read_text(encoding="utf-8").splitlines():
@@ -685,6 +688,7 @@ def collector_table(phase):
         ("total", "total_us"),
         ("process config reload", "process_config_us"),
         ("socket enumeration", "socket_enum_us"),
+        ("owner inode scan (nested)", "owner_scan_us"),
         ("process enumeration", "process_enum_us"),
         ("row loop total", "row_loop_us"),
         ("socket/process resolution", "process_resolution_us"),
@@ -753,8 +757,12 @@ else:
 
 now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 report = []
-report.append("# PF08 idle CPU thread/phase profile\n")
-report.append(f"Generated: {now} by `.devin/measure-pf08-idle-cpu-profile.sh`. This is measurement/report evidence only; no PF09-PF15 optimization behavior is implemented by PF08.\n")
+if pf09_mode:
+    report.append("# PF09 post-implementation idle CPU thread/phase profile\n")
+    report.append(f"Generated: {now} by `.devin/measure-pf08-idle-cpu-profile.sh` in PF09 mode. This is measurement evidence for the implemented PF09 collector/signaling/backoff slice; the separate comparison document interprets it against the frozen PF08 baseline.\n")
+else:
+    report.append("# PF08 idle CPU thread/phase profile\n")
+    report.append(f"Generated: {now} by `.devin/measure-pf08-idle-cpu-profile.sh`. This is measurement/report evidence only; no PF09-PF15 optimization behavior is implemented by PF08.\n")
 report.append("## Exact command and environment\n")
 report.append(f"- command: `{os.environ.get('SNM_PF08_COMMAND', '.devin/measure-pf08-idle-cpu-profile.sh')}`\n")
 report.append(f"- sampling schedule: {duration} one-second sampling iterations for visible idle plus {duration} for hidden idle after startup settle; exact wall-clock elapsed including per-second task-snapshot overhead is reported below ({visible['elapsed_s']:.2f} s visible, {hidden['elapsed_s']:.2f} s hidden)\n")
@@ -816,7 +824,10 @@ for key, label in (("total_us", "total"), ("status_us", "firewall status IPC"), 
         f"| {label} | {key_mean('visible', 'fw-status', key):.1f} | {key_max('visible', 'fw-status', key)} | "
         f"{key_mean('hidden', 'fw-status', key):.1f} | {key_max('hidden', 'fw-status', key)} |\n"
     )
-report.append("\nThe two sync workers currently wake every 2 s even when no synchronization is needed. The `sync_us` phase is zero for quiescent no-daemon-round-trip iterations; `db_poll_us` is the per-wake settings/revision read. The status worker performs three daemon IPC attempts every 2 s and a listen scan every fifth tick in both visibility states in this pre-PF09 build.\n\n")
+if pf09_mode:
+    report.append("\nIn this post-PF09 build the two sync workers wait on the process-local firewall-state revision and use only slow honest integrity fallbacks when quiescent (30 s visible, 120 s hidden); explicit failed-sync retry deadlines remain 15 s. `db_poll_us` therefore measures the wake-up configuration reread, not fixed two-second polling. The status worker still performs three daemon IPC attempts because no asynchronous daemon status signal or approved merged IPC exists; it uses a two-second visible cadence and a ten-second hidden cadence outside enabled Ask mode, with visibility transitions waking it immediately. Ask mode remains two-second even hidden because prompts can expire in as little as five seconds.\n\n")
+else:
+    report.append("\nThe two sync workers currently wake every 2 s even when no synchronization is needed. The `sync_us` phase is zero for quiescent no-daemon-round-trip iterations; `db_poll_us` is the per-wake settings/revision read. The status worker performs three daemon IPC attempts every 2 s and a listen scan every fifth tick in both visibility states in this pre-PF09 build.\n\n")
 
 report.append("## UI event/render work\n")
 report.append("| visibility | event drains | mean event-drain µs | max event-drain µs | housekeeping drains | model rebuilds | mean model µs | max model µs | render frames counted |\n")
@@ -853,17 +864,21 @@ report.append(f"| steady-state scheduler events about 33/s | {visible['sched_per
 report.append(f"| collector about 25 CPU ticks in 30 s | {collector_ticks_30:.2f} ticks/30s | {collector_baseline_assessment} |\n")
 report.append("\nThese comparisons are descriptive, not pass/fail gates. The old baseline came from a pre-PF08 build and this run uses explicitly enabled phase instrumentation, so instrumentation/logging overhead is part of the measurement uncertainty.\n\n")
 
-report.append("## Ranked optimization opportunities mapped to PF09-PF15\n")
-report.append("Ranking is by measured idle relevance in this Linux GUI sample. It is not approval to implement behavior changes in PF08.\n\n")
-report.append(f"1. **PF09 — collector refresh and polling slowdown:** largest direct match. Collector thread usage was {visible_collector['ticks_per_30s']:.2f} visible ticks/30s and {hidden_collector['ticks_per_30s']:.2f} hidden ticks/30s; firewall status/sync workers still use fixed 2 s wakeups. Candidate phases are visible in the collector and worker tables.\n")
-service_mean = key_mean('visible', 'collector', 'service_lookup_us')
-process_mean = key_mean('visible', 'collector', 'process_resolution_us')
-report.append(f"2. **PF13 — SQLite cache/optimize measurement:** collector service lookup mean {service_mean:.1f} µs/tick and sync-worker DB polls are measurable but small in this sample; PF13 should measure cache/page behavior rather than assume a SQLite problem.\n")
-report.append(f"3. **PF11 — package optimization levels:** process resolution mean {process_mean:.1f} µs/tick and collector enumeration are the relevant CPU-sensitive paths, but this short idle sample does not by itself justify a size/performance trade-off.\n")
-report.append("4. **PF12 — Scorecard cold-open warmup/chunking:** idle Scorecard/Assistant threads are mostly blocked in this sample; PF12 remains a cold-open latency row, not an idle CPU row, and needs its own populated scale measurement.\n")
-report.append("5. **PF10 — memory breakdown:** this CPU harness deliberately does not provide heap evidence; PF10 must begin with its own heap/RSS profile before optimization.\n")
-report.append("6. **PF14 — split main.rs:** no direct idle-win is proven here. It remains architecture/maintainability work that can unblock module-level measurement or optimization boundaries.\n")
-report.append("7. **PF15 — macOS energy/CPU:** this Linux Xvfb evidence says nothing about macOS energy behavior; PF15 needs native macOS measurement.\n\n")
+if pf09_mode:
+    report.append("## PF09 implementation measurement notes\n")
+    report.append("This section intentionally does not repeat PF08's forward-looking optimization ranking. The meaningful post-implementation checks are direct worker/thread deltas, nested owner-scan time, sync-worker wake counts, hidden firewall-status cadence, and whole-process CPU/scheduler movement under the same harness; `.devin/compare-pf09-performance.py` evaluates those against the frozen PF08 report. Visible whole-process cost remains dominated in this Xvfb harness by UI/raster work, so it is supporting evidence rather than a clean collector-only measurement.\n\n")
+else:
+    report.append("## Ranked optimization opportunities mapped to PF09-PF15\n")
+    report.append("Ranking is by measured idle relevance in this Linux GUI sample. It is not approval to implement behavior changes in PF08.\n\n")
+    report.append(f"1. **PF09 — collector refresh and polling slowdown:** largest direct match. Collector thread usage was {visible_collector['ticks_per_30s']:.2f} visible ticks/30s and {hidden_collector['ticks_per_30s']:.2f} hidden ticks/30s; firewall status/sync workers still use fixed 2 s wakeups. Candidate phases are visible in the collector and worker tables.\n")
+    service_mean = key_mean('visible', 'collector', 'service_lookup_us')
+    process_mean = key_mean('visible', 'collector', 'process_resolution_us')
+    report.append(f"2. **PF13 — SQLite cache/optimize measurement:** collector service lookup mean {service_mean:.1f} µs/tick and sync-worker DB polls are measurable but small in this sample; PF13 should measure cache/page behavior rather than assume a SQLite problem.\n")
+    report.append(f"3. **PF11 — package optimization levels:** process resolution mean {process_mean:.1f} µs/tick and collector enumeration are the relevant CPU-sensitive paths, but this short idle sample does not by itself justify a size/performance trade-off.\n")
+    report.append("4. **PF12 — Scorecard cold-open warmup/chunking:** idle Scorecard/Assistant threads are mostly blocked in this sample; PF12 remains a cold-open latency row, not an idle CPU row, and needs its own populated scale measurement.\n")
+    report.append("5. **PF10 — memory breakdown:** this CPU harness deliberately does not provide heap evidence; PF10 must begin with its own heap/RSS profile before optimization.\n")
+    report.append("6. **PF14 — split main.rs:** no direct idle-win is proven here. It remains architecture/maintainability work that can unblock module-level measurement or optimization boundaries.\n")
+    report.append("7. **PF15 — macOS energy/CPU:** this Linux Xvfb evidence says nothing about macOS energy behavior; PF15 needs native macOS measurement.\n\n")
 
 report.append("## Measurement uncertainty and facts/inference boundary\n")
 report.append("- Measured facts: the thread, scheduler, phase-count, and phase-timing tables above for this exact instrumented Linux/Xvfb run.\n")
@@ -871,7 +886,10 @@ report.append("- Inference: the optimization ranking; it maps measured costs to 
 report.append("- Instrumentation is opt-in (`SPACENETMON_PHASE_PROFILE=1`) and disabled in normal production use. Timing `Instant` calls are compiled in but produce no clock reads/log lines unless enabled; stderr profile lines occur only in this mode.\n")
 report.append("- The run is a synthetic isolated first-run GUI, not the user's real database, desktop compositor, network inventory, or protection-enabled daemon session. The hidden sample starts after a disclosed 2 s transition boundary.\n")
 report.append("- One-second thread snapshots bound attribution precision; short-lived thread tails and scheduler preemption can under/overrepresent intentional wakeups. CPU tick granularity is controlled by `CLK_TCK`.\n")
-report.append("- No optimization behavior, polling interval, daemon IPC shape, network access, scoring, rendering, or firewall semantics were changed for this measurement row.\n\n")
+if pf09_mode:
+    report.append("- PF09 changed collector caching/refresh, visibility-aware waits, no-op UI publication elision, and worker priority as documented in HANDOVER; it did not change daemon IPC shape, network access, scoring, user-visible rendering content, firewall enforcement, or firewall decision semantics. The measurement isolates runtime effects but cannot separate normal machine noise from implementation effects without the frozen before/after comparison.\n\n")
+else:
+    report.append("- No optimization behavior, polling interval, daemon IPC shape, network access, scoring, rendering, or firewall semantics were changed for this measurement row.\n\n")
 report.append("## Raw summarized artifacts\n")
 report.append(f"- `{outdir / 'pf08-thread-attribution.tsv'}`\n")
 report.append(f"- `{outdir / 'pf08-phase-summary.tsv'}`\n")

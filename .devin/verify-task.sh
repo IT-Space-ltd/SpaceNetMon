@@ -206,6 +206,17 @@ if [ "$ID" = "PF08" ]; then
     run_step grep -q 'PF09 — collector refresh and polling slowdown' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
 fi
 
+if [ "$ID" = "PF09" ]; then
+    run_step env SNM_IDLE_PROFILE_MODE=PF09 ./.devin/measure-pf08-idle-cpu-profile.sh 30 "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" "$ROOT/.devin/verification/pf09-profile" || exit 1
+    run_step test -s "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Visible-window thread attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Hidden-window thread attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Collector phase attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## PF09 implementation measurement notes' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step python3 ./.devin/compare-pf09-performance.py "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" "$ROOT/.devin/PF09-PERFORMANCE-COMPARISON.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF09-PERFORMANCE-COMPARISON.md" || exit 1
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

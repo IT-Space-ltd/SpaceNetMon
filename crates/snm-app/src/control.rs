@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -77,6 +77,36 @@ impl Default for ChangeSignal {
     }
 }
 
+static FIREWALL_STATE_CHANGE: LazyLock<ChangeSignal> = LazyLock::new(ChangeSignal::new);
+
+/// Process-local wake signal shared by the firewall status and synchronization
+/// workers. It carries no policy payload; workers still re-read and compare
+/// their exact persistent configuration after waking.
+pub fn firewall_state_change_signal() -> &'static ChangeSignal {
+    &FIREWALL_STATE_CHANGE
+}
+
+pub fn notify_firewall_state_changed() {
+    FIREWALL_STATE_CHANGE.notify();
+}
+
+/// Lower the calling worker thread on Linux without any new dependency. Linux
+/// exposes nice values per thread in its current NPTL implementation; positive
+/// nice values do not require privileges. On other platforms this is a no-op
+/// because the process-wide POSIX meaning could lower the interactive UI too.
+#[cfg(target_os = "linux")]
+pub fn background_worker_priority() -> bool {
+    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) == 0 }
+}
+
+/// Background thread priority is implemented only for Linux per-thread nice
+/// semantics. Windows, macOS, FreeBSD, and other targets keep normal priority
+/// rather than risking a process-wide interactive-thread demotion.
+#[cfg(not(target_os = "linux"))]
+pub fn background_worker_priority() -> bool {
+    false
+}
+
 pub struct ControlState {
     pub paused: AtomicBool,
     pub show_listen: AtomicBool,
@@ -85,6 +115,7 @@ pub struct ControlState {
     pub interface: Mutex<String>,
     pub hidden: AtomicBool,
     capture_change: ChangeSignal,
+    visibility_change: ChangeSignal,
 }
 
 impl ControlState {
@@ -102,7 +133,28 @@ impl ControlState {
             interface: Mutex::new(interface),
             hidden: AtomicBool::new(false),
             capture_change: ChangeSignal::new(),
+            visibility_change: ChangeSignal::new(),
         }
+    }
+
+    /// Store the aggregate window visibility state and wake visibility-aware
+    /// workers only on an actual transition. Repeated UI event drains must not
+    /// become a notification source themselves.
+    pub fn set_hidden(&self, hidden: bool) -> bool {
+        let changed = self.hidden.swap(hidden, Ordering::Relaxed) != hidden;
+        if changed {
+            self.visibility_change.notify();
+            notify_firewall_state_changed();
+        }
+        changed
+    }
+
+    pub fn visibility_revision(&self) -> u64 {
+        self.visibility_change.revision()
+    }
+
+    pub fn wait_for_visibility_change(&self, revision: u64, timeout: Option<Duration>) -> bool {
+        self.visibility_change.wait_for_change(revision, timeout)
     }
 
     pub fn notify_capture_changed(&self) {
@@ -137,5 +189,16 @@ mod tests {
         thread::sleep(Duration::from_millis(20));
         control.notify_capture_changed();
         assert!(waiter.join().expect("capture waiter"));
+    }
+
+    #[test]
+    fn hidden_transition_signals_visibility_once() {
+        let control = ControlState::new(false, 1000, false, "*".into());
+        let revision = control.visibility_revision();
+        assert!(!control.set_hidden(false));
+        assert_eq!(control.visibility_revision(), revision);
+        assert!(control.set_hidden(true));
+        assert!(control.wait_for_visibility_change(revision, Some(Duration::ZERO)));
+        assert!(!control.set_hidden(true));
     }
 }

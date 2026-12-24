@@ -204,6 +204,22 @@ fn now() -> i64 {
 
 pub const BLACKLIST_SCAN_BATCH_ROWS: usize = 8192;
 
+/// Settings whose values are inputs to daemon threat/DNS-bypass policy
+/// synchronization. Last-sync bookkeeping is deliberately excluded: writing it
+/// is a result of synchronization, not a new user/policy input, and signalling
+/// it would create a redundant immediate worker wake cycle.
+fn firewall_policy_setting_key(key: &str) -> bool {
+    matches!(
+        key,
+        "threat_firewall_enabled"
+            | "threat_forward_exceptions"
+            | "blacklist_revision"
+            | "dns_bypass_enabled"
+            | "dns_bypass_block_doh"
+            | "dns_bypass_exceptions"
+    )
+}
+
 fn apply_additive_migrations(conn: &Connection) {
     let _ = conn.execute(
         "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
@@ -272,10 +288,16 @@ impl Db {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
-        let _ = self.lock().execute(
-            "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
-            params![key, value],
-        );
+        let written = self
+            .lock()
+            .execute(
+                "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
+                params![key, value],
+            )
+            .is_ok();
+        if written && firewall_policy_setting_key(key) {
+            crate::notify_firewall_state_changed();
+        }
     }
 
     pub fn dns_get_record(&self, ip: &str) -> Option<(String, i64)> {
@@ -510,6 +532,8 @@ impl Db {
     pub fn touch_blacklist_revision(&self) {
         let conn = self.lock();
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn add_blacklist_entries<K, V>(&self, entries: &[(K, V)], source: &str) -> usize
@@ -600,7 +624,10 @@ impl Db {
         if added > 0 && bump_revision {
             Self::bump_blacklist_revision_tx(&tx);
         }
-        let _ = tx.commit();
+        let committed = tx.commit().is_ok();
+        if committed && added > 0 && bump_revision {
+            crate::notify_firewall_state_changed();
+        }
         added
     }
 
@@ -608,6 +635,8 @@ impl Db {
         let conn = self.lock();
         let _ = conn.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn set_blacklist_enabled(&self, id: i64, enabled: bool) {
@@ -617,6 +646,8 @@ impl Db {
             params![id, if enabled { 1 } else { 0 }],
         );
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn record_blacklist_use(&self, id: i64) {
@@ -777,7 +808,10 @@ impl Db {
         if inserted + reenabled + deleted > 0 {
             Self::bump_blacklist_revision_tx(&tx);
         }
-        let _ = tx.commit();
+        let committed = tx.commit().is_ok();
+        if committed && inserted + reenabled + deleted > 0 {
+            crate::notify_firewall_state_changed();
+        }
         usize::try_from(wanted).unwrap_or(usize::MAX)
     }
 
@@ -1433,5 +1467,27 @@ mod tests {
         let unchanged = vec![("domain", "keep.example"), ("domain", "new.example")];
         assert_eq!(db.replace_blacklist_source(unchanged, "test"), 2);
         assert_eq!(db.blacklist_revision(), revision);
+    }
+
+    #[test]
+    fn pf09_firewall_policy_setting_keys_exclude_sync_bookkeeping() {
+        for key in [
+            "threat_firewall_enabled",
+            "threat_forward_exceptions",
+            "blacklist_revision",
+            "dns_bypass_enabled",
+            "dns_bypass_block_doh",
+            "dns_bypass_exceptions",
+        ] {
+            assert!(firewall_policy_setting_key(key), "{key}");
+        }
+        for key in [
+            "threat_firewall_last_sync",
+            "dns_bypass_last_sync",
+            "window_width",
+            "",
+        ] {
+            assert!(!firewall_policy_setting_key(key), "{key}");
+        }
     }
 }
