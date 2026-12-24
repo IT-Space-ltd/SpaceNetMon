@@ -362,3 +362,17 @@ DT15 and DT16 additions.
 - What forwarded-device traffic rows contain (NGX03).
 - How `save_decision` feeds the preference model (SX04).
 - Which save-file dialog pattern the app already uses (SX07).
+
+## 10. Post-completion quality/resource/optimization audit
+
+Owner addition recorded 2026-12-22: after everything else is done, perform
+another round of code-quality checking, security checking, memory-leak checking,
+CPU-throttling/resource checking, and evaluate whether the code can be
+optimized. This is queued as terminal row QL09 after QL08.
+
+QL09 must use the existing quality/security/leak/CPU gates and must review hot
+paths introduced by DT15/DT16, SX01-SX07 and NGX01-NGX04. Implement only
+low-risk optimizations with measurable or clearly bounded benefit. Do not change
+approved wording, scoring weights, band thresholds, firewall behavior, or add
+polling/timers/network access. If no safe optimization is worthwhile, report
+that honestly with measurements.

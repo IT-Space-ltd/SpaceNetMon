@@ -858,6 +858,10 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             "Filter tokens",
             "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
         ),
+        detail_row(
+            "Scale cap",
+            "The table renders at most 1000 rows in the current filter, sort, and presentation mode; narrow the filter when more matching items exist. While the tab or window is hidden, decoded UI rows are released; reopening rebuilds the bounded rows from the latest cached scoring state.",
+        ),
         detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
         detail_row(
             "CSV export",
@@ -1205,6 +1209,7 @@ fn run_scoring(
     resources: &WorkerResources,
     request: &ScorecardRunRequest,
 ) -> ScorecardRunResult {
+    let benchmark_started = crate::benchmark::timer();
     let mut active_item_keys = std::collections::HashSet::new();
     let mut active_leaves_computer_keys = std::collections::HashSet::new();
     let mut active_outbound_initiation_keys = std::collections::HashSet::new();
@@ -1536,7 +1541,8 @@ fn run_scoring(
         .filter(|item| item.result.band == ScoreBand::HighAttention)
         .count();
     let learning_status = computer_learning_status(learning_enabled, &baselines);
-    ScorecardRunResult {
+    let item_count = items.len();
+    let result = ScorecardRunResult {
         run_id: request.run_id,
         items,
         low_count,
@@ -1546,7 +1552,13 @@ fn run_scoring(
         learning_status,
         generated_at: request.now_unix,
         resort: request.resort,
-    }
+    };
+    crate::benchmark::log_elapsed(
+        "scorecard_worker",
+        || format!("observations={} items={item_count}", observations.len()),
+        benchmark_started,
+    );
+    result
 }
 
 #[cfg(test)]
@@ -2279,7 +2291,7 @@ mod tests {
                 let key = format!("app{}|host{}", index % 25, index);
                 let app = format!("App{}", index % 25);
                 let host = format!("host{index}.example");
-                item(&key, &app, &host, (index % 100) as i32)
+                item(&key, &app, &host, index % 100)
             })
             .collect::<Vec<_>>();
         let (rows, total) = build_table_rows(
@@ -2311,6 +2323,8 @@ mod tests {
         assert!(text.contains("does not block anything"));
         assert!(text.contains("What is stored when on"));
         assert!(text.contains("Learning state"));
+        assert!(text.contains("Scale cap"));
+        assert!(text.contains("at most 1000 rows"));
         assert!(text.contains("Clear learned data"));
     }
 

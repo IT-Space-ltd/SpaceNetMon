@@ -7,10 +7,26 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const ICON_SOURCE_SIZE: u32 = 64;
-const MAX_CACHE_ENTRIES: usize = 600;
+const MAX_CACHE_ENTRIES: usize = 2048;
 const MAX_CACHE_BYTES: usize = 5 * 1024 * 1024;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const PENDING_CACHE_TTL: Duration = Duration::from_secs(2);
+
+thread_local! {
+    static LETTER_TILES: std::cell::RefCell<HashMap<(char, usize), Image>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn shared_letter_tile_cache_bytes() -> usize {
+    LETTER_TILES.with(|cache| {
+        cache.borrow().len().saturating_mul(
+            (ICON_SOURCE_SIZE as usize)
+                .saturating_mul(ICON_SOURCE_SIZE as usize)
+                .saturating_mul(4)
+                .saturating_add(128),
+        )
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CacheState {
@@ -171,7 +187,9 @@ impl IconCache {
     pub fn coverage(&self) -> IconCoverage {
         let mut coverage = self.coverage.clone();
         coverage.cache_entries = self.icons.len();
-        coverage.cache_bytes = self.total_bytes;
+        coverage.cache_bytes = self
+            .total_bytes
+            .saturating_add(shared_letter_tile_cache_bytes());
         coverage
     }
 
@@ -214,7 +232,13 @@ impl IconCache {
     }
 
     fn insert(&mut self, key: String, image: Image, state: CacheState) -> Image {
-        let bytes = estimated_image_bytes(&image);
+        let metadata_bytes = key.len().saturating_add(128);
+        let bytes = match state {
+            CacheState::Positive | CacheState::Bundled => {
+                estimated_image_bytes(&image).saturating_add(metadata_bytes)
+            }
+            CacheState::Negative | CacheState::Pending => metadata_bytes,
+        };
         self.access_clock = self.access_clock.wrapping_add(1);
         self.remove_entry(&key);
         self.coverage_increment(state);
@@ -263,7 +287,10 @@ impl IconCache {
     }
 
     fn enforce_limits(&mut self) {
-        while self.icons.len() > MAX_CACHE_ENTRIES || self.total_bytes > MAX_CACHE_BYTES {
+        let shared_tile_bytes = shared_letter_tile_cache_bytes();
+        while self.icons.len() > MAX_CACHE_ENTRIES
+            || self.total_bytes.saturating_add(shared_tile_bytes) > MAX_CACHE_BYTES
+        {
             let Some((oldest_key, _)) = self
                 .icons
                 .iter()
@@ -2629,12 +2656,25 @@ fn make_globe_icon() -> Image {
 }
 
 pub fn letter_tile_icon(label: &str) -> Image {
-    let size = ICON_SOURCE_SIZE as usize;
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
-    let pixels = buffer.make_mut_slice();
     let hash = label
         .bytes()
         .fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
+    let key = (fallback_letter(label), (hash as usize) % 7);
+    LETTER_TILES.with(|cache| {
+        let cached = cache.borrow().get(&key).cloned();
+        if let Some(image) = cached {
+            return image;
+        }
+        let image = make_letter_tile_icon(key.0, key.1);
+        cache.borrow_mut().insert(key, image.clone());
+        image
+    })
+}
+
+fn make_letter_tile_icon(letter: char, color_index: usize) -> Image {
+    let size = ICON_SOURCE_SIZE as usize;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
+    let pixels = buffer.make_mut_slice();
     let base = [
         (44, 105, 141),
         (0, 132, 119),
@@ -2643,7 +2683,7 @@ pub fn letter_tile_icon(label: &str) -> Image {
         (70, 125, 73),
         (143, 76, 112),
         (82, 101, 144),
-    ][(hash as usize) % 7];
+    ][color_index];
     for y in 0..size {
         for x in 0..size {
             let inset = 4usize;
@@ -2668,7 +2708,6 @@ pub fn letter_tile_icon(label: &str) -> Image {
             }
         }
     }
-    let letter = fallback_letter(label);
     draw_letter(pixels, size, letter, (246, 249, 252));
     Image::from_rgba8(buffer)
 }
@@ -3051,6 +3090,24 @@ mod tests {
             .min()
             .expect("cache has entries");
         assert!(oldest > 0);
+    }
+
+    #[test]
+    fn negative_entries_survive_a_scale_working_set() {
+        let mut cache = IconCache::default();
+        for index in 0..1000 {
+            let label = format!("missing-{index}");
+            cache.insert(
+                format!("missing-key-{index}"),
+                letter_tile_icon(&label),
+                CacheState::Negative,
+            );
+        }
+        assert!(cache.icons.len() >= 1000);
+        assert!(cache.icons.contains_key("missing-key-0"));
+        assert!(cache.icons.contains_key("missing-key-999"));
+        assert!(cache.total_bytes <= MAX_CACHE_BYTES);
+        assert!(cache.coverage().cache_bytes <= MAX_CACHE_BYTES);
     }
 
     #[test]

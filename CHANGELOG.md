@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased — 2.0 development branch
+
+This section consolidates user-visible feature/2.0.0 work that is not yet part of a numbered release. It is development-branch documentation, not a release-date or platform-support promise.
+
+### Added
+
+- Added a deterministic local Assistant review for firewall, adblock, TLS, Scorecard, and network-inventory facts. Embedded owner-approved playbook cards provide fixed explanations, consequences, manual steps, evidence facts, confidence labels, and click-only navigation suggestions; the Assistant never applies a change by itself and has no chat, telemetry, cloud assistance, or network transfer path.
+- Added 160 embedded owner-approved cards to the machine-checked coverage inventory: 136 implemented deterministic evaluator kinds and 24 original cards still deferred with exact missing facts. Catalog cards cover documented expected-domain, filename/install-folder, dual-use, remote-access, and security-program evidence; baseline and purpose cards use mature local normal-behaviour evidence or informational destination-purpose mappings. Protocol/Hygiene settings groups remain explicit no-op filters where evaluators are unavailable or deferred.
+- Added Assistant sensitivity, finding-group filters, persistent dismissals, application mutes, feedback/coverage storage, restore/reset controls, and a default-on local normal-behaviour baseline with explicit maturity, retention, provenance, and 10 MiB logical-content bounds.
+- Added Scorecard context lines for expected destinations, destination purpose, program type, install folder, and program-file change state. The lines are zero-point display evidence only and never alter scoring, suggestions, firewall decisions, automatic rules, or defaults.
+- Added 30-day Scorecard history while learning is enabled: at most one local attention-score point per item per UTC day, small detail bars with band colors and a text trend, honest not-enough-history state, pruning, and clear/reset erasure.
+- Added Scorecard application roll-ups with highest-band representation, `{n} to review`, seven-day `New` marking, deterministic `Newest` sorting, and a `New this week` filter.
+- Added scoped Looks fine marks for an item, application, or destination with explicit expiry, Marks-list removal, item-first precedence, protection for active blocklist/malware-port evidence, and a strict boundary that only item decisions train the local suggestion model.
+- Added the Scorecard unusualness breakdown for destination, port, network-owner, and hour-of-day contributions, with largest-remainder percentages and no change to values, weights, bands, preference features, or enforcement.
+- Added read-only Scorecard/Assistant cross-links: exact item-subject findings produce a row badge and details action, while stale, invisible, missing-review, and review-off states are handled honestly.
+- Added Scorecard CSV export for at most 1000 rows in the current filter, sort, and presentation order, with RFC 4180 quoting, ISO 8601 UTC times, formula-cell protection, fixed columns, local-only output, and no scoring or enforcement effect.
+- Added Network graph evidence badges, on-demand hover cards, non-color-only offline/new/findings/threat/open-service marking, dashed blocked or pending-decision lines, traffic thickness semantics, and an in-graph legend.
+- Added Network graph filters, search, online/findings/new/type/cluster controls, exact matched-device counts, and a synchronized Graph/List view whose nine columns sort deterministically and render at most 500 rows. Filters dim non-matching nodes without moving them or recomputing layout.
+- Added bounded Network device details sections for Traffic (24 h), Services, History, and Findings, including explicit empty states, Show more controls, Assistant-case links, and honest limitations for forwarded-device counters and unavailable transition/address history.
+- Added the expandable Internet node: bounded transient live off-LAN application cards and owner/country destination groups reuse existing Scorecard results without starting scoring, cannot be dragged or saved, and collapse restores the prior deterministic layout.
+- Added explicit scale boundaries: the visible Scorecard table renders at most 1000 rows, hidden decoded row models are released, and the Network graph layout renders at most 500 nodes before separately bounded transient expansion cards.
+
+### Changed
+
+- Removed the former optional language-model experiment completely. Plain-language Assistant text is deterministic embedded playbook text; there is no helper inference executable, model runtime, model download/package, generated-text rewrite cache writer, tokenizer/candle dependency, or Assistant network path.
+- Scorecard learning disclosure now states explicitly that normal-behaviour learning is local-only and that daily Scorecard history is written only while learning is enabled. Learning, history, feedback, marks, suggestions, and Assistant baseline data remain in the local SQLite database and are covered by their documented clear/reset controls.
+- Network graph refreshes remain collector-driven and bounded rather than continuously animated. Layout computation is worker-thread work only for changed visible inputs, and hidden tabs do not run graph layout/update timers.
+
+### Fixed
+
+- Corrected score-history novelty ordering so same-day learning cannot erase first-contact novelty, preserved deterministic layout signatures when filters change only presentation, prevented stale transient Internet-expansion nodes from being rendered as physical inventory, and retained bounded hidden UI memory behavior across Scorecard/Network graph interactions.
+
+### Evidence and platform boundaries
+
+- Final QL08 release-gate measurements are recorded in `.devin/QL08-FINAL.md`: exactly 1000 rendered Scorecard rows used a 102.960 ms scoring worker pass and 5.164 ms warm-reopen Rust table-model rebuild with whole-process memory delta RSS 2200 KiB/anonymous 3972 KiB; exactly 500 Network graph nodes used 5.597 ms layout-worker time, 3.813 ms first populated model update, and one repeated 2.700 ms update with whole-process memory delta RSS 19588 KiB/anonymous 19216 KiB; total SQLite physical growth was 565248 bytes. Those measurements are Linux software-rendered Xvfb whole-process evidence with synthetic isolated scale data; they are not Windows, macOS, FreeBSD, physical-display, or heterogeneous-LAN runtime evidence.
+- Linux remains the most completely validated runtime platform. Windows, macOS, and FreeBSD rows in this development branch do not imply new runtime validation unless a later numbered release note explicitly says so.
+
 ## 1.0.2 — 2026-12-19
 
 ### Added

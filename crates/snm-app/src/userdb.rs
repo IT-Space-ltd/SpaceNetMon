@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -132,6 +133,7 @@ pub struct UserDataExport {
 
 pub struct UserDb {
     conn: Mutex<Connection>,
+    catalog_revision: AtomicU64,
 }
 
 impl UserDb {
@@ -314,11 +316,20 @@ impl UserDb {
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
+            catalog_revision: AtomicU64::new(0),
         })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("user database mutex poisoned")
+    }
+
+    pub fn catalog_revision(&self) -> u64 {
+        self.catalog_revision.load(Ordering::Relaxed)
+    }
+
+    fn bump_catalog_revision(&self) {
+        self.catalog_revision.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn note(&self, item_key: &str) -> String {
@@ -371,6 +382,7 @@ impl UserDb {
             "INSERT OR REPLACE INTO user_override (item_key,field,value,updated_at) VALUES (?1,?2,?3,?4)",
             params![item_key, field, value, now()],
         );
+        self.bump_catalog_revision();
     }
 
     pub fn reset_override(&self, item_key: &str, field: &str) {
@@ -378,12 +390,14 @@ impl UserDb {
             "DELETE FROM user_override WHERE item_key=?1 AND field=?2",
             params![item_key, field],
         );
+        self.bump_catalog_revision();
     }
 
     pub fn reset_overrides(&self, item_key: &str) {
         let _ = self
             .lock()
             .execute("DELETE FROM user_override WHERE item_key=?1", [item_key]);
+        self.bump_catalog_revision();
     }
 
     pub fn upsert_entry(&self, entry: &UserEntry, identifiers: &[UserIdentifier]) {
@@ -407,6 +421,8 @@ impl UserDb {
                 params![entry.item_key, identifier.id_type, normalize_identifier(&identifier.id_type, &identifier.value), identifier.protocol, identifier.platform],
             );
         }
+        drop(conn);
+        self.bump_catalog_revision();
     }
 
     pub fn lookup_identifier(&self, id_type: &str, value: &str) -> Option<UserEntry> {
@@ -865,8 +881,12 @@ mod tests {
     #[test]
     fn overrides_and_entries_round_trip() {
         let db = UserDb::open_in_memory().expect("open user db");
+        let initial_revision = db.catalog_revision();
         db.set_note("exe:test", "hello");
+        assert_eq!(db.catalog_revision(), initial_revision);
         db.set_override("exe:test", "summary", "custom");
+        let override_revision = db.catalog_revision();
+        assert!(override_revision > initial_revision);
         assert_eq!(db.note("exe:test"), "hello");
         assert_eq!(
             db.overrides("exe:test").get("summary").map(String::as_str),
@@ -889,11 +909,15 @@ mod tests {
                 ..Default::default()
             }],
         );
+        assert!(db.catalog_revision() > override_revision);
         assert_eq!(
             db.lookup_identifier("exe_name", "test")
                 .map(|entry| entry.summary),
             Some("mine".into())
         );
+        let entry_revision = db.catalog_revision();
+        db.reset_override("exe:test", "summary");
+        assert!(db.catalog_revision() > entry_revision);
     }
 
     fn network_device(id: &str, ip: &str, mac: &str, first_seen: i64) -> NetworkDevice {

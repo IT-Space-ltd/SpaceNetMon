@@ -1032,7 +1032,15 @@ mod tests {
             services: Vec::new(),
             last_seen: 25,
         }];
-        let online_inventory = build_inventory(&[], &[], &[], &mdns, &[offline.clone()], 30);
+        let offline_state = offline.clone();
+        let online_inventory = build_inventory(
+            &[],
+            &[],
+            &[],
+            &mdns,
+            std::slice::from_ref(&offline_state),
+            30,
+        );
         let online = online_inventory
             .devices
             .iter()
@@ -1041,7 +1049,15 @@ mod tests {
         assert!(online.online);
         assert_eq!(online.presence_since, 30);
 
-        let still_online = build_inventory(&[], &[], &[], &mdns, &[online.clone()], 40);
+        let online_state = online.clone();
+        let still_online = build_inventory(
+            &[],
+            &[],
+            &[],
+            &mdns,
+            std::slice::from_ref(&online_state),
+            40,
+        );
         let still_online = still_online
             .devices
             .iter()

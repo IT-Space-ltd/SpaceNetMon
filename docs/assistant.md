@@ -131,6 +131,8 @@ The cleanup is recorded in a dedicated local setting so it does not run again. V
 
 All Assistant state, including the normal-behaviour baseline, is stored in the application's local SQLite database. There is no telemetry or upload channel. Threat-feed refresh, GeoIP import/update, or other unrelated application network features are not Assistant data paths. The Assistant itself has no model download or inference network path. Baseline learning does not perform network lookups, executable hashes, cloud reputation checks, or continuous filesystem polling.
 
+Related Scorecard normal-behaviour learning is local-only as well. Scorecard history is stored only when learning is enabled, is limited to the documented local behavior rows plus one daily attention score per item, and is erased by the documented Scorecard clear/reset controls; neither Scorecard learning nor Assistant baseline learning uploads hostnames, destinations, application names, or behavior rows.
+
 ## Closeout budgets, dependencies, and platform evidence
 
 `docs/assistant-budgets.md` records the reproducible Linux Xvfb budget harness and the recorded run: populated panel pixel-open times, whole-process memory/CPU measurements with their quantization and attribution caveats, baseline logical/physical store sizes, alternating paused open/closed CPU windows, local coverage shape, retention/eviction boundaries, and the no-new-Assistant-polling architecture. The recorded evidence does not claim zero open/closed CPU difference, assistant-only kernel attribution, leak-gate completion, or runtime validation outside Linux.

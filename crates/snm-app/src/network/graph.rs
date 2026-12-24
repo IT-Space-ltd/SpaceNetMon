@@ -503,7 +503,20 @@ pub fn start_layout_worker() -> (Sender<GraphLayoutRequest>, Receiver<GraphLayou
             while let Ok(newer) = request_rx.try_recv() {
                 request = newer;
             }
+            let benchmark_started = crate::benchmark::timer();
+            let device_count = request.devices.len();
             let result = compute_layout(&request);
+            crate::benchmark::log_elapsed(
+                "network_graph_layout",
+                || {
+                    format!(
+                        "devices={device_count} nodes={} truncated={}",
+                        result.nodes.len(),
+                        result.truncated_devices
+                    )
+                },
+                benchmark_started,
+            );
             if result_tx.send(result).is_err() {
                 break;
             }

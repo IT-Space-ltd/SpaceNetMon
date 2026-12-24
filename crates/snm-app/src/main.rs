@@ -2214,6 +2214,23 @@ struct CatalogCoverageUiState {
     finished_at: Option<std::time::Instant>,
 }
 
+#[derive(Clone, Eq, PartialEq)]
+struct ScorecardTableCacheKey {
+    presentation_revision: u64,
+    catalog_revision: u64,
+    filter: String,
+    selected_key: Option<String>,
+    counts: (usize, usize, usize),
+    mode_index: i32,
+    band_filter: i32,
+    needs_review_only: bool,
+    new_this_week_only: bool,
+    assistant_review_enabled: bool,
+    background_icons_ready: bool,
+    icon_preferences: icons::IconPreferences,
+    new_item_flags: Vec<bool>,
+}
+
 struct AppState {
     db: Arc<Db>,
     rows: HashMap<String, Connection>,
@@ -2285,6 +2302,8 @@ struct AppState {
     scorecard_items: Vec<scorecard::ScoredItem>,
     scorecard_display_keys: Vec<String>,
     scorecard_selected_key: Option<String>,
+    scorecard_presentation_revision: u64,
+    scorecard_table_cache_key: Option<ScorecardTableCacheKey>,
     scorecard_run_counter: u64,
     scorecard_in_flight: bool,
     scorecard_learning_enabled: bool,
@@ -2427,6 +2446,8 @@ impl AppState {
             scorecard_items: Vec::new(),
             scorecard_display_keys: Vec::new(),
             scorecard_selected_key: None,
+            scorecard_presentation_revision: 0,
+            scorecard_table_cache_key: None,
             scorecard_run_counter: 0,
             scorecard_in_flight: false,
             scorecard_learning_enabled: false,
@@ -2487,6 +2508,10 @@ impl AppState {
         }
     }
 
+    fn mark_scorecard_presentation_changed(&mut self) {
+        self.scorecard_presentation_revision = self.scorecard_presentation_revision.wrapping_add(1);
+    }
+
     fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
         let revision = db.blacklist_revision();
         if revision != self.blacklist_revision
@@ -2511,6 +2536,7 @@ impl AppState {
         self.domain_catalog_cache.clear();
         self.process_catalog_cache.borrow_mut().clear();
         self.port_catalog_cache.borrow_mut().clear();
+        self.mark_scorecard_presentation_changed();
         self.force_render = true;
     }
 
@@ -3640,6 +3666,7 @@ fn handle_assistant_dismiss_request(
         result.total_cases = result.total_cases.saturating_sub(1);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
     }
+    state.mark_scorecard_presentation_changed();
     state.assistant_expanded_keys.remove(&finding.stable_key);
     refresh_assistant_local_data_status(app, db);
     let review_message = assistant_followup_review_message(state, tx);
@@ -3723,6 +3750,7 @@ fn handle_assistant_mute_request(
         result.total_cases = result.total_cases.saturating_sub(removed_cases);
         result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
     }
+    state.mark_scorecard_presentation_changed();
     refresh_assistant_local_data_status(app, db);
     refresh_assistant_muted_list(app, db);
     let review_message = assistant_followup_review_message(state, tx);
@@ -4071,6 +4099,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let app = AppWindow::new()?;
+    if snm_app::benchmark::enabled() {
+        match app.window().set_rendering_notifier(|state, _graphics_api| {
+            if matches!(state, slint::RenderingState::AfterRendering) {
+                eprintln!("benchmark metric=render_frame state=after_rendering");
+            }
+        }) {
+            Ok(()) => eprintln!("benchmark metric=render_notifier state=installed"),
+            Err(error) => {
+                eprintln!("benchmark metric=render_notifier state=unavailable error={error}")
+            }
+        }
+    }
     start_ui_event_forwarder(snapshot_source_rx, snapshot_event_tx, app.as_weak());
     start_ui_event_forwarder(security_source_rx, security_event_tx, app.as_weak());
     start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
@@ -6144,6 +6184,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let sort = scorecard_sort_from_index(index);
             let items = std::mem::take(&mut state.scorecard_items);
             state.scorecard_items = scorecard::merge_stable_order(&[], items, true, sort);
+            state.mark_scorecard_presentation_changed();
             refresh_scorecard_table(&app, &mut state);
         }
     });
@@ -6322,6 +6363,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         && selected_key.as_deref() == Some(item.conn.key.as_str());
                 }
             }
+            state.mark_scorecard_presentation_changed();
             if details_decision_cleared {
                 app.set_details_score_decision(-1);
             }
@@ -6409,6 +6451,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 item.suggestion = "-".into();
                 item.history.clear();
             }
+            state.mark_scorecard_presentation_changed();
             app.set_details_score_decision(-1);
             refresh_scorecard_marks(&app, &db);
             state.scorecard_clear_clicked_at = None;
@@ -6449,6 +6492,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     item.suggestion = "-".into();
                     item.history.clear();
                 }
+                state.mark_scorecard_presentation_changed();
                 refresh_scorecard_table(&app, &mut state);
                 refresh_scorecard_marks(&app, &db);
                 app.set_status_text(
@@ -9038,6 +9082,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_reset_clicked_at = None;
                     app.set_assistant_reset_confirm(false);
                     state.assistant_result = None;
+                    state.mark_scorecard_presentation_changed();
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
@@ -10088,6 +10133,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     hidden_window_models_released = true;
                     release_hidden_window_models(&app);
                     let mut state = state.borrow_mut();
+                    state.scorecard_table_cache_key = None;
+                    state.scorecard_display_keys.clear();
                     if app.get_details_visible() {
                         state.scorecard_details_refresh_pending = true;
                     }
@@ -10152,6 +10199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .borrow_mut()
                         .insert(result.key, result.identity);
                 }
+                state.mark_scorecard_presentation_changed();
                 refresh_open_details(&app, &mut state);
             }
             let mut metadata_results = Vec::new();
@@ -10202,7 +10250,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state
                     .assistant_expanded_keys
                     .retain(|key| current_keys.contains(key));
+                let item_findings_changed = state
+                    .assistant_result
+                    .as_ref()
+                    .is_none_or(|previous| previous.item_findings != result.item_findings);
                 state.assistant_result = Some(result);
+                if item_findings_changed {
+                    state.mark_scorecard_presentation_changed();
+                }
                 refresh_assistant_panel(&app, &mut state);
                 refresh_assistant_local_data_status(&app, &db);
                 refresh_scorecard_table(&app, &mut state);
@@ -10335,6 +10390,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     result.resort,
                     sort,
                 );
+                state.mark_scorecard_presentation_changed();
                 state.scorecard_counts = (result.low_count, result.review_count, result.high_count);
                 state.scorecard_learning_enabled = result.learning_enabled;
                 state.scorecard_review_published = true;
@@ -12636,6 +12692,7 @@ fn apply_scorecard_decision(
         stored.decision_source = Some(scorecard::ScorecardFeedbackSource::Item);
         stored.mark_not_applied_text.clear();
     }
+    state.mark_scorecard_presentation_changed();
     if details_show_scorecard_item(app, state, item) {
         app.set_details_score_decision(new_decision);
     }
@@ -12686,6 +12743,7 @@ fn undo_scorecard_decision(
         stored.decision_source = None;
         stored.mark_not_applied_text.clear();
     }
+    state.mark_scorecard_presentation_changed();
     if details_show_scorecard_item(app, state, item) {
         app.set_details_score_decision(-1);
     }
@@ -12700,7 +12758,34 @@ fn undo_scorecard_decision(
     true
 }
 
+fn scorecard_table_cache_key(
+    app: &AppWindow,
+    state: &AppState,
+    now: i64,
+) -> ScorecardTableCacheKey {
+    ScorecardTableCacheKey {
+        presentation_revision: state.scorecard_presentation_revision,
+        catalog_revision: state.userdb.catalog_revision(),
+        filter: state.filter.clone(),
+        selected_key: state.scorecard_selected_key.clone(),
+        counts: state.scorecard_counts,
+        mode_index: app.get_scorecard_mode_index(),
+        band_filter: app.get_scorecard_band_filter(),
+        needs_review_only: app.get_scorecard_needs_review_only(),
+        new_this_week_only: app.get_scorecard_new_this_week_only(),
+        assistant_review_enabled: state.assistant_review_enabled,
+        background_icons_ready: state.background_icons_ready,
+        icon_preferences: state.icon_preferences,
+        new_item_flags: state
+            .scorecard_items
+            .iter()
+            .map(|item| scorecard::is_new_within_days(item.first_seen, now))
+            .collect(),
+    }
+}
+
 fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
+    let benchmark_started = snm_app::benchmark::timer();
     // The bounded scorecard table is the only tab model the baseline profile
     // showed as material. Keep scorecard's logical result/cache state intact,
     // but do not retain a duplicate decoded UI row model while the tab/window
@@ -12708,6 +12793,7 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
     let scorecard_rows_visible =
         app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
     if !scorecard_rows_visible {
+        let had_visible_model = state.scorecard_table_cache_key.take().is_some();
         state.scorecard_display_keys.clear();
         clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
         app.set_scorecard_more_text("".into());
@@ -12715,6 +12801,18 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
         app.set_scorecard_low_count(low.to_string().into());
         app.set_scorecard_review_count(review.to_string().into());
         app.set_scorecard_high_count(high.to_string().into());
+        if had_visible_model {
+            snm_app::benchmark::log_elapsed(
+                "scorecard_table_update",
+                || "rows=0 total=0 state=hidden".to_string(),
+                benchmark_started,
+            );
+        }
+        return;
+    }
+    let now = now_unix();
+    let cache_key = scorecard_table_cache_key(app, state, now);
+    if state.scorecard_table_cache_key.as_ref() == Some(&cache_key) {
         return;
     }
     let mode = if app.get_scorecard_mode_index() == 0 {
@@ -12728,7 +12826,7 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
         app.get_scorecard_band_filter(),
         app.get_scorecard_needs_review_only(),
         app.get_scorecard_new_this_week_only(),
-        now_unix(),
+        now,
         mode,
     );
     let keys = rows
@@ -12805,6 +12903,7 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
         ui_rows,
         AppWindow::set_scorecard_rows,
     );
+    state.scorecard_table_cache_key = Some(cache_key);
     app.set_scorecard_more_text(if total > shown {
         format!("{} more, narrow the filter", total - shown).into()
     } else {
@@ -12814,6 +12913,11 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
     app.set_scorecard_low_count(low.to_string().into());
     app.set_scorecard_review_count(review.to_string().into());
     app.set_scorecard_high_count(high.to_string().into());
+    snm_app::benchmark::log_elapsed(
+        "scorecard_table_update",
+        || format!("rows={shown} total={total} state=visible"),
+        benchmark_started,
+    );
 }
 
 fn scorecard_item_for_index(state: &AppState, index: i32) -> Option<scorecard::ScoredItem> {
@@ -14850,21 +14954,17 @@ fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
 }
 
 fn graph_edge_row(
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
+    geometry: network::graph::GraphEdgeGeometry,
     thickness: f32,
     kind: i32,
     style: i32,
     upload_dominant: bool,
 ) -> NetworkGraphEdgeRow {
-    let geometry = network::graph::edge_geometry(x1, y1, x2, y2);
     NetworkGraphEdgeRow {
-        x1,
-        y1,
-        x2,
-        y2,
+        x1: geometry.x1,
+        y1: geometry.y1,
+        x2: geometry.x2,
+        y2: geometry.y2,
         center_x: geometry.center_x,
         center_y: geometry.center_y,
         length: geometry.length.max(1.0),
@@ -14883,6 +14983,7 @@ fn refresh_network_graph_if_visible(app: &AppWindow, state: &mut AppState) {
 }
 
 fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
+    let benchmark_started = snm_app::benchmark::timer();
     refresh_network_graph_expansion(app, state);
     ensure_network_graph_layout(app, state);
     sync_network_graph_view_properties(app, state);
@@ -14897,6 +14998,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         state.network_graph_list_sort_ascending,
         state.network_graph_selected_id.as_deref(),
     );
+    let list_row_count = list_rows.len();
     set_model(
         app,
         "network_graph_list_rows",
@@ -14933,6 +15035,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 devices.len()
             )
             .into(),
+        );
+        snm_app::benchmark::log_elapsed(
+            "network_graph_update",
+            || format!("nodes=0 edges=0 list_rows={list_row_count} state=layout-pending"),
+            benchmark_started,
         );
         return;
     };
@@ -15135,10 +15242,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         && let Some((x2, y2, ..)) = this_position
     {
         edges.push(graph_edge_row(
-            x1,
-            y1,
-            x2,
-            y2,
+            network::graph::edge_geometry(x1, y1, x2, y2),
             1.0,
             0,
             edge_style(gateway_id),
@@ -15172,10 +15276,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
         {
             edges.push(graph_edge_row(
-                x1,
-                y1,
-                x2,
-                y2,
+                network::graph::edge_geometry(x1, y1, x2, y2),
                 0.8,
                 0,
                 edge_style(&node.id),
@@ -15186,10 +15287,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             // computer observed the device; the UI text explicitly says these
             // logical lines are not physical wiring.
             edges.push(graph_edge_row(
-                x1,
-                y1,
-                x2,
-                y2,
+                network::graph::edge_geometry(x1, y1, x2, y2),
                 0.65,
                 0,
                 edge_style(&node.id),
@@ -15208,7 +15306,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .or(this_position);
             if let Some((x1, y1, ..)) = upstream {
                 edges.push(graph_edge_row(
-                    x1, y1, internet_x, internet_y, 1.25, 1, 0, false,
+                    network::graph::edge_geometry(x1, y1, internet_x, internet_y),
+                    1.25,
+                    1,
+                    0,
+                    false,
                 ));
             }
         }
@@ -15219,10 +15321,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             for application in expansion.applications.values() {
                 if let Some((x2, y2, ..)) = node_positions.get(&application.node_id).copied() {
                     edges.push(graph_edge_row(
-                        internet_x,
-                        internet_y,
-                        x2,
-                        y2,
+                        network::graph::edge_geometry(internet_x, internet_y, x2, y2),
                         network::graph::traffic_thickness(
                             application.connections,
                             application.bytes,
@@ -15238,10 +15337,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     && let Some((x2, y2, ..)) = node_positions.get(&destination.node_id).copied()
                 {
                     edges.push(graph_edge_row(
-                        x1,
-                        y1,
-                        x2,
-                        y2,
+                        network::graph::edge_geometry(x1, y1, x2, y2),
                         network::graph::traffic_thickness(
                             destination.connections,
                             destination.bytes,
@@ -15258,7 +15354,11 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     .copied()
             {
                 edges.push(graph_edge_row(
-                    internet_x, internet_y, x2, y2, 0.5, 0, 0, false,
+                    network::graph::edge_geometry(internet_x, internet_y, x2, y2),
+                    0.5,
+                    0,
+                    0,
+                    false,
                 ));
             }
         }
@@ -15311,10 +15411,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                     continue;
                 };
                 edges.push(graph_edge_row(
-                    this_x,
-                    this_y,
-                    x2,
-                    y2,
+                    network::graph::edge_geometry(this_x, this_y, x2, y2),
                     network::graph::traffic_thickness(connections, bytes),
                     2,
                     edge_style(&device_id),
@@ -15324,6 +15421,8 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
         }
     }
 
+    let node_row_count = rows.len();
+    let edge_row_count = edges.len();
     set_model(
         app,
         "network_graph_nodes",
@@ -15356,6 +15455,15 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .into(),
         );
     }
+    snm_app::benchmark::log_elapsed(
+        "network_graph_update",
+        || {
+            format!(
+                "nodes={node_row_count} edges={edge_row_count} list_rows={list_row_count} state=visible"
+            )
+        },
+        benchmark_started,
+    );
 }
 
 fn prune_network_graph_manual_positions(
@@ -18944,7 +19052,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Layout and interaction"),
                 detail_row(
                     "Worker layout",
-                    "Automatic placement is deterministic and computed on a worker thread. Drag nodes to pin positions locally; Auto layout clears pins and Fit frames the current graph. Pan with the canvas background, zoom with the −/+ buttons, and at most 500 nodes are shown.",
+                    "Automatic placement is deterministic and computed on a worker thread. The device layout renders at most 500 nodes, including the logical Internet node when enabled; transient Internet-expansion cards are separately bounded. Drag nodes to pin positions locally; Auto layout clears pins and Fit frames the current graph. Pan with the canvas background and zoom with the −/+ buttons.",
                 ),
                 detail_row(
                     "Filters and list",
@@ -19283,49 +19391,52 @@ fn lookup_process_catalog_match(
     exe: &str,
 ) -> Option<CatalogMatch> {
     let identity = cached_catalog_identity(state, pid, app_name, exe);
-    if let Some((entry, confidence)) =
+    let item_key = identity.strongest_key();
+    let key = format!(
+        "user_catalog={}|{}|exe_path={}|enriched={}",
+        state.userdb.catalog_revision(),
+        item_key,
+        identity.exe_path,
+        identity.enriched
+    );
+    if let Some(cached) = state.process_catalog_cache.borrow_mut().get_cloned(&key) {
+        return cached;
+    }
+    let found = if let Some((entry, confidence)) =
         crate::catalog::find_user_match_with_confidence(&state.userdb, &identity)
     {
         let mut found = crate::catalog::user_entry_as_match(&entry);
         found.confidence = confidence.into();
-        return Some(found);
-    }
-    let item_key = identity.strongest_key();
-    let key = format!(
-        "{}|exe_path={}|enriched={}",
-        item_key, identity.exe_path, identity.enriched
-    );
-    let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
-    let found = if let Some(cached) = cached {
-        cached
+        Some(found)
     } else {
-        let found =
-            crate::catalog::lookup_process_catalog_only(&state.catalog, &identity, app_name, exe);
-        state
-            .process_catalog_cache
-            .borrow_mut()
-            .insert(key.clone(), found.clone());
-        found
+        crate::catalog::lookup_process_catalog_only(&state.catalog, &identity, app_name, exe).map(
+            |mut found| {
+                let overrides = state.userdb.overrides(&item_key);
+                if let Some(value) = overrides.get("display_name") {
+                    found.display_name = value.clone();
+                    found.user_overridden = true;
+                }
+                if let Some(value) = overrides.get("summary") {
+                    found.summary = value.clone();
+                    found.user_overridden = true;
+                }
+                if let Some(value) = overrides.get("description") {
+                    found.description = value.clone();
+                    found.user_overridden = true;
+                }
+                if let Some(value) = overrides.get("category") {
+                    found.category = value.clone();
+                    found.user_overridden = true;
+                }
+                found
+            },
+        )
     };
-    let mut found = found?;
-    let overrides = state.userdb.overrides(&item_key);
-    if let Some(value) = overrides.get("display_name") {
-        found.display_name = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("summary") {
-        found.summary = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("description") {
-        found.description = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("category") {
-        found.category = value.clone();
-        found.user_overridden = true;
-    }
-    Some(found)
+    state
+        .process_catalog_cache
+        .borrow_mut()
+        .insert(key, found.clone());
+    found
 }
 
 fn schedule_metadata_lookup(state: &AppState, exe: &str) {

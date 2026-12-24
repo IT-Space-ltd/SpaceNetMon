@@ -86,6 +86,18 @@ if [ "$ID" = "QL07" ]; then
     exit 0
 fi
 
+# QL08 is the final Scorecard/Network graph gate. Its dedicated runner owns
+# the prerequisite/protected-file preflight, full compile/test/release sequence,
+# quality gates, both reduced-width GUI smokes, the populated 1000-row/500-node
+# Xvfb scale harness, and QL08-FINAL.md evidence. It must remain unconditional
+# even though the implementation diff primarily touches automation/instrumentation.
+if [ "$ID" = "QL08" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL08 ./.devin/scorecard-network-final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
 code_changed=0
 if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
     code_changed=1

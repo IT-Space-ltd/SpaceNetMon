@@ -1334,6 +1334,8 @@ mod tests {
     fn disclosure_names_the_stored_data_and_local_boundary() {
         let text = crate::scorecard::text::LEARNING_STORAGE_DISCLOSURE;
         for expected in [
+            "normal-behaviour learning is local-only",
+            "Scorecard history is stored only when learning is enabled",
             "application name",
             "destination hostname or network",
             "remote port and protocol",

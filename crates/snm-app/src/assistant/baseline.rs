@@ -124,12 +124,17 @@ struct ActiveBaselineConnection {
     tx_seen: u64,
 }
 
-#[derive(Clone, Debug)]
-struct FileScanCacheEntry {
-    scanned_at: Instant,
+#[derive(Clone, Debug, Default)]
+struct PendingFileScan {
     stamp: Option<BaselineFileStamp>,
     conn_key: String,
     item_key: String,
+}
+
+#[derive(Clone, Debug)]
+struct FileScanCacheEntry {
+    scanned_at: Instant,
+    scan: PendingFileScan,
 }
 
 pub struct AssistantBaselineIngestor {
@@ -240,9 +245,7 @@ fn pending_app<'a>(
     pending: &'a mut PendingBaseline,
     app_key: &str,
     exe_path: &str,
-    stamp: Option<BaselineFileStamp>,
-    scan_conn_key: &str,
-    scan_item_key: &str,
+    scan: &PendingFileScan,
     first_seen: i64,
     ts: i64,
 ) -> Option<&'a mut PendingApp> {
@@ -268,14 +271,14 @@ fn pending_app<'a>(
         || (!exe_path.is_empty() && merged_path == sanitize_path(exe_path))
     {
         app.exe_path = merged_path;
-        if let Some(stamp) = stamp {
+        if let Some(stamp) = scan.stamp {
             app.file_size = Some(stamp.size);
             app.file_modified_unix_ns = Some(stamp.modified_unix_ns);
             app.file_observed = Some(ts);
             app.file_scan_conn_key =
-                bounded_exact_key(scan_conn_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
+                bounded_exact_key(&scan.conn_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
             app.file_scan_item_key =
-                bounded_exact_key(scan_item_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
+                bounded_exact_key(&scan.item_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
         }
     }
     Some(app)
@@ -349,11 +352,11 @@ pub fn ingest<FirstSeen, ScanMetadata>(
             continue;
         }
         let current_item_key = crate::scorecard::item_key_for_connection(conn).unwrap_or_default();
-        let (stamp, scan_conn_key, scan_item_key) = if is_new_connection && !exe_path.is_empty() {
+        let scan = if is_new_connection && !exe_path.is_empty() {
             let cached = ingestor.file_scans.get(&exe_path);
             if cached.is_some_and(|entry| entry.scanned_at.elapsed() < FILE_SCAN_REFRESH_INTERVAL) {
                 let entry = cached.expect("cache entry checked above");
-                (entry.stamp, entry.conn_key.clone(), entry.item_key.clone())
+                entry.scan.clone()
             } else {
                 if !ingestor.file_scans.contains_key(&exe_path)
                     && ingestor.file_scans.len() >= MAX_FILE_SCAN_CACHE_ENTRIES
@@ -369,31 +372,31 @@ pub fn ingest<FirstSeen, ScanMetadata>(
                 {
                     ingestor.file_scans.remove(&oldest_key);
                 }
-                let stamp = scan_metadata(&exe_path);
-                let conn_key = bounded_exact_key(&conn.key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
-                let item_key =
-                    bounded_exact_key(&current_item_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
+                let scan = PendingFileScan {
+                    stamp: scan_metadata(&exe_path),
+                    conn_key: bounded_exact_key(&conn.key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES),
+                    item_key: bounded_exact_key(
+                        &current_item_key,
+                        MAX_FILE_CHANGE_CONNECTION_KEY_BYTES,
+                    ),
+                };
                 ingestor.file_scans.insert(
                     exe_path.clone(),
                     FileScanCacheEntry {
                         scanned_at: Instant::now(),
-                        stamp,
-                        conn_key: conn_key.clone(),
-                        item_key: item_key.clone(),
+                        scan: scan.clone(),
                     },
                 );
-                (stamp, conn_key, item_key)
+                scan
             }
         } else {
-            (None, String::new(), String::new())
+            PendingFileScan::default()
         };
         let Some(app) = pending_app(
             &mut ingestor.pending,
             &app_key,
             &exe_path,
-            stamp,
-            &scan_conn_key,
-            &scan_item_key,
+            &scan,
             first_seen,
             ts,
         ) else {
@@ -719,11 +722,11 @@ pub fn baseline_apps_for_keys(
                 "SELECT {BASELINE_APP_COLUMNS} FROM assistant_baseline_apps WHERE app_key IN ({placeholders})"
             );
             let mut statement = conn.prepare(&sql)?;
-            let mut rows_iter = statement.query_map(
+            let rows_iter = statement.query_map(
                 params_from_iter(chunk.iter().map(|key| key.as_str())),
                 baseline_app_from_row,
             )?;
-            while let Some(row) = rows_iter.next() {
+            for row in rows_iter {
                 let row = row?;
                 rows.insert(row.app_key.clone(), row);
             }
@@ -802,11 +805,11 @@ pub fn baseline_hours_for_apps(
                 "SELECT app_key,hour,rx_bytes,tx_bytes,conn_count FROM assistant_baseline_hourly WHERE hour >= {oldest_retained_hour} AND app_key IN ({placeholders}) ORDER BY app_key,hour"
             );
             let mut statement = conn.prepare(&sql)?;
-            let mut rows = statement.query_map(
+            let rows = statement.query_map(
                 params_from_iter(chunk.iter().map(|key| key.as_str())),
                 baseline_hour_from_row,
             )?;
-            while let Some(row) = rows.next() {
+            for row in rows {
                 let row = row?;
                 grouped.entry(row.app_key.clone()).or_default().push(row);
             }

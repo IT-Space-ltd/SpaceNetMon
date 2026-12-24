@@ -1,6 +1,6 @@
 # Security gate
 
-Date: 2026-12-22T15:14:05Z
+Date: 2026-12-24T04:47:44Z
 
 - cargo audit with warnings denied
 - cargo deny license/advisory/ban/source checks
@@ -29,7 +29,7 @@ Date: 2026-12-22T15:14:05Z
 ```text
 == cargo audit --deny warnings ==
     Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
-      Loaded 1683 security advisories (from /home/szefi/.cargo/advisory-db)
+      Loaded 1691 security advisories (from /home/szefi/.cargo/advisory-db)
     Updating crates.io index
     Scanning Cargo.lock for vulnerabilities (717 crate dependencies)
 rc=0
