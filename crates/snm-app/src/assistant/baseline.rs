@@ -1,6 +1,6 @@
 use super::settings::learn_normal_enabled;
 use crate::capture::ByteCounts;
-use crate::db::Db;
+use crate::db::{Db, analyze_tables_after_clear};
 use crate::models::Connection;
 use rusqlite::{
     Connection as SqliteConnection, OptionalExtension, Row, Transaction, params, params_from_iter,
@@ -651,11 +651,20 @@ pub(crate) fn prune_baseline_retention(
 pub(crate) fn clear_learned_data_transaction(
     tx: &Transaction<'_>,
 ) -> rusqlite::Result<AssistantBaselineClearStats> {
-    Ok(AssistantBaselineClearStats {
+    let stats = AssistantBaselineClearStats {
         destinations: tx.execute("DELETE FROM assistant_baseline_destinations", [])?,
         hourly_rows: tx.execute("DELETE FROM assistant_baseline_hourly", [])?,
         apps: tx.execute("DELETE FROM assistant_baseline_apps", [])?,
-    })
+    };
+    analyze_tables_after_clear(
+        tx,
+        &[
+            "assistant_baseline_destinations",
+            "assistant_baseline_hourly",
+            "assistant_baseline_apps",
+        ],
+    )?;
+    Ok(stats)
 }
 
 pub fn clear_learned_data(db: &Db) -> rusqlite::Result<AssistantBaselineClearStats> {

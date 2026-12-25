@@ -1,5 +1,5 @@
 use super::findings::{FindingKind, StableKey};
-use crate::db::Db;
+use crate::db::{Db, analyze_tables_after_clear};
 use rusqlite::{Connection, OptionalExtension, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
 
@@ -401,6 +401,10 @@ pub fn restore_dismissed_findings(db: &Db) -> rusqlite::Result<usize> {
         let transaction = conn.transaction()?;
         let restored = transaction.execute("DELETE FROM assistant_dismissals", [])?
             + transaction.execute("DELETE FROM assistant_app_mutes", [])?;
+        analyze_tables_after_clear(
+            &transaction,
+            &["assistant_dismissals", "assistant_app_mutes"],
+        )?;
         transaction.commit()?;
         Ok(restored)
     })
@@ -421,6 +425,17 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
             baseline_destinations: baseline.destinations,
             baseline_hourly_rows: baseline.hourly_rows,
         };
+        analyze_tables_after_clear(
+            &transaction,
+            &[
+                "assistant_dismissals",
+                "assistant_cache",
+                "assistant_feedback",
+                "assistant_coverage",
+                "assistant_finding_state",
+                "assistant_app_mutes",
+            ],
+        )?;
         transaction.commit()?;
         Ok(stats)
     })

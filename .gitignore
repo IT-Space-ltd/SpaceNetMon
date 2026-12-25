@@ -21,6 +21,7 @@
 .devin/leaklogs/
 .devin/pf05/
 .devin/pf06/
+.devin/pf13-sqlite-bench/target/
 .devin/pf07/
 .devin/__pycache__/
 docs/archive/model-evaluation/__pycache__/

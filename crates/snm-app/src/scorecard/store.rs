@@ -5,7 +5,7 @@ use super::model::{
     train_preference_model,
 };
 use crate::capture::ByteCounts;
-use crate::db::Db;
+use crate::db::{Db, analyze_tables_after_clear};
 use crate::identify::normalize_exe_name;
 use crate::models::Connection;
 use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
@@ -1041,6 +1041,7 @@ pub fn reset_suggestions(db: &Db) {
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM scorecard_history", [])?;
         tx.execute("DELETE FROM scorecard_marks", [])?;
+        analyze_tables_after_clear(&tx, &["scorecard_history", "scorecard_marks"])?;
         tx.commit()
     });
     let fingerprint = preference_samples_fingerprint(&load_feedback_samples(db));
@@ -1072,6 +1073,25 @@ pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
             "DELETE FROM settings WHERE key=?1",
             params![SETTING_LAST_DECAY_DAY],
         )?;
+        let statistics_tables: &[&str] = if mode == ClearLearnedMode::IncludeFeedback {
+            &[
+                "behaviour_daily",
+                "behaviour_app_hour",
+                "behaviour_starts",
+                "scorecard_history",
+                "scorecard_marks",
+                "score_feedback",
+            ]
+        } else {
+            &[
+                "behaviour_daily",
+                "behaviour_app_hour",
+                "behaviour_starts",
+                "scorecard_history",
+                "scorecard_marks",
+            ]
+        };
+        analyze_tables_after_clear(&tx, statistics_tables)?;
         tx.commit()
     });
 }

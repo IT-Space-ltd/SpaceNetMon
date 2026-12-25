@@ -274,6 +274,27 @@ if [ "$ID" = "PF12" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/pf12-gui-smoke" || exit 1
 fi
 
+if [ "$ID" = "PF13" ]; then
+    run_step bash -n ./.devin/measure-pf13-sqlite.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf13-sqlite.py || exit 1
+    run_step cargo fmt --manifest-path .devin/pf13-sqlite-bench/Cargo.toml --check || exit 1
+    run_step grep -q 'cache_size", -512' crates/snm-app/src/db.rs || exit 1
+    run_step grep -q 'PRAGMA optimize=0x10002' crates/snm-app/src/db.rs || exit 1
+    run_step grep -q 'PRAGMA optimize")' crates/snm-app/src/db.rs || exit 1
+    run_step cargo test -p snm-app --lib db::tests::sqlite_optimize_entry_points_execute_and_preserve_existing_rows -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::clear_history_refreshes_sqlite_statistics_for_erased_tables -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::clear_history_without_statistics_does_not_create_statistics_tables -- --test-threads=1 || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/scorecard/store.rs || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/assistant/store.rs || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/assistant/baseline.rs || exit 1
+    run_step ./.devin/measure-pf13-sqlite.sh "$ROOT/.devin/verification/pf13-sqlite-probe" || exit 1
+    run_step python3 ./.devin/analyze-pf13-sqlite.py "$ROOT/.devin/verification/pf13-sqlite-probe" "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'Keep `PRAGMA cache_size = -512`' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'PRAGMA optimize=0x10002' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

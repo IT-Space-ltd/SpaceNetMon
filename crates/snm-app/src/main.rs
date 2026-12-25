@@ -4036,6 +4036,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     db.seed_services()?;
+    if let Err(error) = db.optimize_startup() {
+        db.log_event(
+            "lifecycle",
+            &format!("Could not optimize SQLite statistics at startup: {error}"),
+        );
+    }
     scorecard::maintain(&db, now_unix());
     if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
         db.log_event(
@@ -13969,6 +13975,12 @@ fn persist_history_if_due(state: &mut AppState, db: &Db) {
     let ts = now_unix();
     let maintenance_day = ts.div_euclid(86_400);
     if state.scorecard_maintain_day != maintenance_day {
+        if let Err(error) = db.optimize_periodic() {
+            db.log_event(
+                "lifecycle",
+                &format!("Could not optimize SQLite statistics during daily maintenance: {error}"),
+            );
+        }
         scorecard::maintain(db, ts);
         state.scorecard_maintain_day = maintenance_day;
     }

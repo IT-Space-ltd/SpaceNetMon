@@ -240,6 +240,27 @@ fn apply_additive_migrations(conn: &Connection) {
     }
 }
 
+pub(crate) fn analyze_tables_after_clear(
+    conn: &Connection,
+    tables: &[&str],
+) -> rusqlite::Result<()> {
+    let statistics_exist = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !statistics_exist {
+        return Ok(());
+    }
+    for table in tables {
+        conn.execute_batch(&format!("ANALYZE \"{}\"", table.replace('"', "\"\"")))?;
+    }
+    Ok(())
+}
+
 impl Db {
     pub fn open() -> rusqlite::Result<Self> {
         let path = db_path();
@@ -263,6 +284,14 @@ impl Db {
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    pub fn optimize_startup(&self) -> rusqlite::Result<()> {
+        self.with_connection(|conn| conn.execute_batch("PRAGMA optimize=0x10002"))
+    }
+
+    pub fn optimize_periodic(&self) -> rusqlite::Result<()> {
+        self.with_connection(|conn| conn.execute_batch("PRAGMA optimize"))
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -1087,6 +1116,10 @@ impl Db {
         let _ = conn.execute("DELETE FROM traffic_samples", []);
         let _ = conn.execute("DELETE FROM traffic_hourly", []);
         let _ = conn.execute("DELETE FROM connection_activity", []);
+        let _ = analyze_tables_after_clear(
+            &conn,
+            &["traffic_samples", "traffic_hourly", "connection_activity"],
+        );
     }
 
     pub fn export_history(&self, retention_secs: i64) -> String {
@@ -1467,6 +1500,86 @@ mod tests {
         let unchanged = vec![("domain", "keep.example"), ("domain", "new.example")];
         assert_eq!(db.replace_blacklist_source(unchanged, "test"), 2);
         assert_eq!(db.blacklist_revision(), revision);
+    }
+
+    #[test]
+    fn sqlite_optimize_entry_points_execute_and_preserve_existing_rows() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        db.set_setting("pf13_optimize_test", "kept");
+        db.optimize_startup().expect("startup optimize succeeds");
+        db.optimize_periodic().expect("periodic optimize succeeds");
+        assert_eq!(db.get_setting("pf13_optimize_test", ""), "kept");
+        let quick_check = db.with_connection(|conn| {
+            conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+        });
+        assert_eq!(quick_check.expect("quick_check reads after optimize"), "ok");
+    }
+
+    #[test]
+    fn clear_history_without_statistics_does_not_create_statistics_tables() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        db.clear_history();
+        let statistics_tables = db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sqlite_stat1','sqlite_stat4')",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        });
+        assert_eq!(
+            statistics_tables.expect("statistics schema query succeeds"),
+            0
+        );
+    }
+
+    #[test]
+    fn clear_history_refreshes_sqlite_statistics_for_erased_tables() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let before = db.with_connection(|conn| -> rusqlite::Result<i64> {
+            {
+                let tx = conn.transaction()?;
+                for index in 0..1_000_i64 {
+                    tx.execute(
+                        "INSERT INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)",
+                        params![index, index as f64, 0.0],
+                    )?;
+                }
+                tx.commit()?;
+            }
+            conn.execute_batch("ANALYZE traffic_samples")?;
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl='traffic_samples'",
+                [],
+                |row| row.get(0),
+            )
+        });
+        assert!(before.expect("traffic statistics are created") > 0);
+        db.clear_history();
+        let (stat1_rows, stat4_rows, traffic_rows) = db.with_connection(|conn| {
+            let stat1_rows = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl IN ('traffic_samples','traffic_hourly','connection_activity')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            let stat4_rows = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_stat4 WHERE tbl IN ('traffic_samples','traffic_hourly','connection_activity')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            let traffic_rows = conn
+                .query_row("SELECT COUNT(*) FROM traffic_samples", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap_or(-1);
+            (stat1_rows, stat4_rows, traffic_rows)
+        });
+        assert_eq!(traffic_rows, 0);
+        assert_eq!(stat1_rows, 0);
+        assert_eq!(stat4_rows, 0);
     }
 
     #[test]
