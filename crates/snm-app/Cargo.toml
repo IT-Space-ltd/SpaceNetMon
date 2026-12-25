@@ -9,6 +9,7 @@ default-run = "spacenetmon"
 [[bin]]
 name = "spacenetmon"
 path = "src/main.rs"
+required-features = ["ui"]
 
 [[bin]]
 name = "catalog-builder"
@@ -18,10 +19,14 @@ path = "src/bin/catalog-builder.rs"
 name = "playbook-lint"
 path = "src/bin/playbook-lint.rs"
 
+[features]
+default = ["ui"]
+ui = ["dep:snm-app-ui"]
+
 [dependencies]
 snm-core = { path = "../snm-core" }
 snm-ipc = { path = "../snm-ipc" }
-snm-app-ui = { path = "../snm-app-ui" }
+snm-app-ui = { path = "../snm-app-ui", optional = true }
 slint = { version = "1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 netstat2 = "0.11.2"

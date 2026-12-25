@@ -12,28 +12,29 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/playbooks/catalog-cards.json` | catalog embedded playbook cards | `be8070ad3ff4f177e81ff3f075db5e8bb4ce38b9e80cce8f51f479a195f8135e` |
 | `crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json` | baseline/purpose embedded playbook cards | `892fd4e141153e4d227e7d93ebe7e666a976fb6e9ae6a634ce54f2c6262e3fd3` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `fe2ebceb5a176e5db84ffec6aadd1a3d05b3cc89f243e7efeceae9288910e52a` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `31cb236223c06030c0897ef01e24a16287c27d14e3a2cc6bb43cc1fb98410092` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `f274df508e1d47b6691605205bdb7752c6c42184972b14d9ed3bb2a8f705fd2d` |
 | `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
 | `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
-| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `4179a34a52f58524318f7a7da43784012339cbc8f897f6c6af5963d7515529d2` |
-| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `30efb907cf64b3cd49d66a7862e861d1b943ecd8fbbef5dd095e51e8b01ef5e5` |
+| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `07a04985c70674debd4c4c6ded911fea2c96735a93328f0615bada1312601886` |
+| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `3e6442bcd464204db6b84e2aef8f14eaa935079f275e2e7945949411bc867581` |
 | `crates/snm-app/src/assistant/status_history.rs` | Store A status-history bound | `925c9da5a88a08bdb39e28e0b04620ee26fe35a9f96895c1c6bf4e81d931b364` |
+| `crates/snm-app/src/assistant/network_history.rs` | Store B network-history bound | `4d1e50f26e520c3900a18ed76a8cda139bf4071c8174f5e542ed9fc0065f3f25` |
 
 ## Coverage summary
 
 | Result | Count |
 |---|---:|
 | Embedded owner-approved cards | 160 |
-| Implemented deterministic evaluator kinds | 140 |
-| Deferred cards with exact missing facts | 20 |
-| Implemented-card coverage of the embedded inventory | 87.5% |
+| Implemented deterministic evaluator kinds | 142 |
+| Deferred cards with exact missing facts | 18 |
+| Implemented-card coverage of the embedded inventory | 88.8% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
 | Finding group | Implemented | Deferred | Total |
 |---|---:|---:|---:|
 | Rules | 48 | 2 | 50 |
-| Threats | 21 | 11 | 32 |
+| Threats | 23 | 9 | 32 |
 | DNS | 26 | 4 | 30 |
 | Network | 25 | 0 | 25 |
 | TLS | 10 | 3 | 13 |
@@ -52,8 +53,6 @@ The Protocol and Hygiene groups intentionally have zero rows in this table. hygi
 | PB-T01 | Connection to a listed bad address | exact source list name for the matching numeric threat indicator<br>exact per-application/IP count over a defined window<br>cross-platform process attribution<br>allowlist and low-confidence-list context |
 | PB-T02 | Lookup of a listed bad domain | exact per-domain count for the stated period beyond the bounded retained query log |
 | PB-T04 | Repeated blocked attempts | exact rolling one-hour count for one application and destination<br>rolling window start/end evidence<br>deliberate user block-rule/known-tracker context |
-| PB-T05 | New app connecting out | definitive first-ever network use by the application<br>application install/update time for the suppression clause<br>operating-system application identity context |
-| PB-T06 | Unusual port | durable application-port usage history<br>typed application known-profile context<br>typed user-allowed-port context |
 | PB-T07 | Many destinations in a short time | per-application connection/host timestamps inside a rolling ten-minute window<br>typed browser/mail/sync-client identity context |
 | PB-T08 | Known app talking to a new destination | exact thirty-day application/destination history<br>catalog destination/CDN/update-host profile membership<br>typed trusted-or-known application state |
 | PB-T09 | Unencrypted connection | positive plaintext-protocol evidence<br>local-network destination classification for the connection<br>signed-updater application context |
@@ -68,11 +67,11 @@ The Protocol and Hygiene groups intentionally have zero rows in this table. hygi
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are 20 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
+These are 18 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
 
 ## Runtime coverage data boundary
 
-Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
+Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest network-history rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
 
 Normal-behaviour baseline bounds used by the same local store are:
 
@@ -85,9 +84,12 @@ Normal-behaviour baseline bounds used by the same local store are:
 | Hourly byte-row retention | 14 days |
 | Status-history retention | 90 days |
 | Status-history row cap | 2000 |
+| Network-history application/port retention | 90 days |
+| Network-history device retention | 180 days |
+| Network-history caps | 5,000 apps; 50 ports/app; 300 countries; 500 devices |
 | Assistant logical-content cap | 10 MiB |
 
-Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Coverage, baseline, and status-history rows are not telemetry.
+Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Store B records local application network-use, country, port, and inventory-device history only while Learn normal behaviour is on, uses the same at-most-60-second transaction boundary, never reads executable contents for its metadata-only mtime field, and is emptied by clear/reset paths. Coverage, baseline, status-history, and network-history rows are not telemetry.
 
 ## Complete card inventory
 
@@ -113,8 +115,8 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-T02 | Threats | original 44 | Lookup of a listed bad domain | deferred | exact per-domain count for the stated period beyond the bounded retained query log |
 | PB-T03 | Threats | original 44 | Low scorecard result | implemented | — |
 | PB-T04 | Threats | original 44 | Repeated blocked attempts | deferred | exact rolling one-hour count for one application and destination<br>rolling window start/end evidence<br>deliberate user block-rule/known-tracker context |
-| PB-T05 | Threats | original 44 | New app connecting out | deferred | definitive first-ever network use by the application<br>application install/update time for the suppression clause<br>operating-system application identity context |
-| PB-T06 | Threats | original 44 | Unusual port | deferred | durable application-port usage history<br>typed application known-profile context<br>typed user-allowed-port context |
+| PB-T05 | Threats | original 44 | New app connecting out | implemented | — |
+| PB-T06 | Threats | original 44 | Unusual port | implemented | — |
 | PB-T07 | Threats | original 44 | Many destinations in a short time | deferred | per-application connection/host timestamps inside a rolling ten-minute window<br>typed browser/mail/sync-client identity context |
 | PB-T08 | Threats | original 44 | Known app talking to a new destination | deferred | exact thirty-day application/destination history<br>catalog destination/CDN/update-host profile membership<br>typed trusted-or-known application state |
 | PB-T09 | Threats | original 44 | Unencrypted connection | deferred | positive plaintext-protocol evidence<br>local-network destination classification for the connection<br>signed-updater application context |

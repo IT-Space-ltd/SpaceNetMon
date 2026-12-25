@@ -198,6 +198,35 @@ CREATE TABLE IF NOT EXISTS assistant_status_history (
     reason_code TEXT NOT NULL,
     detail_int INTEGER);
 CREATE INDEX IF NOT EXISTS idx_assistant_status_history_source_ts ON assistant_status_history(source,ts_ms);
+CREATE TABLE IF NOT EXISTS assistant_app_seen (
+    app_key TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    days_seen INTEGER NOT NULL,
+    exe_mtime_ms INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_app_seen_last_seen ON assistant_app_seen(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_app_port (
+    app_key TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY(app_key,proto,port));
+CREATE INDEX IF NOT EXISTS idx_assistant_app_port_last_seen ON assistant_app_port(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_country_seen (
+    country TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_country_seen_last_seen ON assistant_country_seen(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_device_history (
+    mac TEXT PRIMARY KEY,
+    first_ip TEXT NOT NULL,
+    last_ip TEXT NOT NULL,
+    last_ports TEXT NOT NULL,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_device_history_last_seen ON assistant_device_history(last_seen_ms);
 "#;
 
 pub struct Db {
@@ -293,6 +322,21 @@ impl Db {
     pub fn open_in_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_at_path_for_test(path: &std::path::Path) -> rusqlite::Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA)?;
+        apply_additive_migrations(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
             assistant_status_history:
@@ -1382,11 +1426,15 @@ mod tests {
             tables,
             vec![
                 "assistant_app_mutes",
+                "assistant_app_port",
+                "assistant_app_seen",
                 "assistant_baseline_apps",
                 "assistant_baseline_destinations",
                 "assistant_baseline_hourly",
                 "assistant_cache",
+                "assistant_country_seen",
                 "assistant_coverage",
+                "assistant_device_history",
                 "assistant_dismissals",
                 "assistant_feedback",
                 "assistant_finding_state",

@@ -12,7 +12,7 @@ The closure is intentionally shared with the rest of the local desktop applicati
 |---|---|
 | `Cargo.lock` | `6f412ce0fa90818b9d92777618d5cca043e2205b3bcd041ebecc1386f7fc8706` |
 | workspace `Cargo.toml` | `0cdf0813c2ed1ca2f85fcb8f6c2b7c63900beca57de41b43cf7d3b40b2f2c838` |
-| `crates/snm-app/Cargo.toml` | `6b609086211acf58cc621c41e9edb440ae7f018b6f6f1a4352fb9f09f81ea884` |
+| `crates/snm-app/Cargo.toml` | `6b54dc172657755729ebb3da583dab679c21a335463c08f647e2a801269fb055` |
 
 ## Target closure summary
 

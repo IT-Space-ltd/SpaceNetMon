@@ -47,7 +47,6 @@ pub use rollup::{
 };
 pub use score::{ScoreBand, ScoreResult, band, score_item};
 pub use store::app_key;
-pub(crate) use store::destination_key;
 pub use store::{
     ClearLearnedMode, PreferenceModelState, ScorecardFeedbackResolution, ScorecardFeedbackSource,
     ScorecardIngestor, ScorecardMark, ScorecardMarkExpiry, ScorecardMarkScope, clear_learned,
@@ -57,6 +56,7 @@ pub use store::{
     resolve_feedback_detailed, retention_days, save_decision, save_mark, set_learning_enabled,
     set_retention_days,
 };
+pub(crate) use store::{destination_key, has_destination_key};
 pub use text::LEARNING_STORAGE_DISCLOSURE;
 
 pub use ui_glue::{

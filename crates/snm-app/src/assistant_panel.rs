@@ -26,6 +26,10 @@ pub(crate) fn assistant_review_request(
             .scorecard_review_published
             .then(|| state.scorecard_items.clone()),
         network_inventory: state.network_inventory.clone(),
+        network_history_port_reuse_observations: state
+            .assistant_network_history_ingest
+            .port_reuse_observations()
+            .clone(),
     }
 }
 
@@ -387,12 +391,16 @@ pub(crate) fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
         Ok(summary) => {
             app.set_assistant_data_status_text(
                 format!(
-                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {} · status-history rows: {}",
+                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · network apps: {} · network ports: {} · countries: {} · devices: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {} · status-history rows: {}",
                     assistant::settings::format_bytes(summary.logical_size_bytes),
                     assistant::settings::format_bytes(summary.size_limit_bytes),
                     summary.baseline_apps,
                     summary.baseline_destinations,
                     summary.baseline_hourly_rows,
+                    summary.network_apps,
+                    summary.network_ports,
+                    summary.network_countries,
+                    summary.network_devices,
                     summary.dismissals,
                     summary.app_mutes,
                     summary.cache_entries,

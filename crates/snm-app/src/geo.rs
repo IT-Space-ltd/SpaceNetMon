@@ -1,6 +1,6 @@
 use crate::db::db_path;
 use flate2::read::GzDecoder;
-use maxminddb::{Reader, geoip2};
+use maxminddb::{Reader, geoip2, path};
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -22,6 +22,22 @@ impl GeoReader {
             #[cfg(target_os = "linux")]
             Self::Mapped(reader) => reader.lookup(ip).ok()?.decode().ok()?,
             Self::Heap(reader) => reader.lookup(ip).ok()?.decode().ok()?,
+        }
+    }
+
+    fn country_iso_code(&self, ip: IpAddr) -> Option<&str> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Mapped(reader) => reader
+                .lookup(ip)
+                .ok()?
+                .decode_path(&path!["country", "iso_code"])
+                .ok()?,
+            Self::Heap(reader) => reader
+                .lookup(ip)
+                .ok()?
+                .decode_path(&path!["country", "iso_code"])
+                .ok()?,
         }
     }
 
@@ -80,6 +96,14 @@ impl GeoResolver {
 
     pub fn asn_available(&self) -> bool {
         self.asn.is_some()
+    }
+
+    /// Borrows the MMDB country code without allocating. This is used by the
+    /// assistant network-history connection hot path; the owned [`GeoInfo`]
+    /// lookup remains available for scorecard and display paths.
+    pub fn country_code(&self, ip: &str) -> Option<&str> {
+        let ip = ip.parse::<IpAddr>().ok()?;
+        self.country.as_ref()?.country_iso_code(ip)
     }
 
     pub fn lookup(&self, ip: &str) -> GeoInfo {

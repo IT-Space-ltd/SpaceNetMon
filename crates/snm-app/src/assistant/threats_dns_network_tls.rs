@@ -6,15 +6,16 @@ use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
 use super::settings::AssistantSensitivity;
 use super::thresholds::{
-    ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, BLOCKED_QUERY_SHARE_MIN_PERCENT,
-    BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
+    ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS,
+    APP_PORT_FIRST_USE_WINDOW_MS, APP_PORT_HISTORY_MIN_AGE_MS, APP_PORT_INACTIVITY_WINDOW_MS,
+    BLOCKED_QUERY_SHARE_MIN_PERCENT, BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
     DISTINCT_BLOCKED_DOMAINS_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
     HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
     LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE,
-    MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
-    NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
-    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
-    scale_direct, scale_inverse,
+    MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD, NETWORK_HISTORY_MIN_AGE_MS,
+    NEW_APP_FIRST_USE_WINDOW_MS, NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD,
+    REPEATED_BLOCKS_WINDOW_MS, SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS,
+    TLS_CA_RENEWAL_WARNING_DAYS, scale_direct, scale_inverse,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,22 +60,6 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
                 "exact rolling one-hour count for one application and destination",
                 "rolling window start/end evidence",
                 "deliberate user block-rule/known-tracker context",
-            ][..],
-        ),
-        (
-            "PB-T05",
-            &[
-                "definitive first-ever network use by the application",
-                "application install/update time for the suppression clause",
-                "operating-system application identity context",
-            ][..],
-        ),
-        (
-            "PB-T06",
-            &[
-                "durable application-port usage history",
-                "typed application known-profile context",
-                "typed user-allowed-port context",
             ][..],
         ),
         (
@@ -202,6 +187,8 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_unmanaged_forwarded_devices(snapshot, &mut findings);
     evaluate_shared_addresses(snapshot, context.sensitivity, &mut findings);
     evaluate_unknown_vendor_devices(snapshot, &mut findings);
+    evaluate_first_network_use(snapshot, context.sensitivity, &mut findings);
+    evaluate_first_use_ports(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
@@ -314,6 +301,32 @@ fn exact_text<'a>(snapshot: &'a FactSnapshot, key: &str) -> Option<&'a str> {
     }
 }
 
+fn scoped_value<'a>(
+    snapshot: &'a FactSnapshot,
+    collection: &str,
+    identity: &str,
+    field: &str,
+) -> Option<&'a FactValue> {
+    let key = super::facts::scoped_fact_key(collection, identity, field).ok()?;
+    snapshot
+        .facts
+        .iter()
+        .find(|fact| fact.key == key)
+        .map(|fact| &fact.value)
+}
+
+fn scoped_integer(
+    snapshot: &FactSnapshot,
+    collection: &str,
+    identity: &str,
+    field: &str,
+) -> Option<i64> {
+    match scoped_value(snapshot, collection, identity, field) {
+        Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
+        _ => None,
+    }
+}
+
 type ScopedFields<'a> = BTreeMap<&'a str, &'a FactValue>;
 
 fn scoped_rows<'a>(
@@ -390,7 +403,10 @@ fn optional_text(value: &str) -> Option<String> {
 #[derive(Clone, Debug)]
 struct CollectedScorecardItem {
     item_key: String,
+    app_key: String,
     host_key: String,
+    app_display: String,
+    destination_display: String,
     display: String,
     attention_score: i64,
     band: String,
@@ -401,6 +417,12 @@ struct CollectedScorecardItem {
     inactive_factor_ids: Vec<String>,
     decision: i64,
     exe: String,
+    remote_ip: String,
+    proto: String,
+    ports: Vec<i64>,
+    active_leaves_computer: bool,
+    active_outbound_initiation_observed: bool,
+    is_local: bool,
     catalog_category: String,
     catalog_entry_name: String,
     catalog_expected_domain_suffixes: Vec<String>,
@@ -425,9 +447,14 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
             };
             Some(CollectedScorecardItem {
                 item_key,
+                app_key: text_field(&fields, "app_key")
+                    .unwrap_or_default()
+                    .to_string(),
                 host_key: text_field(&fields, "host_key")
                     .unwrap_or_default()
                     .to_string(),
+                app_display: app.to_string(),
+                destination_display: destination.to_string(),
                 display,
                 attention_score: integer_field(&fields, "attention_score").unwrap_or(0),
                 band: text_field(&fields, "band").unwrap_or_default().to_string(),
@@ -442,6 +469,19 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                 inactive_factor_ids: text_list_field(&fields, "inactive_factor_ids"),
                 decision: integer_field(&fields, "decision").unwrap_or(-1),
                 exe: text_field(&fields, "exe").unwrap_or_default().to_string(),
+                remote_ip: text_field(&fields, "remote_ip")
+                    .unwrap_or_default()
+                    .to_string(),
+                proto: text_field(&fields, "proto").unwrap_or_default().to_string(),
+                ports: integer_list_field(&fields, "ports"),
+                active_leaves_computer: bool_field(&fields, "active_leaves_computer")
+                    .unwrap_or(false),
+                active_outbound_initiation_observed: bool_field(
+                    &fields,
+                    "active_outbound_initiation_observed",
+                )
+                .unwrap_or(false),
+                is_local: bool_field(&fields, "is_local").unwrap_or(false),
                 catalog_category: text_field(&fields, "catalog_category")
                     .unwrap_or_default()
                     .to_string(),
@@ -1365,6 +1405,478 @@ fn push_batch2_finding(
 
 fn scoped_row_count(snapshot: &FactSnapshot, collection: &str) -> usize {
     scoped_rows(snapshot, collection).len()
+}
+
+fn network_history_age_if_ready(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+) -> Option<i64> {
+    let history_since_ms = exact_integer(snapshot, "history_since_ms")?;
+    let age_ms = snapshot.collected_at.0.saturating_sub(history_since_ms);
+    (age_ms >= scale_direct(NETWORK_HISTORY_MIN_AGE_MS, sensitivity)).then_some(age_ms)
+}
+
+fn network_app_first_seen(snapshot: &FactSnapshot, app_key: &str) -> Option<i64> {
+    scoped_integer(snapshot, "network_app", app_key, "first_ever_seen_ms")
+}
+
+fn network_app_install_or_update(snapshot: &FactSnapshot, app_key: &str) -> Option<i64> {
+    scoped_integer(snapshot, "network_app", app_key, "install_or_update_ms")
+}
+
+fn normalized_network_proto(value: &str) -> String {
+    let proto = value.trim().to_ascii_lowercase();
+    if proto.is_empty() {
+        "unknown".to_string()
+    } else {
+        proto
+    }
+}
+
+fn evaluate_first_network_use(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(history_age_ms) = network_history_age_if_ready(snapshot, sensitivity) else {
+        return;
+    };
+    let first_use_window_ms = scale_inverse(NEW_APP_FIRST_USE_WINDOW_MS, sensitivity);
+    let install_window_ms = scale_direct(APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS, sensitivity);
+    for item in collected_scorecard_items(snapshot) {
+        if item.app_key.is_empty()
+            || item.is_local
+            || !item.active_leaves_computer
+            || !item.active_outbound_initiation_observed
+        {
+            continue;
+        }
+        let Some(first_seen_ms) = network_app_first_seen(snapshot, &item.app_key) else {
+            continue;
+        };
+        if first_seen_ms <= 0 || first_seen_ms > snapshot.collected_at.0 {
+            continue;
+        }
+        let first_use_age_ms = snapshot.collected_at.0.saturating_sub(first_seen_ms);
+        if first_use_age_ms > first_use_window_ms {
+            continue;
+        }
+        let catalog_identified =
+            !item.catalog_entry_name.is_empty() || !item.catalog_category.is_empty();
+        if catalog_identified
+            && let Some(install_or_update_ms) =
+                network_app_install_or_update(snapshot, &item.app_key)
+            && first_seen_ms.abs_diff(install_or_update_ms) <= install_window_ms.max(0) as u64
+        {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "app", FactValue::Text(item.app_display.clone()));
+        put_fact(
+            &mut facts,
+            "destination",
+            FactValue::Text(item.destination_display.clone()),
+        );
+        put_fact(&mut facts, "app_key", FactValue::Text(item.app_key.clone()));
+        put_fact(&mut facts, "exe", FactValue::Text(item.exe.clone()));
+        put_fact(
+            &mut facts,
+            "outbound_initiation_observed",
+            FactValue::Boolean(true),
+        );
+        put_fact(
+            &mut facts,
+            "first_ever_seen_ms",
+            FactValue::TimestampUnixMs(first_seen_ms),
+        );
+        if let Some(install_or_update_ms) = network_app_install_or_update(snapshot, &item.app_key) {
+            put_fact(
+                &mut facts,
+                "install_or_update_ms",
+                FactValue::TimestampUnixMs(install_or_update_ms),
+            );
+        }
+        put_fact(
+            &mut facts,
+            "history_age_ms",
+            FactValue::Integer(history_age_ms),
+        );
+        put_fact(
+            &mut facts,
+            "first_use_window_ms",
+            FactValue::Integer(first_use_window_ms),
+        );
+        put_fact(
+            &mut facts,
+            "catalog_identified",
+            FactValue::Boolean(catalog_identified),
+        );
+        if let Some(finding) = make_finding(
+            "PB-T05",
+            Severity::Medium,
+            SubjectKind::App,
+            item.app_key.clone(),
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CollectedFirewallAllowRule {
+    program: String,
+    remote_host: String,
+    remote_ports: Vec<String>,
+    protocol: String,
+}
+
+fn collected_firewall_allow_rules(snapshot: &FactSnapshot) -> Vec<CollectedFirewallAllowRule> {
+    scoped_rows(snapshot, "firewall_rule")
+        .into_values()
+        .filter_map(|fields| {
+            if !bool_field(&fields, "enabled").unwrap_or(false)
+                || text_field(&fields, "action") != Some("allow")
+                || !matches!(text_field(&fields, "direction"), Some("outbound" | "both"))
+            {
+                return None;
+            }
+            Some(CollectedFirewallAllowRule {
+                program: text_field(&fields, "program")
+                    .unwrap_or_default()
+                    .to_string(),
+                remote_host: text_field(&fields, "remote_host")
+                    .unwrap_or_default()
+                    .to_string(),
+                remote_ports: text_list_field(&fields, "remote_ports"),
+                protocol: text_field(&fields, "protocol")
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_port_range(value: &str) -> Option<(u16, u16)> {
+    if let Some((start, end)) = value.split_once('-') {
+        let start = start.parse::<u16>().ok()?;
+        let end = end.parse::<u16>().ok()?;
+        (start <= end).then_some((start, end))
+    } else {
+        let port = value.parse::<u16>().ok()?;
+        Some((port, port))
+    }
+}
+
+fn firewall_rule_covers_port(rule: &CollectedFirewallAllowRule, port: u16) -> bool {
+    rule.remote_ports.is_empty()
+        || rule
+            .remote_ports
+            .iter()
+            .filter_map(|value| parse_port_range(value))
+            .any(|(start, end)| start <= port && port <= end)
+}
+
+fn firewall_rule_protocol_matches(rule: &CollectedFirewallAllowRule, proto: &str) -> bool {
+    let rule_proto = rule.protocol.trim();
+    rule_proto.is_empty()
+        || rule_proto.eq_ignore_ascii_case("any")
+        || rule_proto.eq_ignore_ascii_case(proto)
+        || (rule_proto.eq_ignore_ascii_case("tcp_udp") && matches!(proto, "tcp" | "udp"))
+}
+
+fn firewall_rule_program_matches(rule: &CollectedFirewallAllowRule, exe: &str) -> bool {
+    let program = rule.program.trim();
+    program.is_empty()
+        || program == exe
+        || (cfg!(windows) && !exe.is_empty() && program.eq_ignore_ascii_case(exe))
+}
+
+fn ipv4_in_cidr(ip: std::net::Ipv4Addr, base: std::net::Ipv4Addr, bits: u8) -> bool {
+    if bits > 32 {
+        return false;
+    }
+    let shift = 32_u32.saturating_sub(u32::from(bits));
+    let mask = if bits == 0 {
+        0
+    } else {
+        u32::MAX.checked_shl(shift).unwrap_or(0)
+    };
+    (u32::from(ip) & mask) == (u32::from(base) & mask)
+}
+
+fn ipv6_in_cidr(ip: std::net::Ipv6Addr, base: std::net::Ipv6Addr, bits: u8) -> bool {
+    if bits > 128 {
+        return false;
+    }
+    let shift = 128_u32.saturating_sub(u32::from(bits));
+    let mask = if bits == 0 {
+        0
+    } else {
+        u128::MAX.checked_shl(shift).unwrap_or(0)
+    };
+    (u128::from(ip) & mask) == (u128::from(base) & mask)
+}
+
+fn ip_in_cidr(ip: std::net::IpAddr, cidr: &str) -> bool {
+    let Some((base_text, bits_text)) = cidr.split_once('/') else {
+        return false;
+    };
+    let (Ok(base), Ok(bits)) = (
+        base_text.parse::<std::net::IpAddr>(),
+        bits_text.parse::<u8>(),
+    ) else {
+        return false;
+    };
+    match (ip, base) {
+        (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(base)) => ipv4_in_cidr(ip, base, bits),
+        (std::net::IpAddr::V6(ip), std::net::IpAddr::V6(base)) => ipv6_in_cidr(ip, base, bits),
+        _ => false,
+    }
+}
+
+fn local_or_private_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+        }
+        std::net::IpAddr::V6(ip) => {
+            let first = ip.segments()[0];
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn firewall_rule_host_matches(
+    rule: &CollectedFirewallAllowRule,
+    item: &CollectedScorecardItem,
+) -> bool {
+    let host = rule.remote_host.trim().trim_end_matches('.');
+    if host.is_empty() || host.eq_ignore_ascii_case("any") {
+        return true;
+    }
+    let remote_ip = item.remote_ip.parse::<std::net::IpAddr>().ok();
+    if host.eq_ignore_ascii_case("lan") {
+        return remote_ip.is_some_and(local_or_private_ip);
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return remote_ip.is_some_and(|ip| ip.is_loopback());
+    }
+    if let Ok(rule_ip) = host.parse::<std::net::IpAddr>() {
+        return remote_ip.is_some_and(|ip| ip == rule_ip);
+    }
+    if host.contains('/')
+        && let Some(ip) = remote_ip
+        && ip_in_cidr(ip, host)
+    {
+        return true;
+    }
+    host_matches_exact_or_dot_boundary(&item.host_key, host)
+        || host_matches_exact_or_dot_boundary(&item.destination_display, host)
+}
+
+fn user_allow_rule_covers_port(
+    rules: &[CollectedFirewallAllowRule],
+    item: &CollectedScorecardItem,
+    proto: &str,
+    port: u16,
+) -> bool {
+    rules.iter().any(|rule| {
+        firewall_rule_program_matches(rule, &item.exe)
+            && firewall_rule_protocol_matches(rule, proto)
+            && firewall_rule_covers_port(rule, port)
+            && firewall_rule_host_matches(rule, item)
+    })
+}
+
+fn evaluate_first_use_ports(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(history_age_ms) = network_history_age_if_ready(snapshot, sensitivity) else {
+        return;
+    };
+    if snapshot
+        .unavailable_sources
+        .contains(&super::facts::FactSource::FirewallRules)
+    {
+        return;
+    }
+    let allow_rules = collected_firewall_allow_rules(snapshot);
+    let minimum_app_history_ms = scale_direct(APP_PORT_HISTORY_MIN_AGE_MS, sensitivity);
+    let inactivity_window_ms = scale_direct(APP_PORT_INACTIVITY_WINDOW_MS, sensitivity);
+    let first_use_recency_window_ms = scale_inverse(APP_PORT_FIRST_USE_WINDOW_MS, sensitivity);
+    for item in collected_scorecard_items(snapshot) {
+        if item.app_key.is_empty()
+            || item.is_local
+            || !item.active_leaves_computer
+            || !item.active_outbound_initiation_observed
+        {
+            continue;
+        }
+        let Some(app_first_seen_ms) = network_app_first_seen(snapshot, &item.app_key) else {
+            continue;
+        };
+        if app_first_seen_ms <= 0 || app_first_seen_ms > snapshot.collected_at.0 {
+            continue;
+        }
+        let app_history_ms = snapshot.collected_at.0.saturating_sub(app_first_seen_ms);
+        if app_history_ms < minimum_app_history_ms {
+            continue;
+        }
+        let proto = normalized_network_proto(&item.proto);
+        let mut ports = item
+            .ports
+            .iter()
+            .copied()
+            .filter_map(|port| u16::try_from(port).ok())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        ports.sort_unstable();
+        if ports.len() != 1 || proto != "tcp" {
+            continue;
+        }
+        for port in ports {
+            let identity = format!("{}\0{}\0{}", item.app_key, proto, port);
+            let Some(port_first_seen_ms) =
+                scoped_integer(snapshot, "network_app_port", &identity, "first_seen_ms")
+            else {
+                continue;
+            };
+            let Some(count) = scoped_integer(snapshot, "network_app_port", &identity, "count")
+            else {
+                continue;
+            };
+            if port_first_seen_ms > snapshot.collected_at.0
+                || port_first_seen_ms < app_first_seen_ms
+            {
+                continue;
+            }
+            let first_use_age_ms = snapshot.collected_at.0.saturating_sub(port_first_seen_ms);
+            let first_recorded_use_qualifies = first_use_age_ms <= first_use_recency_window_ms;
+
+            let reuse_prior_last_seen_ms = scoped_integer(
+                snapshot,
+                "network_app_port",
+                &identity,
+                "reuse_prior_last_seen_ms",
+            );
+            let reuse_first_seen_ms = scoped_integer(
+                snapshot,
+                "network_app_port",
+                &identity,
+                "reuse_first_seen_ms",
+            );
+            let reuse_evidence = match (reuse_prior_last_seen_ms, reuse_first_seen_ms) {
+                (Some(prior_last_seen_ms), Some(reused_first_seen_ms))
+                    if prior_last_seen_ms >= port_first_seen_ms
+                        && reused_first_seen_ms > prior_last_seen_ms
+                        && reused_first_seen_ms <= snapshot.collected_at.0 =>
+                {
+                    let gap_ms = reused_first_seen_ms.saturating_sub(prior_last_seen_ms);
+                    let age_ms = snapshot.collected_at.0.saturating_sub(reused_first_seen_ms);
+                    Some((prior_last_seen_ms, reused_first_seen_ms, gap_ms, age_ms))
+                }
+                _ => None,
+            };
+            let reuse_qualifies = reuse_evidence.is_some_and(|(_, _, gap_ms, age_ms)| {
+                gap_ms >= inactivity_window_ms && age_ms <= first_use_recency_window_ms
+            });
+            if !first_recorded_use_qualifies && !reuse_qualifies {
+                continue;
+            }
+            if user_allow_rule_covers_port(&allow_rules, &item, &proto, port) {
+                continue;
+            }
+            let mut facts = FactMap::new();
+            put_fact(&mut facts, "app", FactValue::Text(item.app_display.clone()));
+            put_fact(
+                &mut facts,
+                "destination",
+                FactValue::Text(item.destination_display.clone()),
+            );
+            put_fact(&mut facts, "port", FactValue::Integer(i64::from(port)));
+            put_fact(&mut facts, "proto", FactValue::Text(proto.clone()));
+            put_fact(&mut facts, "app_key", FactValue::Text(item.app_key.clone()));
+            put_fact(&mut facts, "exe", FactValue::Text(item.exe.clone()));
+            put_fact(
+                &mut facts,
+                "outbound_initiation_observed",
+                FactValue::Boolean(true),
+            );
+            put_fact(
+                &mut facts,
+                "app_first_ever_seen_ms",
+                FactValue::TimestampUnixMs(app_first_seen_ms),
+            );
+            put_fact(
+                &mut facts,
+                "port_first_seen_ms",
+                FactValue::TimestampUnixMs(port_first_seen_ms),
+            );
+            put_fact(&mut facts, "port_use_count", FactValue::Integer(count));
+            put_fact(
+                &mut facts,
+                "port_first_use_evidence",
+                FactValue::Text(
+                    if reuse_qualifies {
+                        "reuse_after_gap"
+                    } else {
+                        "first_recorded_use"
+                    }
+                    .to_string(),
+                ),
+            );
+            if let Some((prior_last_seen_ms, reused_first_seen_ms, gap_ms, _)) = reuse_evidence {
+                put_fact(
+                    &mut facts,
+                    "port_reuse_prior_last_seen_ms",
+                    FactValue::TimestampUnixMs(prior_last_seen_ms),
+                );
+                put_fact(
+                    &mut facts,
+                    "port_reuse_first_seen_ms",
+                    FactValue::TimestampUnixMs(reused_first_seen_ms),
+                );
+                put_fact(&mut facts, "port_reuse_gap_ms", FactValue::Integer(gap_ms));
+            }
+            put_fact(
+                &mut facts,
+                "history_age_ms",
+                FactValue::Integer(history_age_ms),
+            );
+            put_fact(
+                &mut facts,
+                "app_history_ms",
+                FactValue::Integer(app_history_ms),
+            );
+            put_fact(
+                &mut facts,
+                "catalog_expected_ports_available",
+                FactValue::Boolean(false),
+            );
+            if let Some(finding) = make_finding(
+                "PB-T06",
+                Severity::Medium,
+                SubjectKind::App,
+                format!("{}|{}|{}", item.app_key, proto, port),
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
 }
 
 fn evaluate_batch2(
@@ -2566,6 +3078,9 @@ fn evaluate_tls_findings_batch2(
 mod tests {
     use super::*;
     use crate::assistant::facts::{FactCollectorInput, collect_facts};
+    use crate::assistant::network_history::{
+        NetworkHistoryApp, NetworkHistoryPort, NetworkHistorySnapshot,
+    };
     use crate::assistant::status_history::{
         StatusHistoryRow, StatusHistorySource, StatusHistoryState, StatusReasonCode,
         status_history_snapshot_for_test,
@@ -2575,7 +3090,8 @@ mod tests {
         FactorHit, PREFERENCE_FEATURE_COUNT, ScoreBand, ScoreResult, ScoredItem,
     };
     use snm_core::{
-        AdblockListInfo, AdblockStatus, FirewallDaemonStatus, ForwardedDeviceRule, PortRange,
+        AdblockListInfo, AdblockStatus, FirewallDaemonStatus, FirewallRule, ForwardedDeviceRule,
+        PortRange, RuleAction, RuleDirection,
     };
 
     const NOW: i64 = 100 * DAY_MS;
@@ -2746,6 +3262,104 @@ mod tests {
             UnixMillis(NOW),
         );
         evaluate_snapshot(&snapshot)
+    }
+
+    fn network_history_snapshot(
+        app_first_seen_ms: i64,
+        exe_mtime_ms: Option<i64>,
+        ports: Vec<(u16, i64, u64)>,
+        history_since_ms: i64,
+    ) -> NetworkHistorySnapshot {
+        let app_key = "risky.app".to_string();
+        let mut snapshot = NetworkHistorySnapshot {
+            history_since_ms: Some(history_since_ms),
+            ..NetworkHistorySnapshot::default()
+        };
+        snapshot.apps.insert(
+            app_key.clone(),
+            NetworkHistoryApp {
+                app_key: app_key.clone(),
+                first_seen_ms: app_first_seen_ms,
+                last_seen_ms: NOW,
+                days_seen: 1,
+                exe_mtime_ms,
+            },
+        );
+        for (port, first_seen_ms, count) in ports {
+            snapshot.ports.insert(
+                (app_key.clone(), "tcp".to_string(), port),
+                NetworkHistoryPort {
+                    app_key: app_key.clone(),
+                    proto: "tcp".into(),
+                    port,
+                    first_seen_ms,
+                    last_seen_ms: NOW,
+                    count,
+                },
+            );
+        }
+        snapshot
+    }
+
+    fn mark_network_port_reuse(
+        history: &mut NetworkHistorySnapshot,
+        port: u16,
+        prior_last_seen_ms: i64,
+        reuse_first_seen_ms: i64,
+    ) {
+        history.port_reuse_observations.insert(
+            ("risky.app".to_string(), "tcp".to_string(), port),
+            crate::assistant::network_history::NetworkHistoryPortReuse {
+                prior_last_seen_ms,
+                reused_first_seen_ms: reuse_first_seen_ms,
+            },
+        );
+    }
+
+    fn firewall_status_with_rules(rules: Vec<FirewallRule>) -> FirewallDaemonStatus {
+        FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            backend: "test".into(),
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            rules,
+            ..FirewallDaemonStatus::default()
+        }
+    }
+
+    fn active_scorecard_item(port: u16) -> ScoredItem {
+        let mut item = scored_item(ScoreBand::Low, -1, Vec::new());
+        item.active_now = true;
+        item.active_leaves_computer = true;
+        item.active_outbound_initiation_observed = true;
+        item.ports = vec![port];
+        item
+    }
+
+    fn evaluate_scorecard_history(
+        item: &ScoredItem,
+        history: &NetworkHistorySnapshot,
+        firewall_status: Option<&FirewallDaemonStatus>,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let items = std::slice::from_ref(item);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status,
+                scorecard_items: Some(items),
+                network_history: Some(history),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
     }
 
     #[test]
@@ -4959,6 +5573,594 @@ mod tests {
     }
 
     #[test]
+    fn t05_first_network_use_fires_at_boundaries_and_respects_missing_facts() {
+        let item = active_scorecard_item(443);
+        let history = network_history_snapshot(
+            NOW - NEW_APP_FIRST_USE_WINDOW_MS,
+            None,
+            vec![(443, NOW - NEW_APP_FIRST_USE_WINDOW_MS, 1)],
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &history, None, AssistantSensitivity::Normal);
+        let first_use = finding(&evaluation, "PB-T05").expect("boundary first use fires");
+        assert_eq!(fact_text(first_use, "app"), Some("Risky App".into()));
+        assert_eq!(
+            fact_text(first_use, "destination"),
+            Some("bad.example".into())
+        );
+        assert_eq!(
+            fact_integer(first_use, "first_ever_seen_ms"),
+            Some(NOW - NEW_APP_FIRST_USE_WINDOW_MS)
+        );
+
+        let mut old_history = history.clone();
+        old_history
+            .apps
+            .get_mut("risky.app")
+            .expect("app fixture")
+            .first_seen_ms = NOW - NEW_APP_FIRST_USE_WINDOW_MS - 1;
+        let evaluation =
+            evaluate_scorecard_history(&item, &old_history, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T05").is_none());
+
+        let mut young_store = history.clone();
+        young_store.history_since_ms = Some(NOW - NETWORK_HISTORY_MIN_AGE_MS + 1);
+        let evaluation =
+            evaluate_scorecard_history(&item, &young_store, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T05").is_none());
+
+        let missing = NetworkHistorySnapshot {
+            history_since_ms: Some(NOW - NETWORK_HISTORY_MIN_AGE_MS),
+            ..NetworkHistorySnapshot::default()
+        };
+        let evaluation =
+            evaluate_scorecard_history(&item, &missing, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T05").is_none());
+
+        let mut unproven_direction_item = item.clone();
+        unproven_direction_item.active_outbound_initiation_observed = false;
+        let evaluation = evaluate_scorecard_history(
+            &unproven_direction_item,
+            &history,
+            None,
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T05").is_none(),
+            "off-computer socket evidence without positive outbound initiation does not fire"
+        );
+    }
+
+    #[test]
+    fn t05_catalog_identified_recent_install_suppresses_and_sensitivity_scales_store_age() {
+        let mut item = active_scorecard_item(443);
+        item.catalog_entry_name = "catalog-entry".into();
+        let first_seen = NOW - 60_000;
+        let suppressing = network_history_snapshot(
+            first_seen,
+            Some(first_seen + APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS),
+            vec![(443, first_seen, 1)],
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &suppressing, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T05").is_none());
+
+        let older_install = network_history_snapshot(
+            first_seen,
+            Some(first_seen + APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS + 1),
+            vec![(443, first_seen, 1)],
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &older_install, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T05").is_some());
+
+        let high_half_window = network_history_snapshot(
+            first_seen,
+            Some(first_seen + APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS / 2 + 1),
+            vec![(443, first_seen, 1)],
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &high_half_window, None, AssistantSensitivity::High);
+        assert!(
+            finding(&evaluation, "PB-T05").is_some(),
+            "High sensitivity halves the install/update suppression window"
+        );
+        let low_double_window = network_history_snapshot(
+            first_seen,
+            Some(
+                first_seen
+                    + APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS
+                    + APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS / 2,
+            ),
+            vec![(443, first_seen, 1)],
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &low_double_window, None, AssistantSensitivity::Low);
+        assert!(
+            finding(&evaluation, "PB-T05").is_none(),
+            "Low sensitivity doubles the install/update suppression window"
+        );
+
+        let eight_day_store = network_history_snapshot(
+            first_seen,
+            Some(first_seen - 10 * DAY_MS),
+            vec![(443, first_seen, 1)],
+            NOW - 8 * DAY_MS,
+        );
+        let low =
+            evaluate_scorecard_history(&item, &eight_day_store, None, AssistantSensitivity::Low);
+        assert!(finding(&low, "PB-T05").is_none());
+        let four_day_store = network_history_snapshot(
+            first_seen,
+            Some(first_seen - 10 * DAY_MS),
+            vec![(443, first_seen, 1)],
+            NOW - 4 * DAY_MS,
+        );
+        let high =
+            evaluate_scorecard_history(&item, &four_day_store, None, AssistantSensitivity::High);
+        assert!(finding(&high, "PB-T05").is_some());
+    }
+
+    #[test]
+    fn t06_first_recorded_port_use_fires_at_app_history_boundary_and_respects_missing_facts() {
+        let item = active_scorecard_item(8443);
+        let status = firewall_status_with_rules(Vec::new());
+        let history = network_history_snapshot(
+            NOW - APP_PORT_HISTORY_MIN_AGE_MS,
+            None,
+            vec![(8443, NOW, 5)],
+            NOW - 30 * DAY_MS,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        let unusual = finding(&evaluation, "PB-T06").expect("boundary app history fires");
+        assert_eq!(fact_integer(unusual, "port"), Some(8443));
+        assert_eq!(fact_text(unusual, "proto"), Some("tcp".into()));
+        assert_eq!(fact_integer(unusual, "port_use_count"), Some(5));
+        assert_eq!(
+            fact_text(unusual, "port_first_use_evidence"),
+            Some("first_recorded_use".into())
+        );
+        assert_eq!(
+            fact_bool(unusual, "catalog_expected_ports_available"),
+            Some(false)
+        );
+
+        let mut young_app = history.clone();
+        young_app
+            .apps
+            .get_mut("risky.app")
+            .expect("app fixture")
+            .first_seen_ms = NOW - APP_PORT_HISTORY_MIN_AGE_MS + 1;
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &young_app,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(finding(&evaluation, "PB-T06").is_none());
+
+        let missing_port = network_history_snapshot(
+            NOW - APP_PORT_HISTORY_MIN_AGE_MS,
+            None,
+            Vec::new(),
+            NOW - 30 * DAY_MS,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &missing_port,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(finding(&evaluation, "PB-T06").is_none());
+
+        let exact_first_use_window = network_history_snapshot(
+            NOW - 40 * DAY_MS,
+            None,
+            vec![(8443, NOW - APP_PORT_FIRST_USE_WINDOW_MS, 5)],
+            NOW - 40 * DAY_MS,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &exact_first_use_window,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_some(),
+            "the exact 24-hour first-recorded-use boundary fires even after repeated starts"
+        );
+        let outside_first_use_window = network_history_snapshot(
+            NOW - 40 * DAY_MS,
+            None,
+            vec![(8443, NOW - APP_PORT_FIRST_USE_WINDOW_MS - 1, 5)],
+            NOW - 40 * DAY_MS,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &outside_first_use_window,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "a first use one millisecond outside the recency window does not fire"
+        );
+    }
+
+    #[test]
+    fn t06_reused_port_after_thirty_day_gap_fires_without_count_proxy() {
+        let item = active_scorecard_item(8443);
+        let status = firewall_status_with_rules(Vec::new());
+        let mut history = network_history_snapshot(
+            NOW - 80 * DAY_MS,
+            None,
+            vec![(8443, NOW - 70 * DAY_MS, 3)],
+            NOW - 90 * DAY_MS,
+        );
+        mark_network_port_reuse(&mut history, 8443, NOW - APP_PORT_INACTIVITY_WINDOW_MS, NOW);
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        let unusual = finding(&evaluation, "PB-T06").expect("exact reuse gap fires");
+        assert_eq!(
+            fact_text(unusual, "port_first_use_evidence"),
+            Some("reuse_after_gap".into())
+        );
+        assert_eq!(
+            fact_integer(unusual, "port_reuse_gap_ms"),
+            Some(APP_PORT_INACTIVITY_WINDOW_MS)
+        );
+
+        let repeated_without_gap = network_history_snapshot(
+            NOW - 80 * DAY_MS,
+            None,
+            vec![(8443, NOW - 70 * DAY_MS, 3)],
+            NOW - 90 * DAY_MS,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &repeated_without_gap,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "an old port with no qualifying reuse gap does not fire merely because count is greater than one"
+        );
+
+        let mut inside_reuse_window = history.clone();
+        mark_network_port_reuse(
+            &mut inside_reuse_window,
+            8443,
+            NOW - APP_PORT_INACTIVITY_WINDOW_MS + 1,
+            NOW,
+        );
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &inside_reuse_window,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "a gap one millisecond shorter than thirty days does not fire"
+        );
+
+        let mut stale_reuse = network_history_snapshot(
+            NOW - 90 * DAY_MS,
+            None,
+            vec![(8443, NOW - 85 * DAY_MS, 3)],
+            NOW - 95 * DAY_MS,
+        );
+        mark_network_port_reuse(&mut stale_reuse, 8443, NOW - 61 * DAY_MS, NOW - 31 * DAY_MS);
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &stale_reuse,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "a qualifying reuse outside the 24-hour recency window is stale evidence"
+        );
+    }
+
+    #[test]
+    fn t06_reuse_gap_scales_with_sensitivity() {
+        let item = active_scorecard_item(8443);
+        let status = firewall_status_with_rules(Vec::new());
+        let mut history = network_history_snapshot(
+            NOW - 90 * DAY_MS,
+            None,
+            vec![(8443, NOW - 85 * DAY_MS, 2)],
+            NOW - 95 * DAY_MS,
+        );
+        mark_network_port_reuse(&mut history, 8443, NOW - 20 * DAY_MS, NOW);
+        for (sensitivity, expected) in [
+            (AssistantSensitivity::Low, false),
+            (AssistantSensitivity::Normal, false),
+            (AssistantSensitivity::High, true),
+        ] {
+            let evaluation =
+                evaluate_scorecard_history(&item, &history, Some(&status), sensitivity);
+            assert_eq!(
+                finding(&evaluation, "PB-T06").is_some(),
+                expected,
+                "twenty-day reuse gap at {sensitivity:?}"
+            );
+        }
+
+        let mut wide_gap = network_history_snapshot(
+            NOW - 90 * DAY_MS,
+            None,
+            vec![(8443, NOW - 85 * DAY_MS, 2)],
+            NOW - 95 * DAY_MS,
+        );
+        mark_network_port_reuse(&mut wide_gap, 8443, NOW - 60 * DAY_MS, NOW);
+        for sensitivity in [
+            AssistantSensitivity::Low,
+            AssistantSensitivity::Normal,
+            AssistantSensitivity::High,
+        ] {
+            let evaluation =
+                evaluate_scorecard_history(&item, &wide_gap, Some(&status), sensitivity);
+            assert!(
+                finding(&evaluation, "PB-T06").is_some(),
+                "sixty-day reuse gap at {sensitivity:?}"
+            );
+        }
+
+        let mut recent_but_too_old_for_low = wide_gap.clone();
+        let reused_at_ms = NOW - 20 * 60 * 60 * 1000;
+        mark_network_port_reuse(
+            &mut recent_but_too_old_for_low,
+            8443,
+            reused_at_ms - 60 * DAY_MS,
+            reused_at_ms,
+        );
+        for (sensitivity, expected) in [
+            (AssistantSensitivity::Low, false),
+            (AssistantSensitivity::Normal, true),
+            (AssistantSensitivity::High, true),
+        ] {
+            let evaluation = evaluate_scorecard_history(
+                &item,
+                &recent_but_too_old_for_low,
+                Some(&status),
+                sensitivity,
+            );
+            assert_eq!(
+                finding(&evaluation, "PB-T06").is_some(),
+                expected,
+                "twenty-hour-old reuse evidence at {sensitivity:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn t06_user_allow_rule_suppresses_exact_port_and_sensitivity_scales_app_history() {
+        let item = active_scorecard_item(8443);
+        let history = network_history_snapshot(
+            NOW - 20 * DAY_MS,
+            None,
+            vec![(8443, NOW, 2)],
+            NOW - 30 * DAY_MS,
+        );
+        let allowed = FirewallRule {
+            id: "allow-risky-8443".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            program: Some("/opt/risky".into()),
+            remote_port: Some(8443),
+            protocol: Some("tcp".into()),
+            ..FirewallRule::default()
+        };
+        let status = firewall_status_with_rules(vec![allowed]);
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(finding(&evaluation, "PB-T06").is_none());
+
+        let tcp_udp_status = firewall_status_with_rules(vec![FirewallRule {
+            id: "allow-risky-tcp-udp".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            program: Some("/opt/risky".into()),
+            remote_port: Some(8443),
+            protocol: Some("tcp_udp".into()),
+            ..FirewallRule::default()
+        }]);
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&tcp_udp_status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "the existing tcp_udp rule protocol value covers a tcp port"
+        );
+
+        let mut wrong_program_status = firewall_status_with_rules(Vec::new());
+        wrong_program_status.rules.push(FirewallRule {
+            id: "allow-other-8443".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            program: Some("/opt/other".into()),
+            remote_port: Some(8443),
+            protocol: Some("tcp".into()),
+            ..FirewallRule::default()
+        });
+        let evaluation = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&wrong_program_status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(finding(&evaluation, "PB-T06").is_some());
+
+        let empty_status = firewall_status_with_rules(Vec::new());
+        let low = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&empty_status),
+            AssistantSensitivity::Low,
+        );
+        assert!(finding(&low, "PB-T06").is_none());
+        let high = evaluate_scorecard_history(
+            &item,
+            &history,
+            Some(&empty_status),
+            AssistantSensitivity::High,
+        );
+        assert!(finding(&high, "PB-T06").is_some());
+    }
+
+    #[test]
+    fn t06_does_not_fire_when_firewall_rule_facts_are_unavailable() {
+        let item = active_scorecard_item(8443);
+        let history = network_history_snapshot(
+            NOW - 20 * DAY_MS,
+            None,
+            vec![(8443, NOW, 2)],
+            NOW - 30 * DAY_MS,
+        );
+        let evaluation =
+            evaluate_scorecard_history(&item, &history, None, AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T06").is_none());
+
+        let mut unproven_direction_item = item.clone();
+        unproven_direction_item.active_outbound_initiation_observed = false;
+        let empty_status = firewall_status_with_rules(Vec::new());
+        let evaluation = evaluate_scorecard_history(
+            &unproven_direction_item,
+            &history,
+            Some(&empty_status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "off-computer socket evidence without positive outbound initiation does not fire"
+        );
+
+        let mut multi_port_item = item.clone();
+        multi_port_item.ports = vec![8443, 9443];
+        let evaluation = evaluate_scorecard_history(
+            &multi_port_item,
+            &history,
+            Some(&empty_status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "item-level initiation evidence cannot be attributed exactly across multiple ports"
+        );
+
+        let mut udp_item = item.clone();
+        udp_item.proto = "udp".into();
+        let mut udp_history = history.clone();
+        if let Some(mut row) =
+            udp_history
+                .ports
+                .remove(&("risky.app".to_string(), "tcp".to_string(), 8443))
+        {
+            row.proto = "udp".into();
+            udp_history
+                .ports
+                .insert(("risky.app".to_string(), "udp".to_string(), 8443), row);
+        }
+        let evaluation = evaluate_scorecard_history(
+            &udp_item,
+            &udp_history,
+            Some(&empty_status),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "the ordinary socket table does not positively prove UDP initiation"
+        );
+    }
+
+    #[test]
+    fn dt20_upgrade_empty_store_one_thousand_apps_do_not_fire_before_store_min_age() {
+        let mut items = Vec::new();
+        let mut history = NetworkHistorySnapshot {
+            history_since_ms: Some(NOW - NETWORK_HISTORY_MIN_AGE_MS + 1),
+            ..NetworkHistorySnapshot::default()
+        };
+        for index in 0..1000_u32 {
+            let app_key = format!("upgrade{index:04}.app");
+            let mut item = active_scorecard_item(5900);
+            item.item_key = format!("{app_key}|endpoint{index}.example.test");
+            item.app_key = app_key.clone();
+            item.host_key = format!("endpoint{index}.example.test");
+            item.app_name = format!("Upgrade {index}");
+            item.destination = item.host_key.clone();
+            item.exe = format!("/opt/{app_key}");
+            items.push(item);
+            history.apps.insert(
+                app_key.clone(),
+                NetworkHistoryApp {
+                    app_key: app_key.clone(),
+                    first_seen_ms: NOW,
+                    last_seen_ms: NOW,
+                    days_seen: 1,
+                    exe_mtime_ms: None,
+                },
+            );
+            history.ports.insert(
+                (app_key.clone(), "tcp".into(), 5900),
+                NetworkHistoryPort {
+                    app_key,
+                    proto: "tcp".into(),
+                    port: 5900,
+                    first_seen_ms: NOW,
+                    last_seen_ms: NOW,
+                    count: 1,
+                },
+            );
+        }
+        let firewall = firewall_status_with_rules(Vec::new());
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(&firewall),
+                scorecard_items: Some(items.as_slice()),
+                network_history: Some(&history),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        let evaluation = evaluate_snapshot(&snapshot);
+        assert!(
+            finding(&evaluation, "PB-T05").is_none(),
+            "1000 newly observed upgrade apps must not produce T05 during the first seven store days"
+        );
+        assert!(
+            finding(&evaluation, "PB-T06").is_none(),
+            "1000 newly observed upgrade apps must not produce T06 during the first seven store days"
+        );
+    }
+
+    #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
         let deferred = deferred_threats_dns_network_tls_cards();
         assert_eq!(
@@ -4967,12 +6169,11 @@ mod tests {
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-T01", "PB-T02", "PB-T04", "PB-T05", "PB-T06", "PB-T07", "PB-T08", "PB-T09",
-                "PB-T10", "PB-T11", "PB-T12", "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01",
-                "PB-L02", "PB-L03",
+                "PB-T01", "PB-T02", "PB-T04", "PB-T07", "PB-T08", "PB-T09", "PB-T10", "PB-T11",
+                "PB-T12", "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02", "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 18);
+        assert_eq!(deferred.len(), 16);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }

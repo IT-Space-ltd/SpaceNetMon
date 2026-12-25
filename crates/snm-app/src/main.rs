@@ -902,6 +902,7 @@ struct AppState {
     assistant_review_enabled: bool,
     assistant_learn_enabled: bool,
     assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor,
+    assistant_network_history_ingest: assistant::network_history::AssistantNetworkHistoryIngestor,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_clear_learned_clicked_at: Option<std::time::Instant>,
     assistant_maintain_day: i64,
@@ -1070,6 +1071,8 @@ impl AppState {
             assistant_review_enabled: true,
             assistant_learn_enabled: true,
             assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor::new(),
+            assistant_network_history_ingest:
+                assistant::network_history::AssistantNetworkHistoryIngestor::new(),
             assistant_reset_clicked_at: None,
             assistant_clear_learned_clicked_at: None,
             assistant_maintain_day: 0,
@@ -6194,6 +6197,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.assistant_learn_enabled = enabled;
             if !enabled {
                 state.assistant_baseline_ingest.discard_pending();
+                state.assistant_network_history_ingest.discard_pending();
             }
             app.set_assistant_settings_status_text(
                 if enabled {
@@ -6402,6 +6406,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             match assistant::store::reset_assistant_data(&db) {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
+                    state.assistant_network_history_ingest.discard_pending();
                     state.assistant_reset_clicked_at = None;
                     app.set_assistant_reset_confirm(false);
                     state.assistant_result = None;
@@ -6409,10 +6414,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
-                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
+                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
                         stats.baseline_apps,
                         stats.baseline_destinations,
                         stats.baseline_hourly_rows,
+                        stats.network_apps,
+                        stats.network_ports,
+                        stats.network_countries,
+                        stats.network_devices,
                         stats.dismissals,
                         stats.app_mutes,
                         stats.cache_entries,
@@ -6470,7 +6479,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.assistant_clear_learned_clicked_at = Some(now);
                 app.set_assistant_clear_learned_confirm(true);
                 app.set_assistant_settings_status_text(
-                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows and assistant status history."
+                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, and assistant status history."
                         .into(),
                 );
                 return;
@@ -6478,11 +6487,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             match assistant::baseline::clear_learned_data(&db) {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
+                    state.assistant_network_history_ingest.discard_pending();
                     state.assistant_clear_learned_clicked_at = None;
                     app.set_assistant_clear_learned_confirm(false);
                     let message = format!(
-                        "Cleared learned normal-behaviour and assistant status-history data: removed baseline apps: {}, destinations: {}, hourly rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
-                        stats.apps, stats.destinations, stats.hourly_rows
+                        "Cleared learned normal-behaviour, network-history, and assistant status-history data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        stats.apps,
+                        stats.destinations,
+                        stats.hourly_rows,
+                        stats.network_apps,
+                        stats.network_ports,
+                        stats.network_countries,
+                        stats.network_devices
                     );
                     db.log_event("assistant", &message);
                     refresh_assistant_local_data_status(&app, &db);
@@ -9056,6 +9072,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                     state.network_devices = inventory.devices.clone();
                     state.network_inventory = Some(inventory.clone());
+                    assistant::network_history::observe_network_inventory(
+                        &mut state.assistant_network_history_ingest,
+                        &db,
+                        &inventory,
+                        now.saturating_mul(1000),
+                    );
+                    assistant::network_history::flush_if_due(
+                        &mut state.assistant_network_history_ingest,
+                        &db,
+                        now.saturating_mul(1000),
+                    );
                     {
                         let state = &mut *state;
                         prune_network_graph_manual_positions(
@@ -9357,6 +9384,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut state = state.borrow_mut();
         scorecard::flush_on_exit(&mut state.scorecard_ingest, &db);
         assistant::baseline::flush_on_exit(&mut state.assistant_baseline_ingest, &db);
+        assistant::network_history::flush_on_exit(
+            &mut state.assistant_network_history_ingest,
+            &db,
+            assistant::network_history::now_unix_ms(),
+        );
         let _ = assistant::status_history::flush_status_history_now(
             &db,
             assistant::status_history::now_unix_ms(),

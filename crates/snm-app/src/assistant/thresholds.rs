@@ -52,6 +52,13 @@ pub const TLS_CERTIFICATE_ERRORS_THRESHOLD: i64 = 5;
 pub const TLS_CERTIFICATE_ERRORS_WINDOW_MS: i64 = 60 * 60 * 1000;
 pub const INBOUND_LISTED_ATTEMPTS_THRESHOLD: i64 = 3;
 
+pub const NETWORK_HISTORY_MIN_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+pub const NEW_APP_FIRST_USE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+pub const APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+pub const APP_PORT_HISTORY_MIN_AGE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const APP_PORT_FIRST_USE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+pub const APP_PORT_INACTIVITY_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
 // DET-21 defaults for the owner-approved new-rule cards. The numbers live
 // here and only here so no evaluator can hard-code them later. PB-B03 uses
 // the unusual-hour value as a fixed evidence window because its approved
@@ -120,5 +127,14 @@ mod tests {
         assert_eq!(UNUSUAL_HOUR_NO_TRAFFIC_WINDOW_MS, 14 * 24 * 60 * 60 * 1000);
         assert_eq!(REFUSED_CONNECTIONS_PER_MINUTE_THRESHOLD, 20);
         assert_eq!(PROMPT_FATIGUE_PER_DAY_THRESHOLD, 5);
+        assert_eq!(NETWORK_HISTORY_MIN_AGE_MS, 7 * 24 * 60 * 60 * 1000);
+        assert_eq!(NEW_APP_FIRST_USE_WINDOW_MS, 24 * 60 * 60 * 1000);
+        assert_eq!(
+            APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS,
+            24 * 60 * 60 * 1000
+        );
+        assert_eq!(APP_PORT_HISTORY_MIN_AGE_MS, 14 * 24 * 60 * 60 * 1000);
+        assert_eq!(APP_PORT_FIRST_USE_WINDOW_MS, 24 * 60 * 60 * 1000);
+        assert_eq!(APP_PORT_INACTIVITY_WINDOW_MS, 30 * 24 * 60 * 60 * 1000);
     }
 }

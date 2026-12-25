@@ -6,7 +6,7 @@ use super::model::{
 };
 use crate::capture::ByteCounts;
 use crate::db::{Db, analyze_tables_after_clear};
-use crate::identify::normalize_exe_name;
+use crate::identify::normalize_exe_name_limited;
 use crate::models::Connection;
 use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
 use std::collections::{HashMap, HashSet};
@@ -1123,7 +1123,92 @@ pub fn app_key(conn: &Connection) -> String {
     } else {
         file_name
     };
-    truncate_bytes(&normalize_exe_name(source), 253)
+    normalize_exe_name_limited(source, 253)
+}
+
+#[derive(Default)]
+struct IdnaOutputPresence {
+    non_empty: bool,
+}
+
+impl std::fmt::Write for IdnaOutputPresence {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.non_empty |= value.chars().any(|ch| !ch.is_whitespace());
+        Ok(())
+    }
+}
+
+fn idna_output_is_non_empty(input: &str) -> bool {
+    let mut output = IdnaOutputPresence::default();
+    match idna::uts46::Uts46::new().process(
+        input.as_bytes(),
+        idna::AsciiDenyList::EMPTY,
+        idna::uts46::Hyphens::Allow,
+        idna::uts46::ErrorPolicy::FailFast,
+        |_, _, _| false,
+        &mut output,
+        None,
+    ) {
+        Ok(idna::uts46::ProcessingSuccess::Passthrough) => !input.is_empty(),
+        Ok(idna::uts46::ProcessingSuccess::WroteToSink) => output.non_empty,
+        Err(idna::uts46::ProcessingError::ValidityError) => true,
+        Err(idna::uts46::ProcessingError::SinkError) => output.non_empty,
+    }
+}
+
+fn sanitized_host_destination_key_presence(value: &str) -> Option<bool> {
+    let mut bytes = [0_u8; 253];
+    let mut len = 0_usize;
+    for ch in value.trim().chars() {
+        if ch.is_control() {
+            continue;
+        }
+        let ch_len = ch.len_utf8();
+        if len + ch_len > bytes.len() {
+            break;
+        }
+        let encoded = ch.encode_utf8(&mut bytes[len..]);
+        len += encoded.len();
+    }
+    let host = std::str::from_utf8(&bytes[..len]).unwrap_or("");
+    if host.is_empty() || host == "-" {
+        return None;
+    }
+    let normalized_input = host.trim().trim_end_matches('.');
+    if normalized_input.is_empty() {
+        return Some(false);
+    }
+    let mut lowercase_bytes = [0_u8; 4096];
+    let mut lowercase_len = 0_usize;
+    for ch in normalized_input.chars().flat_map(|ch| ch.to_lowercase()) {
+        let mut encoded = [0_u8; 4];
+        let encoded = ch.encode_utf8(&mut encoded).as_bytes();
+        let end = lowercase_len + encoded.len();
+        if end > lowercase_bytes.len() {
+            break;
+        }
+        lowercase_bytes[lowercase_len..end].copy_from_slice(encoded);
+        lowercase_len = end;
+    }
+    let lowercase_input = std::str::from_utf8(&lowercase_bytes[..lowercase_len]).unwrap_or("");
+    if lowercase_input
+        .bytes()
+        .any(|byte| byte.is_ascii() && !byte.is_ascii_whitespace())
+    {
+        return Some(true);
+    }
+    Some(idna_output_is_non_empty(lowercase_input))
+}
+
+pub(crate) fn has_destination_key(conn: &Connection) -> bool {
+    if let Some(present) = sanitized_host_destination_key_presence(&conn.remote_host) {
+        return present;
+    }
+    match conn.remote_ip.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => !address.is_unspecified(),
+        Ok(IpAddr::V6(address)) => !address.is_unspecified(),
+        Err(_) => false,
+    }
 }
 
 pub(crate) fn destination_key(conn: &Connection) -> Option<String> {

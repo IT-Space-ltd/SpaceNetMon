@@ -149,6 +149,17 @@ impl QueryClient {
 #[cfg(target_os = "linux")]
 fn proc_socket_pid(addr: SocketAddr, udp: bool) -> Option<u32> {
     let inode = proc_socket_inode(addr, udp)?;
+    if let Some(pid) = pid_for_socket_inode(inode) {
+        return Some(pid);
+    }
+    // `/proc` directory scans are not atomic snapshots of a process whose fd
+    // table is changing. A closed socket needs no retry; when the same socket
+    // inode is still present, perform exactly one bounded second scan before
+    // treating attribution as unavailable.
+    if proc_socket_inode(addr, udp) != Some(inode) {
+        return None;
+    }
+    thread::yield_now();
     pid_for_socket_inode(inode)
 }
 
@@ -2951,29 +2962,123 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "linux")]
+    const PROC_SOCKET_FIXTURE_ENV: &str = "SNM_DNS_PROC_SOCKET_FIXTURE";
+
+    #[cfg(target_os = "linux")]
+    struct ProcSocketFixture {
+        child: std::process::Child,
+        udp_addr: SocketAddr,
+        tcp_addr: SocketAddr,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl ProcSocketFixture {
+        fn spawn() -> Self {
+            use std::io::{BufRead, BufReader};
+
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "resolver::tests::udp_client_socket_resolves_fixture_pid",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(PROC_SOCKET_FIXTURE_ENV, "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take().expect("fixture stdout piped");
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let (udp_port, tcp_port) = loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("socket fixture exited before reporting readiness");
+                }
+                let tokens = line.split_whitespace().collect::<Vec<_>>();
+                if let Some(index) = tokens
+                    .iter()
+                    .position(|token| *token == "SNM_DNS_SOCKET_FIXTURE")
+                {
+                    let udp = tokens[index + 1].parse::<u16>().unwrap();
+                    let tcp = tokens[index + 2].parse::<u16>().unwrap();
+                    break (udp, tcp);
+                }
+            };
+            Self {
+                child,
+                udp_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, udp_port)),
+                tcp_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, tcp_port)),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for ProcSocketFixture {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn proc_socket_fixture_child_main() -> ! {
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_accepted, _peer) = listener.accept().unwrap();
+        println!(
+            "SNM_DNS_SOCKET_FIXTURE {} {}",
+            udp.local_addr().unwrap().port(),
+            client.local_addr().unwrap().port()
+        );
+        use std::io::{Read as _, Write as _};
+        std::io::stdout().flush().unwrap();
+        let mut stdin = std::io::stdin();
+        let mut byte = [0u8; 1];
+        loop {
+            match stdin.read(&mut byte) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+        std::process::exit(0);
+    }
+
     /// Linux loopback query attribution: a bound client socket's inode maps
-    /// back to its owning pid through `/proc/net` + `/proc/*/fd`.
+    /// back to its owning pid through `/proc/net` + `/proc/*/fd`. The fixture
+    /// is a quiet child process: scanning this test process itself is not a
+    /// deterministic assertion because the parallel harness constantly opens
+    /// and closes fds while `/proc` is being read.
     #[cfg(target_os = "linux")]
     #[test]
-    fn udp_client_socket_resolves_own_pid() {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = socket.local_addr().unwrap();
+    fn udp_client_socket_resolves_fixture_pid() {
+        if std::env::var_os(PROC_SOCKET_FIXTURE_ENV).is_some() {
+            proc_socket_fixture_child_main();
+        }
+        let fixture = ProcSocketFixture::spawn();
         assert_eq!(
-            proc_socket_address(addr),
-            format!("0100007F:{:04X}", addr.port())
+            proc_socket_address(fixture.udp_addr),
+            format!("0100007F:{:04X}", fixture.udp_addr.port())
         );
-        assert_eq!(proc_socket_pid(addr, true), Some(std::process::id()));
+        assert_eq!(
+            proc_socket_pid(fixture.udp_addr, true),
+            Some(fixture.child.id())
+        );
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn tcp_client_socket_resolves_own_pid() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (_stream, _peer) = listener.accept().unwrap();
+    fn tcp_client_socket_resolves_fixture_pid() {
+        let fixture = ProcSocketFixture::spawn();
         assert_eq!(
-            proc_socket_pid(client.local_addr().unwrap(), false),
-            Some(std::process::id())
+            proc_socket_pid(fixture.tcp_addr, false),
+            Some(fixture.child.id())
         );
     }
 
@@ -2983,8 +3088,15 @@ mod tests {
     #[test]
     fn client_identity_resolves_only_for_logged_queries() {
         let runtime = FilterRuntime::default();
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let peer = socket.local_addr().unwrap();
+        #[cfg(target_os = "linux")]
+        let fixture = ProcSocketFixture::spawn();
+        #[cfg(target_os = "linux")]
+        let peer = fixture.udp_addr;
+        #[cfg(not(target_os = "linux"))]
+        let peer = {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.local_addr().unwrap()
+        };
         runtime.record_query(
             QueryLogMode::BlockedOnly,
             "example.com",
@@ -3012,7 +3124,7 @@ mod tests {
             .expect("blocked query recorded");
         assert_eq!(entry.client_addr, Some(peer));
         #[cfg(target_os = "linux")]
-        assert_eq!(entry.client_pid, Some(std::process::id()));
+        assert_eq!(entry.client_pid, Some(fixture.child.id()));
         #[cfg(not(target_os = "linux"))]
         assert!(entry.client_pid.is_none());
     }

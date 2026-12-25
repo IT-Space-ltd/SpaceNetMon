@@ -25,6 +25,7 @@ BASELINE_PURPOSE_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/baseline_
 STORE_PATH = ROOT / "crates/snm-app/src/assistant/store.rs"
 BASELINE_PATH = ROOT / "crates/snm-app/src/assistant/baseline.rs"
 STATUS_HISTORY_PATH = ROOT / "crates/snm-app/src/assistant/status_history.rs"
+NETWORK_HISTORY_PATH = ROOT / "crates/snm-app/src/assistant/network_history.rs"
 REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
 
 GROUPS = {
@@ -51,8 +52,6 @@ EXPECTED_DEFERRED = {
     "PB-T01",
     "PB-T02",
     "PB-T04",
-    "PB-T05",
-    "PB-T06",
     "PB-T07",
     "PB-T08",
     "PB-T09",
@@ -154,7 +153,9 @@ def load_inputs() -> tuple[list[dict], list[dict], list[dict], dict[str, list[st
         production_source(THREATS_PATH),
         production_source(CATALOG_EVALUATOR_PATH),
         production_source(BASELINE_PURPOSE_EVALUATOR_PATH),
-        STORE_PATH.read_text(encoding="utf-8") + BASELINE_PATH.read_text(encoding="utf-8"),
+        STORE_PATH.read_text(encoding="utf-8")
+        + BASELINE_PATH.read_text(encoding="utf-8")
+        + NETWORK_HISTORY_PATH.read_text(encoding="utf-8"),
     )
 
 
@@ -269,6 +270,26 @@ def generate() -> str:
     )
     if status_history_retention_days != 90 or status_history_max_rows != 2_000:
         raise ValueError("unexpected Store A retention or row cap")
+    network_history_source = NETWORK_HISTORY_PATH.read_text(encoding="utf-8")
+    for name, days in (
+        ("NETWORK_HISTORY_APP_RETENTION_MS", 90),
+        ("NETWORK_HISTORY_PORT_RETENTION_MS", 90),
+        ("NETWORK_HISTORY_DEVICE_RETENTION_MS", 180),
+    ):
+        match = re.search(
+            rf"pub const {name}: i64 = (\d+) \* 24 \* 60 \* 60 \* 1000;",
+            network_history_source,
+        )
+        if not match or int(match.group(1)) != days:
+            raise ValueError(f"unexpected Store B retention constant {name}")
+    for name, cap in (
+        ("NETWORK_HISTORY_MAX_APPS", 5_000),
+        ("NETWORK_HISTORY_MAX_PORTS_PER_APP", 50),
+        ("NETWORK_HISTORY_MAX_COUNTRIES", 300),
+        ("NETWORK_HISTORY_MAX_DEVICES", 500),
+    ):
+        if usize_constant(network_history_source, name) != cap:
+            raise ValueError(f"unexpected Store B cap constant {name}")
     if "LENGTH(CAST(finding_kind AS BLOB))+16" not in bounded_source:
         raise ValueError("assistant_coverage logical-size formula is missing kind+16 bytes")
     for table in (
@@ -277,6 +298,10 @@ def generate() -> str:
         "assistant_baseline_destinations",
         "assistant_baseline_hourly",
         "assistant_status_history",
+        "assistant_app_seen",
+        "assistant_app_port",
+        "assistant_country_seen",
+        "assistant_device_history",
     ):
         if table not in bounded_source:
             raise ValueError(f"expected bounded local table {table} missing from source")
@@ -314,7 +339,7 @@ def generate() -> str:
     implemented = counts["implemented"]
     deferred_count = counts["deferred"]
     total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
-    if (implemented, deferred_count, total_cards) != (140, 20, 160):
+    if (implemented, deferred_count, total_cards) != (142, 18, 160):
         raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}/{total_cards}")
 
     input_hashes = [
@@ -328,6 +353,7 @@ def generate() -> str:
         (STORE_PATH, "local coverage/store bound"),
         (BASELINE_PATH, "normal-behaviour baseline bound"),
         (STATUS_HISTORY_PATH, "Store A status-history bound"),
+        (NETWORK_HISTORY_PATH, "Store B network-history bound"),
     ]
 
     lines = [
@@ -390,11 +416,11 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are 20 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "These are 18 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
             "",
             "## Runtime coverage data boundary",
             "",
-            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
+            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest network-history rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
             "",
             "Normal-behaviour baseline bounds used by the same local store are:",
             "",
@@ -407,9 +433,12 @@ def generate() -> str:
             f"| Hourly byte-row retention | {hourly_retention // 86_400} days |",
             f"| Status-history retention | {status_history_retention_days} days |",
             f"| Status-history row cap | {status_history_max_rows} |",
+            "| Network-history application/port retention | 90 days |",
+            "| Network-history device retention | 180 days |",
+            "| Network-history caps | 5,000 apps; 50 ports/app; 300 countries; 500 devices |",
             f"| Assistant logical-content cap | {size_limit // (1024 * 1024)} MiB |",
             "",
-            "Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Coverage, baseline, and status-history rows are not telemetry.",
+            "Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Store B records local application network-use, country, port, and inventory-device history only while Learn normal behaviour is on, uses the same at-most-60-second transaction boundary, never reads executable contents for its metadata-only mtime field, and is emptied by clear/reset paths. Coverage, baseline, status-history, and network-history rows are not telemetry.",
             "",
             "## Complete card inventory",
             "",

@@ -104,8 +104,10 @@ pub struct AssistantPruneStats {
     pub expired_baseline_destination_rows: usize,
     pub expired_baseline_hourly_rows: usize,
     pub expired_status_history_rows: usize,
+    pub expired_network_history_rows: usize,
     pub size_evicted_cache_entries: usize,
     pub size_evicted_baseline_rows: usize,
+    pub size_evicted_network_history_rows: usize,
     pub size_evicted_status_history_rows: usize,
     pub size_evicted_feedback_entries: usize,
     pub size_evicted_coverage_entries: usize,
@@ -127,6 +129,10 @@ pub struct AssistantResetStats {
     pub baseline_destinations: usize,
     pub baseline_hourly_rows: usize,
     pub status_history_rows: usize,
+    pub network_apps: usize,
+    pub network_ports: usize,
+    pub network_countries: usize,
+    pub network_devices: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,6 +149,10 @@ pub struct AssistantLocalDataSummary {
     pub baseline_destinations: usize,
     pub baseline_hourly_rows: usize,
     pub status_history_rows: usize,
+    pub network_apps: usize,
+    pub network_ports: usize,
+    pub network_countries: usize,
+    pub network_devices: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -434,6 +444,10 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
             baseline_apps: baseline.apps,
             baseline_destinations: baseline.destinations,
             baseline_hourly_rows: baseline.hourly_rows,
+            network_apps: baseline.network_apps,
+            network_ports: baseline.network_ports,
+            network_countries: baseline.network_countries,
+            network_devices: baseline.network_devices,
         };
         analyze_tables_after_clear(
             &transaction,
@@ -445,6 +459,10 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
                 "assistant_finding_state",
                 "assistant_app_mutes",
                 "assistant_status_history",
+                "assistant_app_seen",
+                "assistant_app_port",
+                "assistant_country_seen",
+                "assistant_device_history",
             ],
         )?;
         transaction.commit()?;
@@ -476,6 +494,8 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
     db.with_connection(|conn| {
         let (baseline_apps, baseline_destinations, baseline_hourly_rows) =
             super::baseline::baseline_table_counts(conn)?;
+        let (network_apps, network_ports, network_countries, network_devices) =
+            super::network_history::network_history_table_counts(conn)?;
         Ok(AssistantLocalDataSummary {
             logical_size_bytes: assistant_logical_size_bytes_conn(conn)?,
             size_limit_bytes: ASSISTANT_DATA_SIZE_LIMIT_BYTES,
@@ -489,6 +509,10 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             baseline_destinations,
             baseline_hourly_rows,
             status_history_rows: table_count(conn, "assistant_status_history")?,
+            network_apps,
+            network_ports,
+            network_countries,
+            network_devices,
         })
     })
 }
@@ -526,6 +550,14 @@ pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPrune
                     .saturating_sub(super::status_history::STATUS_HISTORY_RETENTION_MS)
             ],
         )?;
+        stats.expired_network_history_rows =
+            super::network_history::prune_network_history_retention(
+                &transaction,
+                now.saturating_mul(1000),
+            )?
+            .saturating_add(super::network_history::prune_network_history_caps(
+                &transaction,
+            )?);
         enforce_size_limit(&transaction, &mut stats)?;
         stats.logical_size_bytes = assistant_logical_size_bytes_conn(&transaction)?;
         transaction.commit()?;
@@ -563,6 +595,13 @@ fn delete_baseline_rows_size_excess(
     bytes_to_free: i64,
 ) -> rusqlite::Result<usize> {
     super::baseline::delete_baseline_size_excess(transaction, bytes_to_free)
+}
+
+fn delete_network_history_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    super::network_history::delete_network_history_size_excess(transaction, bytes_to_free)
 }
 
 fn delete_status_history_size_excess(
@@ -747,6 +786,12 @@ fn enforce_size_limit(
     enforce_table_size_limit(
         transaction,
         &mut logical_size_bytes,
+        delete_network_history_size_excess,
+        &mut stats.size_evicted_network_history_rows,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
         delete_status_history_size_excess,
         &mut stats.size_evicted_status_history_rows,
     )?;
@@ -795,7 +840,10 @@ fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64>
         [],
         |row| row.get::<_, i64>(0),
     )?;
-    Ok((assistant_bytes + super::baseline::baseline_logical_size_bytes_conn(conn)?).max(0) as u64)
+    Ok((assistant_bytes
+        + super::baseline::baseline_logical_size_bytes_conn(conn)?
+        + super::network_history::network_history_logical_size_bytes_conn(conn)?)
+    .max(0) as u64)
 }
 
 pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
@@ -879,11 +927,15 @@ mod tests {
             tables,
             [
                 "assistant_app_mutes",
+                "assistant_app_port",
+                "assistant_app_seen",
                 "assistant_baseline_apps",
                 "assistant_baseline_destinations",
                 "assistant_baseline_hourly",
                 "assistant_cache",
+                "assistant_country_seen",
                 "assistant_coverage",
+                "assistant_device_history",
                 "assistant_dismissals",
                 "assistant_feedback",
                 "assistant_finding_state",
@@ -955,6 +1007,46 @@ mod tests {
                     "state TEXT NOT NULL",
                     "reason_code TEXT NOT NULL",
                     "detail_int INTEGER",
+                ][..],
+            ),
+            (
+                "assistant_app_seen",
+                &[
+                    "app_key TEXT PRIMARY KEY",
+                    "first_seen_ms INTEGER NOT NULL",
+                    "last_seen_ms INTEGER NOT NULL",
+                    "days_seen INTEGER NOT NULL",
+                    "exe_mtime_ms INTEGER",
+                ][..],
+            ),
+            (
+                "assistant_app_port",
+                &[
+                    "app_key TEXT NOT NULL",
+                    "proto TEXT NOT NULL",
+                    "port INTEGER NOT NULL",
+                    "first_seen_ms INTEGER NOT NULL",
+                    "last_seen_ms INTEGER NOT NULL",
+                    "count INTEGER NOT NULL",
+                ][..],
+            ),
+            (
+                "assistant_country_seen",
+                &[
+                    "country TEXT PRIMARY KEY",
+                    "first_seen_ms INTEGER NOT NULL",
+                    "last_seen_ms INTEGER NOT NULL",
+                ][..],
+            ),
+            (
+                "assistant_device_history",
+                &[
+                    "mac TEXT PRIMARY KEY",
+                    "first_ip TEXT NOT NULL",
+                    "last_ip TEXT NOT NULL",
+                    "last_ports TEXT NOT NULL",
+                    "first_seen_ms INTEGER NOT NULL",
+                    "last_seen_ms INTEGER NOT NULL",
                 ][..],
             ),
         ] {
@@ -1322,6 +1414,10 @@ mod tests {
                 baseline_destinations: 0,
                 baseline_hourly_rows: 0,
                 status_history_rows: 1,
+                network_apps: 0,
+                network_ports: 0,
+                network_countries: 0,
+                network_devices: 0,
             }
         );
         let summary = assistant_local_data_summary(&db).expect("summary loads");
@@ -1331,6 +1427,10 @@ mod tests {
         assert_eq!(summary.coverage_entries, 0);
         assert_eq!(summary.finding_states, 0);
         assert_eq!(summary.app_mutes, 0);
+        assert_eq!(summary.network_apps, 0);
+        assert_eq!(summary.network_ports, 0);
+        assert_eq!(summary.network_countries, 0);
+        assert_eq!(summary.network_devices, 0);
         assert_eq!(summary.status_history_rows, 0);
         assert_eq!(summary.logical_size_bytes, 0);
         assert_eq!(db.get_setting("unrelated_user_setting", ""), "keep");
@@ -1586,6 +1686,30 @@ mod tests {
         })
         .expect("status history fixture saves");
         db.with_connection(|conn| -> rusqlite::Result<()> {
+            conn.execute(
+                "INSERT INTO assistant_app_seen (app_key,first_seen_ms,last_seen_ms,days_seen,exe_mtime_ms)
+                 VALUES ('network.app',1,19000000,1,NULL)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_app_port (app_key,proto,port,first_seen_ms,last_seen_ms,count)
+                 VALUES ('network.app','tcp',443,1,19000000,1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_country_seen (country,first_seen_ms,last_seen_ms)
+                 VALUES ('US',1,19000000)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_device_history (mac,first_ip,last_ip,last_ports,first_seen_ms,last_seen_ms)
+                 VALUES ('aa:bb:cc:00:11:22','192.168.1.2','192.168.1.2','80',1,19000000)",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("network-history fixture saves");
+        db.with_connection(|conn| -> rusqlite::Result<()> {
             for index in 0..12_i64 {
                 conn.execute(
                     "INSERT INTO assistant_app_mutes (app_key,display,created) VALUES (?1,?2,?3)",
@@ -1607,6 +1731,7 @@ mod tests {
         let stats = maintain_local_data(&db, 20_000).expect("size maintenance succeeds");
         assert_eq!(stats.size_evicted_cache_entries, 1);
         assert!(stats.size_evicted_baseline_rows > 0);
+        assert_eq!(stats.size_evicted_network_history_rows, 4);
         assert_eq!(stats.size_evicted_status_history_rows, 1);
         assert_eq!(stats.size_evicted_feedback_entries, 1);
         assert_eq!(stats.size_evicted_coverage_entries, 1);
@@ -1618,6 +1743,10 @@ mod tests {
         let summary = assistant_local_data_summary(&db).expect("summary loads");
         assert_eq!(summary.cache_entries, 0);
         assert_eq!(summary.baseline_destinations, 0);
+        assert_eq!(summary.network_apps, 0);
+        assert_eq!(summary.network_ports, 0);
+        assert_eq!(summary.network_countries, 0);
+        assert_eq!(summary.network_devices, 0);
         assert_eq!(summary.status_history_rows, 0);
         assert_eq!(summary.feedback_entries, 0);
         assert_eq!(summary.coverage_entries, 0);

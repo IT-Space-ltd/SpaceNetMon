@@ -64,6 +64,11 @@ pub struct AssistantReviewRequest {
     pub tls_status: Option<TlsInspectionStatus>,
     pub scorecard_items: Option<Vec<ScoredItem>>,
     pub network_inventory: Option<NetworkInventory>,
+    /// Runtime port-reuse observations detected by the collector ingestor.
+    /// They cannot be persisted in Store B without changing the owner-specified
+    /// table shape, so reviews receive the bounded snapshot with the other
+    /// already-collected state.
+    pub network_history_port_reuse_observations: super::network_history::NetworkHistoryPortReuseMap,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,6 +404,18 @@ fn run_review_with_uptime(
             None
         }
     };
+    let network_history =
+        match super::network_history::network_history_snapshot_for_apps(db, &baseline_app_keys) {
+            Ok(mut snapshot) => {
+                snapshot.port_reuse_observations =
+                    request.network_history_port_reuse_observations.clone();
+                Some(snapshot)
+            }
+            Err(error) => {
+                errors.push(format!("could not load assistant network history: {error}"));
+                None
+            }
+        };
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -409,6 +426,7 @@ fn run_review_with_uptime(
             baseline_apps: baseline_apps.as_ref(),
             network_inventory: request.network_inventory.as_ref(),
             status_history: status_history.as_ref(),
+            network_history: network_history.as_ref(),
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
             ),
@@ -635,7 +653,8 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::TlsInspectionStatus
         | FactSource::DaemonStatus
         | FactSource::DaemonAudit
-        | FactSource::StatusHistory => None,
+        | FactSource::StatusHistory
+        | FactSource::NetworkHistory => None,
     }
 }
 
@@ -1290,6 +1309,7 @@ mod tests {
             tls_status: None,
             scorecard_items: None,
             network_inventory: None,
+            network_history_port_reuse_observations: Default::default(),
         }
     }
 
@@ -1409,7 +1429,63 @@ mod tests {
             tls_status: None,
             scorecard_items: Some(vec![item]),
             network_inventory: None,
+            network_history_port_reuse_observations: Default::default(),
         }
+    }
+
+    fn dt20_network_item(port: u16) -> ScoredItem {
+        let mut item = informational_catalog_item();
+        item.item_key = "example|endpoint.example.test".into();
+        item.host_key = "endpoint.example.test".into();
+        item.destination = "endpoint.example.test".into();
+        item.ports = vec![port];
+        item.service = String::new();
+        item.catalog_category = String::new();
+        item.catalog_entry_name = String::new();
+        item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_file_name_match = false;
+        item.catalog_dual_use = false;
+        item.catalog_install_folders = Vec::new();
+        item.catalog_location_hint_count = 0;
+        item.catalog_unresolved_location_hint_count = 0;
+        item
+    }
+
+    fn seed_dt20_network_history(
+        db: &Db,
+        now_ms: i64,
+        app_first_seen_ms: i64,
+        port: u16,
+        port_first_seen_ms: i64,
+        port_count: i64,
+    ) {
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_app_seen (app_key,first_seen_ms,last_seen_ms,days_seen,exe_mtime_ms)
+                 VALUES ('example',?1,?2,1,NULL)",
+                rusqlite::params![app_first_seen_ms, now_ms],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_app_port (app_key,proto,port,first_seen_ms,last_seen_ms,count)
+                 VALUES ('example','tcp',?1,?2,?3,?4)",
+                rusqlite::params![port, port_first_seen_ms, now_ms, port_count],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)",
+                rusqlite::params![
+                    super::super::network_history::NETWORK_HISTORY_SETTING_SINCE_MS,
+                    (now_ms - 80 * 24 * 60 * 60 * 1000).to_string()
+                ],
+            )?;
+            Ok::<(), rusqlite::Error>(())
+        })
+        .expect("network-history fixture inserts");
+    }
+
+    fn dt20_review_request(item: ScoredItem) -> AssistantReviewRequest {
+        let mut request = manual_catalog_review_request(item);
+        request.firewall_status = Some(quiet_firewall_status(Vec::new()));
+        request
     }
 
     #[test]
@@ -2570,6 +2646,184 @@ mod tests {
                 "{kind} is counted as dismissed"
             );
         }
+    }
+
+    #[test]
+    fn dt20_t05_review_render_dismissal_mute_and_group_are_honoured() {
+        let now = now_unix_millis();
+        let first_seen = now - 60 * 60 * 1000;
+        let request = dt20_review_request(dt20_network_item(5900));
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&db, now, first_seen, 5900, first_seen, 1);
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-T05|"))
+            .expect("T05 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "Example App connected to endpoint.example.test for the first time."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("example"));
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "T05 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&muted_db, now, first_seen, 5900, first_seen, 1);
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "example".into(),
+                display: "Example App".into(),
+                created: now / 1000,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T05|")),
+            "T05 app mute is honoured"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&grouped_db, now, first_seen, 5900, first_seen, 1);
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T05|")),
+            "disabled Threats group suppresses T05 before persistence"
+        );
+        assert!(
+            store::coverage_entries(&grouped_db)
+                .expect("coverage loads")
+                .is_empty(),
+            "disabled T05 records no coverage observation"
+        );
+    }
+
+    #[test]
+    fn dt20_t06_review_render_dismissal_mute_and_group_are_honoured() {
+        let now = now_unix_millis();
+        let app_first_seen = now - 80 * 24 * 60 * 60 * 1000;
+        let port_first_seen = now - 70 * 24 * 60 * 60 * 1000;
+        let mut request = dt20_review_request(dt20_network_item(5900));
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&db, now, app_first_seen, 5900, port_first_seen, 2);
+        let without_runtime_reuse = run_review(&db, &request);
+        assert!(
+            !without_runtime_reuse
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T06|")),
+            "the old port alone does not fire without runtime reuse evidence"
+        );
+        request.network_history_port_reuse_observations.insert(
+            ("example".into(), "tcp".into(), 5900),
+            super::super::network_history::NetworkHistoryPortReuse {
+                prior_last_seen_ms: now - 31 * 24 * 60 * 60 * 1000,
+                reused_first_seen_ms: now - 1000,
+            },
+        );
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-T06|"))
+            .expect("T06 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "Example App connected to endpoint.example.test on port 5900, which is not a common port."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("example"));
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "T06 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&muted_db, now, app_first_seen, 5900, port_first_seen, 2);
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "example".into(),
+                display: "Example App".into(),
+                created: now / 1000,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T06|")),
+            "T06 app mute is honoured"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt20_network_history(&grouped_db, now, app_first_seen, 5900, port_first_seen, 2);
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T06|")),
+            "disabled Threats group suppresses T06 before persistence"
+        );
+        assert!(
+            store::coverage_entries(&grouped_db)
+                .expect("coverage loads")
+                .is_empty(),
+            "disabled T06 records no coverage observation"
+        );
     }
 
     #[test]

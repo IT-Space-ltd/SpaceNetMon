@@ -205,6 +205,10 @@ def assistant_store_summary(path: Path) -> dict:
         "assistant_coverage",
         "assistant_finding_state",
         "assistant_status_history",
+        "assistant_app_seen",
+        "assistant_app_port",
+        "assistant_country_seen",
+        "assistant_device_history",
     ]:
         counts[table] = query_one(conn, f"SELECT COUNT(*) FROM {table}")
     nonbaseline = query_one(
@@ -228,6 +232,14 @@ def assistant_store_summary(path: Path) -> dict:
         "COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(destination AS BLOB))+16) FROM assistant_baseline_destinations),0) + "
         "COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+40) FROM assistant_baseline_hourly),0)",
     )
+    network_history = query_one(
+        conn,
+        "SELECT "
+        "COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+24+(CASE WHEN exe_mtime_ms IS NULL THEN 0 ELSE 8 END)) FROM assistant_app_seen),0) + "
+        "COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(proto AS BLOB))+40) FROM assistant_app_port),0) + "
+        "COALESCE((SELECT SUM(LENGTH(CAST(country AS BLOB))+16) FROM assistant_country_seen),0) + "
+        "COALESCE((SELECT SUM(LENGTH(CAST(mac AS BLOB))+LENGTH(CAST(first_ip AS BLOB))+LENGTH(CAST(last_ip AS BLOB))+LENGTH(CAST(last_ports AS BLOB))+16) FROM assistant_device_history),0)",
+    )
     mature = query_one(
         conn,
         f"SELECT COUNT(*) FROM assistant_baseline_apps WHERE total_connections>=200 AND {int(time.time())}-first_seen>=604800",
@@ -242,7 +254,8 @@ def assistant_store_summary(path: Path) -> dict:
         "counts": counts,
         "baseline_logical_bytes": baseline,
         "nonbaseline_logical_bytes": nonbaseline,
-        "logical_size_bytes": baseline + nonbaseline,
+        "network_history_logical_bytes": network_history,
+        "logical_size_bytes": baseline + nonbaseline + network_history,
         "size_limit_bytes": 10 * 1024 * 1024,
         "physical_sqlite_bytes_including_wal_shm": physical,
         "mature_fixture_apps": mature,

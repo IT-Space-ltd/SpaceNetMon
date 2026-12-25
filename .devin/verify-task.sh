@@ -618,6 +618,32 @@ if [ "$ID" = "DT19" ]; then
     run_step python3 .devin/check-dt19-budget.py "$ROOT/.devin/verification/dt19-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT20" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::network_history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::network_history_facts_expose_exact_app_port_and_store_age_evidence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t05_first_network_use_fires_at_boundaries_and_respects_missing_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t05_catalog_identified_recent_install_suppresses_and_sensitivity_scales_store_age -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_first_recorded_port_use_fires_at_app_history_boundary_and_respects_missing_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_reused_port_after_thirty_day_gap_fires_without_count_proxy -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_user_allow_rule_suppresses_exact_port_and_sensitivity_scales_app_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_reuse_gap_scales_with_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_does_not_fire_when_firewall_rule_facts_are_unavailable -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::network_history::tests::dt20_release_hot_path_budget_repeated_connections -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT20_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::dt20_upgrade_empty_store_one_thousand_apps_do_not_fire_before_store_min_age -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt20_t05_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt20_t06_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt20-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt20-budget" || exit 1
+    run_step python3 .devin/check-dt20-budget.py "$ROOT/.devin/verification/dt20-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

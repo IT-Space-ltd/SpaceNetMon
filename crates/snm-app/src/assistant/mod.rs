@@ -9,6 +9,7 @@ pub mod findings;
 pub mod glossary;
 pub mod host_match;
 pub mod mute;
+pub mod network_history;
 pub mod playbooks;
 pub mod review;
 pub mod rules_policy;
@@ -52,6 +53,14 @@ pub use mute::{
     MAX_APP_MUTE_KEY_BYTES, canonical_app_mute_key, finding_app_key_candidates,
     finding_matches_muted_app, primary_app_mute_key, primary_app_mute_key_for_findings,
     primary_app_mute_key_from_facts,
+};
+pub use network_history::{
+    AssistantNetworkHistoryIngestor, NETWORK_HISTORY_APP_RETENTION_MS,
+    NETWORK_HISTORY_DEVICE_RETENTION_MS, NETWORK_HISTORY_FLUSH_INTERVAL_MS,
+    NETWORK_HISTORY_MAX_APPS, NETWORK_HISTORY_MAX_COUNTRIES, NETWORK_HISTORY_MAX_DEVICES,
+    NETWORK_HISTORY_MAX_PORTS_PER_APP, NETWORK_HISTORY_PORT_RETENTION_MS, NetworkHistoryApp,
+    NetworkHistoryClearStats, NetworkHistoryCountry, NetworkHistoryDevice, NetworkHistoryPort,
+    NetworkHistorySnapshot, executable_mtime_ms, network_history_snapshot_for_apps,
 };
 pub use playbooks::{
     ConsequenceLabels, EMBEDDED_PLAYBOOK_COUNT, EMBEDDED_PLAYBOOK_IDS, KNOWN_ADJUST_TARGETS,

@@ -80,6 +80,8 @@ pub enum FactSource {
     CatalogPurpose,
     /// App-local protection/status transition history loaded by the caller.
     StatusHistory,
+    /// Store B application/network history rows loaded by the caller.
+    NetworkHistory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +405,8 @@ pub struct FactCollectorInput<'a> {
     /// Store A rows preloaded by the caller. The collector itself never opens
     /// SQLite or derives transitions; it only projects the bounded snapshot.
     pub status_history: Option<&'a super::status_history::StatusHistorySnapshot>,
+    /// Store B rows preloaded by the caller for the scorecard batch.
+    pub network_history: Option<&'a super::network_history::NetworkHistorySnapshot>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
     pub app_uptime_ms: Option<u64>,
 }
@@ -417,6 +421,7 @@ impl FactCollectorInput<'_> {
             && self.baseline_apps.is_none()
             && self.network_inventory.is_none()
             && self.status_history.is_none()
+            && self.network_history.is_none()
     }
 }
 
@@ -488,6 +493,12 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         );
     } else {
         unavailable_sources.push(FactSource::StatusHistory);
+    }
+
+    if let Some(history) = input.network_history {
+        collect_network_history_facts(history, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::NetworkHistory);
     }
 
     unavailable_sources.push(FactSource::DaemonAudit);
@@ -1234,6 +1245,169 @@ fn push_exact_fact(
     observed_at: UnixMillis,
 ) {
     push_fact(facts, FactKey::new(key), value, source, observed_at);
+}
+
+fn collect_network_history_facts(
+    history: &super::network_history::NetworkHistorySnapshot,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    if let Some(history_since_ms) = history.history_since_ms {
+        push_exact_fact(
+            facts,
+            "history_since_ms",
+            FactValue::TimestampUnixMs(history_since_ms),
+            FactSource::NetworkHistory,
+            observed_at,
+        );
+    }
+    for app in history.apps.values() {
+        let ports = history
+            .ports_for_app(&app.app_key)
+            .map(|row| i64::from(row.port))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        for (field, value) in [
+            ("app_key", text(app.app_key.clone())),
+            (
+                "first_ever_seen_ms",
+                FactValue::TimestampUnixMs(app.first_seen_ms),
+            ),
+            ("last_seen_ms", FactValue::TimestampUnixMs(app.last_seen_ms)),
+            ("days_seen", signed_integer(app.days_seen)),
+            ("ports_seen", FactValue::IntegerList(ports)),
+        ] {
+            push_scoped(
+                facts,
+                "network_app",
+                &app.app_key,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+        if let Some(exe_mtime_ms) = app.exe_mtime_ms {
+            push_scoped(
+                facts,
+                "network_app",
+                &app.app_key,
+                "install_or_update_ms",
+                FactValue::TimestampUnixMs(exe_mtime_ms),
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+    for row in history.ports.values() {
+        let identity = format!("{}\0{}\0{}", row.app_key, row.proto, row.port);
+        for (field, value) in [
+            ("app_key", text(row.app_key.clone())),
+            ("proto", text(row.proto.clone())),
+            ("port", signed_integer(i64::from(row.port))),
+            (
+                "first_seen_ms",
+                FactValue::TimestampUnixMs(row.first_seen_ms),
+            ),
+            ("last_seen_ms", FactValue::TimestampUnixMs(row.last_seen_ms)),
+            ("count", integer(row.count)),
+        ] {
+            push_scoped(
+                facts,
+                "network_app_port",
+                &identity,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+        if let Some(reuse) =
+            history
+                .port_reuse_observations
+                .get(&(row.app_key.clone(), row.proto.clone(), row.port))
+        {
+            let prior_last_seen_ms = reuse.prior_last_seen_ms;
+            let reuse_first_seen_ms = reuse.reused_first_seen_ms;
+            for (field, value) in [
+                (
+                    "reuse_prior_last_seen_ms",
+                    FactValue::TimestampUnixMs(prior_last_seen_ms),
+                ),
+                (
+                    "reuse_first_seen_ms",
+                    FactValue::TimestampUnixMs(reuse_first_seen_ms),
+                ),
+                (
+                    "reuse_gap_ms",
+                    FactValue::DurationMs(
+                        reuse_first_seen_ms
+                            .saturating_sub(prior_last_seen_ms)
+                            .max(0) as u64,
+                    ),
+                ),
+            ] {
+                push_scoped(
+                    facts,
+                    "network_app_port",
+                    &identity,
+                    field,
+                    value,
+                    FactSource::NetworkHistory,
+                    observed_at,
+                );
+            }
+        }
+    }
+    for row in history.countries.values() {
+        for (field, value) in [
+            ("country", text(row.country.clone())),
+            (
+                "first_seen_ms",
+                FactValue::TimestampUnixMs(row.first_seen_ms),
+            ),
+            ("last_seen_ms", FactValue::TimestampUnixMs(row.last_seen_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "network_country",
+                &row.country,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+    for row in history.devices.values() {
+        let ports = row
+            .last_ports
+            .split(',')
+            .filter_map(|port| port.parse::<i64>().ok())
+            .collect::<Vec<_>>();
+        for (field, value) in [
+            ("mac", text(row.mac.clone())),
+            ("first_ip", text(row.first_ip.clone())),
+            ("last_ip", text(row.last_ip.clone())),
+            ("last_ports", FactValue::IntegerList(ports)),
+            (
+                "first_seen_ms",
+                FactValue::TimestampUnixMs(row.first_seen_ms),
+            ),
+            ("last_seen_ms", FactValue::TimestampUnixMs(row.last_seen_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "network_device_history",
+                &row.mac,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
 }
 
 fn collect_status_history_facts(
@@ -2285,6 +2459,7 @@ mod tests {
                 FactSource::Baseline,
                 FactSource::CatalogPurpose,
                 FactSource::StatusHistory,
+                FactSource::NetworkHistory,
             ]
         );
         const {
@@ -2985,6 +3160,102 @@ mod tests {
         }
         assert!(!snapshot.unavailable_sources.contains(&FactSource::Baseline));
     }
+
+    #[test]
+    fn network_history_facts_expose_exact_app_port_and_store_age_evidence() {
+        use crate::assistant::network_history::{
+            NetworkHistoryApp, NetworkHistoryPort, NetworkHistoryPortReuse, NetworkHistorySnapshot,
+        };
+        let app_key = "example.app";
+        let mut history = NetworkHistorySnapshot {
+            history_since_ms: Some(10_000),
+            ..NetworkHistorySnapshot::default()
+        };
+        history.apps.insert(
+            app_key.into(),
+            NetworkHistoryApp {
+                app_key: app_key.into(),
+                first_seen_ms: 20_000,
+                last_seen_ms: 30_000,
+                days_seen: 2,
+                exe_mtime_ms: Some(15_000),
+            },
+        );
+        history.ports.insert(
+            (app_key.into(), "tcp".into(), 443),
+            NetworkHistoryPort {
+                app_key: app_key.into(),
+                proto: "tcp".into(),
+                port: 443,
+                first_seen_ms: 20_000,
+                last_seen_ms: 30_000,
+                count: 1,
+            },
+        );
+        history.port_reuse_observations.insert(
+            (app_key.into(), "tcp".into(), 443),
+            NetworkHistoryPortReuse {
+                prior_last_seen_ms: 20_000,
+                reused_first_seen_ms: 25_000,
+            },
+        );
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                network_history: Some(&history),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(40_000),
+        );
+        assert_eq!(
+            snapshot
+                .facts
+                .iter()
+                .find(|fact| fact.key.as_str() == "history_since_ms")
+                .map(|fact| &fact.value),
+            Some(&FactValue::TimestampUnixMs(10_000))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "network_app", app_key, "first_ever_seen_ms"),
+            Some(&FactValue::TimestampUnixMs(20_000))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "network_app", app_key, "install_or_update_ms"),
+            Some(&FactValue::TimestampUnixMs(15_000))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "network_app", app_key, "ports_seen"),
+            Some(&FactValue::IntegerList(vec![443]))
+        );
+        let port_identity = format!("{app_key}\0tcp\0443");
+        assert_eq!(
+            entity_value(&snapshot, "network_app_port", &port_identity, "count"),
+            Some(&FactValue::Integer(1))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_app_port",
+                &port_identity,
+                "reuse_prior_last_seen_ms"
+            ),
+            Some(&FactValue::TimestampUnixMs(20_000))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_app_port",
+                &port_identity,
+                "reuse_gap_ms"
+            ),
+            Some(&FactValue::DurationMs(5_000))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::NetworkHistory)
+        );
+    }
+
     #[test]
     fn status_history_facts_use_owner_visible_keys_and_bounded_lists() {
         use crate::assistant::status_history::{

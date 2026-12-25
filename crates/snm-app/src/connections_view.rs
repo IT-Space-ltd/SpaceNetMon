@@ -428,6 +428,7 @@ pub(crate) fn ingest_scorecard_activity(
     scorecard::flush_if_due(ingestor, db);
 
     let baseline_ingestor = &mut state.assistant_baseline_ingest;
+    let network_history_ingestor = &mut state.assistant_network_history_ingest;
     if assistant_learn_enabled {
         assistant::baseline::ingest(
             baseline_ingestor,
@@ -443,8 +444,30 @@ pub(crate) fn ingest_scorecard_activity(
             ts,
         );
         assistant::baseline::flush_if_due(baseline_ingestor, db);
+        assistant::network_history::observe_connections(
+            network_history_ingestor,
+            connections,
+            assistant_learn_enabled,
+            |key| {
+                activity
+                    .peek(key)
+                    .map(|item| instant_to_unix(item.first_seen))
+            },
+            |ip, country| {
+                if let Some(code) = geo.country_code(ip) {
+                    country.assign_uppercase_limited(code);
+                }
+            },
+            ts.saturating_mul(1000),
+        );
+        assistant::network_history::flush_if_due(
+            network_history_ingestor,
+            db,
+            ts.saturating_mul(1000),
+        );
     } else {
         baseline_ingestor.discard_pending();
+        network_history_ingestor.discard_pending();
     }
 }
 

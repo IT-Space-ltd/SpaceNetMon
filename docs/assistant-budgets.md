@@ -1,6 +1,6 @@
 # Assistant deterministic budget evidence
 
-This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement and the DT20 Store B measurement architecture, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
 
 ## Reproduction
 
@@ -64,6 +64,37 @@ The DT19 verification row reran the same harness at 2026-12-25 11:18:18 UTC agai
 | Physical SQLite including WAL/SHM | 2,010,336 bytes |
 
 The DT19 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. As with the AI16 measurements, the negative delta is noise-compatible evidence of no visible new continuous Assistant work rather than proof of a zero-cost counterfactual. The four Store A rows are the small isolated-fixture transitions observed by the harness, not a prescribed row count for real installations.
+
+## DT20 Store B external verification run
+
+The DT20 verification row reran the same harness at 2026-12-25 18:30:19 UTC against the just-built release binary (SHA-256 `eff01c45ed7108609a3e954eb89cb44b283e9555dca4da947bee8d519fb27849`, size 55,889,912 bytes). It passed the harness functional checks and `.devin/check-dt20-budget.py`. It measured:
+
+| DT20 measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 58.774 ms |
+| First populated content marker | 54.191 ms |
+| Final repeated-open visible measurements | 56.040 ms, 44.659 ms |
+| Final repeated-open content measurements | 51.539 ms, 39.936 ms |
+| Re-run click to coverage-database write detection | 0.289 s |
+| Re-run click to visible UI result badge detection | 0.292 s |
+| Whole-process CPU until UI result | 27.4% of one CPU for 0.292 s (about 0.08 CPU seconds) |
+| Scheduler events until UI result | 181.2/s over that short interval |
+| Paused closed-window means | 0.200% CPU, 6.49 scheduler events/s |
+| Paused open-window means | 0.300% CPU, 5.89 scheduler events/s |
+| Paused open-minus-closed delta | +0.100 percentage point, -0.598 scheduler events/s |
+| Repeated populated-open RSS deltas | 0 KiB, 0 KiB |
+| Coverage kinds/observations | 14 kinds, 180 observations |
+| Store B app/port/country/device rows | 8, 9, 0, 4 |
+| Store B network-history logical content | 1,076 bytes |
+| Baseline logical content | 264,853 bytes |
+| Total assistant logical content | 277,599 bytes |
+| Physical SQLite including WAL/SHM | 2,121,264 bytes |
+
+The DT20 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. As with the earlier measurements, the small positive CPU delta is whole-process noise-compatible evidence rather than assistant-only kernel attribution, and the negative scheduler-event delta is not proof of a zero-cost counterfactual. The Store B row counts are the small isolated-fixture observations made by the harness, not prescribed row counts for real installations.
+
+The connection-ingest hot path release evidence passed with exact output `DT20_HOT_PATH existing_avg_ns=267 existing_allocations=0 post_flush_avg_ns=346 post_flush_allocations=12000 post_flush_rounds=2000 churn_avg_ns=1052 churn_allocations=38400 churn_events=12800`. All three averages are below 5 µs per event. The enduring already-ingested socket allocated zero times; the post-flush and churn phases allocate only while recreating bounded pending/active map entries, with churn held to at most four allocations per event by the test. This is Linux release-build timing evidence on the verification host, not a cross-hardware guarantee.
+
+DT20 network history intentionally uses the same harness rather than a new performance thread or compile-time claim. The harness store summary counts `assistant_app_seen`, `assistant_app_port`, `assistant_country_seen`, and `assistant_device_history` and includes their logical bytes in `network_history_logical_bytes` plus total `logical_size_bytes`. `.devin/check-dt20-budget.py` applies the owner-required paused open-minus-closed limits. The focused library-only release test runs with `--no-default-features` so Cargo does not pull the generated `snm-app-ui` crate into a Store B measurement that never uses it; no `cfg(feature)` code exists in `snm-app`, so the measured network-history implementation is the same production code used by the normal default-feature application build.
 
 ## Fixture and coverage evidence
 
@@ -157,18 +188,21 @@ The measured run validates a live bounded store but does not artificially destro
 - baseline destinations expire 30 days after their last observation;
 - baseline hourly rows retain the current slot plus the preceding 335 slots (14 days total);
 - DT19 status-history rows expire after 90 days and are capped at 2,000 rows oldest-first;
+- DT20 application/port network-history rows expire 90 days after their last observation; device rows expire after 180 days; caps are 5,000 applications, 50 ports per application, 300 countries, and 500 devices;
 - each application retains at most 200 destination rows;
 - baseline findings require at least seven days and 200 connections;
-- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
+- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest network-history rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
 - deleting a baseline application row also removes child destination/hour rows.
 
-The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before status-history rows and feedback rows, clear/reset table boundaries, maturity thresholds, the AI16 full eviction-order regression test, and the DT19 transition/batching/restart/90-day-retention/2,000-row-cap/clear-gating tests. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
+The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before status-history rows and feedback rows, clear/reset table boundaries, maturity thresholds, the AI16 full eviction-order regression test, and the DT19 transition/batching/restart/90-day-retention/2,000-row-cap/clear-gating tests. DT20 adds focused ingestion, flush transaction, retention/cap eviction, clear/reset, restart-persistence, metadata-only-mtime, evaluator-matrix, upgrade empty-store, dismissal/mute/group, and firewall-unavailable tests. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
 
 ## Continuous-work architecture
 
 The Assistant has no model idle thread, inference helper, download task, chat session, cloud client, or Assistant-specific polling timer. Reviews are queued only by startup, explicit Re-run, and firewall/adblock/Scorecard state changes, coalesced by the one-minute throttle. Normal-behaviour baseline ingestion runs inside existing connection-ingest batches when applications are observed and flushes through the existing maintenance path; executable metadata uses a bounded per-file refresh cache rather than an independent filesystem scan or hashing. Opening the panel only displays already prepared state and does not queue a new review by itself.
 
 DT19 Store A preserves that architecture. Firewall/daemon/timed-rule observations are recorded inside the already existing firewall-status worker immediately after its existing status poll; remote list-update outcomes are recorded inside already existing update worker paths. Neither path adds a thread, IPC call, polling timer, or review trigger. Ordinary ticks compare small in-memory state and perform no SQLite write when unchanged; pending changes flush at most once per 60 seconds in one transaction, with a shutdown flush. The DT19 verification row reran the same Linux Xvfb budget harness as `.devin/gui-assistant-budget.sh .devin/verification/dt19-budget`; that harness counts `assistant_status_history` rows and includes their logical bytes in `assistant-budget.json`. Its paused open/closed CPU and scheduler-event rates are the row-specific idle CPU/wake-up evidence, and `.devin/check-dt19-budget.py` fails the row if the open-minus-closed rise exceeds 0.3 CPU percentage points or 2 scheduler events/s. The final external DT19 measurements are recorded above and passed that checker.
+
+DT20 Store B preserves the same architecture. Connection rows are observed only inside the existing scorecard/history ingest batch and inventory rows only inside the existing inventory refresh; there is no new scan, collector timer, review trigger, daemon/IPC call, or filesystem-content read. Metadata-only executable modification time is read once for a newly created application row. Observations are bounded in memory and flush at most once per 60 seconds in one transaction, with a shutdown flush. Learning-off discards pending rows immediately, while existing rows age out normally. The DT20 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt20-budget`; because the shared harness now counts Store B rows and logical bytes, `.devin/check-dt20-budget.py` can fail the row on missing accounting or excessive idle CPU/wake-up deltas.
 
 ## Interpretation limits
 
