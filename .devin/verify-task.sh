@@ -313,6 +313,35 @@ if [ "$ID" = "PF14" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/pf14-gui-assistant" || exit 1
 fi
 
+if [ "$ID" = "PF15" ]; then
+    run_step python3 -m py_compile ./.devin/check-pf15-macos-energy.py || exit 1
+    run_step python3 ./.devin/check-pf15-macos-energy.py || exit 1
+    run_step cargo fmt --manifest-path .devin/pf15-qos-probe/Cargo.toml --check || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --tests || exit 1
+    run_step cargo test --manifest-path .devin/pf15-qos-probe/Cargo.toml --lib -- --test-threads=1 || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --target x86_64-apple-darwin || exit 1
+
+    MACOS_CC=${SNM_MACOS_CC:-}
+    if [ -z "$MACOS_CC" ]; then
+        for candidate in x86_64-apple-darwin-cc x86_64-apple-darwin-clang; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+                MACOS_CC=$(command -v "$candidate")
+                break
+            fi
+        done
+    fi
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-apple-darwin'; then
+        if [ -n "$MACOS_CC" ] && [ -x "$MACOS_CC" ]; then
+            run_step env "CC_x86_64_apple_darwin=$MACOS_CC" cargo check -p snm-app --target x86_64-apple-darwin || exit 1
+        else
+            echo "PF15 explicit compile-evidence skip: x86_64-apple-darwin Rust target is installed, but no usable Darwin cross C compiler/SDK driver was found (SNM_MACOS_CC, x86_64-apple-darwin-cc, or x86_64-apple-darwin-clang); full snm-app macOS checking requires the Darwin C toolchain. The real control.rs macOS QoS branch was still cross-typechecked through the pure-Rust pf15-qos-probe."
+        fi
+    else
+        echo "PF15 explicit compile-evidence skip: x86_64-apple-darwin Rust target is not installed"
+    fi
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

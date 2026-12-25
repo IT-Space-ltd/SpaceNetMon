@@ -32,3 +32,6 @@ docs/archive/model-evaluation/__pycache__/
 !.devin/task-inputs/assistant/
 !.devin/task-inputs/catalog/
 !.devin/task-inputs/performance/
+
+# PF15 probe build output
+.devin/pf15-qos-probe/target/

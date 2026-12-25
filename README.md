@@ -125,6 +125,8 @@ The optional Overview card was not added because the current Overview layout is 
 
 The Scorecard table is capped at 1000 rendered rows, and the Network graph layout is capped at 500 nodes before separately bounded transient Internet-expansion cards. Large Scorecard results publish the first 50 rows and then fill in bounded event-loop chunks with explicit partial-progress text rather than presenting incomplete rows as final. Hidden Scorecard/UI row models are released and rebuilt from cached scoring state on return; graph layout is computed on its worker thread only when inputs change while the tab is visible. The baseline Linux Xvfb scale evidence is recorded in `.devin/QL08-FINAL.md`, and the current chunked Scorecard cold-open evidence is recorded in `.devin/PF12-SCORECARD-COLD-OPEN.md`. These use synthetic isolated rows/devices, whole-process memory measurements, and software-rendered X11 timing upper bounds; they are not Windows, macOS, FreeBSD, physical-display, or heterogeneous-LAN runtime evidence.
 
+Collector, firewall-status, threat-sync, and DNS-bypass workers use thread-local background priority where implemented: Linux per-thread nice +5 and macOS pthread Utility QoS. The macOS QoS path is compile-prepared but not runtime-validated from this Linux host. `docs/macos-energy-measurement.md` is the manual MacBook idle CPU/Energy Impact/`powermetrics` measurement kit; no macOS energy numbers are claimed until that kit is executed and reported.
+
 ## Build and run
 
 ```sh

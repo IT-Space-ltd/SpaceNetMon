@@ -92,19 +92,45 @@ pub fn notify_firewall_state_changed() {
 
 /// Lower the calling worker thread on Linux without any new dependency. Linux
 /// exposes nice values per thread in its current NPTL implementation; positive
-/// nice values do not require privileges. On other platforms this is a no-op
-/// because the process-wide POSIX meaning could lower the interactive UI too.
+/// nice values do not require privileges. The process-wide POSIX meaning is
+/// deliberately not used on platforms where it could lower the interactive UI too.
 #[cfg(target_os = "linux")]
 pub fn background_worker_priority() -> bool {
     unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) == 0 }
 }
 
+/// Lower the calling worker thread to macOS Utility quality of service. This
+/// pthread API is explicitly thread-local; it is not Grand Central Dispatch and
+/// does not change process-wide nice priority. Utility is intentionally less
+/// aggressive than Background so collector freshness, firewall-status handling,
+/// and synchronization retries are not starved below their existing cadences.
+#[cfg(target_os = "macos")]
+pub fn background_worker_priority() -> bool {
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) == 0 }
+}
+
 /// Background thread priority is implemented only for Linux per-thread nice
-/// semantics. Windows, macOS, FreeBSD, and other targets keep normal priority
-/// rather than risking a process-wide interactive-thread demotion.
-#[cfg(not(target_os = "linux"))]
+/// semantics and macOS per-thread pthread QoS. Windows, FreeBSD, and other
+/// targets keep normal priority rather than risking a process-wide
+/// interactive-thread demotion or adding a measurement-only dependency.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn background_worker_priority() -> bool {
     false
+}
+
+pub fn background_worker_priority_mechanism() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        "linux-per-thread-nice+5"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macos-pthread-qos-utility"
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        "normal-priority-no-platform-thread-api"
+    }
 }
 
 pub struct ControlState {
@@ -200,5 +226,41 @@ mod tests {
         assert!(control.set_hidden(true));
         assert!(control.wait_for_visibility_change(revision, Some(Duration::ZERO)));
         assert!(!control.set_hidden(true));
+    }
+
+    #[test]
+    fn priority_mechanism_names_the_platform_contract() {
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            background_worker_priority_mechanism(),
+            "linux-per-thread-nice+5"
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            background_worker_priority_mechanism(),
+            "macos-pthread-qos-utility"
+        );
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        assert_eq!(
+            background_worker_priority_mechanism(),
+            "normal-priority-no-platform-thread-api"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_background_priority_applies_to_the_calling_thread() {
+        let main_before = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        let worker = thread::spawn(|| {
+            let applied = background_worker_priority();
+            let worker_after = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+            (applied, worker_after)
+        });
+        let (applied, worker_after) = worker.join().expect("priority worker");
+        let main_after = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+
+        assert!(applied);
+        assert_eq!(worker_after, 5);
+        assert_eq!(main_after, main_before);
     }
 }
