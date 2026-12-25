@@ -139,6 +139,18 @@ Rules for the agent working this file:
 | PF13 | SQLite cache and optimize measurement | done | 2 | Done: SQLite cache/optimize measurement and implementation completed. Kept PRAGMA cache_size=-512 because the 4MiB cache improved the complete no-statistics read suite only 217.510 to 204.558ms (6.0%) while exact SQLite cache memory rose 3.603MiB and harness RssAnon 3724KiB; after statistics the cache delta was only 1.1%. Added Db optimize_startup PRAGMA optimize=0x10002 after open/schema/service seeding and optimize_periodic plain PRAGMA optimize at the existing UTC-day maintenance rollover, with no timer or per-write work. Full statistics improved the suite 13.7%, connection reads 49.3%, and threat snapshots 42.9%; documented the mixed 24h traffic regression 1.460 to 3.293ms from the redundant-index planner choice. First optimize cost 128.036ms, 24 dirty pages, +90112 database bytes, 34 stat1/734 stat4 rows; steady startup 52/56us and periodic 6/6us at 512/4096KiB. Explicit history/Scorecard/Assistant clear-reset paths refresh pre-existing statistics without creating them; WAL/NORMAL/schema/retention/corruption behavior unchanged. Added standalone offline synthetic 88MiB harness/analyzer/report, focused tests, verify hooks, AGENTS/.devin README/HANDOVER documentation. External verification PASS 2026-12-25T03:54:22+01:00: fmt PASS, workspace check 3.66s, workspace tests 1164 passed/0 failed/11 ignored/96 filtered across 23 targets, release build 6m00s, focused SQLite tests 1/1 each, five-repetition measurement/report PASS, cgroup peak 4096MiB; Windows snm-fw correctly skipped because firewall/core/daemon sources were unchanged. Caveats: Linux x86_64 bundled SQLite 3.55.0 warm synthetic offline evidence only, no non-Linux/cold-disk/larger-live-database/future-SQLite planner proof, first cost is not a worst-case bound, memory is not allocator-exact, stale statistics can remain after ordinary row deletions until later optimize, and SQLite cannot forensic-erase freelist/WAL bytes. |
 | PF14 | Split main rs into modules behavior unchanged | done | 5 | Done: main.rs split completed with behavior intended unchanged. main.rs reduced 23559 to 10567 lines; 323 free helper functions moved into 16 cohesive same-crate binary modules (feed_config, tray_status, adblock_ui, background_workers, assistant_panel, startup_workers, notifications_reports, scorecard_panel, connections_view, security_feeds, network_graph_view, firewall_catalog, tray_popover, rendering, help_format, details_panel). Shared private state/types/constants/tests/startup-callback-event-shutdown orchestration stayed root and snm-app-ui separation is unchanged. Added byte-for-byte reconstruction audit, copied-tree measurement/analyzer/report pipeline, verify hook, and AGENTS/HANDOVER/.devin documentation. External repair history: source-architecture tests were updated for split locations, the inherited scorecard thread-local was type-factored with a const initializer, and test-only cloned_ref_to_slice_refs code in collector/snm-fw was corrected; no runtime scoring/firewall/daemon/card/golden/threading/callback behavior change was intended. External verification PASS 2026-12-25T07:37:37+01:00: fmt PASS, workspace check 33.39s, workspace tests 1164 passed/0 failed/11 ignored/96 filtered across 23 targets, Windows snm-fw check 0.58s, release build 8m13s, split audit PASS, measurement/report PASS, clippy PASS 44.05s, Scorecard/Network graph/Assistant Xvfb smokes PASS, cgroup peak 4096MiB. Measurements: clean check 192.991 to 190.822s, test compile 279.168 to 280.367s, incremental 1.251 to 1.234s, release 576.047 to 578.608s; max RSS essentially flat (test 3943.4 to 3943.0MiB, release 3829.3 to 3905.3MiB); raw cgroup peaks are invalid per-operation because memory.peak was cumulative-no-reset. Targeted release binary grew 52,214,136 to 55,926,392 bytes (+3,712,256/+7.1097%), a significant unattributed size increase explicitly documented; do not treat the split as size-neutral. cargo-nextest, linker changes, and sccache were evaluated and not adopted. Caveats: Linux x86_64 rustc 1.99 one-repetition/Xvfb evidence only, same-crate split means Cargo still compiles one binary crate, startup/event-dispatch main and the Slint expansion remain bottlenecks, and there is no non-Linux/physical-compositor/cold-cache proof. |
 | PF15 | macOS idle energy and CPU measurement | pending | 0 |  |
+| DT19 | Assistant status history and protection evaluators | pending | 0 |  |
+| DT20 | Assistant network history and app evaluators | pending | 0 |  |
+| DT21 | Assistant rolling windows and rate evaluators | pending | 0 |  |
+| DT22 | Assistant daily counters and threat evaluators | pending | 0 |  |
+| DT23 | Assistant fact plumbing evaluators | pending | 0 |  |
+| DT24 | Retire duplicate assistant cards and regenerate reports | pending | 0 |  |
+| DT25 | Batch three assistant card wording | blocked-manual | 0 | blocked-manual pending owner-supplied Batch 3 wording approval; Devin must not invent card text |
+| DT26 | DNS behaviour assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT27 | Network device assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT28 | App health assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT29 | Assistant protection checklist section | pending | 0 |  |
+| SX08 | Scorecard context lines and score explanations | pending | 0 |  |
 
 ## Task details
 
@@ -1944,3 +1956,179 @@ Required prepared artifacts:
 Required measurement report fields for the owner's MacBook: macOS version/hardware/power state, app version/commit, visible/hidden idle CPU percent, Energy Impact, `powermetrics` package/CPU wakeups where available, thread wakeup breakdown if available, memory/energy comparison before and after PF09-PF14, and exact command output summaries.
 
 Verification possible here: macOS cross-compile/check where the repository already supports it, Linux regression tests for any shared worker-priority abstraction, standard external verification, and documentation accuracy review. Do not claim real macOS numbers. After artifacts are committed/pushed, set the row `blocked-manual` with exact evidence that only owner execution on a MacBook remains, unless a real macOS runtime is somehow available and documented.
+
+### DT19
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT19.
+
+Implement Store A, status history, plus evaluators R07, R08, R09 and D02.
+
+Required storage: `assistant_status_history(id INTEGER PK, ts_ms INTEGER, source TEXT, subject TEXT, state TEXT, reason_code TEXT, detail_int INTEGER)` with index `(source, ts_ms)`. Sources are exactly `firewall_enabled`, `daemon_reachable`, `rule_expiry`, `list_update`, `integrity_check`; states are `on`, `off`, `ok`, `fail`, `expired`, `unavailable`; reason codes are fixed enums and never free text/path/domain. Write only on state change plus one startup-state row. Retention 90 days, cap 2,000 rows oldest-first, reads through a small in-memory snapshot refreshed after writes.
+
+Verify then use existing status structures for firewall enabled, daemon reachability, temporary-rule expiry transitions, and list-update outcomes/reason codes. Implement the exact facts in the source: firewall off since, optional pause end only if already modelled, daemon unreachable since, recently expired rules, per-list consecutive failure/last failure/reason, and startup grace.
+
+Implement R07 firewall off at least 10 minutes, R08 daemon unreachable at least 5 minutes, R09 temporary rules expired within 24 hours, and D02 list update failures at least 3 consecutive, with the exact exclusions in the source. R09 evidence is limited to counts and existing display names. Do not invent wording or card text; evaluators must use existing approved card text. If a fact is absent, return unavailable and document it.
+
+Store A is app-state history and therefore must keep writing even when Learn normal behaviour is off. Clear learned data empties it. Tests must cover writer transitions, retention/cap, restart persistence, gating, clear, and the standard evaluator matrix. Golden renders for existing approved cards remain byte-locked.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT20
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT20.
+
+Implement Store B, network history, plus evaluators T05 and T06.
+
+Tables exactly as specified in the source: `assistant_app_seen`, `assistant_app_port`, `assistant_country_seen`, and `assistant_device_history`, with exact caps/retention. Use the exact Scorecard/baseline `app_key` normalization. Update bounded in-memory maps on the existing collector/inventory paths and flush every 60 seconds in one transaction. Read executable mtime once when an app is first seen using metadata only; never read file contents. Store NULL when unreadable. Stop writing immediately when Learn normal behaviour is off; existing rows age out normally. Clear learned data empties every Store B table.
+
+Because no pre-upgrade history exists, expose and enforce `history_since_ms`; T05/T06 must not fire during the first 7 days after the store is created. Implement facts for first-ever-seen, executable install/update mtime, ports seen, and history age.
+
+Implement T05 and T06 exactly: T05 fires for apps first seen within 24 hours only after the store itself is at least 7 days old, suppressed for catalog-identified just-installed/updated apps as specified. T06 fires for a port not seen during the prior 30 days only when the app has at least 14 days of history, suppressed for catalog-expected or user-allowed ports after verifying what catalog schema actually provides. Do not guess missing catalog classes/columns.
+
+Tests: standard evaluator matrix, upgrade/empty-store 1000-app no-fire scenario, eviction, metadata-only behavior, learning-off and clear behavior, restart persistence, performance budget. The device-history table is populated from existing inventory refresh only, never a new scan.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT21
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT21.
+
+Implement bounded in-memory rolling windows plus evaluators T04 and T07. No new database table and no new thread/timer.
+
+T07 window: per app, ring of the most recent 600 `(timestamp_ms, destination_host_or_ip)` entries, distinct destinations over 10 minutes, cap 300 apps with least-recently-active eviction. Evaluate once per Assistant review, not per connection.
+
+T04 window: per `(app_key, destination)`, 60 one-minute counters for blocked attempts over the last hour, cap 2,000 pairs. First verify where blocked events originate. Because blocked-history counts are throttled aggregates, increment where each blocked event is first seen, not from the aggregate row. If no trustworthy origin exists, document/block only the affected card scope rather than guessing.
+
+Every fact must include `window_covered_ms`; evaluators fire only once coverage is at least the full window. After restart nothing fires until the window is full again. Implement T04 at 20 blocked attempts/60 minutes and T07 at 40 distinct destinations/10 minutes, with exact exclusions in the source. Verify whether a silent-block flag and catalog background classes exist; skip only unavailable exclusion clauses with explicit notes, never invent facts.
+
+Tests: window arithmetic, eviction, restart honesty, standard evaluator matrix, sensitivity scaling, and a hot-path microbenchmark proving the 5 µs/event budget.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT22
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT22.
+
+Implement Store C, daily counters, plus evaluators D03, T02, T01 and T10.
+
+Tables exactly as specified: `assistant_domain_daily` and `assistant_threat_daily`, 7-day retention, exact row caps and eviction. Increment bounded in-memory maps from existing DNS resolver and threat-hit callbacks only after verifying where `BlacklistHit` and `QueryLogEntry` are created. Flush every 60 seconds in one transaction. Stop writing when Learn normal behaviour is off. Clear learned data empties both tables.
+
+Implement exact facts for per-domain blocked 24h/listed 7d, outbound/inbound threat count/list name, and `history_since_ms`. Nothing fires until the required recorded window exists. Verify list-id/list-name mapping and whether list-confidence metadata exists. Low-confidence or user-allowlisted targets suppress cards only where the facts truly exist; document any unavailable suppression honestly.
+
+Evaluators: D03 at 500+ blocked lookups/24h for one domain; T02 for listed-domain lookup with exact 7-day count; T01 for outbound listed target with known list/count; T10 for inbound listed target with known list/count. Use exact UTC-day rollover behavior.
+
+Tests: count integrity equals event count, cap eviction, UTC rollover, restart persistence, learning-off/clear behavior, missing fact behavior, allowlist behavior, sensitivity scaling, and hot-path 5 µs budget.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT23
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT23.
+
+Implement fact plumbing and evaluators R14, R16, T09 and T12.
+
+R16: use the existing catalog port table (`port, protocols, purpose, cleartext, usually_internal`) after verifying its exact shape. Expose rule service name from catalog purpose. Fire only when a catalog row exists, the rule is inbound and open to all interfaces/sources, and the port is in the verified existing high-risk port list in `rules_policy.rs`; no catalog row means no firing.
+
+T09: fire only for verified cleartext-port catalog rows, non-private/non-local/non-loopback destinations using existing classification, non-updater catalog class if such class data exists, and connections inside the review window. Port alone does not prove plaintext; do not alter wording. DT25 will supply exact owner wording. Until then use only existing approved card text/evaluator paths.
+
+T12: use the verified SX02 score-history accessor. Expose previous score/band/timestamp. Fire only when band worsens compared with an entry at least 24 hours old and the item currently exists; do not fire if the user marked looks fine after that entry.
+
+R14: on the review worker only, metadata-check at most 200 rule program paths with a total 2 second budget; overflow paths are unknown. Never fire for removable/network storage or permission errors; fire only for clean not-found on fixed local drives. Implement platform exclusions exactly as specified.
+
+Tests: temporary file fixtures for R14, mock catalog rows for R16/T09, score-history fixtures for T12, missing facts, worker-budget behavior, and the standard evaluator matrix.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT24
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT24.
+
+Retire T08 and T11 as duplicates and regenerate reports after DT19-DT23. In the coverage generator mark T08 as `retired-duplicate` pointing to T16 and T11 as `retired-duplicate` pointing to T23, exactly as the owner specified. Keep card text in `cards.json` byte-locked/unchanged and mark the retired cards not-to-be-evaluated.
+
+Regenerate `docs/assistant-fact-report.md` and `docs/assistant-coverage-report.md`. Update stale “24 deferred” statements in `docs/assistant.md`. Expected owner counts after DT19-DT23 are 152 implemented, 2 retired, 6 deferred, total 160, with D04, D05, D08, L01, L02 and L03 still deferred with exact missing-fact reasons. Verify these counts against the actual generator output; if reality differs, report exact evidence rather than forcing the number.
+
+No evaluator or card-text changes belong in this row beyond retirement metadata/reporting.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+Dependency/ambiguity note recorded during queueing: the owner summary says “T08 and T11 are retired as duplicates of T16 and T23”, which naturally reads as T08 → T16 and T11 → T23, but the detailed DT24 text parenthetically says “T08 → T16, T23 → T11”. Do not guess. Before implementing the retirement pointers, inspect existing card/evaluator evidence and ask the owner for a canonical decision if the evidence does not make the direction unambiguous.
+
+### DT25
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT25.
+
+This row is intentionally `blocked-manual` until the owner supplies and approves Batch 3 card wording. Devin must not write or invent card text. The owner will send wording in rounds of five using the DT14-style approval format. The row covers deferred-card refreshes plus new Y/K/N/H cards described in DT26-DT28.
+
+Already decided wording constraints: T09 and K04 must say “usually” and “no name was recorded”, never “is”; Y05 must say “similar to”, never “fake”. Labels `If you allow it`, `If you block it`, and `If you ignore this` apply where relevant.
+
+When owner approval arrives, record exact hashes/files as with DT14, validate placeholders and forbidden words, create separate golden files for new cards, keep existing approved cards byte-locked, and only then unblock DT26-DT28. Until then do not implement this row.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT26
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT26. This row is blocked until DT25 owner-approved wording exists.
+
+Implement DNS behaviour evaluators PB-Y01 through PB-Y06 using verified resolver `QueryLogEntry` data. First verify exact result strings, retained-log size, platform attribution, and which platforms populate `client_process_name`/`client_exe`. Per-app cards Y01, Y02, Y04 and Y06 return unavailable without app attribution. Y03 may use whole-computer attribution when process attribution is unavailable.
+
+Implement exact triggers/exclusions from the source: very long names, unusual TXT/NULL/ANY types, many NXDOMAIN names, random-looking high-entropy labels, look-alike names at edit distance 1, and mostly-blocked app lookup ratios. Implement Shannon entropy and edit distance inline with fixed unit-test vectors; no new crate. Maintain the small fixed CDN suffix constant exactly as an implementation constant, not user-visible prose. Verify catalog expected domains/classes before using exclusions.
+
+Severity/visibility: Y05 low and High-sensitivity-only; Y03 low; the rest medium, subject to existing sensitivity/group/mute/dismiss rules. Do not write card text; use only DT25-approved wording.
+
+Tests: hand-made resolver-log fixtures per card, boundary/sensitivity tests, entropy/edit-distance fixed expected values, unattributed entries never firing per-app cards, group off/mute/dismiss, golden renders, performance budget, and coverage generation.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT27
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT27. This row is blocked until DT25 owner-approved wording exists; it also depends on DT20 history.
+
+Implement network/device evaluators PB-K01 through PB-K04 and PB-N26 through PB-N28 exactly as specified.
+
+Verify first whether the collector knows connection start time. If not, K01 returns unavailable and only that card scope is marked blocked-manual with exact missing-fact evidence; continue the rest. Implement K01 long-open connection only when start time exists and catalog always-on class exclusion is verified. K02 uses existing connection-table counts. K03 uses Store B country history and does not fire until history is at least 7 days old. K04 uses DNS-cache absence for at least 5 destinations per app and is High-sensitivity-only.
+
+N26-N28 use `assistant_device_history` refreshed only from existing inventory refresh, never a new scan. Implement changed-port detection, stale forwarding-rule address detection when device `last_ip` changes, and device-not-seen-for-30-days detection. Verify existing device-rule shape before matching.
+
+Tests: standard evaluator matrix plus fixtures for device IP change, added port, silent device, unavailable connection start time, no hostname cache, sensitivity, group off, mute/dismiss, and golden renders. Do not write card text.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT28
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT28. This row is blocked until DT25 owner-approved wording exists; it also depends on DT19 Store A.
+
+Implement app-health evaluators PB-H01 through PB-H06 exactly as specified, after verifying available facts.
+
+H01 uses packet-capture availability/drop-counter status; if no drop counter exists implement only the unavailable part. H02 uses GeoIP file metadata age/missing state. H03 uses catalog build/version date. H04 uses existing Assistant size accounting at 90 percent of the 10 MiB bound. H05 uses integrity-check failures recorded in Store A. H06 uses free space in the data folder under 500 MB only if an existing facility/dependency supports it; if none exists, do not add a crate and mark only H06 blocked-manual.
+
+Implement `PRAGMA quick_check` at most once every 7 days, in the existing background worker, only when idle/no scan is in progress, never at startup, and record the fixed result in Store A `integrity_check`. This must not become a new timer/thread.
+
+Tests: old/new file-time fixtures, injected failing integrity check, unavailable capture/drop fact, missing GeoIP/catalog facts, boundary at 90 percent/500 MB, standard evaluator matrix, golden renders, and documentation updates. Do not write card text.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### DT29
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT29.
+
+Implement the Protection checklist as a read-only section at the top of the Assistant panel. It is not a finding/card system and creates no scoring, findings, or new facts.
+
+Rows exactly: Firewall, Default policy, Threat blocking, Ad blocking, Encrypted DNS, Connection inspection. Each row shows a keyed label, one of On/Off/Not available, and a button opening the relevant existing Settings tab/navigation target. State comes only from existing facts/status: firewall status, inbound policy/outbound mode, threat-list enablement, adblock status, resolver setting, TLS-inspection status. Do not infer unavailable state.
+
+No card wording is involved. Labels/states are keyed user-visible strings and forbidden-word lint applies to new text. Update `docs/assistant.md`. Include a golden snapshot/test of the Slint property values and GUI smoke evidence through external verification. Preserve Assistant panel performance and do not add polling.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
+
+### SX08
+
+Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 SX08.
+
+Implement Scorecard additions with zero score impact and no new scoring factors.
+
+Add detail context lines only when the underlying fact is available: also used by N other applications, seen on N days, connection open duration hidden when unavailable, traffic in last 24 hours hidden when unavailable, and network-owner type only from exact keyword matching on owner name (hosting/cloud/CDN/ISP), otherwise hidden. Verify the exact sources. These lines are context only and must not affect score.
+
+Add “what would change this score” lines generated at runtime from the actual scoring weights/weight(id), never recomputed or hard-coded so they cannot drift. Include reducers R01-R03. Add the app summary line above the per-app roll-up: highest band, number to review, number new this week, using existing roll-up data.
+
+Required proof: numbers shown come from scoring code; a test asserts listed factor weights sum to the item score; existing SX01-SX07 golden score tests remain unchanged/passing; no weights/bands/card text/firewall behavior change. Update docs and use keyed strings for new user-visible text.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
