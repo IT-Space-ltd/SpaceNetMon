@@ -2713,7 +2713,7 @@ mod tests {
                 LINUX_NFT_TABLE,
                 &[],
                 FirewallInputPolicy::Drop,
-                &[service.clone()],
+                std::slice::from_ref(&service),
             )
             .is_err()
         );
@@ -2743,10 +2743,10 @@ mod tests {
             protocol: None,
             ..Default::default()
         };
-        let script = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
+        let script = render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap();
         assert!(script.contains("ct state new"));
         assert!(script.contains("counter queue num 100 bypass"));
-        let mark = block_rule_log_marks(&[rule.clone()])["ask"];
+        let mark = block_rule_log_marks(std::slice::from_ref(&rule))["ask"];
         assert!(
             script.contains(&format!("meta mark set {mark:#x}")),
             "non-application Ask rules need exact prompt attribution marks:\n{script}"
@@ -2863,7 +2863,7 @@ mod tests {
             protocol: None,
             ..Default::default()
         };
-        let dormant = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
+        let dormant = render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap();
         assert!(!dormant.contains("queue num 101"));
         rule.remote_host = None;
         rule.program = Some("/usr/bin/test".into());

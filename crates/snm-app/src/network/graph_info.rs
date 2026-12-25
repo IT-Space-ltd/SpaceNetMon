@@ -640,14 +640,15 @@ mod tests {
     #[test]
     fn hover_text_is_constructed_only_in_the_hover_callback() {
         let main_source = include_str!("../main.rs");
+        let graph_view_source = include_str!("../network_graph_view.rs");
         assert!(main_source.contains("on_network_graph_node_hover_changed"));
         assert!(main_source.contains("graph_info::hover_text"));
-        let start = main_source
+        let start = graph_view_source
             .find("fn update_network_graph_model")
             .expect("graph model updater exists");
-        let rest = &main_source[start..];
+        let rest = &graph_view_source[start..];
         let end = rest
-            .find("\nfn prune_network_graph_manual_positions")
+            .find("fn prune_network_graph_manual_positions")
             .expect("graph model updater end exists");
         let updater = &rest[..end];
         assert!(!updater.contains("hover_text"));

@@ -486,7 +486,8 @@ mod tests {
     #[test]
     fn graph_and_list_selection_share_one_selection_path() {
         let main_source = include_str!("../main.rs");
-        assert!(main_source.contains("fn select_network_graph_device("));
+        let graph_view_source = include_str!("../network_graph_view.rs");
+        assert!(graph_view_source.contains("fn select_network_graph_device("));
         assert!(main_source.contains("app.on_network_graph_node_clicked"));
         assert!(main_source.contains("app.on_network_graph_list_row_clicked"));
         assert!(

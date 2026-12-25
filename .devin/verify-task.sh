@@ -295,6 +295,24 @@ if [ "$ID" = "PF13" ]; then
     run_step grep -q 'PRAGMA optimize=0x10002' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
 fi
 
+if [ "$ID" = "PF14" ]; then
+    run_step bash -n ./.devin/measure-pf14-build.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf14-build.py ./.devin/check-pf14-split.py || exit 1
+    run_step python3 ./.devin/check-pf14-split.py || exit 1
+    run_step grep -q '^mod details_panel;' crates/snm-app/src/main.rs || exit 1
+    run_step grep -q 'path = "../snm-app-ui"' crates/snm-app/Cargo.toml || exit 1
+    run_step ./.devin/measure-pf14-build.sh "$ROOT/.devin/verification/pf14-build" || exit 1
+    run_step python3 ./.devin/analyze-pf14-build.py "$ROOT/.devin/verification/pf14-build" "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'cargo nextest, faster linker, and sccache evaluation' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'Remaining build bottlenecks and caveats' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/pf14-gui-scorecard" || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/pf14-gui-network" || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/pf14-gui-assistant" || exit 1
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

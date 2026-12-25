@@ -1179,6 +1179,29 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
 mod tests {
     use super::*;
 
+    fn main_and_split_module_source() -> String {
+        [
+            include_str!("../main.rs"),
+            include_str!("../feed_config.rs"),
+            include_str!("../tray_status.rs"),
+            include_str!("../adblock_ui.rs"),
+            include_str!("../background_workers.rs"),
+            include_str!("../assistant_panel.rs"),
+            include_str!("../startup_workers.rs"),
+            include_str!("../notifications_reports.rs"),
+            include_str!("../scorecard_panel.rs"),
+            include_str!("../connections_view.rs"),
+            include_str!("../security_feeds.rs"),
+            include_str!("../network_graph_view.rs"),
+            include_str!("../firewall_catalog.rs"),
+            include_str!("../tray_popover.rs"),
+            include_str!("../rendering.rs"),
+            include_str!("../help_format.rs"),
+            include_str!("../details_panel.rs"),
+        ]
+        .concat()
+    }
+
     fn finding_for_test(subject: &str) -> Finding {
         Finding::new(
             super::super::findings::FindingKind::new("PB-R01").expect("valid kind"),
@@ -1973,6 +1996,9 @@ mod tests {
         let ui_source = include_str!("../ui.rs");
         let panel_source = include_str!("../assistant_review_panel.slint");
         let main_source = include_str!("../main.rs");
+        let assistant_panel_source = include_str!("../assistant_panel.rs");
+        let help_source = include_str!("../help_format.rs");
+        let application_source = main_and_split_module_source();
         assert!(ui_source.contains("text: \"Assistant\";"));
         assert!(!ui_source.contains("text: \"AI\";"));
         assert!(ui_source.contains("if root.assistant_badge_text != \"\": Rectangle"));
@@ -2020,21 +2046,25 @@ mod tests {
         assert!(main_source.contains("app.on_assistant_glossary_link_activated({"));
         assert!(main_source.contains("app.on_assistant_glossary_row_requested({"));
         assert!(main_source.contains("assistant::glossary::embedded_glossary()"));
-        assert!(main_source.contains("\"Assistant help\""));
+        assert!(help_source.contains("\"Assistant help\""));
         assert!(main_source.contains("show_help_details(&app, 100, icon)"));
         assert!(main_source.contains("let tab = if app.get_assistant_review_visible()"));
-        assert!(main_source.contains("app.set_current_tab(9);"));
+        assert!(assistant_panel_source.contains("app.set_current_tab(9);"));
         assert!(
-            main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
+            assistant_panel_source
+                .contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
         );
         assert!(!ui_source.contains("assistant_enable_summaries"));
-        assert!(!main_source.contains("app.on_assistant_enable_summaries({"));
+        assert!(!application_source.contains("app.on_assistant_enable_summaries({"));
     }
 
     #[test]
     fn settings_category_seven_is_assistant_without_moving_existing_indexes() {
         let ui_source = include_str!("../ui.rs");
         let main_source = include_str!("../main.rs");
+        let assistant_panel_source = include_str!("../assistant_panel.rs");
+        let connections_source = include_str!("../connections_view.rs");
+        let application_source = main_and_split_module_source();
         assert!(ui_source.contains(
             "settings_titles: [\"General\", \"Network\", \"Threat intelligence\", \"Adblock lists\", \"Data & storage\", \"Scorecard\", \"Network graph\", \"Assistant\", \"About\"]"
         ));
@@ -2056,14 +2086,14 @@ mod tests {
         assert!(!ui_source.contains("assistant_threads_changed"));
         assert!(!ui_source.contains("assistant_idle_unload_changed"));
         assert!(main_source.contains("app.on_assistant_review_changed({"));
-        assert!(!main_source.contains("app.on_assistant_model_changed({"));
-        assert!(!main_source.contains("app.on_assistant_download_model({"));
-        assert!(!main_source.contains("app.on_assistant_remove_model({"));
-        assert!(!main_source.contains("app.on_assistant_cancel_model_download({"));
-        assert!(!main_source.contains("model_package::"));
-        assert!(!main_source.contains("model_helper::"));
-        assert!(!main_source.contains("app.on_assistant_threads_changed({"));
-        assert!(!main_source.contains("app.on_assistant_idle_unload_changed({"));
+        assert!(!application_source.contains("app.on_assistant_model_changed({"));
+        assert!(!application_source.contains("app.on_assistant_download_model({"));
+        assert!(!application_source.contains("app.on_assistant_remove_model({"));
+        assert!(!application_source.contains("app.on_assistant_cancel_model_download({"));
+        assert!(!application_source.contains("model_package::"));
+        assert!(!application_source.contains("model_helper::"));
+        assert!(!application_source.contains("app.on_assistant_threads_changed({"));
+        assert!(!application_source.contains("app.on_assistant_idle_unload_changed({"));
         assert!(main_source.contains("app.on_assistant_restore_dismissed({"));
         assert!(main_source.contains("app.on_assistant_reset_data({"));
         assert!(main_source.contains("app.on_assistant_learn_changed({"));
@@ -2072,11 +2102,13 @@ mod tests {
         assert!(
             main_source.contains("assistant::settings::set_learn_normal_enabled(&db, enabled)")
         );
-        assert!(main_source.contains("assistant::baseline::ingest("));
-        assert!(main_source.contains("assistant::baseline::flush_if_due(baseline_ingestor, db)"));
+        assert!(connections_source.contains("assistant::baseline::ingest("));
+        assert!(
+            connections_source.contains("assistant::baseline::flush_if_due(baseline_ingestor, db)")
+        );
         assert!(main_source.contains("assistant::baseline::flush_on_exit("));
         assert!(main_source.contains("assistant::baseline::clear_learned_data(&db)"));
-        assert!(!main_source.contains("assistant::settings::set_model_enabled"));
+        assert!(!application_source.contains("assistant::settings::set_model_enabled"));
         assert!(ui_source.contains("root.assistant_sensitivity_selected(self.current-index)"));
         assert!(ui_source.contains("model: [\"Low\", \"Normal\", \"High\"];"));
         assert!(ui_source.contains("root.assistant_group_toggled(index, value)"));
@@ -2110,7 +2142,8 @@ mod tests {
         assert!(main_source.contains("if !state.assistant_review_enabled {"));
         assert!(main_source.contains("state.assistant_throttle.clear_pending();"));
         assert!(
-            main_source.contains("app.set_assistant_last_review_text(\"Review is off\".into());")
+            assistant_panel_source
+                .contains("app.set_assistant_last_review_text(\"Review is off\".into());")
         );
     }
 

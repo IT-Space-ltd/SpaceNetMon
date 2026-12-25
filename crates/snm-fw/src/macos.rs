@@ -1764,7 +1764,7 @@ mod tests {
             ..Default::default()
         };
         let text = render_pf_anchor(
-            &[rule.clone()],
+            std::slice::from_ref(&rule),
             FirewallInputPolicy::Drop,
             &[],
             FirewallMode::SilentDeny,

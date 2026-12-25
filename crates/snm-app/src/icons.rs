@@ -3733,21 +3733,36 @@ mod tests {
 
     #[test]
     fn category_glyph_rows_are_wired_in_ui_and_builders() {
-        let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-            .expect("main.rs must be readable");
-        let compact = main
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .collect::<String>();
+        let compact_source = |source: &str| {
+            source
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect::<String>()
+        };
+        let rendering =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/rendering.rs"))
+                .expect("rendering.rs must be readable");
+        let rendering_compact = compact_source(&rendering);
         for required in [
             "category_icon:group_category_icon",
             "category_icon:row_category_icon",
+        ] {
+            assert!(
+                rendering_compact.contains(required),
+                "missing row category wiring {required}"
+            );
+        }
+        let adblock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/adblock_ui.rs"))
+                .expect("adblock_ui.rs must be readable");
+        let adblock_compact = compact_source(&adblock);
+        for required in [
             "icons::category_icon(&found.category)",
             ".map(icons::category_icon)",
         ] {
             assert!(
-                compact.contains(required),
-                "missing row category wiring {required}"
+                adblock_compact.contains(required),
+                "missing adblock category wiring {required}"
             );
         }
         let firewall =

@@ -2034,10 +2034,10 @@ mod tests {
         };
         let mut cache = super::SocketOwnershipCache::default();
         let now = std::time::Instant::now();
-        assert!(cache.scan_needed(&[key.clone()], now));
+        assert!(cache.scan_needed(std::slice::from_ref(&key), now));
         cache.entries.insert(key.clone(), vec![42]);
         cache.validated_at = Some(now);
-        assert!(!cache.scan_needed(&[key.clone()], now));
+        assert!(!cache.scan_needed(std::slice::from_ref(&key), now));
 
         let unknown = super::SocketOwnershipKey {
             inode: 11,
