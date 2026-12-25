@@ -903,6 +903,7 @@ struct AppState {
     assistant_learn_enabled: bool,
     assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor,
     assistant_network_history_ingest: assistant::network_history::AssistantNetworkHistoryIngestor,
+    assistant_daily_counter_ingest: assistant::daily_counters::AssistantDailyCounterIngestor,
     assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_clear_learned_clicked_at: Option<std::time::Instant>,
@@ -1074,6 +1075,8 @@ impl AppState {
             assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor::new(),
             assistant_network_history_ingest:
                 assistant::network_history::AssistantNetworkHistoryIngestor::new(),
+            assistant_daily_counter_ingest:
+                assistant::daily_counters::AssistantDailyCounterIngestor::default(),
             assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows::new(),
             assistant_reset_clicked_at: None,
             assistant_clear_learned_clicked_at: None,
@@ -6200,6 +6203,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if !enabled {
                 state.assistant_baseline_ingest.discard_pending();
                 state.assistant_network_history_ingest.discard_pending();
+                state.assistant_daily_counter_ingest.discard_pending();
                 state.assistant_rolling_windows.clear();
             }
             app.set_assistant_settings_status_text(
@@ -6410,6 +6414,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
                     state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_daily_counter_ingest.discard_pending();
                     state.assistant_rolling_windows.clear();
                     state.assistant_reset_clicked_at = None;
                     app.set_assistant_reset_confirm(false);
@@ -6418,7 +6423,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
-                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
+                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, daily DNS rows: {}, daily threat rows: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
                         stats.baseline_apps,
                         stats.baseline_destinations,
                         stats.baseline_hourly_rows,
@@ -6426,6 +6431,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         stats.network_ports,
                         stats.network_countries,
                         stats.network_devices,
+                        stats.daily_domain_rows,
+                        stats.daily_threat_rows,
                         stats.dismissals,
                         stats.app_mutes,
                         stats.cache_entries,
@@ -6483,7 +6490,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.assistant_clear_learned_clicked_at = Some(now);
                 app.set_assistant_clear_learned_confirm(true);
                 app.set_assistant_settings_status_text(
-                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, assistant status history, and memory-only rolling observations."
+                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, assistant status history, daily DNS/threat counters, and memory-only rolling observations."
                         .into(),
                 );
                 return;
@@ -6492,18 +6499,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
                     state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_daily_counter_ingest.discard_pending();
                     state.assistant_rolling_windows.clear();
                     state.assistant_clear_learned_clicked_at = None;
                     app.set_assistant_clear_learned_confirm(false);
                     let message = format!(
-                        "Cleared learned normal-behaviour, network-history, assistant status-history, and memory-only rolling observation data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        "Cleared learned normal-behaviour, network-history, assistant status-history, daily DNS/threat counters, and memory-only rolling observation data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, daily DNS rows: {}, daily threat rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
                         stats.apps,
                         stats.destinations,
                         stats.hourly_rows,
                         stats.network_apps,
                         stats.network_ports,
                         stats.network_countries,
-                        stats.network_devices
+                        stats.network_devices,
+                        stats.daily_domain_rows,
+                        stats.daily_threat_rows
                     );
                     db.log_event("assistant", &message);
                     refresh_assistant_local_data_status(&app, &db);
@@ -7940,6 +7950,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             .into(),
                         );
+                        {
+                            let mut state = state.borrow_mut();
+                            let threat_sources = Arc::clone(&state.threat_indicator_sources);
+                            let learn_enabled = state.assistant_learn_enabled;
+                            state
+                                .assistant_daily_counter_ingest
+                                .observe_inbound_blocked_history(
+                                    &status.blocked,
+                                    &threat_sources,
+                                    learn_enabled,
+                                    assistant::network_history::now_unix_ms(),
+                                );
+                            let _ = state
+                                .assistant_daily_counter_ingest
+                                .flush_if_due(&db, assistant::network_history::now_unix_ms());
+                        }
                         // Kernel-attributed threat hits arrive as deltas keyed
                         // by canonical indicator value; map them through the
                         // canonical row index and batch the usage updates so
@@ -8710,6 +8736,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app_state.assistant_adblock_state_known = true;
                         app_state.assistant_adblock_status_available = true;
                         apply_adblock_status(&app, &status, load_personal, Some(&mut app_state));
+                        let assistant_learn_enabled = app_state.assistant_learn_enabled;
+                        app_state
+                            .assistant_daily_counter_ingest
+                            .observe_adblock_status(&status, assistant_learn_enabled);
+                        let _ = app_state
+                            .assistant_daily_counter_ingest
+                            .flush_if_due(&db, assistant::network_history::now_unix_ms());
                         drop(app_state);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
                         if status.encrypted_dns.enabled && !dns_error.is_empty() {
@@ -9088,6 +9121,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &db,
                         now.saturating_mul(1000),
                     );
+                    let _ = state
+                        .assistant_daily_counter_ingest
+                        .flush_if_due(&db, now.saturating_mul(1000));
                     {
                         let state = &mut *state;
                         prune_network_graph_manual_positions(
@@ -9411,6 +9447,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             &db,
             assistant::network_history::now_unix_ms(),
         );
+        let _ = state
+            .assistant_daily_counter_ingest
+            .flush(&db, assistant::network_history::now_unix_ms());
         let _ = assistant::status_history::flush_status_history_now(
             &db,
             assistant::status_history::now_unix_ms(),

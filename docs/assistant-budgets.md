@@ -1,6 +1,6 @@
 # Assistant deterministic budget evidence
 
-This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, the DT22 Store C measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
 
 ## Reproduction
 
@@ -128,6 +128,39 @@ The rolling hot-path release evidence passed with exact output `DT21_HOT_PATH ex
 
 DT21 rolling windows intentionally use the same harness rather than a new performance thread or compile-time claim. `.devin/check-dt21-budget.py` applies the owner-required paused open-minus-closed limits. The focused library-only release test runs with `--no-default-features` so Cargo does not pull the generated `snm-app-ui` crate into a rolling-window measurement that never uses it; no `cfg(feature)` code exists in `snm-app`, so the measured rolling-window implementation is the same production code used by the normal default-feature application build.
 
+## DT22 Store C external verification run
+
+The DT22 verification row reran the same harness at 2026-12-25 23:40:04 UTC against the just-built release binary (SHA-256 `c0aed99ca2d434265b5f1124b6abb06a4fd3b695df2fa3b566b164e4242a1de4`, size 60,609,144 bytes). It passed the harness functional checks and `.devin/check-dt22-budget.py`. It measured:
+
+| DT22 measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 56.415 ms |
+| First populated content marker | 51.621 ms |
+| Final repeated-open visible measurements | 66.998 ms, 47.493 ms |
+| Final repeated-open content measurements | 62.312 ms, 42.815 ms |
+| Re-run click to coverage-database write detection | 0.288 s |
+| Re-run click to visible UI result badge detection | 0.292 s |
+| Whole-process CPU until UI result | 27.4% of one CPU for 0.292 s (about 0.08 CPU seconds) |
+| Scheduler events until UI result | 219.3/s over that short interval |
+| Paused closed-window means | 0.250% CPU, 5.69 scheduler events/s |
+| Paused open-window means | 0.200% CPU, 4.39 scheduler events/s |
+| Paused open-minus-closed delta | -0.050 percentage point, -1.298 scheduler events/s |
+| Repeated populated-open RSS deltas | 0 KiB, 0 KiB |
+| Coverage kinds/observations | 14 kinds, 178 observations |
+| Store C domain/threat rows | 0, 0 |
+| Store C daily-counter logical content | 0 bytes |
+| Store B app/port/country/device rows | 8, 8, 0, 4 |
+| Store B network-history logical content | 1,018 bytes |
+| Baseline logical content | 264,870 bytes |
+| Total assistant logical content | 277,464 bytes |
+| Physical SQLite including WAL/SHM | 2,158,176 bytes |
+
+The DT22 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. The negative deltas are noise-compatible evidence of no visible new continuous Assistant work, not proof of a zero-cost counterfactual. The harness fixture did not synthesize DNS-query or threat-hit events, so both Store C tables were empty in this runtime store-shape measurement; their row accounting, ingestion, retention, eviction, persistence, clear/reset, and evaluator behavior are covered by the focused deterministic tests rather than claimed from this empty fixture.
+
+The Store C hot-path release evidence passed with exact output `DT22_HOT_PATH existing_avg_ns=291 allocations=0 threat_avg_ns=771 threat_allocations=0`. Both averages are below 5 µs per event and repeated observation of already inserted fixed-shape keys allocated zero times. This is Linux release-build timing evidence on the verification host, not a cross-hardware guarantee.
+
+DT22 daily counters intentionally use the same harness rather than a new performance thread or compile-time claim. The harness store summary counts `assistant_domain_daily` and `assistant_threat_daily` and includes their logical bytes in `daily_counter_logical_bytes` plus total `logical_size_bytes`. `.devin/check-dt22-budget.py` applies the owner-required paused open-minus-closed limits and fails if Store C accounting is absent. The focused library-only release test runs with `--no-default-features` so Cargo does not pull the generated `snm-app-ui` crate into a Store C measurement that never uses it; no `cfg(feature)` code exists in `snm-app`, so the measured daily-counter implementation is the same production code used by the normal default-feature application build.
+
 ## Fixture and coverage evidence
 
 The isolated fixture preseeded eight mature synthetic baseline applications with 1,600 destination rows and 2,688 hourly rows, plus twenty stored local-network devices with six open service ports each. GeoIP automatic download and bundled-feed seeding were pre-marked only in the throwaway database so unrelated one-time network/seed work did not contaminate the measurement. The real host's ordinary socket/inventory data was still visible to the copied application, so host applications/devices could legitimately add rows.
@@ -222,12 +255,13 @@ The measured run validates a live bounded store but does not artificially destro
 - DT19 status-history rows expire after 90 days and are capped at 2,000 rows oldest-first;
 - DT20 application/port network-history rows expire 90 days after their last observation; device rows expire after 180 days; caps are 5,000 applications, 50 ports per application, 300 countries, and 500 devices;
 - DT21 rolling windows are memory-only: at most 300 applications with 600 destination events each and at most 2,000 blocked-attempt pairs with 60 one-minute buckets each; they have no SQLite retention because they are never persisted;
+- DT22 daily-counter rows retain exactly the current UTC day plus the preceding six UTC days; caps are 20,000 domain rows per day (lowest `total` evicted) and 5,000 threat rows per day with deterministic count/key ordering;
 - each application retains at most 200 destination rows;
 - baseline findings require at least seven days and 200 connections;
-- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest network-history rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
+- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest network-history rows, oldest Store C daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
 - deleting a baseline application row also removes child destination/hour rows.
 
-The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before status-history rows and feedback rows, clear/reset table boundaries, maturity thresholds, the AI16 full eviction-order regression test, and the DT19 transition/batching/restart/90-day-retention/2,000-row-cap/clear-gating tests. DT20 adds focused ingestion, flush transaction, retention/cap eviction, clear/reset, restart-persistence, metadata-only-mtime, evaluator-matrix, upgrade empty-store, dismissal/mute/group, and firewall-unavailable tests. DT21 adds focused window-arithmetic, ring/app/pair-cap eviction, learning-off/restart honesty, missing-fact, sensitivity, catalog-exclusion, dismissal/mute/group, and release hot-path tests. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
+The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before status-history rows and feedback rows, clear/reset table boundaries, maturity thresholds, the AI16 full eviction-order regression test, and the DT19 transition/batching/restart/90-day-retention/2,000-row-cap/clear-gating tests. DT20 adds focused ingestion, flush transaction, retention/cap eviction, clear/reset, restart-persistence, metadata-only-mtime, evaluator-matrix, upgrade empty-store, dismissal/mute/group, and firewall-unavailable tests. DT21 adds focused window-arithmetic, ring/app/pair-cap eviction, learning-off/restart honesty, missing-fact, sensitivity, catalog-exclusion, dismissal/mute/group, and release hot-path tests. DT22 adds focused schema/count-integrity, duplicate-event, bounded-log-gap, UTC-rollover, restart-persistence, deterministic cap-eviction, learning-off/clear, inbound baseline/delta/midnight, evaluator boundary/sensitivity/missing-fact/allowlist, dismissal/mute/group, fixed-key allocation, and release hot-path tests. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
 
 ## Continuous-work architecture
 
@@ -238,6 +272,8 @@ DT19 Store A preserves that architecture. Firewall/daemon/timed-rule observation
 DT20 Store B preserves the same architecture. Connection rows are observed only inside the existing scorecard/history ingest batch and inventory rows only inside the existing inventory refresh; there is no new scan, collector timer, review trigger, daemon/IPC call, or filesystem-content read. Metadata-only executable modification time is read once for a newly created application row. Observations are bounded in memory and flush at most once per 60 seconds in one transaction, with a shutdown flush. Learning-off discards pending rows immediately, while existing rows age out normally. The DT20 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt20-budget`; because the shared harness now counts Store B rows and logical bytes, `.devin/check-dt20-budget.py` can fail the row on missing accounting or excessive idle CPU/wake-up deltas.
 
 DT21 rolling windows preserve the same architecture. Destination events are observed only inside the existing collector snapshot path while learning is enabled; no SQLite write, flush, thread, polling timer, daemon/IPC call, network scan, or review trigger is added. The review request carries one bounded snapshot to the existing review worker and PB-T07 evaluates that snapshot once per review. The T04 minute-counter primitive is memory-only and deliberately not wired to aggregate blocked-history rows, so DT21 adds no database write path at all. The DT21 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt21-budget`; `.devin/check-dt21-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. The focused library-only release test prints `DT21_HOT_PATH` timing/allocation evidence for repeated rolling-window observation, bounded new-connection churn, and repeated blocked-minute increments; implementation documentation must not substitute numbers for that external evidence.
+
+DT22 Store C preserves the same architecture. DNS rows are observed only inside the existing adblock-status path and outbound rows only inside the existing bounded connection-alert classification path; inbound rows use existing firewall blocked-history status rows already received by the firewall worker. No daemon/IPC interface, thread, polling timer, network scan, or review trigger is added. Pending fixed-key rows flush at most once per 60 seconds in one SQLite transaction, with a shutdown flush; learning-off discards pending rows immediately while existing rows age out normally. The DT22 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt22-budget`; `.devin/check-dt22-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. The focused library-only release test prints `DT22_HOT_PATH` timing/allocation evidence for repeated query and threat-counter observation; implementation documentation must not substitute numbers for that external evidence.
 
 ## Interpretation limits
 

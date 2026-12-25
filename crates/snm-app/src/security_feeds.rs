@@ -300,6 +300,27 @@ pub(crate) fn process_connection_alert(
     if let Some(indicator) = blacklist_matcher.match_entry(conn) {
         blacklist_hit = true;
         db.record_blacklist_use(indicator.id);
+        let network_source = if matches!(indicator.kind, "ip" | "cidr" | "ipport") {
+            Some(indicator.source.as_str())
+        } else {
+            blacklist_matcher.network_match_source(conn)
+        };
+        if state.outbound_initiations.contains(&conn.key)
+            && let Some(network_source) = network_source
+        {
+            let learn_enabled = state.assistant_learn_enabled;
+            state
+                .assistant_daily_counter_ingest
+                .observe_outbound_connection_threat_hit(
+                    now_unix().saturating_mul(1000),
+                    &conn.exe,
+                    &conn.app,
+                    &conn.remote_ip,
+                    "ip",
+                    network_source,
+                    learn_enabled,
+                );
+        }
         hits.push(format!(
             "blacklist match: {} {} ({})",
             indicator.kind, indicator.value, indicator.source

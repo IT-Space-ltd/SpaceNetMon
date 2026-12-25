@@ -1291,7 +1291,7 @@ pub fn now_unix_ms() -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::network::{NetworkDevice, NetworkInventory};
     use std::alloc::{GlobalAlloc, Layout, System};
@@ -1317,11 +1317,11 @@ mod tests {
     #[global_allocator]
     static TEST_ALLOCATOR: CountingTestAllocator = CountingTestAllocator;
 
-    fn reset_test_allocation_count() {
+    pub(crate) fn reset_test_allocation_count() {
         TEST_ALLOCATION_COUNT.with(|count| count.set(0));
     }
 
-    fn test_allocation_count() -> usize {
+    pub(crate) fn test_allocation_count() -> usize {
         TEST_ALLOCATION_COUNT.with(Cell::get)
     }
 

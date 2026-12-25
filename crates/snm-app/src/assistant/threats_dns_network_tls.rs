@@ -9,16 +9,18 @@ use super::thresholds::{
     ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS,
     APP_PORT_FIRST_USE_WINDOW_MS, APP_PORT_HISTORY_MIN_AGE_MS, APP_PORT_INACTIVITY_WINDOW_MS,
     BLOCKED_QUERY_SHARE_MIN_PERCENT, BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
-    DISTINCT_BLOCKED_DOMAINS_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
+    DAILY_COUNTER_7D_WINDOW_MS, DAILY_COUNTER_24H_WINDOW_MS, DISTINCT_BLOCKED_DOMAINS_THRESHOLD,
+    EXACT_HEAVILY_BLOCKED_DOMAIN_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
     HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
-    LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE,
-    MANY_DESTINATIONS_THRESHOLD_HOSTS, MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD,
-    MANY_OPEN_SERVICE_PORTS_THRESHOLD, NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS,
-    NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
+    INBOUND_LISTED_ATTEMPTS_THRESHOLD, LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD,
+    LISTED_DOMAIN_LOOKUP_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE, MANY_DESTINATIONS_THRESHOLD_HOSTS,
+    MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
+    NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS, NEW_DEVICE_INVENTORY_WINDOW_MS,
+    OUTBOUND_LISTED_CONNECTION_THRESHOLD, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
     SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
     scale_direct, scale_inverse,
 };
-use snm_core::filter::{DomainPatternKind, FilterRuleOrigin, parse_filter_list};
+use snm_core::filter::{DomainPatternKind, FilterRuleAction, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -40,21 +42,6 @@ pub struct ThreatsDnsNetworkTlsContext<'a> {
 
 pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
     [
-        (
-            "PB-T01",
-            &[
-                "exact source list name for the matching numeric threat indicator",
-                "exact per-application/IP count over a defined window",
-                "cross-platform process attribution",
-                "allowlist and low-confidence-list context",
-            ][..],
-        ),
-        (
-            "PB-T02",
-            &[
-                "exact per-domain count for the stated period beyond the bounded retained query log",
-            ][..],
-        ),
         (
             "PB-T04",
             &[
@@ -79,14 +66,6 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
             ][..],
         ),
         (
-            "PB-T10",
-            &[
-                "exact source list name for the inbound matching threat indicator",
-                "exact inbound attempt count in the review window",
-                "list confidence and user allowlist context",
-            ][..],
-        ),
-        (
             "PB-T11",
             &[
                 "typed listening IP/port/protocol per application",
@@ -98,12 +77,6 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
             &[
                 "previous score/band at the last review",
                 "previous-score timestamp",
-            ][..],
-        ),
-        (
-            "PB-D03",
-            &[
-                "exact per-domain blocked count in the last 24 hours beyond the bounded retained query log",
             ][..],
         ),
         (
@@ -183,6 +156,7 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_first_network_use(snapshot, context.sensitivity, &mut findings);
     evaluate_first_use_ports(snapshot, context.sensitivity, &mut findings);
     evaluate_many_destinations_short_time(snapshot, context.sensitivity, &mut findings);
+    evaluate_daily_counter_cards(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
@@ -1528,6 +1502,9 @@ struct CollectedFirewallAllowRule {
     remote_host: String,
     remote_ports: Vec<String>,
     protocol: String,
+    has_program_scope: bool,
+    has_user_scope: bool,
+    has_interface_scope: bool,
 }
 
 fn collected_firewall_allow_rules(snapshot: &FactSnapshot) -> Vec<CollectedFirewallAllowRule> {
@@ -1551,6 +1528,10 @@ fn collected_firewall_allow_rules(snapshot: &FactSnapshot) -> Vec<CollectedFirew
                 protocol: text_field(&fields, "protocol")
                     .unwrap_or_default()
                     .to_string(),
+                has_program_scope: bool_field(&fields, "has_program").unwrap_or(false)
+                    || bool_field(&fields, "has_program_script").unwrap_or(false),
+                has_user_scope: bool_field(&fields, "has_user").unwrap_or(false),
+                has_interface_scope: bool_field(&fields, "has_interface").unwrap_or(false),
             })
         })
         .collect()
@@ -2584,6 +2565,9 @@ struct CollectedAdblockQuery {
     count: i64,
     count_last_hour: i64,
     count_last_24h: i64,
+    list_id: i64,
+    has_list_id: bool,
+    last_seen_unix_ms: i64,
     client_process_names: Vec<String>,
 }
 
@@ -2599,11 +2583,251 @@ fn collected_adblock_queries(snapshot: &FactSnapshot) -> Vec<CollectedAdblockQue
                 count: integer_field(&fields, "count").unwrap_or(0),
                 count_last_hour: integer_field(&fields, "count_last_hour").unwrap_or(0),
                 count_last_24h: integer_field(&fields, "count_last_24h").unwrap_or(0),
+                list_id: integer_field(&fields, "list_id").unwrap_or(0),
+                has_list_id: bool_field(&fields, "has_list_id").unwrap_or(false),
+                last_seen_unix_ms: integer_field(&fields, "last_seen").unwrap_or(0),
                 client_process_names: text_list_field(&fields, "client_process_names"),
                 domain,
             })
         })
         .collect()
+}
+
+#[derive(Clone, Debug)]
+struct CollectedDailyDomainCounter {
+    domain: String,
+    blocked_24h: i64,
+    listed_7d: i64,
+}
+
+fn collected_daily_domain_counters(snapshot: &FactSnapshot) -> Vec<CollectedDailyDomainCounter> {
+    scoped_rows(snapshot, "daily_dns_domain")
+        .into_values()
+        .filter_map(|fields| {
+            let domain = text_field(&fields, "domain")?.to_string();
+            (!domain.is_empty()).then_some(CollectedDailyDomainCounter {
+                blocked_24h: integer_field(&fields, "blocked_24h").unwrap_or(0),
+                listed_7d: integer_field(&fields, "listed_7d").unwrap_or(0),
+                domain,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct CollectedDailyThreatCounter {
+    direction: String,
+    kind: String,
+    list_name: String,
+    subject: String,
+    target: String,
+    count_24h: i64,
+}
+
+fn collected_daily_threat_counters(snapshot: &FactSnapshot) -> Vec<CollectedDailyThreatCounter> {
+    scoped_rows(snapshot, "daily_threat")
+        .into_values()
+        .filter_map(|fields| {
+            let direction = text_field(&fields, "direction")?.to_string();
+            let target = text_field(&fields, "target")?.to_string();
+            let list_name = text_field(&fields, "list_name")?.to_string();
+            (!direction.is_empty() && !target.is_empty() && !list_name.is_empty()).then_some(
+                CollectedDailyThreatCounter {
+                    kind: text_field(&fields, "kind").unwrap_or_default().to_string(),
+                    subject: text_field(&fields, "subject")
+                        .unwrap_or_default()
+                        .to_string(),
+                    count_24h: integer_field(&fields, "count_24h").unwrap_or(0),
+                    direction,
+                    list_name,
+                    target,
+                },
+            )
+        })
+        .collect()
+}
+
+fn daily_counter_history_ready(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    required_window_ms: i64,
+) -> bool {
+    let Some(history_since_ms) = exact_integer(snapshot, "daily_counter_history_since_ms") else {
+        return false;
+    };
+    snapshot.collected_at.0.saturating_sub(history_since_ms)
+        >= scale_direct(required_window_ms, sensitivity)
+}
+
+fn domain_user_allowlisted(snapshot: &FactSnapshot, domain: &str) -> bool {
+    let normalized_domain =
+        super::host_match::normalize_host_for_exact_or_dot_boundary_match(domain);
+    collected_allow_entries(snapshot).iter().any(|entry| {
+        parse_filter_list(&entry.raw, 0, FilterRuleOrigin::Personal)
+            .domain_rules
+            .iter()
+            .any(|rule| {
+                if rule.action != FilterRuleAction::Allow {
+                    return false;
+                }
+                let suffix =
+                    super::host_match::normalize_host_for_exact_or_dot_boundary_match(&rule.name);
+                match rule.kind {
+                    DomainPatternKind::ExactHost => normalized_domain == suffix,
+                    DomainPatternKind::DomainSuffix => {
+                        host_matches_exact_or_dot_boundary(&normalized_domain, &suffix)
+                    }
+                }
+            })
+    })
+}
+
+fn latest_enabled_list_name_for_domain(snapshot: &FactSnapshot, domain: &str) -> Option<String> {
+    let query = collected_adblock_queries(snapshot)
+        .into_iter()
+        .filter(|query| query.domain == domain && query.has_list_id && query.result == "blocked")
+        .max_by(|left, right| {
+            left.last_seen_unix_ms
+                .cmp(&right.last_seen_unix_ms)
+                .then_with(|| left.list_id.cmp(&right.list_id))
+        })?;
+    collected_adblock_lists(snapshot)
+        .into_iter()
+        .find(|list| list.enabled && list.list_id == query.list_id)
+        .map(|list| list.name)
+}
+
+fn firewall_host_pattern_covers_ip(pattern: &str, target: std::net::IpAddr) -> bool {
+    let host = pattern.trim().trim_end_matches('.');
+    if host.is_empty() || host.eq_ignore_ascii_case("any") {
+        return true;
+    }
+    if host.eq_ignore_ascii_case("lan") {
+        return local_or_private_ip(target);
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return target.is_loopback();
+    }
+    if let Ok(rule_ip) = host.parse::<std::net::IpAddr>() {
+        return rule_ip == target;
+    }
+    host.contains('/') && ip_in_cidr(target, host)
+}
+
+fn unscoped_firewall_allow_covers_ip(rules: &[CollectedFirewallAllowRule], target: &str) -> bool {
+    let Ok(target) = target.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    rules.iter().any(|rule| {
+        rule.program.trim().is_empty()
+            && !rule.has_program_scope
+            && !rule.has_user_scope
+            && !rule.has_interface_scope
+            && rule.remote_ports.is_empty()
+            && (rule.protocol.trim().is_empty() || rule.protocol.eq_ignore_ascii_case("any"))
+            && firewall_host_pattern_covers_ip(&rule.remote_host, target)
+    })
+}
+
+fn evaluate_daily_counter_cards(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    if daily_counter_history_ready(snapshot, sensitivity, DAILY_COUNTER_24H_WINDOW_MS) {
+        let blocked_threshold = scale_direct(EXACT_HEAVILY_BLOCKED_DOMAIN_THRESHOLD, sensitivity);
+        let outbound_threshold = scale_direct(OUTBOUND_LISTED_CONNECTION_THRESHOLD, sensitivity);
+        let inbound_threshold = scale_direct(INBOUND_LISTED_ATTEMPTS_THRESHOLD, sensitivity);
+        let firewall_allow_rules = collected_firewall_allow_rules(snapshot);
+        for row in collected_daily_domain_counters(snapshot) {
+            if row.blocked_24h >= blocked_threshold
+                && !domain_user_allowlisted(snapshot, &row.domain)
+            {
+                push_batch2_finding(
+                    "PB-D03",
+                    Severity::Low,
+                    SubjectKind::Domain,
+                    row.domain.clone(),
+                    fact_pairs(&[
+                        ("domain", FactValue::Text(row.domain.clone())),
+                        ("count", FactValue::Integer(row.blocked_24h)),
+                        ("hours", FactValue::Integer(24)),
+                    ]),
+                    snapshot.collected_at,
+                    findings,
+                );
+            }
+        }
+        for row in collected_daily_threat_counters(snapshot) {
+            if row.direction == "out"
+                && row.kind == "ip"
+                && row.target.parse::<std::net::IpAddr>().is_ok()
+                && row.count_24h >= outbound_threshold
+                && !unscoped_firewall_allow_covers_ip(&firewall_allow_rules, &row.target)
+            {
+                push_batch2_finding(
+                    "PB-T01",
+                    Severity::High,
+                    SubjectKind::App,
+                    format!("{}|{}", row.subject, row.target),
+                    fact_pairs(&[
+                        ("app", FactValue::Text(row.subject.clone())),
+                        ("ip", FactValue::Text(row.target.clone())),
+                        ("list_name", FactValue::Text(row.list_name.clone())),
+                        ("count", FactValue::Integer(row.count_24h)),
+                        ("hours", FactValue::Integer(24)),
+                    ]),
+                    snapshot.collected_at,
+                    findings,
+                );
+            } else if row.direction == "in"
+                && row.kind == "ip"
+                && row.target.parse::<std::net::IpAddr>().is_ok()
+                && row.count_24h >= inbound_threshold
+            {
+                push_batch2_finding(
+                    "PB-T10",
+                    Severity::Medium,
+                    SubjectKind::System,
+                    format!("inbound|{}", row.target),
+                    fact_pairs(&[
+                        ("ip", FactValue::Text(row.target.clone())),
+                        ("list_name", FactValue::Text(row.list_name.clone())),
+                        ("count", FactValue::Integer(row.count_24h)),
+                        ("hours", FactValue::Integer(24)),
+                    ]),
+                    snapshot.collected_at,
+                    findings,
+                );
+            }
+        }
+    }
+
+    if daily_counter_history_ready(snapshot, sensitivity, DAILY_COUNTER_7D_WINDOW_MS) {
+        let listed_threshold = scale_direct(LISTED_DOMAIN_LOOKUP_THRESHOLD, sensitivity);
+        for row in collected_daily_domain_counters(snapshot) {
+            if row.listed_7d < listed_threshold || domain_user_allowlisted(snapshot, &row.domain) {
+                continue;
+            }
+            let Some(list_name) = latest_enabled_list_name_for_domain(snapshot, &row.domain) else {
+                continue;
+            };
+            push_batch2_finding(
+                "PB-T02",
+                Severity::High,
+                SubjectKind::Domain,
+                row.domain.clone(),
+                fact_pairs(&[
+                    ("domain", FactValue::Text(row.domain.clone())),
+                    ("list_name", FactValue::Text(list_name)),
+                    ("count", FactValue::Integer(row.listed_7d)),
+                    ("days", FactValue::Integer(7)),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
 }
 
 fn evaluate_dns_query_findings_batch2(
@@ -6488,6 +6712,340 @@ mod tests {
         }
     }
 
+    fn evaluate_daily_counter_fixture(
+        status: &AdblockStatus,
+        counters: &crate::assistant::daily_counters::DailyCounterSnapshot,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        evaluate_daily_counter_fixture_with_firewall(status, counters, sensitivity, None)
+    }
+
+    fn evaluate_daily_counter_fixture_with_firewall(
+        status: &AdblockStatus,
+        counters: &crate::assistant::daily_counters::DailyCounterSnapshot,
+        sensitivity: AssistantSensitivity,
+        firewall_status: Option<&FirewallDaemonStatus>,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status,
+                adblock_status: Some(status),
+                daily_counters: Some(counters),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    fn daily_counter_fixture(
+        history_age_ms: i64,
+        domains: Vec<crate::assistant::daily_counters::DailyDomainCounter>,
+        threats: Vec<crate::assistant::daily_counters::DailyThreatCounter>,
+    ) -> crate::assistant::daily_counters::DailyCounterSnapshot {
+        crate::assistant::daily_counters::DailyCounterSnapshot {
+            history_since_ms: Some(NOW - history_age_ms),
+            domains,
+            threats,
+            domain_rows_truncated: 0,
+            threat_rows_truncated: 0,
+        }
+    }
+
+    #[test]
+    fn d03_exact_daily_count_sensitivity_missing_history_and_allowlist() {
+        let mut status = adblock_status(vec![adblock_list(1, "security", true, NOW_U64, 0)], "");
+        status.recent_queries = vec![adblock_query("heavy.example", "blocked", NOW_U64 - 1, None)];
+        let counters = daily_counter_fixture(
+            8 * DAY_MS,
+            vec![crate::assistant::daily_counters::DailyDomainCounter {
+                domain: "heavy.example".into(),
+                total_7d: 600,
+                blocked_24h: 600,
+                listed_7d: 600,
+            }],
+            Vec::new(),
+        );
+        let evaluation =
+            evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::Normal);
+        let card = finding(&evaluation, "PB-D03").expect("500+ exact blocked lookups fires");
+        assert_eq!(fact_integer(card, "count"), Some(600));
+        assert_eq!(fact_integer(card, "hours"), Some(24));
+
+        let mut boundary = counters.clone();
+        boundary.domains[0].blocked_24h = 500;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &boundary, AssistantSensitivity::Normal),
+                "PB-D03"
+            )
+            .is_some(),
+            "exact 500 boundary fires"
+        );
+        boundary.domains[0].blocked_24h = 499;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &boundary, AssistantSensitivity::Normal),
+                "PB-D03"
+            )
+            .is_none(),
+            "499 does not fire"
+        );
+
+        let low = evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::Low);
+        assert!(
+            finding(&low, "PB-D03").is_none(),
+            "Low doubles the 500 threshold"
+        );
+        let high = evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::High);
+        assert!(
+            finding(&high, "PB-D03").is_some(),
+            "High halves the 500 threshold"
+        );
+
+        let young = daily_counter_fixture(DAY_MS - 1, counters.domains.clone(), Vec::new());
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &young, AssistantSensitivity::Normal),
+                "PB-D03"
+            )
+            .is_none()
+        );
+        let missing = daily_counter_fixture(0, counters.domains.clone(), Vec::new());
+        let mut missing = missing;
+        missing.history_since_ms = None;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &missing, AssistantSensitivity::Normal),
+                "PB-D03"
+            )
+            .is_none()
+        );
+
+        let allowed_status = adblock_status(
+            vec![adblock_list(1, "security", true, NOW_U64, 0)],
+            "@@||heavy.example^\n",
+        );
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(
+                    &allowed_status,
+                    &counters,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-D03"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn t02_requires_exact_list_name_and_seven_day_history() {
+        let mut status = adblock_status(vec![adblock_list(1, "security", true, NOW_U64, 0)], "");
+        status.recent_queries = vec![adblock_query(
+            "listed.example",
+            "blocked",
+            NOW_U64 - 1,
+            None,
+        )];
+        let counters = daily_counter_fixture(
+            8 * DAY_MS,
+            vec![crate::assistant::daily_counters::DailyDomainCounter {
+                domain: "listed.example".into(),
+                total_7d: 4,
+                blocked_24h: 1,
+                listed_7d: 4,
+            }],
+            Vec::new(),
+        );
+        let evaluation =
+            evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::Normal);
+        let card = finding(&evaluation, "PB-T02").expect("listed exact count fires");
+        assert_eq!(fact_integer(card, "count"), Some(4));
+        assert_eq!(fact_integer(card, "days"), Some(7));
+        assert_eq!(fact_text(card, "list_name"), Some("List 1".into()));
+
+        let mut boundary = counters.clone();
+        boundary.domains[0].listed_7d = 1;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &boundary, AssistantSensitivity::Normal),
+                "PB-T02"
+            )
+            .is_some(),
+            "exact one-listing boundary fires at Normal"
+        );
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &boundary, AssistantSensitivity::Low),
+                "PB-T02"
+            )
+            .is_none(),
+            "Low doubles the one-listing threshold"
+        );
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &boundary, AssistantSensitivity::High),
+                "PB-T02"
+            )
+            .is_some(),
+            "High halves the threshold without dropping below one"
+        );
+
+        let young = daily_counter_fixture(6 * DAY_MS, counters.domains.clone(), Vec::new());
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &young, AssistantSensitivity::Normal),
+                "PB-T02"
+            )
+            .is_none()
+        );
+        let mut no_list = status.clone();
+        no_list.recent_queries[0].list_id = None;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&no_list, &counters, AssistantSensitivity::Normal),
+                "PB-T02"
+            )
+            .is_none()
+        );
+        let mut allowed_status = adblock_status(
+            vec![adblock_list(1, "security", true, NOW_U64, 0)],
+            "@@||listed.example^
+",
+        );
+        allowed_status.recent_queries = status.recent_queries.clone();
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(
+                    &allowed_status,
+                    &counters,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T02"
+            )
+            .is_none(),
+            "an exact user adblock allow rule suppresses T02"
+        );
+    }
+
+    #[test]
+    fn t01_and_t10_use_direction_specific_exact_daily_counters() {
+        let status = adblock_status(Vec::new(), "");
+        let counters = daily_counter_fixture(
+            8 * DAY_MS,
+            Vec::new(),
+            vec![
+                crate::assistant::daily_counters::DailyThreatCounter {
+                    direction: "out".into(),
+                    kind: "ip".into(),
+                    list_name: "Threat List".into(),
+                    subject: "browser".into(),
+                    target: "192.0.2.8".into(),
+                    count_24h: 1,
+                    count_7d: 1,
+                },
+                crate::assistant::daily_counters::DailyThreatCounter {
+                    direction: "in".into(),
+                    kind: "ip".into(),
+                    list_name: "Threat List".into(),
+                    subject: String::new(),
+                    target: "198.51.100.8".into(),
+                    count_24h: 3,
+                    count_7d: 3,
+                },
+            ],
+        );
+        let evaluation =
+            evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::Normal);
+        let outbound = finding(&evaluation, "PB-T01").expect("positive outbound evidence fires");
+        assert_eq!(fact_text(outbound, "ip"), Some("192.0.2.8".into()));
+        assert_eq!(fact_text(outbound, "list_name"), Some("Threat List".into()));
+        let inbound = finding(&evaluation, "PB-T10").expect("three inbound attempts fire");
+        assert_eq!(fact_integer(inbound, "count"), Some(3));
+        assert_eq!(fact_integer(inbound, "hours"), Some(24));
+
+        let low = evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::Low);
+        assert!(
+            finding(&low, "PB-T01").is_none() && finding(&low, "PB-T10").is_none(),
+            "Low doubles the outbound and inbound count thresholds"
+        );
+        let high = evaluate_daily_counter_fixture(&status, &counters, AssistantSensitivity::High);
+        assert!(
+            finding(&high, "PB-T01").is_some() && finding(&high, "PB-T10").is_some(),
+            "High halves the outbound and inbound count thresholds"
+        );
+        let mut below = counters.clone();
+        below.threats[1].count_24h = 2;
+        assert!(
+            finding(
+                &evaluate_daily_counter_fixture(&status, &below, AssistantSensitivity::Normal),
+                "PB-T10"
+            )
+            .is_none(),
+            "two inbound attempts are below the exact three-attempt boundary"
+        );
+    }
+
+    #[test]
+    fn t01_unscoped_exact_firewall_allow_suppresses_but_scoped_rules_do_not() {
+        let status = adblock_status(Vec::new(), "");
+        let counters = daily_counter_fixture(
+            8 * DAY_MS,
+            Vec::new(),
+            vec![crate::assistant::daily_counters::DailyThreatCounter {
+                direction: "out".into(),
+                kind: "ip".into(),
+                list_name: "Threat List".into(),
+                subject: "browser".into(),
+                target: "192.0.2.8".into(),
+                count_24h: 1,
+                count_7d: 1,
+            }],
+        );
+        let exact_unscoped = firewall_status_with_rules(vec![FirewallRule {
+            id: "allow-exact".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.8".into()),
+            ..FirewallRule::default()
+        }]);
+        let evaluation = evaluate_daily_counter_fixture_with_firewall(
+            &status,
+            &counters,
+            AssistantSensitivity::Normal,
+            Some(&exact_unscoped),
+        );
+        assert!(finding(&evaluation, "PB-T01").is_none());
+
+        let port_scoped = firewall_status_with_rules(vec![FirewallRule {
+            id: "allow-exact-port".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.8".into()),
+            remote_port: Some(443),
+            ..FirewallRule::default()
+        }]);
+        let evaluation = evaluate_daily_counter_fixture_with_firewall(
+            &status,
+            &counters,
+            AssistantSensitivity::Normal,
+            Some(&port_scoped),
+        );
+        assert!(
+            finding(&evaluation, "PB-T01").is_some(),
+            "the owner-shaped counters have no port column, so scoped allows cannot suppress"
+        );
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
         let deferred = deferred_threats_dns_network_tls_cards();
@@ -6497,11 +7055,11 @@ mod tests {
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-T01", "PB-T02", "PB-T04", "PB-T08", "PB-T09", "PB-T10", "PB-T11", "PB-T12",
-                "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02", "PB-L03",
+                "PB-T04", "PB-T08", "PB-T09", "PB-T11", "PB-T12", "PB-D04", "PB-D05", "PB-D08",
+                "PB-L01", "PB-L02", "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 15);
+        assert_eq!(deferred.len(), 11);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }

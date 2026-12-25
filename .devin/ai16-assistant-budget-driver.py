@@ -209,6 +209,8 @@ def assistant_store_summary(path: Path) -> dict:
         "assistant_app_port",
         "assistant_country_seen",
         "assistant_device_history",
+        "assistant_domain_daily",
+        "assistant_threat_daily",
     ]:
         counts[table] = query_one(conn, f"SELECT COUNT(*) FROM {table}")
     nonbaseline = query_one(
@@ -240,6 +242,12 @@ def assistant_store_summary(path: Path) -> dict:
         "COALESCE((SELECT SUM(LENGTH(CAST(country AS BLOB))+16) FROM assistant_country_seen),0) + "
         "COALESCE((SELECT SUM(LENGTH(CAST(mac AS BLOB))+LENGTH(CAST(first_ip AS BLOB))+LENGTH(CAST(last_ip AS BLOB))+LENGTH(CAST(last_ports AS BLOB))+16) FROM assistant_device_history),0)",
     )
+    daily_counters = query_one(
+        conn,
+        "SELECT "
+        "COALESCE((SELECT SUM(32+LENGTH(CAST(domain AS BLOB))) FROM assistant_domain_daily),0) + "
+        "COALESCE((SELECT SUM(56+LENGTH(CAST(kind AS BLOB))+LENGTH(CAST(list_name AS BLOB))+LENGTH(CAST(subject AS BLOB))+LENGTH(CAST(target AS BLOB))) FROM assistant_threat_daily),0)",
+    )
     mature = query_one(
         conn,
         f"SELECT COUNT(*) FROM assistant_baseline_apps WHERE total_connections>=200 AND {int(time.time())}-first_seen>=604800",
@@ -255,7 +263,8 @@ def assistant_store_summary(path: Path) -> dict:
         "baseline_logical_bytes": baseline,
         "nonbaseline_logical_bytes": nonbaseline,
         "network_history_logical_bytes": network_history,
-        "logical_size_bytes": baseline + nonbaseline + network_history,
+        "daily_counter_logical_bytes": daily_counters,
+        "logical_size_bytes": baseline + nonbaseline + network_history + daily_counters,
         "size_limit_bytes": 10 * 1024 * 1024,
         "physical_sqlite_bytes_including_wal_shm": physical,
         "mature_fixture_apps": mature,

@@ -10,7 +10,7 @@ use snm_app_ui::{
     FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1854,16 +1854,7 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
-/// Canonical enabled threat-indicator metadata shared by hit accounting and
-/// user-facing decision explanations. Keeping row ids and source labels in one
-/// index avoids duplicating large feed-size key sets in the UI process.
-#[derive(Clone, Debug, Default)]
-pub struct ThreatIndicatorInfo {
-    pub row_ids: Vec<i64>,
-    pub sources: Vec<Arc<str>>,
-}
-
-pub type ThreatIndicatorSourceMap = HashMap<(String, String), ThreatIndicatorInfo>;
+pub use snm_app::security::ThreatIndicatorSourceMap;
 
 /// Canonical user-facing wording for an exact firewall-rule decision. All
 /// surfaces use this helper so they cannot drift into different taxonomies.
@@ -6583,6 +6574,7 @@ pub fn wire(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snm_app::security::ThreatIndicatorInfo;
 
     /// CAT-08: built-in service groups expand to their catalog-covered
     /// domains at display time; non-catalog groups stay empty.

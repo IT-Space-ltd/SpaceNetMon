@@ -668,6 +668,30 @@ if [ "$ID" = "DT21" ]; then
     run_step python3 .devin/check-dt21-budget.py "$ROOT/.devin/verification/dt21-budget/assistant-budget.json" || exit 1
 fi
 
+
+if [ "$ID" = "DT22" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::daily_counters::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib security::tests::compiled_matcher_preserves_original_row_priority_across_kinds -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::daily_counter_facts_use_scoped_exact_values_and_store_age_evidence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::d03_exact_daily_count_sensitivity_missing_history_and_allowlist -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t02_requires_exact_list_name_and_seven_day_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t01_and_t10_use_direction_specific_exact_daily_counters -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t01_unscoped_exact_firewall_allow_suppresses_but_scoped_rules_do_not -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::daily_counters::tests::dt22_release_hot_path_budget_repeated_queries -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT22_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt22_review_render_dismissal_mute_and_groups_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt22-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt22-budget" || exit 1
+    run_step python3 .devin/check-dt22-budget.py "$ROOT/.devin/verification/dt22-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

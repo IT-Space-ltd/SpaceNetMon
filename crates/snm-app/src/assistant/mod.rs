@@ -3,6 +3,7 @@ pub mod baseline;
 pub mod baseline_purpose;
 pub mod catalog;
 pub mod cleanup;
+pub mod daily_counters;
 pub mod evidence;
 pub mod facts;
 pub mod findings;
@@ -37,6 +38,12 @@ pub use baseline_purpose::{
     BaselinePurposeEvalContext, BaselinePurposeEvaluation, evaluate_baseline_purpose,
 };
 pub use catalog::{CatalogEvalContext, CatalogEvaluation, evaluate_catalog};
+pub use daily_counters::{
+    AssistantDailyCounterIngestor, DAILY_COUNTER_FLUSH_INTERVAL_MS, DAILY_COUNTER_RETENTION_DAYS,
+    DAILY_COUNTER_SETTING_SINCE_MS, DAILY_DOMAIN_ROWS_PER_DAY_CAP, DAILY_THREAT_ROWS_PER_DAY_CAP,
+    DailyCounterClearStats, DailyCounterSnapshot, DailyDomainCounter, DailyThreatCounter,
+    daily_counter_snapshot, utc_day_key,
+};
 pub use evidence::{
     EvidenceConfidence, EvidenceFactLine, EvidencePresentation, confidence_for_lines,
     declared_evidence_ids, evidence_lines_for_card, format_duration_ms, format_fact_value,

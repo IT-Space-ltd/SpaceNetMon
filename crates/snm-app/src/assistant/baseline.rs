@@ -79,6 +79,8 @@ pub struct AssistantBaselineClearStats {
     pub network_ports: usize,
     pub network_countries: usize,
     pub network_devices: usize,
+    pub daily_domain_rows: usize,
+    pub daily_threat_rows: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -657,6 +659,7 @@ pub(crate) fn clear_learned_data_transaction(
 ) -> rusqlite::Result<AssistantBaselineClearStats> {
     super::status_history::clear_status_history_transaction(tx)?;
     let network = super::network_history::clear_network_history_transaction(tx)?;
+    let daily = super::daily_counters::clear_daily_counters_transaction(tx)?;
     let stats = AssistantBaselineClearStats {
         destinations: tx.execute("DELETE FROM assistant_baseline_destinations", [])?,
         hourly_rows: tx.execute("DELETE FROM assistant_baseline_hourly", [])?,
@@ -665,6 +668,8 @@ pub(crate) fn clear_learned_data_transaction(
         network_ports: network.ports,
         network_countries: network.countries,
         network_devices: network.devices,
+        daily_domain_rows: daily.domain_rows,
+        daily_threat_rows: daily.threat_rows,
     };
     analyze_tables_after_clear(
         tx,
@@ -677,6 +682,8 @@ pub(crate) fn clear_learned_data_transaction(
             "assistant_app_port",
             "assistant_country_seen",
             "assistant_device_history",
+            "assistant_domain_daily",
+            "assistant_threat_daily",
         ],
     )?;
     Ok(stats)
@@ -1464,6 +1471,8 @@ mod tests {
                 network_ports: 0,
                 network_countries: 0,
                 network_devices: 0,
+                daily_domain_rows: 0,
+                daily_threat_rows: 0,
             }
         );
         assert!(

@@ -419,6 +419,13 @@ fn run_review_with_uptime(
                 None
             }
         };
+    let daily_counters = match super::daily_counters::daily_counter_snapshot(db, started_unix_ms) {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            errors.push(format!("could not load assistant daily counters: {error}"));
+            None
+        }
+    };
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -430,6 +437,7 @@ fn run_review_with_uptime(
             network_inventory: request.network_inventory.as_ref(),
             status_history: status_history.as_ref(),
             network_history: network_history.as_ref(),
+            daily_counters: daily_counters.as_ref(),
             rolling_windows: request.rolling_windows.as_ref(),
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
@@ -659,6 +667,7 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         | FactSource::DaemonAudit
         | FactSource::StatusHistory
         | FactSource::NetworkHistory
+        | FactSource::DailyCounters
         | FactSource::RollingWindows => None,
     }
 }
@@ -2680,6 +2689,175 @@ mod tests {
             evicted_apps: 0,
             apps,
         }
+    }
+
+    fn dt22_query_row(name: &str, list_id: Option<u32>) -> snm_core::AdblockQueryLogEntry {
+        snm_core::AdblockQueryLogEntry {
+            time_unix_ms: now_unix_millis().max(0) as u64,
+            name: name.into(),
+            query_type: "A".into(),
+            result: "blocked".into(),
+            matched_pattern: Some(name.into()),
+            list_id,
+            client_addr: Some("127.0.0.1".into()),
+            client_pid: Some(4242),
+            client_process_name: Some("dns-client".into()),
+            client_exe: Some("/usr/bin/dns-client".into()),
+        }
+    }
+
+    fn seed_dt22_daily_counters(db: &Db, now: i64) {
+        let day = super::super::daily_counters::utc_day_key(now);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_domain_daily (day,domain,total,blocked,listed) VALUES (?1,'heavy.example',600,600,600)",
+                rusqlite::params![day],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_domain_daily (day,domain,total,blocked,listed) VALUES (?1,'listed.example',4,1,4)",
+                rusqlite::params![day],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_threat_daily (day,direction,kind,list_name,subject,target,count) VALUES (?1,'out','ip','Threat List','browser','192.0.2.8',1)",
+                rusqlite::params![day],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_threat_daily (day,direction,kind,list_name,subject,target,count) VALUES (?1,'in','ip','Threat List','','198.51.100.8',3)",
+                rusqlite::params![day],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)",
+                rusqlite::params![
+                    super::super::daily_counters::DAILY_COUNTER_SETTING_SINCE_MS,
+                    (now - 8 * 24 * 60 * 60 * 1000).to_string()
+                ],
+            )?;
+            Ok::<(), rusqlite::Error>(())
+        })
+        .expect("DT22 counter fixture inserts");
+    }
+
+    fn dt22_review_request() -> AssistantReviewRequest {
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        let mut adblock = adblock_status_with_list(1, true);
+        adblock.recent_queries = vec![dt22_query_row("listed.example", Some(1))];
+        request.adblock_status = Some(adblock);
+        request
+    }
+
+    #[test]
+    fn dt22_review_render_dismissal_mute_and_groups_are_honoured() {
+        let now = now_unix_millis();
+        let request = dt22_review_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt22_daily_counters(&db, now);
+        let first = run_review(&db, &request);
+        let by_kind = |kind: &str| {
+            first
+                .findings
+                .iter()
+                .find(|view| view.stable_key.starts_with(&format!("{kind}|")))
+                .unwrap_or_else(|| panic!("{kind} is initially visible"))
+        };
+        assert_eq!(
+            by_kind("PB-D03").plain_words,
+            "heavy.example was blocked 600 times in 24 hours."
+        );
+        assert_eq!(
+            by_kind("PB-T02").plain_words,
+            "Your computer looked up listed.example, which is on the list List 1. This happened 4 times."
+        );
+        let outbound = by_kind("PB-T01");
+        assert_eq!(
+            outbound.plain_words,
+            "browser connected to 192.0.2.8, which is on the list Threat List. This happened 1 times."
+        );
+        assert_eq!(outbound.app_mute_key.as_deref(), Some("browser"));
+        assert_eq!(
+            by_kind("PB-T10").plain_words,
+            "198.51.100.8, which is on the list Threat List, tried 3 times to connect to this computer."
+        );
+
+        let key = super::super::findings::StableKey::from_canonical(outbound.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "T01 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt22_daily_counters(&muted_db, now);
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "browser".into(),
+                display: "browser".into(),
+                created: now / 1000,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T01|")),
+            "T01 app mute is honoured"
+        );
+
+        let threats_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt22_daily_counters(&threats_db, now);
+        super::super::settings::set_finding_group_enabled(
+            &threats_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let threats_off = run_review(&threats_db, &request);
+        assert!(
+            !threats_off
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T01|")
+                    || view.stable_key.starts_with("PB-T02|")
+                    || view.stable_key.starts_with("PB-T10|")),
+            "disabled Threats group suppresses DT22 threat findings before persistence"
+        );
+        assert!(
+            threats_off
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-D03|")),
+            "the independent DNS group remains visible"
+        );
+
+        let dns_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_dt22_daily_counters(&dns_db, now);
+        super::super::settings::set_finding_group_enabled(
+            &dns_db,
+            super::super::settings::AssistantFindingGroup::Dns,
+            false,
+        );
+        let dns_off = run_review(&dns_db, &request);
+        assert!(
+            !dns_off
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-D03|")),
+            "disabled DNS group suppresses D03 before persistence"
+        );
     }
 
     fn dt21_review_request(count: usize) -> AssistantReviewRequest {

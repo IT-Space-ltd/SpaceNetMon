@@ -227,6 +227,25 @@ CREATE TABLE IF NOT EXISTS assistant_device_history (
     first_seen_ms INTEGER NOT NULL,
     last_seen_ms INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_assistant_device_history_last_seen ON assistant_device_history(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_domain_daily (
+    day INTEGER NOT NULL,
+    domain TEXT NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0 CHECK(total >= 0),
+    blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked >= 0),
+    listed INTEGER NOT NULL DEFAULT 0 CHECK(listed >= 0),
+    PRIMARY KEY(day,domain));
+CREATE INDEX IF NOT EXISTS idx_assistant_domain_daily_domain_day ON assistant_domain_daily(domain,day);
+CREATE TABLE IF NOT EXISTS assistant_threat_daily (
+    day INTEGER NOT NULL,
+    direction TEXT NOT NULL CHECK(direction IN ('out','in')),
+    kind TEXT NOT NULL CHECK(kind IN ('ip','domain')),
+    list_name TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    target TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0 CHECK(count >= 0),
+    PRIMARY KEY(day,direction,kind,list_name,subject,target));
+CREATE INDEX IF NOT EXISTS idx_assistant_threat_daily_target_day ON assistant_threat_daily(target,day);
+CREATE INDEX IF NOT EXISTS idx_assistant_threat_daily_direction_day ON assistant_threat_daily(direction,day);
 "#;
 
 pub struct Db {
@@ -1436,9 +1455,11 @@ mod tests {
                 "assistant_coverage",
                 "assistant_device_history",
                 "assistant_dismissals",
+                "assistant_domain_daily",
                 "assistant_feedback",
                 "assistant_finding_state",
-                "assistant_status_history"
+                "assistant_status_history",
+                "assistant_threat_daily"
             ]
         );
     }

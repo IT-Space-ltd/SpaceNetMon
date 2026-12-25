@@ -82,6 +82,8 @@ pub enum FactSource {
     StatusHistory,
     /// Store B application/network history rows loaded by the caller.
     NetworkHistory,
+    /// Store C exact UTC-day DNS and threat counters loaded by the caller.
+    DailyCounters,
     /// Bounded in-memory rolling connection windows maintained by the collector.
     RollingWindows,
 }
@@ -409,6 +411,8 @@ pub struct FactCollectorInput<'a> {
     pub status_history: Option<&'a super::status_history::StatusHistorySnapshot>,
     /// Store B rows preloaded by the caller for the scorecard batch.
     pub network_history: Option<&'a super::network_history::NetworkHistorySnapshot>,
+    /// Store C UTC-day aggregate rows preloaded by the caller.
+    pub daily_counters: Option<&'a super::daily_counters::DailyCounterSnapshot>,
     /// Bounded in-memory rolling-window snapshot captured by the caller.
     pub rolling_windows: Option<&'a super::rolling_windows::RollingWindowsSnapshot>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
@@ -426,6 +430,7 @@ impl FactCollectorInput<'_> {
             && self.network_inventory.is_none()
             && self.status_history.is_none()
             && self.network_history.is_none()
+            && self.daily_counters.is_none()
             && self.rolling_windows.is_none()
     }
 }
@@ -504,6 +509,12 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         collect_network_history_facts(history, collected_at, &mut facts);
     } else {
         unavailable_sources.push(FactSource::NetworkHistory);
+    }
+
+    if let Some(counters) = input.daily_counters {
+        collect_daily_counter_facts(counters, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::DailyCounters);
     }
 
     if let Some(windows) = input.rolling_windows {
@@ -1415,6 +1426,81 @@ fn collect_network_history_facts(
                 field,
                 value,
                 FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn collect_daily_counter_facts(
+    counters: &super::daily_counters::DailyCounterSnapshot,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    if let Some(history_since_ms) = counters.history_since_ms {
+        push_exact_fact(
+            facts,
+            "daily_counter_history_since_ms",
+            FactValue::TimestampUnixMs(history_since_ms),
+            FactSource::DailyCounters,
+            observed_at,
+        );
+    }
+    push_singleton(
+        facts,
+        "daily_counter",
+        "domain_rows_truncated",
+        integer(counters.domain_rows_truncated),
+        FactSource::DailyCounters,
+        observed_at,
+    );
+    push_singleton(
+        facts,
+        "daily_counter",
+        "threat_rows_truncated",
+        integer(counters.threat_rows_truncated),
+        FactSource::DailyCounters,
+        observed_at,
+    );
+    for row in &counters.domains {
+        for (field, value) in [
+            ("domain", text(row.domain.clone())),
+            ("total_7d", integer(row.total_7d)),
+            ("blocked_24h", integer(row.blocked_24h)),
+            ("listed_7d", integer(row.listed_7d)),
+        ] {
+            push_scoped(
+                facts,
+                "daily_dns_domain",
+                &row.domain,
+                field,
+                value,
+                FactSource::DailyCounters,
+                observed_at,
+            );
+        }
+    }
+    for row in &counters.threats {
+        let identity = format!(
+            "{}\0{}\0{}\0{}\0{}",
+            row.direction, row.kind, row.list_name, row.subject, row.target
+        );
+        for (field, value) in [
+            ("direction", text(row.direction.clone())),
+            ("kind", text(row.kind.clone())),
+            ("list_name", text(row.list_name.clone())),
+            ("subject", text(row.subject.clone())),
+            ("target", text(row.target.clone())),
+            ("count_24h", integer(row.count_24h)),
+            ("count_7d", integer(row.count_7d)),
+        ] {
+            push_scoped(
+                facts,
+                "daily_threat",
+                &identity,
+                field,
+                value,
+                FactSource::DailyCounters,
                 observed_at,
             );
         }
@@ -2558,6 +2644,7 @@ mod tests {
                 FactSource::CatalogPurpose,
                 FactSource::StatusHistory,
                 FactSource::NetworkHistory,
+                FactSource::DailyCounters,
                 FactSource::RollingWindows,
             ]
         );
@@ -3409,6 +3496,70 @@ mod tests {
             !snapshot
                 .unavailable_sources
                 .contains(&FactSource::NetworkHistory)
+        );
+    }
+
+    #[test]
+    fn daily_counter_facts_use_scoped_exact_values_and_store_age_evidence() {
+        use crate::assistant::daily_counters::{
+            DailyCounterSnapshot, DailyDomainCounter, DailyThreatCounter,
+        };
+        let counters = DailyCounterSnapshot {
+            history_since_ms: Some(10_000),
+            domains: vec![DailyDomainCounter {
+                domain: "Example.COM".into(),
+                total_7d: 9,
+                blocked_24h: 5,
+                listed_7d: 7,
+            }],
+            threats: vec![DailyThreatCounter {
+                direction: "out".into(),
+                kind: "ip".into(),
+                list_name: "Threat List".into(),
+                subject: "browser".into(),
+                target: "192.0.2.10".into(),
+                count_24h: 2,
+                count_7d: 3,
+            }],
+            domain_rows_truncated: 4,
+            threat_rows_truncated: 2,
+        };
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                daily_counters: Some(&counters),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(40_000),
+        );
+        assert_eq!(
+            snapshot
+                .facts
+                .iter()
+                .find(|fact| fact.key.as_str() == "daily_counter_history_since_ms")
+                .map(|fact| &fact.value),
+            Some(&FactValue::TimestampUnixMs(10_000))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "daily_dns_domain", "Example.COM", "blocked_24h"),
+            Some(&FactValue::Integer(5))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "daily_dns_domain", "Example.COM", "listed_7d"),
+            Some(&FactValue::Integer(7))
+        );
+        let threat_identity = "out\0ip\0Threat List\0browser\0192.0.2.10";
+        assert_eq!(
+            entity_value(&snapshot, "daily_threat", threat_identity, "count_24h"),
+            Some(&FactValue::Integer(2))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "daily_threat", threat_identity, "list_name"),
+            Some(&FactValue::Text("Threat List".into()))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::DailyCounters)
         );
     }
 

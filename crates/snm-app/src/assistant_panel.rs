@@ -395,7 +395,7 @@ pub(crate) fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
         Ok(summary) => {
             app.set_assistant_data_status_text(
                 format!(
-                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · network apps: {} · network ports: {} · countries: {} · devices: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {} · status-history rows: {}",
+                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · network apps: {} · network ports: {} · countries: {} · devices: {} · daily DNS rows: {} · daily threat rows: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {} · status-history rows: {}",
                     assistant::settings::format_bytes(summary.logical_size_bytes),
                     assistant::settings::format_bytes(summary.size_limit_bytes),
                     summary.baseline_apps,
@@ -405,6 +405,8 @@ pub(crate) fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
                     summary.network_ports,
                     summary.network_countries,
                     summary.network_devices,
+                    summary.daily_domain_rows,
+                    summary.daily_threat_rows,
                     summary.dismissals,
                     summary.app_mutes,
                     summary.cache_entries,

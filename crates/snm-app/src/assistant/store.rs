@@ -105,9 +105,11 @@ pub struct AssistantPruneStats {
     pub expired_baseline_hourly_rows: usize,
     pub expired_status_history_rows: usize,
     pub expired_network_history_rows: usize,
+    pub expired_daily_counter_rows: usize,
     pub size_evicted_cache_entries: usize,
     pub size_evicted_baseline_rows: usize,
     pub size_evicted_network_history_rows: usize,
+    pub size_evicted_daily_counter_rows: usize,
     pub size_evicted_status_history_rows: usize,
     pub size_evicted_feedback_entries: usize,
     pub size_evicted_coverage_entries: usize,
@@ -133,6 +135,8 @@ pub struct AssistantResetStats {
     pub network_ports: usize,
     pub network_countries: usize,
     pub network_devices: usize,
+    pub daily_domain_rows: usize,
+    pub daily_threat_rows: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,6 +157,8 @@ pub struct AssistantLocalDataSummary {
     pub network_ports: usize,
     pub network_countries: usize,
     pub network_devices: usize,
+    pub daily_domain_rows: usize,
+    pub daily_threat_rows: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -448,6 +454,8 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
             network_ports: baseline.network_ports,
             network_countries: baseline.network_countries,
             network_devices: baseline.network_devices,
+            daily_domain_rows: baseline.daily_domain_rows,
+            daily_threat_rows: baseline.daily_threat_rows,
         };
         analyze_tables_after_clear(
             &transaction,
@@ -463,6 +471,8 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
                 "assistant_app_port",
                 "assistant_country_seen",
                 "assistant_device_history",
+                "assistant_domain_daily",
+                "assistant_threat_daily",
             ],
         )?;
         transaction.commit()?;
@@ -496,6 +506,8 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             super::baseline::baseline_table_counts(conn)?;
         let (network_apps, network_ports, network_countries, network_devices) =
             super::network_history::network_history_table_counts(conn)?;
+        let (daily_domain_rows, daily_threat_rows) =
+            super::daily_counters::daily_counter_table_counts(conn)?;
         Ok(AssistantLocalDataSummary {
             logical_size_bytes: assistant_logical_size_bytes_conn(conn)?,
             size_limit_bytes: ASSISTANT_DATA_SIZE_LIMIT_BYTES,
@@ -513,6 +525,8 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             network_ports,
             network_countries,
             network_devices,
+            daily_domain_rows,
+            daily_threat_rows,
         })
     })
 }
@@ -558,6 +572,10 @@ pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPrune
             .saturating_add(super::network_history::prune_network_history_caps(
                 &transaction,
             )?);
+        stats.expired_daily_counter_rows = super::daily_counters::prune_daily_counters_transaction(
+            &transaction,
+            now.saturating_mul(1000),
+        )?;
         enforce_size_limit(&transaction, &mut stats)?;
         stats.logical_size_bytes = assistant_logical_size_bytes_conn(&transaction)?;
         transaction.commit()?;
@@ -602,6 +620,13 @@ fn delete_network_history_size_excess(
     bytes_to_free: i64,
 ) -> rusqlite::Result<usize> {
     super::network_history::delete_network_history_size_excess(transaction, bytes_to_free)
+}
+
+fn delete_daily_counter_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    super::daily_counters::delete_daily_counter_size_excess(transaction, bytes_to_free)
 }
 
 fn delete_status_history_size_excess(
@@ -792,6 +817,12 @@ fn enforce_size_limit(
     enforce_table_size_limit(
         transaction,
         &mut logical_size_bytes,
+        delete_daily_counter_size_excess,
+        &mut stats.size_evicted_daily_counter_rows,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
         delete_status_history_size_excess,
         &mut stats.size_evicted_status_history_rows,
     )?;
@@ -842,7 +873,8 @@ fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64>
     )?;
     Ok((assistant_bytes
         + super::baseline::baseline_logical_size_bytes_conn(conn)?
-        + super::network_history::network_history_logical_size_bytes_conn(conn)?)
+        + super::network_history::network_history_logical_size_bytes_conn(conn)?
+        + super::daily_counters::daily_counter_logical_size_bytes_conn(conn)?)
     .max(0) as u64)
 }
 
@@ -937,9 +969,11 @@ mod tests {
                 "assistant_coverage",
                 "assistant_device_history",
                 "assistant_dismissals",
+                "assistant_domain_daily",
                 "assistant_feedback",
                 "assistant_finding_state",
-                "assistant_status_history"
+                "assistant_status_history",
+                "assistant_threat_daily"
             ]
         );
 
@@ -1047,6 +1081,30 @@ mod tests {
                     "last_ports TEXT NOT NULL",
                     "first_seen_ms INTEGER NOT NULL",
                     "last_seen_ms INTEGER NOT NULL",
+                ][..],
+            ),
+            (
+                "assistant_domain_daily",
+                &[
+                    "day INTEGER NOT NULL",
+                    "domain TEXT NOT NULL",
+                    "total INTEGER NOT NULL DEFAULT 0",
+                    "blocked INTEGER NOT NULL DEFAULT 0",
+                    "listed INTEGER NOT NULL DEFAULT 0",
+                    "PRIMARY KEY(day,domain)",
+                ][..],
+            ),
+            (
+                "assistant_threat_daily",
+                &[
+                    "day INTEGER NOT NULL",
+                    "direction TEXT NOT NULL CHECK(direction IN ('out','in'))",
+                    "kind TEXT NOT NULL CHECK(kind IN ('ip','domain'))",
+                    "list_name TEXT NOT NULL",
+                    "subject TEXT NOT NULL",
+                    "target TEXT NOT NULL",
+                    "count INTEGER NOT NULL DEFAULT 0",
+                    "PRIMARY KEY(day,direction,kind,list_name,subject,target)",
                 ][..],
             ),
         ] {
@@ -1418,6 +1476,8 @@ mod tests {
                 network_ports: 0,
                 network_countries: 0,
                 network_devices: 0,
+                daily_domain_rows: 0,
+                daily_threat_rows: 0,
             }
         );
         let summary = assistant_local_data_summary(&db).expect("summary loads");
@@ -1431,6 +1491,8 @@ mod tests {
         assert_eq!(summary.network_ports, 0);
         assert_eq!(summary.network_countries, 0);
         assert_eq!(summary.network_devices, 0);
+        assert_eq!(summary.daily_domain_rows, 0);
+        assert_eq!(summary.daily_threat_rows, 0);
         assert_eq!(summary.status_history_rows, 0);
         assert_eq!(summary.logical_size_bytes, 0);
         assert_eq!(db.get_setting("unrelated_user_setting", ""), "keep");
@@ -1710,6 +1772,20 @@ mod tests {
         })
         .expect("network-history fixture saves");
         db.with_connection(|conn| -> rusqlite::Result<()> {
+            conn.execute(
+                "INSERT INTO assistant_domain_daily (day,domain,total,blocked,listed)
+                 VALUES (19700102,'daily.example',1,1,1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO assistant_threat_daily (day,direction,kind,list_name,subject,target,count)
+                 VALUES (19700102,'out','ip','Threat List','browser','192.0.2.8',1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("daily-counter fixture saves");
+        db.with_connection(|conn| -> rusqlite::Result<()> {
             for index in 0..12_i64 {
                 conn.execute(
                     "INSERT INTO assistant_app_mutes (app_key,display,created) VALUES (?1,?2,?3)",
@@ -1732,6 +1808,7 @@ mod tests {
         assert_eq!(stats.size_evicted_cache_entries, 1);
         assert!(stats.size_evicted_baseline_rows > 0);
         assert_eq!(stats.size_evicted_network_history_rows, 4);
+        assert_eq!(stats.size_evicted_daily_counter_rows, 2);
         assert_eq!(stats.size_evicted_status_history_rows, 1);
         assert_eq!(stats.size_evicted_feedback_entries, 1);
         assert_eq!(stats.size_evicted_coverage_entries, 1);
