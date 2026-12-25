@@ -2090,4 +2090,161 @@ mod tests {
             "DT20_HOT_PATH existing_avg_ns={existing_average_ns} existing_allocations={existing_allocations} post_flush_avg_ns={post_flush_average_ns} post_flush_allocations={post_flush_allocations} post_flush_rounds={post_flush_rounds} churn_avg_ns={churn_average_ns} churn_allocations={churn_allocations} churn_events={churn_events}"
         );
     }
+
+    #[test]
+    fn dt21_repeated_rolling_observation_is_allocation_free_after_bounded_insert() {
+        let mut windows = crate::assistant::rolling_windows::AssistantRollingWindows::new();
+        let conn = connection("dt21-alloc-hot", "/opt/hot.app", "203.0.113.10", 443);
+        crate::assistant::rolling_windows::observe_connections(
+            &mut windows,
+            std::slice::from_ref(&conn),
+            true,
+            |_| Some(BASE_MS / 1000),
+            BASE_MS,
+        );
+        reset_test_allocation_count();
+        crate::assistant::rolling_windows::observe_connections(
+            &mut windows,
+            std::slice::from_ref(&conn),
+            true,
+            |_| Some(BASE_MS / 1000),
+            BASE_MS + 1_000,
+        );
+        assert_eq!(
+            test_allocation_count(),
+            0,
+            "re-observing an already-ingested rolling-window socket must not allocate"
+        );
+
+        let mut blocked = crate::assistant::rolling_windows::BlockedAttemptWindows::new();
+        assert!(blocked.record_blocked_attempt("hot.app", "example.com", BASE_MS));
+        reset_test_allocation_count();
+        assert!(blocked.record_blocked_attempt("hot.app", "example.com", BASE_MS + 1_000));
+        assert_eq!(
+            test_allocation_count(),
+            0,
+            "incrementing an existing blocked-attempt minute bucket must not allocate"
+        );
+    }
+
+    #[test]
+    #[ignore = "release-only DT21 timing evidence; run through verify-task after the release build"]
+    fn dt21_release_hot_path_budget_rolling_windows() {
+        let mut windows = crate::assistant::rolling_windows::AssistantRollingWindows::new();
+        let conn = connection("dt21-budget-hot", "/opt/hot.app", "203.0.113.10", 443);
+        crate::assistant::rolling_windows::observe_connections(
+            &mut windows,
+            std::slice::from_ref(&conn),
+            true,
+            |_| Some(BASE_MS / 1000),
+            BASE_MS,
+        );
+        let iterations = 20_000_usize;
+        reset_test_allocation_count();
+        let start = std::time::Instant::now();
+        for index in 0..iterations {
+            crate::assistant::rolling_windows::observe_connections(
+                &mut windows,
+                std::slice::from_ref(&conn),
+                true,
+                |_| Some(BASE_MS / 1000),
+                BASE_MS + index as i64,
+            );
+        }
+        std::hint::black_box(&mut windows);
+        let existing_elapsed = start.elapsed();
+        let existing_allocations = test_allocation_count();
+        let existing_average_ns = existing_elapsed.as_nanos() as usize / iterations;
+        assert_eq!(existing_allocations, 0);
+        assert!(
+            existing_average_ns < 5_000,
+            "existing rolling-window hot path average {existing_average_ns} ns exceeds 5 us"
+        );
+
+        let churn_connections = (0..64)
+            .map(|index| {
+                connection(
+                    &format!("dt21-budget-churn-{index}"),
+                    "/opt/hot.app",
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        let prefill_connections = (0
+            ..crate::assistant::rolling_windows::ROLLING_DESTINATION_RING_ENTRIES_PER_APP)
+            .map(|index| {
+                connection(
+                    &format!("dt21-budget-prefill-{index}"),
+                    "/opt/hot.app",
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        crate::assistant::rolling_windows::observe_connections(
+            &mut windows,
+            &prefill_connections,
+            true,
+            |_| Some(BASE_MS / 1000),
+            BASE_MS,
+        );
+        crate::assistant::rolling_windows::observe_connections(
+            &mut windows,
+            &churn_connections,
+            true,
+            |_| Some(BASE_MS / 1000),
+            BASE_MS,
+        );
+        let rounds = 200_usize;
+        reset_test_allocation_count();
+        let start = std::time::Instant::now();
+        for round in 0..rounds {
+            windows.clear_active_connections_for_hot_path_test();
+            crate::assistant::rolling_windows::observe_connections(
+                &mut windows,
+                &churn_connections,
+                true,
+                |_| Some(BASE_MS / 1000),
+                BASE_MS + round as i64,
+            );
+        }
+        std::hint::black_box(&mut windows);
+        let churn_elapsed = start.elapsed();
+        let churn_events = rounds * churn_connections.len();
+        let churn_allocations = test_allocation_count();
+        let churn_average_ns = churn_elapsed.as_nanos() as usize / churn_events;
+        assert!(
+            churn_average_ns < 5_000,
+            "new rolling-window connection churn average {churn_average_ns} ns exceeds 5 us"
+        );
+        assert!(
+            churn_allocations <= churn_events.saturating_mul(4),
+            "rolling-window churn allocated {churn_allocations} times for {churn_events} events"
+        );
+
+        let mut blocked = crate::assistant::rolling_windows::BlockedAttemptWindows::new();
+        assert!(blocked.record_blocked_attempt("hot.app", "example.com", BASE_MS));
+        reset_test_allocation_count();
+        let start = std::time::Instant::now();
+        for index in 0..iterations {
+            assert!(blocked.record_blocked_attempt(
+                "hot.app",
+                "example.com",
+                BASE_MS + index as i64
+            ));
+        }
+        std::hint::black_box(&mut blocked);
+        let blocked_elapsed = start.elapsed();
+        let blocked_allocations = test_allocation_count();
+        let blocked_average_ns = blocked_elapsed.as_nanos() as usize / iterations;
+        assert_eq!(blocked_allocations, 0);
+        assert!(
+            blocked_average_ns < 5_000,
+            "existing blocked-attempt counter average {blocked_average_ns} ns exceeds 5 us"
+        );
+        println!(
+            "DT21_HOT_PATH existing_avg_ns={existing_average_ns} existing_allocations={existing_allocations} churn_avg_ns={churn_average_ns} churn_allocations={churn_allocations} churn_events={churn_events} blocked_avg_ns={blocked_average_ns} blocked_allocations={blocked_allocations}"
+        );
+    }
 }

@@ -26,6 +26,7 @@ STORE_PATH = ROOT / "crates/snm-app/src/assistant/store.rs"
 BASELINE_PATH = ROOT / "crates/snm-app/src/assistant/baseline.rs"
 STATUS_HISTORY_PATH = ROOT / "crates/snm-app/src/assistant/status_history.rs"
 NETWORK_HISTORY_PATH = ROOT / "crates/snm-app/src/assistant/network_history.rs"
+ROLLING_WINDOWS_PATH = ROOT / "crates/snm-app/src/assistant/rolling_windows.rs"
 REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
 
 GROUPS = {
@@ -52,7 +53,6 @@ EXPECTED_DEFERRED = {
     "PB-T01",
     "PB-T02",
     "PB-T04",
-    "PB-T07",
     "PB-T08",
     "PB-T09",
     "PB-T10",
@@ -290,6 +290,24 @@ def generate() -> str:
     ):
         if usize_constant(network_history_source, name) != cap:
             raise ValueError(f"unexpected Store B cap constant {name}")
+    rolling_source = ROLLING_WINDOWS_PATH.read_text(encoding="utf-8")
+    rolling_max_apps = usize_constant(rolling_source, "ROLLING_DESTINATION_MAX_APPS")
+    rolling_ring_entries = usize_constant(
+        rolling_source, "ROLLING_DESTINATION_RING_ENTRIES_PER_APP"
+    )
+    rolling_blocked_pairs = usize_constant(
+        rolling_source, "ROLLING_BLOCKED_ATTEMPT_MAX_PAIRS"
+    )
+    rolling_blocked_minutes = usize_constant(
+        rolling_source, "ROLLING_BLOCKED_ATTEMPT_MINUTES"
+    )
+    if (
+        rolling_max_apps,
+        rolling_ring_entries,
+        rolling_blocked_pairs,
+        rolling_blocked_minutes,
+    ) != (300, 600, 2_000, 60):
+        raise ValueError("unexpected DT21 rolling-window memory bounds")
     if "LENGTH(CAST(finding_kind AS BLOB))+16" not in bounded_source:
         raise ValueError("assistant_coverage logical-size formula is missing kind+16 bytes")
     for table in (
@@ -339,7 +357,7 @@ def generate() -> str:
     implemented = counts["implemented"]
     deferred_count = counts["deferred"]
     total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
-    if (implemented, deferred_count, total_cards) != (142, 18, 160):
+    if (implemented, deferred_count, total_cards) != (143, 17, 160):
         raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}/{total_cards}")
 
     input_hashes = [
@@ -354,6 +372,7 @@ def generate() -> str:
         (BASELINE_PATH, "normal-behaviour baseline bound"),
         (STATUS_HISTORY_PATH, "Store A status-history bound"),
         (NETWORK_HISTORY_PATH, "Store B network-history bound"),
+        (ROLLING_WINDOWS_PATH, "in-memory rolling-window bounds"),
     ]
 
     lines = [
@@ -416,7 +435,7 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are 18 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "These are 17 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
             "",
             "## Runtime coverage data boundary",
             "",
@@ -436,6 +455,7 @@ def generate() -> str:
             "| Network-history application/port retention | 90 days |",
             "| Network-history device retention | 180 days |",
             "| Network-history caps | 5,000 apps; 50 ports/app; 300 countries; 500 devices |",
+            f"| Rolling-window memory bounds | {rolling_max_apps} apps; {rolling_ring_entries} destination entries/app; {rolling_blocked_pairs} blocked-attempt pairs |",
             f"| Assistant logical-content cap | {size_limit // (1024 * 1024)} MiB |",
             "",
             "Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Store B records local application network-use, country, port, and inventory-device history only while Learn normal behaviour is on, uses the same at-most-60-second transaction boundary, never reads executable contents for its metadata-only mtime field, and is emptied by clear/reset paths. Coverage, baseline, status-history, and network-history rows are not telemetry.",

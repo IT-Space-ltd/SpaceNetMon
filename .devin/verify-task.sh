@@ -644,6 +644,30 @@ if [ "$ID" = "DT20" ]; then
     run_step python3 .devin/check-dt20-budget.py "$ROOT/.devin/verification/dt20-budget/assistant-budget.json" || exit 1
 fi
 
+
+if [ "$ID" = "DT21" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::rolling_windows::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::network_history::tests::dt21_repeated_rolling_observation_is_allocation_free_after_bounded_insert -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::rolling_window_facts_include_window_coverage_and_bounded_rows -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_many_destinations_fires_at_boundary_with_window_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_many_destinations_does_not_fire_below_boundary_or_without_full_coverage -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_missing_rolling_source_or_active_overflow_does_not_fire -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_sensitivity_scales_only_the_destination_count_threshold -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_exact_catalog_application_kinds_are_suppressed -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_uncatalogued_or_non_excluded_catalog_apps_still_fire -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::network_history::tests::dt21_release_hot_path_budget_rolling_windows -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT21_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt21_t07_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt21-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt21-budget" || exit 1
+    run_step python3 .devin/check-dt21-budget.py "$ROOT/.devin/verification/dt21-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

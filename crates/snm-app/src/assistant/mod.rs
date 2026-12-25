@@ -12,6 +12,7 @@ pub mod mute;
 pub mod network_history;
 pub mod playbooks;
 pub mod review;
+pub mod rolling_windows;
 pub mod rules_policy;
 pub mod settings;
 pub mod status_history;
@@ -78,6 +79,12 @@ pub use review::{
     FindingCase, ItemFindingsSummary, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases,
     compare_findings, finding_states_for_persistence, findings_for_item, merge_into_cases,
     ordered_findings, presented_cases, retain_findings, review_cases,
+};
+pub use rolling_windows::{
+    AssistantRollingWindows, BlockedAttemptWindows, ROLLING_BLOCKED_ATTEMPT_MAX_PAIRS,
+    ROLLING_BLOCKED_ATTEMPT_MINUTES, ROLLING_DESTINATION_MAX_APPS,
+    ROLLING_DESTINATION_RING_ENTRIES_PER_APP, RollingWindowsSnapshot,
+    observe_connections as observe_rolling_window_connections,
 };
 pub use rules_policy::{
     DeferredPolicyCard, RulesPolicyContext, RulesPolicyEvaluation, deferred_rules_policy_cards,

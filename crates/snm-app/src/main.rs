@@ -903,6 +903,7 @@ struct AppState {
     assistant_learn_enabled: bool,
     assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor,
     assistant_network_history_ingest: assistant::network_history::AssistantNetworkHistoryIngestor,
+    assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_clear_learned_clicked_at: Option<std::time::Instant>,
     assistant_maintain_day: i64,
@@ -1073,6 +1074,7 @@ impl AppState {
             assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor::new(),
             assistant_network_history_ingest:
                 assistant::network_history::AssistantNetworkHistoryIngestor::new(),
+            assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows::new(),
             assistant_reset_clicked_at: None,
             assistant_clear_learned_clicked_at: None,
             assistant_maintain_day: 0,
@@ -6198,6 +6200,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if !enabled {
                 state.assistant_baseline_ingest.discard_pending();
                 state.assistant_network_history_ingest.discard_pending();
+                state.assistant_rolling_windows.clear();
             }
             app.set_assistant_settings_status_text(
                 if enabled {
@@ -6407,6 +6410,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
                     state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_rolling_windows.clear();
                     state.assistant_reset_clicked_at = None;
                     app.set_assistant_reset_confirm(false);
                     state.assistant_result = None;
@@ -6479,7 +6483,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.assistant_clear_learned_clicked_at = Some(now);
                 app.set_assistant_clear_learned_confirm(true);
                 app.set_assistant_settings_status_text(
-                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, and assistant status history."
+                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, assistant status history, and memory-only rolling observations."
                         .into(),
                 );
                 return;
@@ -6488,10 +6492,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(stats) => {
                     state.assistant_baseline_ingest.discard_pending();
                     state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_rolling_windows.clear();
                     state.assistant_clear_learned_clicked_at = None;
                     app.set_assistant_clear_learned_confirm(false);
                     let message = format!(
-                        "Cleared learned normal-behaviour, network-history, and assistant status-history data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        "Cleared learned normal-behaviour, network-history, assistant status-history, and memory-only rolling observation data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
                         stats.apps,
                         stats.destinations,
                         stats.hourly_rows,
@@ -9144,6 +9149,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 update_connection_activity(&mut state, &rows);
+                {
+                    let state_ref = &mut *state;
+                    let learn_enabled = state_ref.assistant_learn_enabled;
+                    let activity = &state_ref.activity;
+                    let rolling_windows = &mut state_ref.assistant_rolling_windows;
+                    assistant::rolling_windows::observe_connections(
+                        rolling_windows,
+                        rows.values(),
+                        learn_enabled,
+                        |key| {
+                            activity
+                                .peek(key)
+                                .map(|item| instant_to_unix(item.first_seen))
+                        },
+                        now.saturating_mul(1000),
+                    );
+                }
                 state.rows = rows;
                 state.interfaces = snapshot.interfaces;
                 state.lan_devices = snapshot.lan_devices;

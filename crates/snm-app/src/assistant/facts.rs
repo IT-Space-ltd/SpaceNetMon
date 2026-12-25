@@ -82,6 +82,8 @@ pub enum FactSource {
     StatusHistory,
     /// Store B application/network history rows loaded by the caller.
     NetworkHistory,
+    /// Bounded in-memory rolling connection windows maintained by the collector.
+    RollingWindows,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,6 +409,8 @@ pub struct FactCollectorInput<'a> {
     pub status_history: Option<&'a super::status_history::StatusHistorySnapshot>,
     /// Store B rows preloaded by the caller for the scorecard batch.
     pub network_history: Option<&'a super::network_history::NetworkHistorySnapshot>,
+    /// Bounded in-memory rolling-window snapshot captured by the caller.
+    pub rolling_windows: Option<&'a super::rolling_windows::RollingWindowsSnapshot>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
     pub app_uptime_ms: Option<u64>,
 }
@@ -422,6 +426,7 @@ impl FactCollectorInput<'_> {
             && self.network_inventory.is_none()
             && self.status_history.is_none()
             && self.network_history.is_none()
+            && self.rolling_windows.is_none()
     }
 }
 
@@ -499,6 +504,12 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         collect_network_history_facts(history, collected_at, &mut facts);
     } else {
         unavailable_sources.push(FactSource::NetworkHistory);
+    }
+
+    if let Some(windows) = input.rolling_windows {
+        collect_rolling_window_facts(windows, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::RollingWindows);
     }
 
     unavailable_sources.push(FactSource::DaemonAudit);
@@ -2231,6 +2242,93 @@ fn collect_scorecard_facts(
     }
 }
 
+fn collect_rolling_window_facts(
+    windows: &super::rolling_windows::RollingWindowsSnapshot,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    if let Some(started_ms) = windows.started_ms {
+        push_singleton(
+            facts,
+            "rolling",
+            "tracking_started_ms",
+            FactValue::TimestampUnixMs(started_ms),
+            FactSource::RollingWindows,
+            observed_at,
+        );
+    }
+    for (field, value) in [
+        (
+            "collected_at_ms",
+            FactValue::TimestampUnixMs(windows.collected_at_ms),
+        ),
+        ("window_covered_ms", integer(windows.window_covered_ms)),
+        (
+            "active_connection_overflow_recent",
+            boolean(windows.active_connection_overflow_recent),
+        ),
+        ("tracked_app_count", integer_usize(windows.apps.len())),
+        ("evicted_app_count", integer(windows.evicted_apps)),
+    ] {
+        push_singleton(
+            facts,
+            "rolling",
+            field,
+            value,
+            FactSource::RollingWindows,
+            observed_at,
+        );
+    }
+    for app in windows.apps.values() {
+        for (field, value) in [
+            ("app_key", text(app.app_key.clone())),
+            ("app_display", text(sanitize_fact_text(&app.app_display))),
+            (
+                "distinct_destination_count",
+                integer_usize(app.distinct_destinations),
+            ),
+            ("ring_entry_count", integer_usize(app.ring_entries)),
+            ("window_covered_ms", integer(windows.window_covered_ms)),
+            (
+                "window_length_ms",
+                signed_integer(super::thresholds::MANY_DESTINATIONS_WINDOW_MS),
+            ),
+        ] {
+            push_scoped(
+                facts,
+                "rolling_app",
+                &app.app_key,
+                field,
+                value,
+                FactSource::RollingWindows,
+                observed_at,
+            );
+        }
+        if let Some(oldest_event_ms) = app.oldest_event_ms {
+            push_scoped(
+                facts,
+                "rolling_app",
+                &app.app_key,
+                "oldest_event_ms",
+                FactValue::TimestampUnixMs(oldest_event_ms),
+                FactSource::RollingWindows,
+                observed_at,
+            );
+        }
+        if let Some(newest_event_ms) = app.newest_event_ms {
+            push_scoped(
+                facts,
+                "rolling_app",
+                &app.app_key,
+                "newest_event_ms",
+                FactValue::TimestampUnixMs(newest_event_ms),
+                FactSource::RollingWindows,
+                observed_at,
+            );
+        }
+    }
+}
+
 fn collect_network_inventory_facts(
     inventory: &crate::network::NetworkInventory,
     observed_at: UnixMillis,
@@ -2460,6 +2558,7 @@ mod tests {
                 FactSource::CatalogPurpose,
                 FactSource::StatusHistory,
                 FactSource::NetworkHistory,
+                FactSource::RollingWindows,
             ]
         );
         const {
@@ -2772,6 +2871,63 @@ mod tests {
                 "open_port_count"
             ),
             Some(&FactValue::Integer(2))
+        );
+    }
+
+    #[test]
+    fn rolling_window_facts_include_window_coverage_and_bounded_rows() {
+        let mut apps = BTreeMap::new();
+        apps.insert(
+            "example".to_string(),
+            super::super::rolling_windows::RollingAppDestinationSummary {
+                app_key: "example".into(),
+                app_display: "Example App".into(),
+                distinct_destinations: 40,
+                ring_entries: 41,
+                oldest_event_ms: Some(90_000),
+                newest_event_ms: Some(99_000),
+            },
+        );
+        let rolling = super::super::rolling_windows::RollingWindowsSnapshot {
+            started_ms: Some(0),
+            collected_at_ms: 100_000,
+            window_covered_ms: 100_000,
+            active_connection_overflow_recent: false,
+            evicted_apps: 2,
+            apps,
+        };
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                rolling_windows: Some(&rolling),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(100_000),
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::RollingWindows)
+        );
+        assert_eq!(
+            singleton_value(&snapshot, "rolling", "window_covered_ms"),
+            Some(&FactValue::Integer(100_000))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "rolling_app", "example", "window_covered_ms"),
+            Some(&FactValue::Integer(100_000))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "rolling_app",
+                "example",
+                "distinct_destination_count"
+            ),
+            Some(&FactValue::Integer(40))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "rolling_app", "example", "window_length_ms"),
+            Some(&FactValue::Integer(10 * 60 * 1000))
         );
     }
 

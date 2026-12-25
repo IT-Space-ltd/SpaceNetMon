@@ -188,7 +188,7 @@ for relative, needle_text in [
     ("README.md", "docs/assistant-coverage-report.md"),
     ("README.md", "docs/assistant-budgets.md"),
     ("README.md", "docs/assistant-dependencies.md"),
-    ("REQUIREMENTS.md", "142 implemented deterministic evaluator kinds"),
+    ("REQUIREMENTS.md", "143 implemented deterministic evaluator kinds"),
     ("docs/assistant.md", "docs/assistant-coverage-report.md"),
     ("docs/assistant.md", "docs/assistant-budgets.md"),
     ("HANDOVER.md", "AI16 is complete and externally verified"),
@@ -199,7 +199,7 @@ for relative, needle_text in [
 
 help_source = (ROOT / "crates/snm-app/src/help_format.rs").read_text(encoding="utf-8")
 for needle_text in [
-    "160 embedded owner-approved cards: 142 implemented deterministic kinds",
+    "160 embedded owner-approved cards: 143 implemented deterministic kinds",
     "docs/assistant-budgets.md records exact numbers",
 ]:
     if needle_text not in help_source:

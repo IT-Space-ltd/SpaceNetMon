@@ -69,6 +69,9 @@ pub struct AssistantReviewRequest {
     /// table shape, so reviews receive the bounded snapshot with the other
     /// already-collected state.
     pub network_history_port_reuse_observations: super::network_history::NetworkHistoryPortReuseMap,
+    /// Bounded in-memory rolling connection-window snapshot captured on the
+    /// existing collector tick. No daemon IPC or database table is involved.
+    pub rolling_windows: Option<super::rolling_windows::RollingWindowsSnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -427,6 +430,7 @@ fn run_review_with_uptime(
             network_inventory: request.network_inventory.as_ref(),
             status_history: status_history.as_ref(),
             network_history: network_history.as_ref(),
+            rolling_windows: request.rolling_windows.as_ref(),
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
             ),
@@ -654,7 +658,8 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         | FactSource::DaemonStatus
         | FactSource::DaemonAudit
         | FactSource::StatusHistory
-        | FactSource::NetworkHistory => None,
+        | FactSource::NetworkHistory
+        | FactSource::RollingWindows => None,
     }
 }
 
@@ -1310,6 +1315,7 @@ mod tests {
             scorecard_items: None,
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
+            rolling_windows: None,
         }
     }
 
@@ -1430,6 +1436,7 @@ mod tests {
             scorecard_items: Some(vec![item]),
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
+            rolling_windows: None,
         }
     }
 
@@ -2648,6 +2655,39 @@ mod tests {
         }
     }
 
+    fn dt21_rolling_snapshot(
+        count: usize,
+        coverage_ms: i64,
+    ) -> super::super::rolling_windows::RollingWindowsSnapshot {
+        let now = now_unix_millis();
+        let mut apps = BTreeMap::new();
+        apps.insert(
+            "example".to_string(),
+            super::super::rolling_windows::RollingAppDestinationSummary {
+                app_key: "example".into(),
+                app_display: "Example App".into(),
+                distinct_destinations: count,
+                ring_entries: count,
+                oldest_event_ms: Some(now - 9 * 60 * 1000),
+                newest_event_ms: Some(now - 1_000),
+            },
+        );
+        super::super::rolling_windows::RollingWindowsSnapshot {
+            started_ms: Some(now - coverage_ms),
+            collected_at_ms: now,
+            window_covered_ms: coverage_ms.max(0) as u64,
+            active_connection_overflow_recent: false,
+            evicted_apps: 0,
+            apps,
+        }
+    }
+
+    fn dt21_review_request(count: usize) -> AssistantReviewRequest {
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        request.rolling_windows = Some(dt21_rolling_snapshot(count, 10 * 60 * 1000));
+        request
+    }
+
     #[test]
     fn dt20_t05_review_render_dismissal_mute_and_group_are_honoured() {
         let now = now_unix_millis();
@@ -2726,6 +2766,82 @@ mod tests {
                 .expect("coverage loads")
                 .is_empty(),
             "disabled T05 records no coverage observation"
+        );
+    }
+
+    #[test]
+    fn dt21_t07_review_render_dismissal_mute_and_group_are_honoured() {
+        let request = dt21_review_request(40);
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-T07|"))
+            .expect("T07 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "Example App contacted 40 different hosts in 10 minutes."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("example"));
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "T07 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "example".into(),
+                display: "Example App".into(),
+                created: now_unix_millis() / 1000,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T07|")),
+            "T07 app mute is honoured"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T07|")),
+            "disabled Threats group suppresses T07 before persistence"
+        );
+        assert!(
+            store::coverage_entries(&grouped_db)
+                .expect("coverage loads")
+                .is_empty(),
+            "disabled T07 records no coverage observation"
         );
     }
 

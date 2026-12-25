@@ -30,6 +30,10 @@ pub(crate) fn assistant_review_request(
             .assistant_network_history_ingest
             .port_reuse_observations()
             .clone(),
+        rolling_windows: Some(state.assistant_rolling_windows.snapshot(
+            crate::now_unix().saturating_mul(1000),
+            assistant::thresholds::MANY_DESTINATIONS_WINDOW_MS,
+        )),
     }
 }
 

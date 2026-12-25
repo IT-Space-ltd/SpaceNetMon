@@ -12,10 +12,11 @@ use super::thresholds::{
     DISTINCT_BLOCKED_DOMAINS_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
     HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
     LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE,
-    MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD, NETWORK_HISTORY_MIN_AGE_MS,
-    NEW_APP_FIRST_USE_WINDOW_MS, NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD,
-    REPEATED_BLOCKS_WINDOW_MS, SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS,
-    TLS_CA_RENEWAL_WARNING_DAYS, scale_direct, scale_inverse,
+    MANY_DESTINATIONS_THRESHOLD_HOSTS, MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD,
+    MANY_OPEN_SERVICE_PORTS_THRESHOLD, NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS,
+    NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
+    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
+    scale_direct, scale_inverse,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,16 +58,8 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
         (
             "PB-T04",
             &[
-                "exact rolling one-hour count for one application and destination",
-                "rolling window start/end evidence",
-                "deliberate user block-rule/known-tracker context",
-            ][..],
-        ),
-        (
-            "PB-T07",
-            &[
-                "per-application connection/host timestamps inside a rolling ten-minute window",
-                "typed browser/mail/sync-client identity context",
+                "unthrottled per-attempt blocked-event origin before daemon aggregation",
+                "cross-platform process attribution for each blocked attempt",
             ][..],
         ),
         (
@@ -189,6 +182,7 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_unknown_vendor_devices(snapshot, &mut findings);
     evaluate_first_network_use(snapshot, context.sensitivity, &mut findings);
     evaluate_first_use_ports(snapshot, context.sensitivity, &mut findings);
+    evaluate_many_destinations_short_time(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
@@ -424,6 +418,7 @@ struct CollectedScorecardItem {
     active_outbound_initiation_observed: bool,
     is_local: bool,
     catalog_category: String,
+    catalog_background_class: String,
     catalog_entry_name: String,
     catalog_expected_domain_suffixes: Vec<String>,
     catalog_protected_path: bool,
@@ -483,6 +478,9 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                 .unwrap_or(false),
                 is_local: bool_field(&fields, "is_local").unwrap_or(false),
                 catalog_category: text_field(&fields, "catalog_category")
+                    .unwrap_or_default()
+                    .to_string(),
+                catalog_background_class: text_field(&fields, "catalog_background_class")
                     .unwrap_or_default()
                     .to_string(),
                 catalog_entry_name: text_field(&fields, "catalog_entry_name")
@@ -1879,6 +1877,184 @@ fn evaluate_first_use_ports(
     }
 }
 
+#[derive(Clone, Debug)]
+struct CollectedRollingApp {
+    app_key: String,
+    app_display: String,
+    distinct_destination_count: i64,
+    ring_entry_count: i64,
+    window_covered_ms: i64,
+    window_length_ms: i64,
+    oldest_event_ms: Option<i64>,
+    newest_event_ms: Option<i64>,
+}
+
+fn collected_rolling_apps(snapshot: &FactSnapshot) -> Vec<CollectedRollingApp> {
+    scoped_rows(snapshot, "rolling_app")
+        .into_values()
+        .filter_map(|fields| {
+            let app_key = text_field(&fields, "app_key")?.to_string();
+            if app_key.is_empty() {
+                return None;
+            }
+            Some(CollectedRollingApp {
+                app_key,
+                app_display: text_field(&fields, "app_display")
+                    .unwrap_or_default()
+                    .to_string(),
+                distinct_destination_count: integer_field(&fields, "distinct_destination_count")
+                    .unwrap_or(0),
+                ring_entry_count: integer_field(&fields, "ring_entry_count").unwrap_or(0),
+                window_covered_ms: integer_field(&fields, "window_covered_ms").unwrap_or(0),
+                window_length_ms: integer_field(&fields, "window_length_ms")
+                    .unwrap_or(MANY_DESTINATIONS_WINDOW_MS),
+                oldest_event_ms: integer_field(&fields, "oldest_event_ms"),
+                newest_event_ms: integer_field(&fields, "newest_event_ms"),
+            })
+        })
+        .collect()
+}
+
+fn rolling_catalog_exclusion_applies(items: &[CollectedScorecardItem], app_key: &str) -> bool {
+    items.iter().any(|item| {
+        item.app_key == app_key
+            && (matches!(
+                item.catalog_category.as_str(),
+                "web-browser" | "email" | "cloud-sync" | "update"
+            ) || item.catalog_background_class == "updater")
+    })
+}
+
+fn rolling_catalog_item<'a>(
+    items: &'a [CollectedScorecardItem],
+    app_key: &str,
+) -> Option<&'a CollectedScorecardItem> {
+    items.iter().find(|item| item.app_key == app_key)
+}
+
+fn evaluate_many_destinations_short_time(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    if snapshot
+        .unavailable_sources
+        .contains(&super::facts::FactSource::RollingWindows)
+    {
+        return;
+    }
+    if singleton_bool(snapshot, "rolling", "active_connection_overflow_recent").unwrap_or(true) {
+        return;
+    }
+    let coverage_ms = singleton_integer(snapshot, "rolling", "window_covered_ms").unwrap_or(0);
+    if coverage_ms < MANY_DESTINATIONS_WINDOW_MS {
+        return;
+    }
+    let scaled_threshold = scale_direct(MANY_DESTINATIONS_THRESHOLD_HOSTS, sensitivity);
+    let scorecard_items = collected_scorecard_items(snapshot);
+    for app in collected_rolling_apps(snapshot) {
+        if app.window_covered_ms < MANY_DESTINATIONS_WINDOW_MS
+            || app.window_length_ms != MANY_DESTINATIONS_WINDOW_MS
+            || app.distinct_destination_count < scaled_threshold
+        {
+            continue;
+        }
+        if rolling_catalog_exclusion_applies(&scorecard_items, &app.app_key) {
+            continue;
+        }
+        let catalog_item = rolling_catalog_item(&scorecard_items, &app.app_key);
+        let display = if app.app_display.is_empty() {
+            catalog_item
+                .map(|item| item.app_display.clone())
+                .filter(|display| !display.is_empty())
+                .unwrap_or_else(|| app.app_key.clone())
+        } else {
+            app.app_display.clone()
+        };
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "app", FactValue::Text(display));
+        put_fact(&mut facts, "app_key", FactValue::Text(app.app_key.clone()));
+        put_fact(
+            &mut facts,
+            "count",
+            FactValue::Integer(app.distinct_destination_count),
+        );
+        put_fact(
+            &mut facts,
+            "minutes",
+            FactValue::Integer(MANY_DESTINATIONS_WINDOW_MS / (60 * 1000)),
+        );
+        put_fact(
+            &mut facts,
+            "window_covered_ms",
+            FactValue::Integer(app.window_covered_ms),
+        );
+        put_fact(
+            &mut facts,
+            "window_length_ms",
+            FactValue::Integer(MANY_DESTINATIONS_WINDOW_MS),
+        );
+        put_fact(
+            &mut facts,
+            "ring_entry_count",
+            FactValue::Integer(app.ring_entry_count),
+        );
+        put_fact(
+            &mut facts,
+            "active_connection_overflow_recent",
+            FactValue::Boolean(false),
+        );
+        put_fact(
+            &mut facts,
+            "evicted_app_count",
+            singleton_value(snapshot, "rolling", "evicted_app_count")
+                .cloned()
+                .unwrap_or(FactValue::Integer(0)),
+        );
+        if let Some(oldest_event_ms) = app.oldest_event_ms {
+            put_fact(
+                &mut facts,
+                "oldest_event_ms",
+                FactValue::TimestampUnixMs(oldest_event_ms),
+            );
+        }
+        if let Some(newest_event_ms) = app.newest_event_ms {
+            put_fact(
+                &mut facts,
+                "newest_event_ms",
+                FactValue::TimestampUnixMs(newest_event_ms),
+            );
+        }
+        if let Some(item) = catalog_item {
+            put_fact(
+                &mut facts,
+                "catalog_category",
+                FactValue::Text(item.catalog_category.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "catalog_background_class",
+                FactValue::Text(item.catalog_background_class.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "catalog_entry_name",
+                FactValue::Text(item.catalog_entry_name.clone()),
+            );
+        }
+        if let Some(finding) = make_finding(
+            "PB-T07",
+            Severity::Medium,
+            SubjectKind::App,
+            app.app_key.clone(),
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
 fn evaluate_batch2(
     snapshot: &FactSnapshot,
     sensitivity: AssistantSensitivity,
@@ -3081,6 +3257,7 @@ mod tests {
     use crate::assistant::network_history::{
         NetworkHistoryApp, NetworkHistoryPort, NetworkHistorySnapshot,
     };
+    use crate::assistant::rolling_windows::{RollingAppDestinationSummary, RollingWindowsSnapshot};
     use crate::assistant::status_history::{
         StatusHistoryRow, StatusHistorySource, StatusHistoryState, StatusReasonCode,
         status_history_snapshot_for_test,
@@ -6160,6 +6337,157 @@ mod tests {
         );
     }
 
+    fn rolling_window_snapshot(count: usize, coverage_ms: i64) -> RollingWindowsSnapshot {
+        let mut apps = BTreeMap::new();
+        apps.insert(
+            "risky.app".to_string(),
+            RollingAppDestinationSummary {
+                app_key: "risky.app".into(),
+                app_display: "Risky App".into(),
+                distinct_destinations: count,
+                ring_entries: count,
+                oldest_event_ms: Some(NOW - 9 * 60 * 1000),
+                newest_event_ms: Some(NOW - 1_000),
+            },
+        );
+        RollingWindowsSnapshot {
+            started_ms: Some(NOW - coverage_ms),
+            collected_at_ms: NOW,
+            window_covered_ms: coverage_ms.max(0) as u64,
+            active_connection_overflow_recent: false,
+            evicted_apps: 0,
+            apps,
+        }
+    }
+
+    fn evaluate_rolling_window(
+        rolling: &RollingWindowsSnapshot,
+        items: &[ScoredItem],
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                rolling_windows: Some(rolling),
+                scorecard_items: (!items.is_empty()).then_some(items),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    #[test]
+    fn t07_many_destinations_fires_at_boundary_with_window_facts() {
+        let rolling = rolling_window_snapshot(40, 10 * 60 * 1000);
+        let evaluation = evaluate_rolling_window(&rolling, &[], AssistantSensitivity::Normal);
+        let finding = finding(&evaluation, "PB-T07").expect("40 distinct destinations fires");
+        assert_eq!(fact_integer(finding, "count"), Some(40));
+        assert_eq!(fact_integer(finding, "minutes"), Some(10));
+        assert_eq!(
+            fact_integer(finding, "window_covered_ms"),
+            Some(10 * 60 * 1000)
+        );
+        assert_eq!(
+            fact_integer(finding, "window_length_ms"),
+            Some(10 * 60 * 1000)
+        );
+        assert_eq!(fact_text(finding, "app").as_deref(), Some("Risky App"));
+        assert_eq!(fact_text(finding, "app_key").as_deref(), Some("risky.app"));
+    }
+
+    #[test]
+    fn t07_many_destinations_does_not_fire_below_boundary_or_without_full_coverage() {
+        for (count, coverage) in [(39, 10 * 60 * 1000), (40, 10 * 60 * 1000 - 1)] {
+            let rolling = rolling_window_snapshot(count, coverage);
+            let evaluation = evaluate_rolling_window(&rolling, &[], AssistantSensitivity::Normal);
+            assert!(
+                finding(&evaluation, "PB-T07").is_none(),
+                "count={count} coverage={coverage} must not fire"
+            );
+        }
+    }
+
+    #[test]
+    fn t07_missing_rolling_source_or_active_overflow_does_not_fire() {
+        let snapshot = collect_facts(FactCollectorInput::default(), UnixMillis(NOW));
+        assert!(finding(&evaluate_snapshot(&snapshot), "PB-T07").is_none());
+
+        let mut rolling = rolling_window_snapshot(40, 10 * 60 * 1000);
+        rolling.active_connection_overflow_recent = true;
+        let evaluation = evaluate_rolling_window(&rolling, &[], AssistantSensitivity::Normal);
+        assert!(finding(&evaluation, "PB-T07").is_none());
+    }
+
+    #[test]
+    fn t07_sensitivity_scales_only_the_destination_count_threshold() {
+        for (sensitivity, count, expected) in [
+            (AssistantSensitivity::Low, 40, false),
+            (AssistantSensitivity::Low, 80, true),
+            (AssistantSensitivity::Normal, 40, true),
+            (AssistantSensitivity::High, 19, false),
+            (AssistantSensitivity::High, 20, true),
+        ] {
+            let rolling = rolling_window_snapshot(count, 10 * 60 * 1000);
+            let evaluation = evaluate_rolling_window(&rolling, &[], sensitivity);
+            assert_eq!(
+                finding(&evaluation, "PB-T07").is_some(),
+                expected,
+                "{sensitivity:?} count={count}"
+            );
+        }
+    }
+
+    #[test]
+    fn t07_exact_catalog_application_kinds_are_suppressed() {
+        for (category, background_class) in [
+            ("web-browser", ""),
+            ("email", ""),
+            ("cloud-sync", ""),
+            ("update", ""),
+            ("", "updater"),
+        ] {
+            let mut item = scored_item(ScoreBand::Review, 1, Vec::new());
+            item.catalog_category = category.into();
+            item.catalog_background_class = background_class.into();
+            let rolling = rolling_window_snapshot(40, 10 * 60 * 1000);
+            let evaluation =
+                evaluate_rolling_window(&rolling, &[item], AssistantSensitivity::Normal);
+            assert!(
+                finding(&evaluation, "PB-T07").is_none(),
+                "category={category} background={background_class} suppresses T07"
+            );
+        }
+    }
+
+    #[test]
+    fn t07_uncatalogued_or_non_excluded_catalog_apps_still_fire() {
+        for (category, background_class) in [("", ""), ("security", ""), ("", "interactive")] {
+            let mut item = scored_item(ScoreBand::Review, 1, Vec::new());
+            item.catalog_category = category.into();
+            item.catalog_background_class = background_class.into();
+            let rolling = rolling_window_snapshot(40, 10 * 60 * 1000);
+            let evaluation =
+                evaluate_rolling_window(&rolling, &[item], AssistantSensitivity::Normal);
+            let finding = finding(&evaluation, "PB-T07").unwrap_or_else(|| {
+                panic!("category={category} background={background_class} does not suppress T07")
+            });
+            assert_eq!(
+                fact_text(finding, "catalog_category").as_deref(),
+                Some(category)
+            );
+            assert_eq!(
+                fact_text(finding, "catalog_background_class").as_deref(),
+                Some(background_class)
+            );
+        }
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
         let deferred = deferred_threats_dns_network_tls_cards();
@@ -6169,11 +6497,11 @@ mod tests {
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-T01", "PB-T02", "PB-T04", "PB-T07", "PB-T08", "PB-T09", "PB-T10", "PB-T11",
-                "PB-T12", "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02", "PB-L03",
+                "PB-T01", "PB-T02", "PB-T04", "PB-T08", "PB-T09", "PB-T10", "PB-T11", "PB-T12",
+                "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02", "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 16);
+        assert_eq!(deferred.len(), 15);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }
