@@ -133,6 +133,8 @@ pub fn build_item_contexts<'baseline>(
 
     let mut catalog_cache = HashMap::new();
     let mut geo_cache = HashMap::new();
+    let mut catalog_lookup_us = 0_u64;
+    let mut geo_lookup_us = 0_u64;
     let mut output = Vec::with_capacity(groups.len());
     for ((app_key, host_key), mut rows) in groups {
         rows.sort_by(|a, b| {
@@ -215,7 +217,13 @@ pub fn build_item_contexts<'baseline>(
         let catalog_key = (app_name.to_lowercase(), exe.clone());
         let (catalog_available, catalog) = catalog_cache
             .entry(catalog_key)
-            .or_insert_with(|| catalog_identity(prefetch.catalog, &newest.app, &exe))
+            .or_insert_with(|| {
+                let started = crate::benchmark::timer();
+                let identity = catalog_identity(prefetch.catalog, &newest.app, &exe);
+                catalog_lookup_us =
+                    catalog_lookup_us.saturating_add(crate::benchmark::micros_since(started));
+                identity
+            })
             .clone();
         let blacklist = prefetch.blacklist.and_then(|matcher| {
             rows.iter()
@@ -234,7 +242,13 @@ pub fn build_item_contexts<'baseline>(
         });
         let (geo_country_available, geo_asn_available, geo) = geo_cache
             .entry(remote_ip.clone())
-            .or_insert_with(|| geo_lookup(prefetch.geo, &remote_ip))
+            .or_insert_with(|| {
+                let started = crate::benchmark::timer();
+                let lookup = geo_lookup(prefetch.geo, &remote_ip);
+                geo_lookup_us =
+                    geo_lookup_us.saturating_add(crate::benchmark::micros_since(started));
+                lookup
+            })
             .clone();
         let baseline = prefetch.baselines.get(&app_key);
         let recent_starts = prefetch.start_series.get(&item_key).map(Vec::as_slice);
@@ -274,6 +288,14 @@ pub fn build_item_contexts<'baseline>(
             bytes_24h,
             feedback_checked: true,
         });
+    }
+    if crate::benchmark::enabled() {
+        eprintln!(
+            "benchmark metric=scorecard_worker_context_lookups items={} catalog_lookup_us={} geo_lookup_us={}",
+            output.len(),
+            catalog_lookup_us,
+            geo_lookup_us
+        );
     }
     output
 }

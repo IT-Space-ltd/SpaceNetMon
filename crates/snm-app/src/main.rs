@@ -71,6 +71,12 @@ static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static ASSISTANT_ADBLOCK_LIST_FOCUS: Mutex<Option<u32>> = Mutex::new(None);
 
+thread_local! {
+    static SCORECARD_PUBLICATION_CONTEXT: RefCell<
+        Option<(slint::Weak<AppWindow>, std::rc::Weak<RefCell<AppState>>)>,
+    > = RefCell::new(None);
+}
+
 #[derive(Clone)]
 struct IdentityResolutionRequest {
     key: String,
@@ -2232,6 +2238,28 @@ struct ScorecardTableCacheKey {
     background_icons_ready: bool,
     icon_preferences: icons::IconPreferences,
     new_item_flags: Vec<bool>,
+    published_rows: usize,
+    publication_rows: usize,
+}
+
+impl ScorecardTableCacheKey {
+    // Selection is row decoration rather than table input order/content. The
+    // caller handles selection-only changes by updating the bounded row model
+    // in place instead of restarting chunked publication.
+    fn same_inputs(&self, other: &Self) -> bool {
+        self.presentation_revision == other.presentation_revision
+            && self.catalog_revision == other.catalog_revision
+            && self.filter == other.filter
+            && self.counts == other.counts
+            && self.mode_index == other.mode_index
+            && self.band_filter == other.band_filter
+            && self.needs_review_only == other.needs_review_only
+            && self.new_this_week_only == other.new_this_week_only
+            && self.assistant_review_enabled == other.assistant_review_enabled
+            && self.background_icons_ready == other.background_icons_ready
+            && self.icon_preferences == other.icon_preferences
+            && self.new_item_flags == other.new_item_flags
+    }
 }
 
 struct AppState {
@@ -2311,6 +2339,11 @@ struct AppState {
     scorecard_selected_key: Option<String>,
     scorecard_presentation_revision: u64,
     scorecard_table_cache_key: Option<ScorecardTableCacheKey>,
+    scorecard_publication_active: bool,
+    scorecard_publication_next_row: usize,
+    scorecard_publication_rows: usize,
+    scorecard_publication_plan: Option<Rc<scorecard::ScorecardTablePlan>>,
+    scorecard_publication_timer_pending: bool,
     scorecard_run_counter: u64,
     scorecard_in_flight: bool,
     scorecard_learning_enabled: bool,
@@ -2474,6 +2507,11 @@ impl AppState {
             scorecard_selected_key: None,
             scorecard_presentation_revision: 0,
             scorecard_table_cache_key: None,
+            scorecard_publication_active: false,
+            scorecard_publication_next_row: 0,
+            scorecard_publication_rows: 0,
+            scorecard_publication_plan: None,
+            scorecard_publication_timer_pending: false,
             scorecard_run_counter: 0,
             scorecard_in_flight: false,
             scorecard_learning_enabled: false,
@@ -4547,6 +4585,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         shared_blacklist_matcher,
         blacklist_snapshot_request_tx,
     )));
+    SCORECARD_PUBLICATION_CONTEXT.with(|context| {
+        *context.borrow_mut() = Some((app.as_weak(), Rc::downgrade(&state)));
+    });
     {
         let mut state = state.borrow_mut();
         state.group_index = group_index;
@@ -12063,6 +12104,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         refresh_assistant_panel(&app, &mut state);
     }
+    // Let the first visible startup render and worker startup work reach the
+    // event loop before the one-shot Scorecard resource warm-up. The delay is
+    // fixed and single-shot: it is not a polling loop, and if the Scorecard is
+    // never opened the bounded read-only work simply becomes unused cache warmth.
+    Timer::single_shot(Duration::from_millis(1500), {
+        let scorecard_tx = scorecard_tx.clone();
+        move || {
+            icons::prepare_icon_index_async();
+            submit_scorecard_resource_warmup(&scorecard_tx);
+        }
+    });
     app.show()?;
     // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
     // use it as a reason to keep the event loop alive while every window is hidden.
@@ -12479,6 +12531,25 @@ fn scorecard_export_items<'a>(
         .collect()
 }
 
+/// Queue a bounded worker-local resource warm-up without scoring or emitting
+/// a Scorecard result. This preserves the explicit hidden-window scoring
+/// boundary: the worker opens/validates its catalog and touches small read-only
+/// scoring metadata tables, but no item is scored merely because the window is
+/// hidden or notifications are disabled.
+fn submit_scorecard_resource_warmup(tx: &Sender<scorecard::ScorecardRunRequest>) {
+    let now = now_unix();
+    let _ = tx.try_send(scorecard::ScorecardRunRequest {
+        run_id: 0,
+        cutoff_unix: now,
+        now_unix: now,
+        live_connections: Vec::new(),
+        blacklist: Arc::new(Mutex::new(None)),
+        geo: Arc::new(GeoResolver::empty()),
+        resort: false,
+        warmup_only: true,
+    });
+}
+
 fn submit_scorecard_run(
     tx: &Sender<scorecard::ScorecardRunRequest>,
     state: &mut AppState,
@@ -12528,6 +12599,7 @@ fn submit_scorecard_run(
         blacklist: Arc::clone(&state.shared_blacklist_matcher),
         geo: Arc::clone(&state.geo),
         resort,
+        warmup_only: false,
     };
     if tx.try_send(request).is_ok() {
         state.scorecard_in_flight = true;
@@ -12890,6 +12962,8 @@ fn scorecard_table_cache_key(
     app: &AppWindow,
     state: &AppState,
     now: i64,
+    published_rows: usize,
+    publication_rows: usize,
 ) -> ScorecardTableCacheKey {
     ScorecardTableCacheKey {
         presentation_revision: state.scorecard_presentation_revision,
@@ -12909,70 +12983,108 @@ fn scorecard_table_cache_key(
             .iter()
             .map(|item| scorecard::is_new_within_days(item.first_seen, now))
             .collect(),
+        published_rows,
+        publication_rows,
     }
 }
 
-fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
-    let benchmark_started = snm_app::benchmark::timer();
-    // The bounded scorecard table is the only tab model the baseline profile
-    // showed as material. Keep scorecard's logical result/cache state intact,
-    // but do not retain a duplicate decoded UI row model while the tab/window
-    // is not visible; rebuilding it from ScoredItem state is bounded.
-    let scorecard_rows_visible =
-        app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
-    if !scorecard_rows_visible {
-        let had_visible_model = state.scorecard_table_cache_key.take().is_some();
-        state.scorecard_display_keys.clear();
-        clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
-        app.set_scorecard_more_text("".into());
-        let (low, review, high) = state.scorecard_counts;
-        app.set_scorecard_low_count(low.to_string().into());
-        app.set_scorecard_review_count(review.to_string().into());
-        app.set_scorecard_high_count(high.to_string().into());
-        if had_visible_model {
-            snm_app::benchmark::log_elapsed(
-                "scorecard_table_update",
-                || "rows=0 total=0 state=hidden".to_string(),
-                benchmark_started,
-            );
+fn update_scorecard_selection_rows(state: &AppState) {
+    let Some(model) = cached_vec_model::<ScoreRow>("scorecard_rows") else {
+        return;
+    };
+    for index in 0..model.row_count() {
+        let Some(mut row) = model.row_data(index) else {
+            continue;
+        };
+        let selected = state.scorecard_selected_key.as_deref() == Some(row.item_key.as_str());
+        if row.selected != selected {
+            row.selected = selected;
+            model.set_row_data(index, row);
         }
+    }
+}
+
+fn reset_scorecard_publication_progress(state: &mut AppState) {
+    state.scorecard_publication_active = false;
+    state.scorecard_publication_next_row = 0;
+    state.scorecard_publication_rows = 0;
+    state.scorecard_publication_plan = None;
+}
+
+fn schedule_scorecard_publication_continuation(state: &mut AppState) {
+    if state.scorecard_publication_timer_pending {
         return;
     }
+    let context = SCORECARD_PUBLICATION_CONTEXT.with(|context| context.borrow().clone());
+    let Some((app_weak, state_weak)) = context else {
+        state.scorecard_publication_active = false;
+        return;
+    };
+    state.scorecard_publication_timer_pending = true;
+    Timer::single_shot(Duration::from_millis(1), move || {
+        let (Some(app), Some(state)) = (app_weak.upgrade(), state_weak.upgrade()) else {
+            return;
+        };
+        let mut state = state.borrow_mut();
+        state.scorecard_publication_timer_pending = false;
+        if state.scorecard_publication_active {
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+}
+
+/// Publish one contiguous slice of the current filtered/ordered/capped logical
+/// table. Returning the capped publication total as well as the contiguous
+/// published count lets the caller distinguish incomplete publication from the
+/// unrelated "narrow the filter" row cap.
+fn publish_scorecard_table_slice(
+    app: &AppWindow,
+    state: &mut AppState,
+    row_start: usize,
+    row_end: usize,
+) -> (usize, usize) {
+    let benchmark_started = snm_app::benchmark::timer();
     let now = now_unix();
-    let cache_key = scorecard_table_cache_key(app, state, now);
-    if state.scorecard_table_cache_key.as_ref() == Some(&cache_key) {
-        return;
-    }
     let mode = if app.get_scorecard_mode_index() == 0 {
         scorecard::PresentationMode::Applications
     } else {
         scorecard::PresentationMode::Destinations
     };
-    let (rows, total) = scorecard::build_table_rows(
-        &state.scorecard_items,
-        &state.filter,
-        app.get_scorecard_band_filter(),
-        app.get_scorecard_needs_review_only(),
-        app.get_scorecard_new_this_week_only(),
-        now,
-        mode,
+    let logical_rows_started = snm_app::benchmark::timer();
+    let plan = if let Some(plan) = state.scorecard_publication_plan.as_ref().cloned() {
+        plan
+    } else {
+        let plan = Rc::new(scorecard::plan_table_rows(
+            &state.scorecard_items,
+            &state.filter,
+            app.get_scorecard_band_filter(),
+            app.get_scorecard_needs_review_only(),
+            app.get_scorecard_new_this_week_only(),
+            now,
+            mode,
+        ));
+        state.scorecard_publication_plan = Some(plan.clone());
+        plan
+    };
+    let total = plan.total_rows();
+    let publication_rows = plan.publication_rows();
+    let rows =
+        scorecard::build_table_rows_from_plan(&state.scorecard_items, &plan, row_start, row_end);
+    snm_app::benchmark::log_elapsed(
+        "scorecard_table_logical_rows",
+        || format!("rows={} total={total} chunk_start={row_start}", rows.len()),
+        logical_rows_started,
     );
-    let keys = rows
-        .iter()
-        .map(|row| row.item_key.clone())
-        .collect::<Vec<_>>();
-    state.scorecard_display_keys = keys;
+    let chunk_row_count = rows.len();
+    if row_start == 0 {
+        state.scorecard_display_keys.clear();
+    } else {
+        state.scorecard_display_keys.truncate(row_start);
+    }
+    state
+        .scorecard_display_keys
+        .extend(rows.iter().map(|row| row.item_key.clone()));
     let selected_key = state.scorecard_selected_key.clone();
-    let items_by_key = state
-        .scorecard_items
-        .iter()
-        .map(|item| {
-            (
-                item.item_key.as_str(),
-                (item.app_name.as_str(), item.exe.as_str(), item.conn.pid),
-            )
-        })
-        .collect::<HashMap<_, _>>();
     let assistant_badges = {
         let assistant_item_findings = state
             .assistant_result
@@ -12988,18 +13100,41 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
             })
             .collect::<Vec<_>>()
     };
-    let mut ui_rows = Vec::with_capacity(rows.len());
+    let mut ui_rows = if row_start > 0 {
+        cached_vec_model::<ScoreRow>("scorecard_rows")
+            .map(|model| {
+                (0..model.row_count())
+                    .filter_map(|index| model.row_data(index))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    ui_rows.truncate(row_start);
+    ui_rows.reserve(chunk_row_count);
+    let ui_rows_started = snm_app::benchmark::timer();
+    let mut icon_lookup_us = 0_u64;
     for (row, assistant_badge) in rows.into_iter().zip(assistant_badges) {
-        let item = items_by_key.get(row.item_key.as_str());
+        let item = state
+            .scorecard_items
+            .get(row.source_item_index)
+            .filter(|item| item.item_key == row.item_key);
+        let icon_started = snm_app::benchmark::timer();
         let icon = match item {
-            Some(&(app_name, exe, pid)) => {
-                let hints = process_icon_hints(state, pid, app_name, exe);
-                state
-                    .icon_cache
-                    .icon_for_process_with_hints(app_name, exe, pid, &hints)
+            Some(item) => {
+                let hints = process_icon_hints(state, item.conn.pid, &item.app_name, &item.exe);
+                state.icon_cache.icon_for_process_with_hints(
+                    &item.app_name,
+                    &item.exe,
+                    item.conn.pid,
+                    &hints,
+                )
             }
             None => icons::letter_tile_icon(&row.item_key),
         };
+        icon_lookup_us =
+            icon_lookup_us.saturating_add(snm_app::benchmark::micros_since(icon_started));
         ui_rows.push(ScoreRow {
             item_key: row.item_key.clone().into(),
             score: row.score,
@@ -13030,16 +13165,36 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
             selected: selected_key.as_deref() == Some(row.item_key.as_str()),
         });
     }
-    let shown = ui_rows.len();
+    let shown = chunk_row_count;
+    let published_rows = row_start.saturating_add(shown);
+    snm_app::benchmark::log_elapsed(
+        "scorecard_table_ui_rows",
+        || format!("chunk_rows={shown} chunk_start={row_start} icon_lookup_us={icon_lookup_us}"),
+        ui_rows_started,
+    );
+    let model_publish_started = snm_app::benchmark::timer();
     set_model(
         app,
         "scorecard_rows",
         ui_rows,
         AppWindow::set_scorecard_rows,
     );
-    state.scorecard_table_cache_key = Some(cache_key);
-    app.set_scorecard_more_text(if total > shown {
-        format!("{} more, narrow the filter", total - shown).into()
+    snm_app::benchmark::log_elapsed(
+        "scorecard_model_publish",
+        || format!("rows={published_rows} chunk_rows={shown} chunk_start={row_start}"),
+        model_publish_started,
+    );
+    state.scorecard_table_cache_key = Some(scorecard_table_cache_key(
+        app,
+        state,
+        now,
+        published_rows,
+        publication_rows,
+    ));
+    app.set_scorecard_more_text(if published_rows < publication_rows {
+        scorecard::publication_progress_text(published_rows, publication_rows).into()
+    } else if total > publication_rows {
+        format!("{} more, narrow the filter", total - publication_rows).into()
     } else {
         "".into()
     });
@@ -13049,9 +13204,135 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
     app.set_scorecard_high_count(high.to_string().into());
     snm_app::benchmark::log_elapsed(
         "scorecard_table_update",
-        || format!("rows={shown} total={total} state=visible"),
+        || {
+            format!(
+                "rows={published_rows} chunk_rows={shown} total={total} publication_rows={publication_rows} chunk_start={row_start} state=visible"
+            )
+        },
         benchmark_started,
     );
+    (published_rows, publication_rows)
+}
+
+fn publish_next_scorecard_table_chunk(app: &AppWindow, state: &mut AppState) {
+    let row_start = state.scorecard_publication_next_row;
+    let Some((row_start, row_end)) =
+        scorecard::next_publication_chunk(scorecard::MAX_SCORECARD_ROWS, row_start)
+    else {
+        state.scorecard_publication_active = false;
+        return;
+    };
+    let (published_rows, publication_rows) =
+        publish_scorecard_table_slice(app, state, row_start, row_end);
+    state.scorecard_publication_next_row = published_rows;
+    state.scorecard_publication_rows = publication_rows;
+    if published_rows >= publication_rows {
+        state.scorecard_publication_active = false;
+        state.scorecard_publication_plan = None;
+    } else {
+        state.scorecard_publication_active = true;
+        schedule_scorecard_publication_continuation(state);
+    }
+}
+
+fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
+    let benchmark_started = snm_app::benchmark::timer();
+    // The bounded scorecard table is the only tab model the baseline profile
+    // showed as material. Keep scorecard's logical result/cache state intact,
+    // but do not retain a duplicate decoded UI row model while the tab/window
+    // is not visible; rebuilding it from ScoredItem state is bounded and uses
+    // the same deterministic first-chunk publication path on reopening.
+    let scorecard_rows_visible =
+        app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
+    if !scorecard_rows_visible {
+        reset_scorecard_publication_progress(state);
+        let had_visible_model = state.scorecard_table_cache_key.take().is_some();
+        state.scorecard_display_keys.clear();
+        clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
+        app.set_scorecard_more_text("".into());
+        let (low, review, high) = state.scorecard_counts;
+        app.set_scorecard_low_count(low.to_string().into());
+        app.set_scorecard_review_count(review.to_string().into());
+        app.set_scorecard_high_count(high.to_string().into());
+        if had_visible_model {
+            snm_app::benchmark::log_elapsed(
+                "scorecard_table_update",
+                || "rows=0 total=0 state=hidden".to_string(),
+                benchmark_started,
+            );
+        }
+        return;
+    }
+
+    let now = now_unix();
+    let probe_key = scorecard_table_cache_key(
+        app,
+        state,
+        now,
+        state.scorecard_publication_next_row,
+        state.scorecard_publication_rows,
+    );
+    if !state.scorecard_publication_active
+        && state.scorecard_table_cache_key.as_ref() == Some(&probe_key)
+    {
+        snm_app::benchmark::log_elapsed(
+            "scorecard_table_cache",
+            || {
+                format!(
+                    "state=hit rows={} publication_rows={}",
+                    state.scorecard_publication_next_row, state.scorecard_publication_rows
+                )
+            },
+            benchmark_started,
+        );
+        return;
+    }
+    if !state.scorecard_publication_active {
+        let selection_only_change = state.scorecard_table_cache_key.as_ref().is_some_and(|key| {
+            key.same_inputs(&probe_key)
+                && key.published_rows == probe_key.published_rows
+                && key.publication_rows == probe_key.publication_rows
+        });
+        if selection_only_change {
+            update_scorecard_selection_rows(state);
+            state.scorecard_table_cache_key = Some(probe_key);
+            snm_app::benchmark::log_elapsed(
+                "scorecard_table_cache",
+                || "state=selection_update".to_string(),
+                benchmark_started,
+            );
+            return;
+        }
+    }
+    if state.scorecard_publication_active {
+        let inputs_unchanged = state
+            .scorecard_table_cache_key
+            .as_ref()
+            .is_some_and(|key| key.same_inputs(&probe_key));
+        if inputs_unchanged {
+            update_scorecard_selection_rows(state);
+            // Collector-driven renders may happen while a one-millisecond
+            // continuation is pending. They must not collapse all chunks back
+            // into one event-loop burst; only the continuation advances rows.
+            if !state.scorecard_publication_timer_pending {
+                publish_next_scorecard_table_chunk(app, state);
+            }
+            return;
+        }
+    }
+    snm_app::benchmark::log_elapsed(
+        "scorecard_table_cache",
+        || {
+            if state.scorecard_publication_active {
+                "state=input_changed".to_string()
+            } else {
+                "state=miss".to_string()
+            }
+        },
+        benchmark_started,
+    );
+    reset_scorecard_publication_progress(state);
+    publish_next_scorecard_table_chunk(app, state);
 }
 
 fn scorecard_item_for_index(state: &AppState, index: i32) -> Option<scorecard::ScoredItem> {

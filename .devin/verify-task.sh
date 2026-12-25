@@ -255,6 +255,25 @@ if [ "$ID" = "PF11" ]; then
     fi
 fi
 
+if [ "$ID" = "PF12" ]; then
+    run_step python3 -m py_compile ./.devin/gui-scorecard-network-scale.py ./.devin/analyze-pf12-scorecard-scale.py || exit 1
+    run_step cargo test -p snm-app --lib scorecard::publication::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::ranged_rows_are_exact_contiguous_slices_of_the_unchanged_capped_order -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::planned_publication_chunks_concatenate_to_the_complete_capped_order -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::warmup_control_never_displaces_a_real_scoring_request -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::warmup_is_read_only_bounded_and_does_not_permit_hidden_scoring -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib icons::tests::desktop_alias_lookup_preserves_scan_order_over_alias_order -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-scorecard-network-scale.sh "$ROOT/.devin/verification/pf12-scale" || exit 1
+    pf12_baseline=NONE
+    if [ -f "$ROOT/.devin/verification/pf10-scale/scale-measurements.json" ]; then
+        pf12_baseline="$ROOT/.devin/verification/pf10-scale"
+    fi
+    run_step python3 ./.devin/analyze-pf12-scorecard-scale.py "$ROOT/.devin/verification/pf12-scale" "$pf12_baseline" "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/pf12-gui-smoke" || exit 1
+fi
+
 if [ "$ID" = "DT02" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1

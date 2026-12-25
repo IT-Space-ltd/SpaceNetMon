@@ -6,6 +6,7 @@ mod export;
 mod factors;
 mod history;
 mod model;
+mod publication;
 mod rollup;
 mod score;
 mod store;
@@ -36,6 +37,10 @@ pub use model::{
     insufficient_suggestion, preference_features, preference_samples_fingerprint, suggestion_text,
     train_preference_model, unusualness,
 };
+pub use publication::{
+    SCORECARD_FIRST_PUBLICATION_ROWS, SCORECARD_PUBLICATION_CHUNK_ROWS, next_publication_chunk,
+    publication_progress_text,
+};
 pub use rollup::{
     AppRollup, AppRollupInput, NEW_ITEM_DAYS, NEW_TAG_LABEL, NEW_THIS_WEEK_FILTER_LABEL,
     NEWEST_SORT_LABEL, ROLLUP_HELP_TEXT, ROLLUP_HELP_TITLE, app_rollups, is_new_within_days,
@@ -56,10 +61,11 @@ pub use text::LEARNING_STORAGE_DISCLOSURE;
 
 pub use ui_glue::{
     LiveScorecardConnection, MAX_SCORECARD_ROWS, PresentationMode, SCORECARD_NOTIFICATION_TITLE,
-    SCORECARD_TAB_ID, ScoreDetailRow, ScoreSort, ScorecardRunRequest, ScorecardRunResult,
-    ScoredItem, SharedBlacklistMatcher, app_score_rows, attention_escalated, band_index,
-    build_table_rows, is_stale_run, item_key_for_connection, item_matches_filter,
-    merge_stable_order, needs_review_count, refresh_outbound_initiation_evidence,
+    SCORECARD_TAB_ID, ScoreDetailRow, ScoreRowData, ScoreSort, ScorecardRunRequest,
+    ScorecardRunResult, ScorecardTablePlan, ScoredItem, SharedBlacklistMatcher, app_score_rows,
+    attention_escalated, band_index, build_table_rows, build_table_rows_from_plan,
+    build_table_rows_range, is_stale_run, item_key_for_connection, item_matches_filter,
+    merge_stable_order, needs_review_count, plan_table_rows, refresh_outbound_initiation_evidence,
     score_detail_rows, scorecard_help_rows, scorecard_notification_message, settings_subtitle,
     settings_title, should_request_run, should_request_run_with_notifications, start_worker,
 };

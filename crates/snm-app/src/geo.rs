@@ -42,6 +42,16 @@ pub struct GeoInfo {
 }
 
 impl GeoResolver {
+    /// Resolver with no databases attached. Control-channel messages that
+    /// deliberately never perform GeoIP lookups use this instead of paying for
+    /// a duplicate MMDB open.
+    pub fn empty() -> Self {
+        Self {
+            country: None,
+            asn: None,
+        }
+    }
+
     pub fn load_default() -> Self {
         let dir = geo_dir();
         Self {

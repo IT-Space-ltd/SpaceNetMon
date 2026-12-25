@@ -1152,6 +1152,36 @@ fn linux_icon_resolution(app: &str, exe: &str) -> IconResolution {
 }
 
 #[cfg(target_os = "linux")]
+fn desktop_entry_positions(index: &LinuxIconIndex, candidate: &str) -> Vec<usize> {
+    let mut positions = std::collections::BTreeSet::new();
+    for alias in name_aliases(candidate) {
+        if let Some(entries) = index.desktop_alias_entries.get(&alias) {
+            positions.extend(entries.iter().copied());
+        }
+    }
+    positions.into_iter().collect()
+}
+
+#[cfg(target_os = "linux")]
+fn build_desktop_alias_entries(entries: &[DesktopEntry]) -> HashMap<String, Vec<usize>> {
+    let mut aliases = HashMap::<String, Vec<usize>>::new();
+    for (position, entry) in entries.iter().enumerate() {
+        let mut entry_aliases = name_aliases(&entry.desktop_stem);
+        for exec_name in &entry.exec_names {
+            for alias in name_aliases(exec_name) {
+                if !entry_aliases.contains(&alias) {
+                    entry_aliases.push(alias);
+                }
+            }
+        }
+        for alias in entry_aliases {
+            aliases.entry(alias).or_default().push(position);
+        }
+    }
+    aliases
+}
+
+#[cfg(target_os = "linux")]
 fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option<Image> {
     let mut candidates = Vec::new();
     add_candidate(&mut candidates, app);
@@ -1166,8 +1196,8 @@ fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option
         }
     }
     for candidate in &candidates {
-        for entry in index.desktop_entries.iter() {
-            if let Some(icon) = entry.icon_for_candidate(candidate)
+        for entry_position in desktop_entry_positions(index, candidate) {
+            if let Some(icon) = index.desktop_entries[entry_position].icon_for_candidate(candidate)
                 && let Some(image) = load_named_icon(index, &icon)
             {
                 return Some(image);
@@ -1549,6 +1579,10 @@ struct IconFile {
 #[cfg(target_os = "linux")]
 struct LinuxIconIndex {
     desktop_entries: std::sync::Arc<Vec<DesktopEntry>>,
+    /// Alias-to-entry-index lookup. Values remain in desktop-entry scan order;
+    /// merging them through a sorted set preserves the previous scan-order
+    /// priority while avoiding an O(entries × aliases) scan for every row.
+    desktop_alias_entries: HashMap<String, Vec<usize>>,
     themes: HashMap<String, HashMap<String, Vec<IconFile>>>,
     theme_chain: Vec<String>,
     unthemed: HashMap<String, PathBuf>,
@@ -1598,6 +1632,14 @@ pub fn background_icons_ready() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+pub fn prepare_icon_index_async() {
+    let _ = linux_icon_index();
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn prepare_icon_index_async() {}
+
+#[cfg(target_os = "linux")]
 pub fn prepare_icon_index_blocking(timeout: Duration) -> bool {
     let start = Instant::now();
     let _ = linux_icon_index();
@@ -1636,7 +1678,19 @@ fn linux_icon_index() -> Option<std::sync::Arc<LinuxIconIndex>> {
         let result = std::thread::Builder::new()
             .name("snm-icon-index".into())
             .spawn(|| {
+                let started = crate::benchmark::timer();
                 let built = std::panic::catch_unwind(build_linux_icon_index).ok();
+                crate::benchmark::log_elapsed(
+                    "icon_index_build",
+                    || {
+                        if built.is_some() {
+                            "state=ready".to_string()
+                        } else {
+                            "state=failed".to_string()
+                        }
+                    },
+                    started,
+                );
                 let mut state = linux_icon_state()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1717,12 +1771,14 @@ fn build_linux_icon_index() -> LinuxIconIndex {
         themes.insert(theme_key.clone(), icons);
     }
     let desktop_entries = shared_desktop_entries();
+    let desktop_alias_entries = build_desktop_alias_entries(desktop_entries.as_slice());
     let mut unthemed = HashMap::new();
     for root in unthemed_icon_roots() {
         scan_unthemed_icons(&root, 0, &mut unthemed, &mut file_budget);
     }
     LinuxIconIndex {
         desktop_entries,
+        desktop_alias_entries,
         themes,
         theme_chain,
         unthemed,
@@ -3321,6 +3377,41 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn desktop_alias_lookup_preserves_scan_order_over_alias_order() {
+        let entries = vec![
+            DesktopEntry {
+                desktop_stem: "scan-order-first".to_string(),
+                exec_names: vec!["alpha".to_string()],
+                icon: Some("first-icon".to_string()),
+                metadata: LinuxDesktopEntryMetadata::default(),
+            },
+            DesktopEntry {
+                desktop_stem: "scan-order-second".to_string(),
+                exec_names: vec!["comexamplealphaapp".to_string()],
+                icon: Some("second-icon".to_string()),
+                metadata: LinuxDesktopEntryMetadata::default(),
+            },
+        ];
+        let desktop_alias_entries = build_desktop_alias_entries(&entries);
+        let index = LinuxIconIndex {
+            desktop_entries: std::sync::Arc::new(entries),
+            desktop_alias_entries,
+            themes: HashMap::new(),
+            theme_chain: Vec::new(),
+            unthemed: HashMap::new(),
+        };
+        // The squashed complete reverse-domain alias is generated before the
+        // short tail alias. Scan-order priority must still win over that alias
+        // generation order, matching the former exhaustive entry scan.
+        assert_eq!(
+            desktop_entry_positions(&index, "com.example.alpha-app"),
+            vec![0, 1]
+        );
+        assert!(desktop_entry_positions(&index, "unrelated").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn theme_scan_prefers_selected_theme_before_parent_and_pixmaps() {
         let root = linux_test_dir("theme-scan");
         let png = std::fs::read(concat!(
@@ -3363,6 +3454,7 @@ mod tests {
         unthemed.insert("example".to_string(), pixmap_path);
         let index = LinuxIconIndex {
             desktop_entries: std::sync::Arc::new(Vec::new()),
+            desktop_alias_entries: HashMap::new(),
             themes,
             theme_chain: vec!["child".into(), "parent".into(), "hicolor".into()],
             unthemed,
@@ -3462,6 +3554,7 @@ mod tests {
         unthemed.insert("example".to_string(), unthemed_path);
         let index = LinuxIconIndex {
             desktop_entries: std::sync::Arc::new(Vec::new()),
+            desktop_alias_entries: HashMap::new(),
             themes,
             theme_chain: vec!["hicolor".into()],
             unthemed,

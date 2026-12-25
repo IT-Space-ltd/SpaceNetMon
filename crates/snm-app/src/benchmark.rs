@@ -17,6 +17,12 @@ pub fn timer() -> Option<Instant> {
     }
 }
 
+pub fn micros_since(started: Option<Instant>) -> u64 {
+    started
+        .map(|instant| u64::try_from(instant.elapsed().as_micros()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
 pub fn log_elapsed(metric: &str, details: impl FnOnce() -> String, started: Option<Instant>) {
     if let Some(started) = started {
         eprintln!(

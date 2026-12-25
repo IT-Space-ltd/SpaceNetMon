@@ -118,6 +118,31 @@ def main():
             context="post-update rendered frame",
         )
 
+    def process_memory(pid):
+        values = {}
+        try:
+            for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
+                if line.startswith(("VmRSS:", "VmHWM:", "RssAnon:", "VmSwap:")):
+                    parts = line.split()
+                    values[parts[0].rstrip(":")] = int(parts[1])
+        except (OSError, ValueError, IndexError) as exc:
+            raise SystemExit(f"ql08-scale: could not read process memory for pid {pid}: {exc}")
+        return values
+
+    def memory_delta(after, before):
+        return {
+            key + "_delta_kib": after.get(key, 0) - before.get(key, 0)
+            for key in ("VmRSS", "VmHWM", "RssAnon", "VmSwap")
+        }
+
+    def process_cpu_ticks(pid):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            rest = stat[stat.rfind(")") + 2:].split()
+            return int(rest[11]) + int(rest[12])
+        except (OSError, ValueError, IndexError) as exc:
+            raise SystemExit(f"ql08-scale: could not read process CPU ticks for pid {pid}: {exc}")
+
     disp = display.Display()
     root = disp.screen().root
 
@@ -174,7 +199,33 @@ def main():
     disp.sync()
     wait_until_viewable("initial show")
     focus_main_window("scale harness")
-    time.sleep(4)
+    settle_started = time.monotonic()
+    warmup_memory_before = process_memory(app_pid)
+    warmup_cpu_before = process_cpu_ticks(app_pid)
+    warmup_already_logged = any(item["metric"] == "scorecard_warmup" for item in benchmark_metrics())
+    warmup_metric = wait_metric(
+        "scorecard_warmup",
+        lambda item: "duration_ms" in item,
+        timeout=15,
+        context="one-shot startup Scorecard resource warm-up",
+    )
+    icon_index_metric = wait_metric(
+        "icon_index_build",
+        lambda item: item.get("state") == "ready" and "duration_ms" in item,
+        timeout=15,
+        context="shared Linux icon index warm-up",
+    )
+    warmup_memory_after = process_memory(app_pid)
+    warmup_cpu_after = process_cpu_ticks(app_pid)
+    warmup_memory_delta = memory_delta(warmup_memory_after, warmup_memory_before)
+    warmup_cpu_ticks = warmup_cpu_after - warmup_cpu_before
+    evidence.append(
+        "startup warmup evidence: "
+        f"duration_ms={warmup_metric.get('duration_ms')} icon_index_ms={icon_index_metric.get('duration_ms')} "
+        f"cpu_ticks={warmup_cpu_ticks} memory_delta={warmup_memory_delta} before_sample_overlap={warmup_already_logged}"
+    )
+    remaining_settle = max(0.0, 4.0 - (time.monotonic() - settle_started))
+    time.sleep(remaining_settle)
     geom = win.get_geometry()
     evidence.append(f"window title: {window_name(win)}")
     evidence.append(f"window geometry: {geom.width}x{geom.height}+{geom.x}+{geom.y}")
@@ -375,23 +426,6 @@ def main():
             raise SystemExit(f"ql08-scale: XTEST button injection was not observed for {context}")
         return release_started
 
-    def process_memory(pid):
-        values = {}
-        try:
-            for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
-                if line.startswith(("VmRSS:", "VmHWM:", "RssAnon:", "VmSwap:")):
-                    parts = line.split()
-                    values[parts[0].rstrip(":")] = int(parts[1])
-        except (OSError, ValueError, IndexError) as exc:
-            raise SystemExit(f"ql08-scale: could not read process memory for pid {pid}: {exc}")
-        return values
-
-    def memory_delta(after, before):
-        return {
-            key + "_delta_kib": after.get(key, 0) - before.get(key, 0)
-            for key in ("VmRSS", "VmHWM", "RssAnon", "VmSwap")
-        }
-
     def metric_line_count():
         items = benchmark_metrics()
         return items[-1]["line_index"] if items else -1
@@ -403,7 +437,15 @@ def main():
     # scoring worker and verifies that the fixture produces the full visible cap.
     overview = capture_png("01-overview-before-scale")
     initial_marker = metric_line_count()
-    click_relative(950, 73, "initial Scorecard population")
+    initial_click_started = click_relative(950, 73, "initial Scorecard population")
+    initial_first_table = wait_metric(
+        "scorecard_table_update",
+        lambda item: item.get("rows", 0) >= 1 and item.get("chunk_start") == 0 and item.get("state") == "visible",
+        initial_marker,
+        timeout=90,
+        context="initial first-chunk table publication",
+    )
+    initial_first_model_ms = (time.monotonic() - initial_click_started) * 1000.0
     worker = wait_metric(
         "scorecard_worker",
         lambda item: item.get("items", 0) >= 1000,
@@ -418,10 +460,53 @@ def main():
         timeout=30,
         context="initial 1000-row table publication",
     )
+    initial_full_model_ms = (time.monotonic() - initial_click_started) * 1000.0
+    worker_phase_ms = {}
+    for phase in (
+        "scorecard_worker_catalog_load",
+        "scorecard_warmup",
+        "scorecard_worker_activity",
+        "scorecard_worker_learning_inputs",
+        "scorecard_worker_baseline_inputs",
+        "scorecard_worker_feedback_inputs",
+        "scorecard_worker_preference",
+        "scorecard_worker_context_build",
+        "scorecard_worker_assistant_inputs",
+        "scorecard_worker_item_scoring",
+        "scorecard_worker_history_inputs",
+    ):
+        matches = [
+            item for item in benchmark_metrics()
+            if item["metric"] == phase
+            and item["line_index"] <= worker["line_index"]
+            and "duration_ms" in item
+        ]
+        if matches:
+            worker_phase_ms[phase] = float(matches[-1]["duration_ms"])
+    lookup_matches = [
+        item for item in benchmark_metrics()
+        if item["metric"] == "scorecard_worker_context_lookups"
+        and item["line_index"] <= worker["line_index"]
+    ]
+    context_lookup_us = {}
+    if lookup_matches:
+        latest_lookup = lookup_matches[-1]
+        context_lookup_us = {
+            "catalog_lookup_us": int(latest_lookup.get("catalog_lookup_us", 0)),
+            "geo_lookup_us": int(latest_lookup.get("geo_lookup_us", 0)),
+        }
+    evidence.append(
+        "initial worker phase attribution: "
+        + " ".join(f"{name}={value:.3f}ms" for name, value in sorted(worker_phase_ms.items()))
+        + f" catalog_lookup_us={context_lookup_us.get('catalog_lookup_us', 0)} geo_lookup_us={context_lookup_us.get('geo_lookup_us', 0)}"
+    )
     evidence.append(
         "initial fixture population: "
         f"scorecard worker items={worker.get('items')} duration_ms={worker.get('duration_ms')} ; "
-        f"table rows={initial_table.get('rows')} duration_ms={initial_table.get('duration_ms')}"
+        f"first rows={initial_first_table.get('rows')} first_chunk_ms={initial_first_table.get('duration_ms')} "
+        f"first_click_to_model_upper_ms={initial_first_model_ms:.3f} ; "
+        f"table rows={initial_table.get('rows')} final_chunk_ms={initial_table.get('duration_ms')} "
+        f"full_click_to_model_upper_ms={initial_full_model_ms:.3f}"
     )
     scorecard_initial = capture_png("02-scorecard-initial-1000-rows")
 
@@ -443,6 +528,14 @@ def main():
     pre_scorecard_raw = raw_capture_region()
     scorecard_marker = metric_line_count()
     scorecard_click_started = click_relative(950, 73, "measured Scorecard 1000-row reopen")
+    scorecard_first_table = wait_metric(
+        "scorecard_table_update",
+        lambda item: item.get("rows", 0) >= 1 and item.get("chunk_start") == 0 and item.get("state") == "visible",
+        scorecard_marker,
+        timeout=30,
+        context="measured first-chunk table publication",
+    )
+    first_model_ms = (time.monotonic() - scorecard_click_started) * 1000.0
     scorecard_table = wait_metric(
         "scorecard_table_update",
         lambda item: item.get("rows") == 1000 and item.get("state") == "visible",
@@ -451,6 +544,39 @@ def main():
         context="measured 1000-row table publication",
     )
     model_ms = (time.monotonic() - scorecard_click_started) * 1000.0
+    scorecard_chunk_chain = []
+    current_chain = []
+    for item in benchmark_metrics():
+        if item["metric"] != "scorecard_table_update":
+            continue
+        if item["line_index"] <= scorecard_marker or item["line_index"] > scorecard_table["line_index"]:
+            continue
+        if item.get("state") != "visible":
+            continue
+        if item.get("chunk_start") == 0:
+            current_chain = [item]
+        elif current_chain and item.get("chunk_start") == current_chain[-1].get("rows"):
+            current_chain.append(item)
+        else:
+            current_chain = []
+        if item.get("rows") == 1000 and current_chain:
+            scorecard_chunk_chain = list(current_chain)
+    if not scorecard_chunk_chain:
+        raise SystemExit("ql08-scale: no contiguous Scorecard chunk chain reached the 1000-row cap")
+    expected_rows = [50, 150, 250, 350, 450, 550, 650, 750, 850, 950, 1000]
+    actual_rows = [int(item["rows"]) for item in scorecard_chunk_chain]
+    actual_starts = [int(item["chunk_start"]) for item in scorecard_chunk_chain]
+    if actual_rows != expected_rows or actual_starts != [0] + expected_rows[:-1]:
+        raise SystemExit(
+            "ql08-scale: Scorecard chunk progression mismatch "
+            f"starts={actual_starts} rows={actual_rows}"
+        )
+    chunk_durations = [float(item["duration_ms"]) for item in scorecard_chunk_chain]
+    evidence.append(
+        "scorecard reopen chunk progression: "
+        f"chunks={len(scorecard_chunk_chain)} rows={actual_rows} "
+        f"chunk_ms={','.join(f'{value:.3f}' for value in chunk_durations)}"
+    )
     scorecard_frame_ms = None
     if notifier_available:
         wait_post_update_frame(scorecard_table["line_index"])
@@ -593,10 +719,22 @@ def main():
     )
     evidence.append(
         "scorecard scale: "
-        f"rows=1000 rebuild_ms={scorecard_table.get('duration_ms')} "
-        f"click_to_model_upper_ms={model_ms:.3f} click_to_visible_upper_ms={visible_ms:.3f} "
+        f"rows=1000 first_rows={scorecard_first_table.get('rows')} first_chunk_ms={scorecard_first_table.get('duration_ms')} "
+        f"first_click_to_model_upper_ms={first_model_ms:.3f} final_chunk_ms={scorecard_table.get('duration_ms')} "
+        f"full_click_to_model_upper_ms={model_ms:.3f} click_to_visible_upper_ms={visible_ms:.3f} "
         f"post_update_frame_upper_ms={scorecard_frame_ms if scorecard_frame_ms is not None else 'unavailable'}"
     )
+
+    measurements["startup_warmup"] = {
+        "worker_warmup_ms": float(warmup_metric["duration_ms"]),
+        "icon_index_ms": float(icon_index_metric["duration_ms"]),
+        "whole_process_cpu_ticks_delta": warmup_cpu_ticks,
+        "memory_before": warmup_memory_before,
+        "memory_after": warmup_memory_after,
+        "memory_delta": warmup_memory_delta,
+        "before_sample_overlap": warmup_already_logged,
+        "attribution": "coarse whole-process startup-window delta around the one-shot worker warm-up; concurrent startup settling/icon indexing may be included and some index work may precede the first sample",
+    }
 
     measurements.update(
         {
@@ -604,6 +742,19 @@ def main():
                 "rows": int(scorecard_table["rows"]),
                 "worker_items": int(worker["items"]),
                 "worker_ms": float(worker["duration_ms"]),
+                "worker_phase_ms": worker_phase_ms,
+                "context_lookup_us": context_lookup_us,
+                "hidden_invalidation_update_ms": float(hidden["duration_ms"]),
+                "first_visible_rows": int(scorecard_first_table["rows"]),
+                "first_chunk_update_ms": float(scorecard_first_table["duration_ms"]),
+                "first_click_to_model_publication_upper_ms": round(first_model_ms, 3),
+                "final_chunk_update_ms": float(scorecard_table["duration_ms"]),
+                "chunk_count": len(scorecard_chunk_chain),
+                "chunk_rows": [int(item["rows"]) for item in scorecard_chunk_chain],
+                "chunk_starts": [int(item["chunk_start"]) for item in scorecard_chunk_chain],
+                "chunk_update_ms": [round(value, 3) for value in chunk_durations],
+                "chunk_update_total_ms": round(sum(chunk_durations), 3),
+                "chunk_update_max_ms": round(max(chunk_durations), 3),
                 "table_update_ms": float(scorecard_table["duration_ms"]),
                 "click_to_model_publication_upper_ms": round(model_ms, 3),
                 "click_to_visible_update_upper_ms": round(visible_ms, 3),
@@ -611,6 +762,10 @@ def main():
                 "frame_measurement_method": "slint-after-rendering" if scorecard_frame_ms is not None else "x11-visual-difference-fallback",
                 "visual_sample_difference_ratio": round(visual_ratio, 5),
                 "memory_before": pre_scorecard_memory,
+                "initial_first_visible_rows": int(initial_first_table["rows"]),
+                "initial_first_chunk_update_ms": float(initial_first_table["duration_ms"]),
+                "initial_first_click_to_model_publication_upper_ms": round(initial_first_model_ms, 3),
+                "initial_full_click_to_model_publication_upper_ms": round(initial_full_model_ms, 3),
                 "memory_after": post_scorecard_memory,
                 "memory_delta": memory_delta(post_scorecard_memory, pre_scorecard_memory),
             },

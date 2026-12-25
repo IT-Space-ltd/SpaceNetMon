@@ -152,6 +152,10 @@ pub struct ScorecardRunRequest {
     pub blacklist: SharedBlacklistMatcher,
     pub geo: Arc<GeoResolver>,
     pub resort: bool,
+    /// One-shot bounded cache/resource warm-up control message. It loads the
+    /// worker-local catalog and read-only scoring inputs but deliberately does
+    /// not produce a result, score an item, or mark a run in flight.
+    pub warmup_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +188,7 @@ pub enum PresentationMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScoreRowData {
     pub item_key: String,
+    pub source_item_index: usize,
     pub score: i32,
     pub band: i32,
     pub app: String,
@@ -395,6 +400,7 @@ fn presentation_control_filter(
 
 struct PresentedScoreItem<'a> {
     item: &'a ScoredItem,
+    item_index: usize,
     rollup: Option<AppRollup>,
     destination_override: Option<String>,
 }
@@ -447,6 +453,7 @@ fn application_presentations(items: &[ScoredItem]) -> Vec<PresentedScoreItem<'_>
                 (rollup.items > 1).then(|| format!("{} scored destinations", rollup.items));
             Some(PresentedScoreItem {
                 item: &items[index],
+                item_index: index,
                 rollup: Some(rollup),
                 destination_override,
             })
@@ -454,7 +461,39 @@ fn application_presentations(items: &[ScoredItem]) -> Vec<PresentedScoreItem<'_>
         .collect()
 }
 
-pub fn build_table_rows(
+#[derive(Clone, Debug)]
+struct TableRowPlanEntry {
+    item_index: usize,
+    score: i32,
+    band: i32,
+    destination_override: Option<String>,
+    review_text: String,
+    is_new: bool,
+}
+
+/// Stable capped row plan for one unchanged table input. Entries are exact
+/// contiguous positions in the same complete filter/order/cap pipeline used
+/// by the non-chunked callers; scored items remain the authoritative source.
+#[derive(Clone, Debug)]
+pub struct ScorecardTablePlan {
+    entries: Vec<TableRowPlanEntry>,
+    total_rows: usize,
+}
+
+impl ScorecardTablePlan {
+    pub fn total_rows(&self) -> usize {
+        self.total_rows
+    }
+
+    pub fn publication_rows(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Plan the complete filtered, ordered, and capped table once. The plan is
+/// intentionally small scalar/index metadata rather than decoded UI rows.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_table_rows(
     items: &[ScoredItem],
     query: &str,
     band_filter: i32,
@@ -462,12 +501,14 @@ pub fn build_table_rows(
     new_this_week_only: bool,
     now_unix: i64,
     mode: PresentationMode,
-) -> (Vec<ScoreRowData>, usize) {
+) -> ScorecardTablePlan {
     let presented: Vec<PresentedScoreItem<'_>> = if mode == PresentationMode::Destinations {
         items
             .iter()
-            .map(|item| PresentedScoreItem {
+            .enumerate()
+            .map(|(item_index, item)| PresentedScoreItem {
                 item,
+                item_index,
                 rollup: None,
                 destination_override: None,
             })
@@ -491,33 +532,26 @@ pub fn build_table_rows(
             item_matches_filter_destination(presentation.item, presentation.destination(), query)
         })
         .collect::<Vec<_>>();
-    let total = matching.len();
-    let rows = matching
+    let total_rows = matching.len();
+    let entries = matching
         .into_iter()
         .take(MAX_SCORECARD_ROWS)
         .map(|presentation| {
-            let destination = presentation.destination().to_string();
-            let item = presentation.item;
-            let rollup = presentation.rollup;
+            let PresentedScoreItem {
+                item,
+                item_index,
+                rollup,
+                destination_override,
+            } = presentation;
             let (score, band) = rollup
                 .as_ref()
                 .map(|rollup| (rollup.max_score, band_index(rollup.highest_band())))
                 .unwrap_or((item.result.attention_score, item.band_index()));
-            ScoreRowData {
-                item_key: item.item_key.clone(),
+            TableRowPlanEntry {
+                item_index,
                 score,
                 band,
-                app: item.app_name.clone(),
-                destination,
-                reason: item.main_reason(),
-                unusual: item
-                    .result
-                    .unusualness
-                    .as_ref()
-                    .map(|value| value.value.to_string())
-                    .unwrap_or_else(|| "-".to_string()),
-                suggestion: item.suggestion.clone(),
-                decided: item.decision,
+                destination_override,
                 review_text: rollup
                     .as_ref()
                     .map(AppRollup::review_text)
@@ -527,8 +561,102 @@ pub fn build_table_rows(
                     .is_some_and(|rollup| rollup.is_new(now_unix)),
             }
         })
-        .collect::<Vec<_>>();
-    (rows, total)
+        .collect();
+    ScorecardTablePlan {
+        entries,
+        total_rows,
+    }
+}
+
+/// Materialize a half-open logical row slice from an existing stable plan.
+/// The caller is responsible for discarding the plan when any table input
+/// changes; indexes refer to the scored-item slice used to create the plan.
+pub fn build_table_rows_from_plan(
+    items: &[ScoredItem],
+    plan: &ScorecardTablePlan,
+    row_start: usize,
+    row_end: usize,
+) -> Vec<ScoreRowData> {
+    plan.entries
+        .iter()
+        .skip(row_start.min(MAX_SCORECARD_ROWS))
+        .take(row_end.saturating_sub(row_start))
+        .filter_map(|entry| {
+            let item = items.get(entry.item_index)?;
+            Some(ScoreRowData {
+                item_key: item.item_key.clone(),
+                source_item_index: entry.item_index,
+                score: entry.score,
+                band: entry.band,
+                app: item.app_name.clone(),
+                destination: entry
+                    .destination_override
+                    .clone()
+                    .unwrap_or_else(|| item.destination.clone()),
+                reason: item.main_reason(),
+                unusual: item
+                    .result
+                    .unusualness
+                    .as_ref()
+                    .map(|value| value.value.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+                suggestion: item.suggestion.clone(),
+                decided: item.decision,
+                review_text: entry.review_text.clone(),
+                is_new: entry.is_new,
+            })
+        })
+        .collect()
+}
+
+pub fn build_table_rows(
+    items: &[ScoredItem],
+    query: &str,
+    band_filter: i32,
+    needs_review_only: bool,
+    new_this_week_only: bool,
+    now_unix: i64,
+    mode: PresentationMode,
+) -> (Vec<ScoreRowData>, usize) {
+    build_table_rows_range(
+        items,
+        query,
+        band_filter,
+        needs_review_only,
+        new_this_week_only,
+        now_unix,
+        mode,
+        0,
+        MAX_SCORECARD_ROWS,
+    )
+}
+
+/// Build only a half-open row slice after applying the unchanged complete
+/// filter/order/cap pipeline. `total` is still the complete uncapped match
+/// count, so callers can distinguish filtering from publication progress.
+#[allow(clippy::too_many_arguments)]
+pub fn build_table_rows_range(
+    items: &[ScoredItem],
+    query: &str,
+    band_filter: i32,
+    needs_review_only: bool,
+    new_this_week_only: bool,
+    now_unix: i64,
+    mode: PresentationMode,
+    row_start: usize,
+    row_end: usize,
+) -> (Vec<ScoreRowData>, usize) {
+    let plan = plan_table_rows(
+        items,
+        query,
+        band_filter,
+        needs_review_only,
+        new_this_week_only,
+        now_unix,
+        mode,
+    );
+    let rows = build_table_rows_from_plan(items, &plan, row_start, row_end);
+    (rows, plan.total_rows())
 }
 
 fn detail_row(label: &str, value: impl Into<String>) -> ScoreDetailRow {
@@ -895,7 +1023,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Scale cap",
-            "The table renders at most 1000 rows in the current filter, sort, and presentation mode; narrow the filter when more matching items exist. While the tab or window is hidden, decoded UI rows are released; reopening rebuilds the bounded rows from the latest cached scoring state.",
+            "The table renders at most 1000 rows in the current filter, sort, and presentation mode; narrow the filter when more matching items exist. Large results publish the first 50 rows and then fill in bounded chunks; the partial-row progress text means publication is not complete yet. While the tab or window is hidden, decoded UI rows are released; reopening rebuilds the bounded rows from the latest cached scoring state.",
         ),
         detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
         detail_row(
@@ -1136,9 +1264,16 @@ struct WorkerResources {
 
 impl WorkerResources {
     fn load() -> Self {
-        Self {
+        let started = crate::benchmark::timer();
+        let resources = Self {
             catalog: Catalog::load(),
-        }
+        };
+        crate::benchmark::log_elapsed(
+            "scorecard_worker_catalog_load",
+            || "state=worker_local".to_string(),
+            started,
+        );
+        resources
     }
 }
 
@@ -1155,11 +1290,24 @@ pub fn start_worker(
             while let Ok(first_request) = request_rx.recv() {
                 // Coalesce queued requests before starting expensive work. Results
                 // produced after a newer request are still dropped by the UI run id.
+                // Warm-up control messages never displace a real scoring request.
                 let mut request = first_request;
                 while let Ok(newer) = request_rx.try_recv() {
-                    request = newer;
+                    if newer_request_replaces_coalesced(request.warmup_only, newer.warmup_only) {
+                        request = newer;
+                    }
                 }
+                let warmup_started = crate::benchmark::timer();
                 let resources = resources.get_or_insert_with(WorkerResources::load);
+                if request.warmup_only {
+                    warm_scoring_inputs(&db);
+                    crate::benchmark::log_elapsed(
+                        "scorecard_warmup",
+                        || "state=resources_ready".to_string(),
+                        warmup_started,
+                    );
+                    continue;
+                }
                 let result = run_scoring(&db, &capture_state, resources, &request);
                 if result_tx.send(result).is_err() {
                     break;
@@ -1241,6 +1389,48 @@ fn live_connection_leaves_this_computer(conn: &Connection) -> bool {
     true
 }
 
+fn newer_request_replaces_coalesced(current_warmup_only: bool, newer_warmup_only: bool) -> bool {
+    !newer_warmup_only || current_warmup_only
+}
+
+const SCORECARD_WARMUP_ROWS_PER_TABLE: usize = 512;
+
+fn warm_table_pages(db: &Db, sql: &str) {
+    db.with_connection(|conn| {
+        let Ok(mut statement) = conn.prepare(sql) else {
+            return;
+        };
+        let Ok(mut rows) = statement.query([]) else {
+            return;
+        };
+        let mut scanned = 0usize;
+        while scanned < SCORECARD_WARMUP_ROWS_PER_TABLE {
+            match rows.next() {
+                Ok(Some(_row)) => scanned += 1,
+                Ok(None) | Err(_) => break,
+            }
+        }
+    });
+}
+
+/// Strictly bounded read-only warm-up for inputs the first scoring run
+/// otherwise touches through the shared SQLite connection. This intentionally
+/// avoids preference-model training/writes and does not read connection
+/// history. The row cap bounds background work even if learned local state is
+/// large; partial scans still warm SQLite schema/page caches and the worker-
+/// local catalog connection already held by the worker.
+fn warm_scoring_inputs(db: &Db) {
+    let _ = store::learning_enabled(db);
+    for sql in [
+        "SELECT app_key,day,host_key,remote_port,country,asn_org,conn_count,tx_bytes FROM behaviour_daily LIMIT 512",
+        "SELECT app_key,hour,count FROM behaviour_app_hour LIMIT 512",
+        "SELECT item_key,label,features FROM score_feedback LIMIT 512",
+        "SELECT scope,key,decision,expires_at,created_at FROM scorecard_marks LIMIT 512",
+    ] {
+        warm_table_pages(db, sql);
+    }
+}
+
 fn run_scoring(
     db: &Db,
     capture_state: &SharedCaptureState,
@@ -1262,7 +1452,9 @@ fn run_scoring(
             }
         }
     }
+    let activity_started = crate::benchmark::timer();
     let stored = db.connection_activity_since(request.cutoff_unix);
+    let stored_rows = stored.len();
     let mut connections = Vec::with_capacity(stored.len() + request.live_connections.len());
     let mut spans = Vec::with_capacity(stored.len() + request.live_connections.len());
     for row in stored {
@@ -1284,8 +1476,26 @@ fn run_scoring(
             bytes: bytes.get(&conn.key).copied(),
         })
         .collect::<Vec<_>>();
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_activity",
+        || {
+            format!(
+                "stored_rows={stored_rows} live_rows={} observations={}",
+                request.live_connections.len(),
+                observations.len()
+            )
+        },
+        activity_started,
+    );
+    let learning_inputs_started = crate::benchmark::timer();
     let learning_enabled = store::learning_enabled(db);
+    let baseline_inputs_started = crate::benchmark::timer();
     let baselines = store::load_baselines_before_day(db, request.now_unix.div_euclid(86_400));
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_baseline_inputs",
+        || format!("baselines={}", baselines.len()),
+        baseline_inputs_started,
+    );
     let start_items = connections
         .iter()
         .filter_map(|conn| {
@@ -1295,6 +1505,18 @@ fn run_scoring(
         })
         .collect::<std::collections::HashSet<_>>();
     let start_series = store::load_start_series_for_items(db, &start_items);
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_learning_inputs",
+        || {
+            format!(
+                "baselines={} start_items={}",
+                baselines.len(),
+                start_items.len()
+            )
+        },
+        learning_inputs_started,
+    );
+    let feedback_inputs_started = crate::benchmark::timer();
     let blacklist = shared_blacklist_for_revision(db, &request.blacklist);
     let item_feedback = store::load_feedback(db);
     let marks = store::load_marks(db);
@@ -1305,7 +1527,24 @@ fn run_scoring(
         Some(blacklist.as_ref()),
         request.now_unix,
     );
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_feedback_inputs",
+        || {
+            format!(
+                "feedback_rows={} marks={}",
+                item_feedback.len(),
+                marks.len()
+            )
+        },
+        feedback_inputs_started,
+    );
+    let preference_started = crate::benchmark::timer();
     let preference_state = store::load_or_train_preference_model(db, request.now_unix);
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_preference",
+        || "state=ready_or_recorded".to_string(),
+        preference_started,
+    );
     let prefetch = Prefetch {
         catalog: Some(&resources.catalog),
         blacklist: Some(blacklist.as_ref()),
@@ -1331,7 +1570,14 @@ fn run_scoring(
         }
     }
 
+    let context_build_started = crate::benchmark::timer();
     let contexts = build_item_contexts(&observations, &prefetch);
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_context_build",
+        || format!("items={}", contexts.len()),
+        context_build_started,
+    );
+    let assistant_inputs_started = crate::benchmark::timer();
     let assistant_baseline_app_keys = contexts
         .iter()
         .map(|context| context.app_key.clone())
@@ -1344,6 +1590,12 @@ fn run_scoring(
             crate::assistant::baseline_apps_for_keys(db, &assistant_baseline_app_keys)
                 .unwrap_or_default()
         };
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_assistant_inputs",
+        || format!("apps={}", assistant_baseline_apps.len()),
+        assistant_inputs_started,
+    );
+    let item_scoring_started = crate::benchmark::timer();
     let mut additive_fact_cache =
         HashMap::<String, Option<crate::catalog::CatalogEntryAdditiveFacts>>::new();
     let mut file_name_match_cache = HashMap::<(String, String), bool>::new();
@@ -1555,11 +1807,22 @@ fn run_scoring(
             }
         })
         .collect::<Vec<_>>();
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_item_scoring",
+        || format!("items={}", items.len()),
+        item_scoring_started,
+    );
+    let history_inputs_started = crate::benchmark::timer();
     let mut histories =
         load_histories(db, items.iter().map(|item| item.item_key.as_str())).unwrap_or_default();
     for item in &mut items {
         item.history = histories.remove(&item.item_key).unwrap_or_default();
     }
+    crate::benchmark::log_elapsed(
+        "scorecard_worker_history_inputs",
+        || format!("items={}", items.len()),
+        history_inputs_started,
+    );
     items = sorted_items(items, ScoreSort::Score);
     let low_count = items
         .iter()
@@ -2013,6 +2276,78 @@ mod tests {
     }
 
     #[test]
+    fn ranged_rows_are_exact_contiguous_slices_of_the_unchanged_capped_order() {
+        let items = (0..1005)
+            .map(|index| item(&format!("k{index}"), "App", &format!("h{index}.example"), 1))
+            .collect::<Vec<_>>();
+        let args = |start, end| {
+            build_table_rows_range(
+                &items,
+                "",
+                0,
+                false,
+                false,
+                0,
+                PresentationMode::Destinations,
+                start,
+                end,
+            )
+        };
+        let (first, total) = args(0, 50);
+        assert_eq!(total, 1005);
+        assert_eq!(first.len(), 50);
+        assert_eq!(first.first().map(|row| row.item_key.as_str()), Some("k0"));
+        assert_eq!(first.last().map(|row| row.item_key.as_str()), Some("k49"));
+        let (second, _) = args(50, 150);
+        assert_eq!(second.len(), 100);
+        assert_eq!(second.first().map(|row| row.item_key.as_str()), Some("k50"));
+        assert_eq!(second.last().map(|row| row.item_key.as_str()), Some("k149"));
+        let (last, _) = args(950, 1000);
+        assert_eq!(last.len(), 50);
+        assert_eq!(last.first().map(|row| row.item_key.as_str()), Some("k950"));
+        assert_eq!(last.last().map(|row| row.item_key.as_str()), Some("k999"));
+        let (beyond_cap, _) = args(1000, 1100);
+        assert!(beyond_cap.is_empty());
+    }
+
+    #[test]
+    fn planned_publication_chunks_concatenate_to_the_complete_capped_order() {
+        let items = (0..1005)
+            .map(|index| item(&format!("k{index}"), "App", &format!("h{index}.example"), 1))
+            .collect::<Vec<_>>();
+        let plan = plan_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            false,
+            0,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(plan.total_rows(), 1005);
+        assert_eq!(plan.publication_rows(), MAX_SCORECARD_ROWS);
+        let (complete, total) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            false,
+            0,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(total, 1005);
+        let mut chunked = Vec::new();
+        let mut next = 0;
+        while let Some((start, end)) =
+            super::super::next_publication_chunk(MAX_SCORECARD_ROWS, next)
+        {
+            chunked.extend(build_table_rows_from_plan(&items, &plan, start, end));
+            next = end;
+        }
+        assert_eq!(chunked, complete);
+    }
+
+    #[test]
     fn details_rows_explain_missing_score_and_score() {
         let missing = score_detail_rows(None, false);
         assert!(
@@ -2407,6 +2742,28 @@ mod tests {
             "Local learning, retention, and advisory scorecard behavior"
         );
         assert_eq!(settings_title(99), "Settings");
+    }
+
+    #[test]
+    fn warmup_control_never_displaces_a_real_scoring_request() {
+        assert!(newer_request_replaces_coalesced(false, false));
+        assert!(!newer_request_replaces_coalesced(false, true));
+        assert!(newer_request_replaces_coalesced(true, false));
+        assert!(newer_request_replaces_coalesced(true, true));
+    }
+
+    #[test]
+    fn warmup_is_read_only_bounded_and_does_not_permit_hidden_scoring() {
+        let db = crate::db::Db::open_in_memory().expect("in-memory database opens");
+        warm_scoring_inputs(&db);
+        assert_eq!(SCORECARD_WARMUP_ROWS_PER_TABLE, 512);
+        assert!(db.events(1).is_empty());
+        assert!(!should_request_run_with_notifications(
+            SCORECARD_TAB_ID,
+            false,
+            false,
+            false
+        ));
     }
 
     #[test]
