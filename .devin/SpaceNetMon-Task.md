@@ -139,16 +139,19 @@ Rules for the agent working this file:
 | PF13 | SQLite cache and optimize measurement | done | 2 | Done: SQLite cache/optimize measurement and implementation completed. Kept PRAGMA cache_size=-512 because the 4MiB cache improved the complete no-statistics read suite only 217.510 to 204.558ms (6.0%) while exact SQLite cache memory rose 3.603MiB and harness RssAnon 3724KiB; after statistics the cache delta was only 1.1%. Added Db optimize_startup PRAGMA optimize=0x10002 after open/schema/service seeding and optimize_periodic plain PRAGMA optimize at the existing UTC-day maintenance rollover, with no timer or per-write work. Full statistics improved the suite 13.7%, connection reads 49.3%, and threat snapshots 42.9%; documented the mixed 24h traffic regression 1.460 to 3.293ms from the redundant-index planner choice. First optimize cost 128.036ms, 24 dirty pages, +90112 database bytes, 34 stat1/734 stat4 rows; steady startup 52/56us and periodic 6/6us at 512/4096KiB. Explicit history/Scorecard/Assistant clear-reset paths refresh pre-existing statistics without creating them; WAL/NORMAL/schema/retention/corruption behavior unchanged. Added standalone offline synthetic 88MiB harness/analyzer/report, focused tests, verify hooks, AGENTS/.devin README/HANDOVER documentation. External verification PASS 2026-12-25T03:54:22+01:00: fmt PASS, workspace check 3.66s, workspace tests 1164 passed/0 failed/11 ignored/96 filtered across 23 targets, release build 6m00s, focused SQLite tests 1/1 each, five-repetition measurement/report PASS, cgroup peak 4096MiB; Windows snm-fw correctly skipped because firewall/core/daemon sources were unchanged. Caveats: Linux x86_64 bundled SQLite 3.55.0 warm synthetic offline evidence only, no non-Linux/cold-disk/larger-live-database/future-SQLite planner proof, first cost is not a worst-case bound, memory is not allocator-exact, stale statistics can remain after ordinary row deletions until later optimize, and SQLite cannot forensic-erase freelist/WAL bytes. |
 | PF14 | Split main rs into modules behavior unchanged | done | 5 | Done: main.rs split completed with behavior intended unchanged. main.rs reduced 23559 to 10567 lines; 323 free helper functions moved into 16 cohesive same-crate binary modules (feed_config, tray_status, adblock_ui, background_workers, assistant_panel, startup_workers, notifications_reports, scorecard_panel, connections_view, security_feeds, network_graph_view, firewall_catalog, tray_popover, rendering, help_format, details_panel). Shared private state/types/constants/tests/startup-callback-event-shutdown orchestration stayed root and snm-app-ui separation is unchanged. Added byte-for-byte reconstruction audit, copied-tree measurement/analyzer/report pipeline, verify hook, and AGENTS/HANDOVER/.devin documentation. External repair history: source-architecture tests were updated for split locations, the inherited scorecard thread-local was type-factored with a const initializer, and test-only cloned_ref_to_slice_refs code in collector/snm-fw was corrected; no runtime scoring/firewall/daemon/card/golden/threading/callback behavior change was intended. External verification PASS 2026-12-25T07:37:37+01:00: fmt PASS, workspace check 33.39s, workspace tests 1164 passed/0 failed/11 ignored/96 filtered across 23 targets, Windows snm-fw check 0.58s, release build 8m13s, split audit PASS, measurement/report PASS, clippy PASS 44.05s, Scorecard/Network graph/Assistant Xvfb smokes PASS, cgroup peak 4096MiB. Measurements: clean check 192.991 to 190.822s, test compile 279.168 to 280.367s, incremental 1.251 to 1.234s, release 576.047 to 578.608s; max RSS essentially flat (test 3943.4 to 3943.0MiB, release 3829.3 to 3905.3MiB); raw cgroup peaks are invalid per-operation because memory.peak was cumulative-no-reset. Targeted release binary grew 52,214,136 to 55,926,392 bytes (+3,712,256/+7.1097%), a significant unattributed size increase explicitly documented; do not treat the split as size-neutral. cargo-nextest, linker changes, and sccache were evaluated and not adopted. Caveats: Linux x86_64 rustc 1.99 one-repetition/Xvfb evidence only, same-crate split means Cargo still compiles one binary crate, startup/event-dispatch main and the Slint expansion remain bottlenecks, and there is no non-Linux/physical-compositor/cold-cache proof. |
 | PF15 | macOS idle energy and CPU measurement | blocked-manual | 2 | blocked-manual: compile/prep artifacts complete and externally verified; runtime MacBook measurement remains owner-manual. Implemented compile-prepared macOS per-thread pthread QOS_CLASS_UTILITY for collector, firewall-status, threat-sync, and DNS-bypass workers using existing libc; Linux keeps per-thread nice +5 and Windows/FreeBSD remain normal-priority no-ops. Added mechanism and Linux calling-thread regression tests, docs/macos-energy-measurement.md exact 120-second network-quiet baseline/visible/hidden Activity Monitor plus powermetrics kit with privacy/report template and existing phase-profile commands, pure-Rust pf15-qos-probe, source/documentation audit, verify hook, and README/REQUIREMENTS/CHANGELOG/AGENTS/HANDOVER updates. External verification PASS 2026-12-25T08:18:45+01:00: fmt PASS, workspace check 3.82s, workspace tests aggregate 1166 passed/0 failed/11 ignored/96 filtered across 23 targets, release build 7m17s, Python/audit PASS, probe fmt/native/check/tests/darwin typecheck PASS with 4/4 Linux tests, cgroup peak 4096MiB; Windows snm-fw correctly skipped. Full snm-app x86_64-apple-darwin check explicitly skipped because the Rust target exists but no Darwin C compiler/SDK driver exists; the pure probe typechecked the real macOS QoS branch. No macOS runtime execution, QoS scheduling effect, energy, CPU, wakeup, memory, battery, visible, or hidden measurement is claimed; owner must run the kit on a real MacBook and fill the required report. |
-| DT19 | Assistant status history and protection evaluators | pending | 0 |  |
+| DT19 | Assistant status history and protection evaluators | finalize | 4 | Implemented Store A assistant_status_history table (additive schema, source+ts_ms index, AUTOINCREMENT id) with fixed enums (5 sources, 6 states, 11 reason codes), transition-only writes, per-Db in-memory snapshot, 60s batched flush plus shutdown flush, 90-day retention and 2000-row cap evicting oldest by event time; wired into logical-size accounting and eviction ordering (after baseline, before feedback) and clear/reset paths. Recording call sites: firewall enabled/disabled worker, daemon reachability, adblock list update results (update-all, download-defaults, import-url, suggested-feed, single-list with update_attempted guard); run_review flushes and snapshots history before fact collection. New facts: firewall off-since, daemon unreachable-since, expired-rule recency, per-list consecutive failures/last failure/reason, app startup grace and uptime; new FactSource::StatusHistory excluded from user-visible unavailable-source labels. New evaluators R07 (firewall off 10 min with scaled startup grace), R08 (daemon unreachable 5 min, fixed 30s service-connect grace), R09 (temp rule expiry 24h window, inverse scaling), D02 (3+ consecutive countable list-update failures; network/Other excluded). Coverage: 160 cards, 140 implemented, 20 deferred; deferred-count expectations updated. Docs regenerated (coverage, facts, dependencies, assistant.md, README, REQUIREMENTS, HANDOVER, budgets) and DT19 budget checker added. Permitted validation only: cargo fmt --check, git diff --check, bash/python syntax checks, generate-assistant-coverage --check, check-assistant-closeout full PASS. Did not compile or test snm-app/snm-app-ui; heavyweight verification deferred to external phase. |
 | DT20 | Assistant network history and app evaluators | pending | 0 |  |
 | DT21 | Assistant rolling windows and rate evaluators | pending | 0 |  |
 | DT22 | Assistant daily counters and threat evaluators | pending | 0 |  |
 | DT23 | Assistant fact plumbing evaluators | pending | 0 |  |
 | DT24 | Retire duplicate assistant cards and regenerate reports | pending | 0 |  |
-| DT25 | Batch three assistant card wording | blocked-manual | 0 | blocked-manual pending owner-supplied Batch 3 wording approval; Devin must not invent card text |
-| DT26 | DNS behaviour assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
-| DT27 | Network device assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
-| DT28 | App health assistant evaluators | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT26a | DNS behaviour pure detectors with unit tests (no card ids, no embedding) | pending | 0 |  |
+| DT27a | Network/device pure detectors with unit tests (no card ids, no embedding) | pending | 0 |  |
+| DT28a | App-health pure detectors with unit tests (no card ids, no embedding) | pending | 0 |  |
+| DT25 | Batch three assistant card wording | blocked-manual | 0 | blocked-manual: frozen wording recorded but lint requires if_allowed (missing on all 19 cards) and if_blocked (missing on 13); owner must supply exact text |
+| DT26b | Wire DNS behaviour detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT27b | Wire network/device detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
+| DT28b | Wire app-health detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
 | DT29 | Assistant protection checklist section | pending | 0 |  |
 | SX08 | Scorecard context lines and score explanations | pending | 0 |  |
 
@@ -2053,6 +2056,58 @@ Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29
 
 Dependency/ambiguity note recorded during queueing: the owner summary says “T08 and T11 are retired as duplicates of T16 and T23”, which naturally reads as T08 → T16 and T11 → T23, but the detailed DT24 text parenthetically says “T08 → T16, T23 → T11”. Do not guess. Before implementing the retirement pointers, inspect existing card/evaluator evidence and ask the owner for a canonical decision if the evidence does not make the direction unambiguous.
 
+
+Owner canonical decision 2026-12-25 (recorded in `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md`): retire T08 (keep T16) and retire T11 (keep T23). The coverage-generator pointer goes from the retired card to the kept card: T08 → T16, T11 → T23. The earlier "T23 → T11" phrasing was an owner slip and must be ignored. This resolves the ambiguity note above; no further owner question is needed for the direction.
+
+### DT26a
+
+Source: owner decision recorded in `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md` splitting the original DT26 row. Detection logic only: pure functions with unit tests. No card ids, no embedding, no evaluator registration. The coverage lint requires exactly one card per evaluator kind, so nothing in this row may touch the evaluator registry, playbooks, golden renders, or coverage expectations; that wiring is DT26b after DT25.
+
+Implement pure, Slint-independent, allocation-conscious functions operating on plain input structs (query-log-like entries with timestamp/name/type/result/app attribution), with no DB, daemon, IPC, or global state:
+
+- Shannon entropy of a DNS label, with fixed unit-test vectors; no new crate.
+- Edit distance (Levenshtein, ASCII case-insensitive) for look-alike detection at distance 1, fixed unit-test vectors; no new crate.
+- Windowed distinct-count helpers over a sliding time window: long names (length parameter), unusual query types (TXT/NULL/ANY parameter sets), failing (NXDOMAIN-like) distinct names per app or per computer scope, random-looking names (main-label length plus entropy parameters), and blocked/total ratio per app.
+- Look-alike comparison helper against a supplied set of well-known service names, excluding exact matches and subdomains, with the small fixed CDN suffix constant as an implementation constant only.
+- Sensitivity scaling is not baked in: functions take explicit threshold/window parameters. The exact card trigger values (20/10 minutes, 30 NXDOMAIN, 10 names/12 chars, 50 lookups/80 percent, sensitivity scaling) are plugged in at wiring time in DT26b; do not reference Y01-Y06 or any PB- card id in code, tests, comments, or documentation produced by this row.
+
+Tests: fixed entropy/edit-distance vectors, boundary values at exact thresholds, empty and single-entry inputs, window-edge inclusion/exclusion, unattributed entries handled by the caller contract, overflow/very-long-label safety. Keep unit tests in the non-UI library target so implementation-phase validation stays within the memory cgroup.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; missing facts return unavailable rather than guessing; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence.
+
+### DT27a
+
+Source: owner decision recorded in `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md` splitting the original DT27 row. Detection logic only: pure functions with unit tests. No card ids, no embedding, no evaluator registration; wiring is DT27b after DT25. Nothing in this row may touch the evaluator registry, playbooks, golden renders, or coverage expectations.
+
+Implement pure functions with plain input structs, no DB/daemon/IPC/global state:
+
+- Long-open-connection detection: given connection start time, now, and a duration threshold, plus an always-connected exclusion flag; start-time-unknown must be representable as a distinct input state rather than guessed.
+- Parallel-connection counting: given a list of open connections (app, destination, port), count per app/destination/port and compare against a threshold parameter.
+- First-seen-country detection: given per-country first-seen history, a candidate country, and a minimum-history-age parameter, decide new-country versus already-seen versus insufficient-history.
+- No-recorded-name counting: given per-app destinations and the set of destinations with recorded name lookups, count addresses without a recorded name against a threshold parameter.
+- Device diff helpers: given previous and current port records for a device, report newly open ports; given a device address change (old/new) plus forwarding-rule shapes, report rules still referencing the old address; given last-seen timestamps, report devices unseen for a duration threshold.
+
+Tests: boundary values at exact thresholds, empty inputs, missing start time, insufficient history, device IP-change fixtures, added-port fixtures, silent-device fixtures. Exact trigger values (24 hours, 100 connections, 7 days, 5 addresses, 30 days) are plugged in at wiring time in DT27b; do not reference K01-K04/N26-N28 or any PB- card id in code, tests, comments, or documentation produced by this row.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; missing facts return unavailable rather than guessing; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence.
+
+### DT28a
+
+Source: owner decision recorded in `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md` splitting the original DT28 row. Detection logic only: pure functions with unit tests. No card ids, no embedding, no evaluator registration; wiring is DT28b after DT25. Nothing in this row may touch the evaluator registry, playbooks, golden renders, or coverage expectations.
+
+Implement pure health-check evaluation functions with plain input structs, no DB/daemon/IPC/global state:
+
+- Capture-problem evaluation: given capture availability and dropped-packet counter inputs, classify working/unavailable/dropping.
+- File-age evaluation: given optional file timestamp and now, classify missing/current/older-than a threshold parameter.
+- Version/build-date age evaluation against a threshold parameter.
+- Storage-ratio evaluation: used bytes versus limit bytes against a ratio threshold parameter, with exact boundary semantics.
+- Integrity-check result evaluation: pass/fail/stale-record classification from a supplied result record and maximum record age.
+- Free-space evaluation: free bytes versus a byte threshold parameter, exact boundary semantics.
+
+Tests: boundary values at exact thresholds (age, ratio, free space), missing inputs, stale records, injected failing integrity results. Exact trigger values (180 days, 90 percent, 7-day check cadence, 500 MB) are plugged in at wiring time in DT28b; do not reference H01-H06 or any PB- card id in code, tests, comments, or documentation produced by this row.
+
+Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; missing facts return unavailable rather than guessing; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence.
+
 ### DT25
 
 Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT25.
@@ -2065,7 +2120,22 @@ When owner approval arrives, record exact hashes/files as with DT14, validate pl
 
 Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
 
-### DT26
+
+Owner scope correction and frozen wording 2026-12-25 (recorded in `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md`):
+
+- Scope is 19 new cards ONLY: Y01-Y06, K01-K04, N26-N28, H01-H06. The 16 deferred cards keep their approved locked wording; do not refresh them. The earlier "16 deferred-card refreshes + 19 new cards" phrasing was an owner mistake.
+- Open check for the implementer: verify whether the approved T09 text says "is unencrypted" and report the answer; do not change T09 wording.
+- Final approved frozen wording is recorded verbatim in `.devin/task-inputs/assistant/dt25-batch3/batch3-approved-wording.txt`, sha256 `55ce7da2feab5ce256925b5502d6defcc966e2f8c32c862621fc3caccc5e376b` (19 card blocks verified present). Build `batch3-cards.json` (schema v2, same structure as `baseline-purpose-cards.json`) and `batch3-golden-renders.txt` from it, copying every line exactly; only the JSON structure may differ. For adjust, pick existing valid targets/actions from the adjust registry; if none fits, mark that card blocked-manual and say why — never change instruction text. Evidence as listed per card; confidence_rule: identity strong for app/device/rule, behaviour strong for counts/times, as in PB-B03.
+
+BLOCKER — owner instruction says stop and ask, do not invent text: the playbook lint (`crates/snm-app/src/assistant/playbooks/mod.rs` `validate_required_text`) requires non-empty `if_allowed`, `if_blocked`, AND `if_ignored` on every card. The frozen wording supplies no `if_allowed` line for ANY of the 19 cards, and no `if_blocked` line for 13 of them (Y03, Y06, K03, K04, N26, N27, N28, H01-H06). This row therefore stays `blocked-manual` until the owner supplies exact `if_allowed` lines for all 19 cards and exact `if_blocked` lines for those 13 (or changes the lint contract explicitly). Do not invent, paraphrase, or reuse consequence text from other cards.
+
+
+T09 open check resolved 2026-12-25: the approved T09 text in `cards.json` does NOT say "is unencrypted". Its meaning is "{app} is talking to {destination} without encryption on port {port}." and fires_when says "a plain (not encrypted) protocol such as HTTP on port 80." T09 wording stays byte-locked as-is.
+
+### DT26b
+
+Scope note (owner decision 2026-12-25, `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md`): the original DT26 row was split. DT26a implements the pure detectors with unit tests first; this row is now wiring only: connect the existing detectors to the DT25-approved cards PB-Y01 through PB-Y06, register the evaluators, satisfy the coverage lint, produce golden renders, and run the evaluator test matrix. Do not reimplement detector internals here; extend the pure functions only where wiring proves a gap.
+
 
 Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT26. This row is blocked until DT25 owner-approved wording exists.
 
@@ -2079,7 +2149,10 @@ Tests: hand-made resolver-log fixtures per card, boundary/sensitivity tests, ent
 
 Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
 
-### DT27
+### DT27b
+
+Scope note (owner decision 2026-12-25, `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md`): the original DT27 row was split. DT27a implements the pure detectors with unit tests first; this row is now wiring only: connect the existing detectors to the DT25-approved cards PB-K01 through PB-K04 and PB-N26 through PB-N28, register the evaluators, satisfy the coverage lint, produce golden renders, and run the evaluator test matrix. Do not reimplement detector internals here; extend the pure functions only where wiring proves a gap.
+
 
 Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT27. This row is blocked until DT25 owner-approved wording exists; it also depends on DT20 history.
 
@@ -2093,7 +2166,10 @@ Tests: standard evaluator matrix plus fixtures for device IP change, added port,
 
 Mandatory shared rules: read and obey `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 0 before coding. In particular: no daemon or IPC changes; no new threads or polling timers; use existing collector/Assistant/worker paths; every threshold is in `assistant/thresholds.rs` with Low ×2 and High ×0.5; all new user-visible strings keyed; no Devin-written card wording; nothing uploaded or written outside local SQLite; all new tables count toward the 10 MiB Assistant bound; clear-learned-data empties every new table; missing facts return unavailable rather than guessing; hot-path cost is at most 5 µs average with no allocation per event beyond a bounded map insert; writes are batched at most once every 60 seconds in one transaction; update the fact/coverage/assistant docs; add the row-specific verify block in `.devin/verify-task.sh`; and record idle CPU/wakeup evidence. The complete owner source text is authoritative for exact trigger values, caps, retention, tests, and VERIFY-first questions.
 
-### DT28
+### DT28b
+
+Scope note (owner decision 2026-12-25, `.devin/task-inputs/assistant/06-OWNER-DECISIONS-2026-12-25.md`): the original DT28 row was split. DT28a implements the pure detectors with unit tests first; this row is now wiring only: connect the existing detectors to the DT25-approved cards PB-H01 through PB-H06, register the evaluators, implement the bounded PRAGMA quick_check cadence described below, satisfy the coverage lint, produce golden renders, and run the evaluator test matrix. Do not reimplement detector internals here; extend the pure functions only where wiring proves a gap.
+
 
 Source: `.devin/task-inputs/assistant/05-DT19-DT29-SX08-EXPANSION.md` Part 2 DT28. This row is blocked until DT25 owner-approved wording exists; it also depends on DT19 Store A.
 

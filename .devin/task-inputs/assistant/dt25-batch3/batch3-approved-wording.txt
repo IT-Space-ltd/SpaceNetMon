@@ -1,0 +1,332 @@
+DT25 input: final approved wording (frozen)
+
+Instructions for Devin:
+
+Build batch3-cards.json (schema v2, same structure as baseline-purpose-cards.json) and batch3-golden-renders.txt from this block, rendering with the same sample values the earlier golden files use.
+Copy every line exactly. You may change nothing except the JSON structure.
+For adjust, pick an existing valid target and actions from the adjust registry that fits the instruction. If none fits, mark that card blocked-manual and say why. Don't change the instruction text.
+Fields I left out (evidence and confidence_rule details): use evidence as listed, and set confidence_rule as identity strong for app, device and rule, and behaviour strong for counts and times, as in PB-B03.
+If the lint requires if_allowed and if_blocked on a card that lacks them, stop and ask me. Do not invent text.
+=== PB-Y01 ===
+title: Unusually long DNS names
+severity_hint: medium
+vars: app,count,minutes
+fires_when: One program looked up 20 or more different DNS names that are 60 characters or longer within 10 minutes.
+not_when: The names belong to the program's known expected domains; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: {app} looked up {count} different very long DNS names in the last {minutes} minutes.
+why: Some programs hide small pieces of data inside long names. Some cloud and analytics services also use long names for ordinary reasons, so this is a prompt to look, not a verdict.
+if_blocked_label: If you block it
+if_blocked: {app} loses all network access, including anything it needs to work normally.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. {app} keeps its access and the lookups continue.
+evidence: app,count,minutes
+false_positive: Cloud, analytics and some security tools use long names for ordinary reasons.
+step 1: Open the Scorecard and find {app}.
+step 2: Check whether you recognise the program and its purpose.
+step 3: If you do not, block it in the Firewall and see whether anything you use stops working.
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+
+=== PB-Y02 ===
+title: Unusual kinds of DNS lookups
+severity_hint: medium
+vars: app,count,minutes
+fires_when: One program made 20 or more TXT, NULL or ANY lookups within 10 minutes.
+not_when: The lookups are for the program's known expected domains; the program is a mail program and the lookups are TXT; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: {app} made {count} unusual kinds of DNS lookups (TXT, NULL or ANY) in the last {minutes} minutes.
+why: These lookups are normal for some mail and security tools. Programs that do not need them rarely make many in a short time.
+if_blocked_label: If you block it
+if_blocked: {app} loses network access until you allow it again.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The lookups continue.
+evidence: app,count,minutes
+false_positive: Mail, anti-spam and security tools make these lookups as part of normal work.
+step 1: Open the Scorecard and find {app}.
+step 2: Decide whether it is a tool that would need this kind of lookup.
+step 3: If it is not, consider blocking it.
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+
+=== PB-Y03 ===
+title: Many lookups that failed
+severity_hint: low
+vars: scope,count,minutes
+fires_when: 30 or more different DNS names that do not exist were looked up within 10 minutes, by one program or by this computer as a whole.
+not_when: You turned off the DNS group.
+meaning: {scope} tried {count} different names that do not exist in the last {minutes} minutes.
+why: A burst of failing lookups happens when a program guesses names, when a setting points at a name that was removed, or when a network problem is under way. It is often a configuration problem, not an attack.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. If it is a misconfiguration, it will probably continue.
+evidence: scope,count,minutes
+false_positive: A removed server name or a network problem can cause failing lookups.
+step 1: Open the DNS log and sort by result.
+step 2: Look at which names fail and which program asks for them.
+step 3: If one program repeats this, check its settings.
+adjust 1 instruction: Lower the Sensitivity in Settings > Assistant.
+
+=== PB-Y04 ===
+title: Random-looking DNS names
+severity_hint: medium
+vars: app,count,minutes
+fires_when: One program looked up 10 or more different names whose main part is 12 or more characters long and looks randomly generated.
+not_when: The names belong to the program's known expected domains or to a known content network; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: {app} looked up {count} different names that look randomly generated in the last {minutes} minutes.
+why: Some programs make random-looking names to find servers or to avoid being blocked. Some games, sync tools and content networks also create such names for ordinary reasons.
+if_blocked_label: If you block it
+if_blocked: {app} loses network access until you allow it again.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The lookups continue.
+evidence: app,count,minutes
+false_positive: Games, sync tools and content networks create random-looking names for ordinary reasons.
+step 1: Open the DNS log and look at the names.
+step 2: Check whether {app} is a program you use and recognise.
+step 3: If you are unsure, block it for a day and see what stops working.
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+
+=== PB-Y05 ===
+title: Name similar to a known service
+severity_hint: low
+vars: app,domain,similar_to
+fires_when: A program looked up a name that is one letter different from a well-known service name in the catalog, and the name is not the service itself. Shown only at High sensitivity.
+not_when: Sensitivity is Normal or Low; the name matches the service exactly or is one of its subdomains; you muted the program.
+meaning: {app} looked up {domain}, which is spelled very close to {similar_to}.
+why: Look-alike names are used to imitate well-known services, but a one-letter difference can also be an ordinary regional or spelling variant. The app cannot tell which this is.
+if_blocked_label: If you block it
+if_blocked: The domain is blocked for every program on this computer.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The lookup continues.
+evidence: app,domain,similar_to
+false_positive: Regional and spelling variants of real services look similar.
+step 1: Compare the two names letter by letter.
+step 2: Check how {app} came to use {domain}, such as a link, a setting or an add-on.
+step 3: If you do not recognise it, block the domain.
+adjust 1 instruction: Set the Sensitivity to Normal in Settings > Assistant and this card stops appearing.
+
+=== PB-Y06 ===
+title: Application mostly blocked
+severity_hint: low
+vars: app,blocked,total
+fires_when: One program made 50 or more lookups and 80 percent or more of them were blocked by your lists.
+not_when: The lookup cannot be tied to a program on this system; you muted the program.
+meaning: {blocked} of the {total} lookups from {app} were blocked by your lists.
+why: This is common for programs that contain advertising or tracking. It can mean the program still works but is noisy, or that it keeps retrying something you have blocked.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. Your lists keep blocking and the program keeps asking.
+evidence: app,blocked,total
+false_positive: Programs with built-in advertising or tracking are blocked often by design.
+step 1: Open the DNS log and filter by {app}.
+step 2: Look at which lists are blocking.
+step 3: If {app} misbehaves, allow the one domain it needs instead of switching a list off.
+adjust 1 instruction: Mute this application.
+
+=== PB-K01 ===
+title: Connection open for a very long time
+severity_hint: low
+vars: app,destination,duration
+fires_when: One connection has been open for 24 hours or more, from a program that is not marked in the catalog as one that stays connected.
+not_when: The program is marked as always connected; the start time of the connection is not known; you muted the program.
+meaning: {app} has kept one connection to {destination} open for {duration}.
+why: Chat, sync and remote-access programs keep connections open for days on purpose. A program that normally connects briefly and now holds one open for this long is unusual.
+if_blocked_label: If you block it
+if_blocked: The connection closes, and {app} may reconnect or stop working.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The connection stays open.
+evidence: app,destination,duration
+false_positive: Remote-access, chat and sync programs keep connections open for days on purpose.
+step 1: Check whether you started something that needs a lasting connection.
+step 2: If not, find {app} in the Scorecard and review its other connections.
+step 3: If you do not recognise it, block the destination.
+adjust 1 instruction: Mute this application.
+
+=== PB-K02 ===
+title: Many parallel connections
+severity_hint: medium
+vars: app,destination,count
+fires_when: One program has 100 or more connections open at the same time to the same destination and port.
+not_when: You muted the program.
+meaning: {app} has {count} connections open to {destination} at the same time.
+why: Download tools and some game launchers do this on purpose. A program that opens this many to one place can also be uploading data or taking part in traffic you did not start.
+if_blocked_label: If you block it
+if_blocked: All of these connections stop, and {app} may not work until you allow it again.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The connections stay open.
+evidence: app,destination,count
+false_positive: Download managers and game launchers open many connections on purpose.
+step 1: Check whether you started a large download or upload.
+step 2: Open the Network graph and look at {destination}.
+step 3: If you did not start it, block the destination.
+adjust 1 instruction: Mute this application.
+
+=== PB-K03 ===
+title: First connection to a new country
+severity_hint: informational
+vars: app,country
+fires_when: This computer connected to a country it has not connected to before, and the app has at least 7 days of history.
+not_when: The app has less than 7 days of history; learning is off; you turned off the Network group.
+meaning: This computer connected to {country} for the first time. The connection came from {app}.
+why: This is a note, not a warning. Content networks and updates often use servers in other countries.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. You will not be asked again about {country}.
+evidence: app,country
+false_positive: Content networks and update servers are often in other countries.
+step 1: Check whether {app} is something you were using just now.
+step 2: If it fits, you can dismiss this.
+adjust 1 instruction: Turn off the Network group in Settings > Assistant.
+
+=== PB-K04 ===
+title: Destination with no recorded name
+severity_hint: low
+vars: app,count
+fires_when: One program connected to 5 or more addresses for which no name lookup was recorded. Shown only at High sensitivity.
+not_when: Sensitivity is Normal or Low; you muted the program.
+meaning: {app} connected to {count} addresses for which no name lookup was recorded.
+why: Programs usually look up a name first. A missing name can mean the program used a fixed address, or that the lookup went through something this app does not see, so this is weak evidence.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes.
+evidence: app,count
+false_positive: Programs with fixed addresses, and lookups made outside this app, leave no name.
+step 1: Open the Scorecard and find {app}.
+step 2: Look at its destinations and owners.
+step 3: If you do not recognise them, review its rule.
+adjust 1 instruction: Set the Sensitivity to Normal in Settings > Assistant and this card stops appearing.
+
+=== PB-N26 ===
+title: New open service on a known device
+severity_hint: medium
+vars: device,port,service
+fires_when: A device that was seen before now has a port open that was not open at the last check.
+not_when: The device has no earlier port record; you turned off the Network group.
+meaning: {device} now has port {port} open ({service}). It was not open before.
+why: A new open service can come from an update or from you turning something on. It can also be a service you did not expect, which gives others on your network a way to reach the device.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The service stays open and reachable on your network.
+evidence: device,port,service
+false_positive: Updates and features you switched on open new ports.
+step 1: Check whether you or someone at home changed {device}.
+step 2: If not, turn off the service in the device's own settings.
+step 3: Open the Network tab and check the device again.
+adjust 1 instruction: Turn off the Network group in Settings > Assistant.
+
+=== PB-N27 ===
+title: Rule points to an old address
+severity_hint: medium
+vars: device,old_ip,new_ip,rule
+fires_when: A device changed its address and an existing rule for that device still uses the old address.
+not_when: No rule uses the old address; you turned off the Rules group.
+meaning: {device} moved from {old_ip} to {new_ip}, but the rule "{rule}" still uses {old_ip}.
+why: The rule no longer applies to {device}. Another device that receives {old_ip} may now be treated by this rule instead.
+if_ignored_label: If you ignore this
+if_ignored: The rule stays as it is and may apply to the wrong device.
+evidence: device,old_ip,new_ip,rule
+false_positive: A router that hands out addresses can change an address without you doing anything.
+step 1: Open the rule "{rule}".
+step 2: Change the address to {new_ip}, or reserve the address in your router.
+step 3: Save the rule.
+adjust 1 instruction: Open the rule "{rule}" and change its address to {new_ip}.
+
+=== PB-N28 ===
+title: Device not seen for a long time
+severity_hint: low
+vars: device,days
+fires_when: A device in your list has not been seen for 30 days or more.
+not_when: You turned off the Network group.
+meaning: {device} has not been seen for {days} days, but it is still in your list.
+why: Devices you removed or replaced stay in the list until you remove them. A device that reappears later would look like a familiar one.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The device stays in your list.
+evidence: device,days
+false_positive: A device that is only used now and then, such as a guest device, is not seen for weeks.
+step 1: Check whether you still use {device}.
+step 2: If not, remove it from the list.
+adjust 1 instruction: Turn off the Network group in Settings > Assistant.
+
+=== PB-H01 ===
+title: Traffic capture has a problem
+severity_hint: medium
+vars: problem
+fires_when: Packet capture is not available, or the capture reports dropped packets. Always shown, whatever the Hygiene setting is.
+not_when: The capture works and reports no drops.
+meaning: The app cannot see all network traffic. {problem}
+why: The Scorecard, the Network graph and the Assistant only know what the app can see. Missing traffic means missing findings, and the results you see may be incomplete.
+if_ignored_label: If you ignore this
+if_ignored: Results stay incomplete until the problem is fixed.
+evidence: problem
+false_positive: A short drop under heavy load can clear by itself.
+step 1: Open Settings > Capture and read the status.
+step 2: Restart the app, and then the background service.
+step 3: If it stays, check that the app still has permission to capture.
+
+=== PB-H02 ===
+title: Location data is missing or old
+severity_hint: low
+vars: state
+fires_when: The location database is missing, or its file is older than 180 days.
+not_when: You turned off the Hygiene group.
+meaning: The location database {state}.
+why: Countries and networks shown for connections come from this database. With old data the country can be wrong.
+if_ignored_label: If you ignore this
+if_ignored: Countries shown can be wrong or empty.
+evidence: state
+false_positive: The data of a country changes slowly, so an old file is often still mostly right.
+step 1: Open Settings > Data and update the location database.
+step 2: If you are offline, update it when you next connect.
+adjust 1 instruction: Turn off the Hygiene group in Settings > Assistant.
+
+=== PB-H03 ===
+title: Application list is old
+severity_hint: low
+vars: age_days
+fires_when: The list of known applications was built 180 days ago or earlier.
+not_when: You turned off the Hygiene group.
+meaning: The list of known applications is {age_days} days old.
+why: The list is how the app tells known programs from unknown ones. New programs released since then show up as unidentified.
+if_ignored_label: If you ignore this
+if_ignored: More programs appear as unidentified.
+evidence: age_days
+false_positive: Programs that have not changed are still identified correctly.
+step 1: Update the app to a newer version.
+adjust 1 instruction: Turn off the Hygiene group in Settings > Assistant.
+
+=== PB-H04 ===
+title: Local data is nearly full
+severity_hint: low
+vars: used,limit
+fires_when: The Assistant's local data uses 90 percent or more of its limit.
+not_when: You turned off the Hygiene group.
+meaning: The Assistant's local data uses {used} of its {limit} limit.
+why: When the limit is reached, the oldest records are removed first. Older history, including what counts as normal for your programs, becomes shorter.
+if_ignored_label: If you ignore this
+if_ignored: Old records are removed automatically. Nothing else changes.
+evidence: used,limit
+false_positive: The limit is working as designed.
+step 1: Open Settings > Assistant > Clear learned data if you no longer need the history.
+step 2: Otherwise leave it as it is.
+adjust 1 instruction: Turn off the Hygiene group in Settings > Assistant.
+
+=== PB-H05 ===
+title: Database check failed
+severity_hint: high
+vars: checked_at
+fires_when: The weekly check of the app's database reported an error. Always shown, whatever the Hygiene setting is.
+not_when: The last check passed.
+meaning: The check of the app's database on {checked_at} reported a problem.
+why: A damaged database can lose history and settings, or give wrong results.
+if_ignored_label: If you ignore this
+if_ignored: The problem can get worse, and history can be lost.
+evidence: checked_at
+false_positive: A check that ran while the app was writing can report an error that clears on the next run.
+step 1: Close the app, make a copy of its data folder, then start it again.
+step 2: If the message returns, reset the app's data in Settings.
+
+=== PB-H06 ===
+title: Low disk space
+severity_hint: medium
+vars: free
+fires_when: Less than 500 MB is free on the drive that holds the app's data. Always shown, whatever the Hygiene setting is.
+not_when: 500 MB or more is free.
+meaning: Only {free} is free on the drive that holds the app's data.
+why: With very little space the app cannot save history or settings, and the database can be damaged.
+if_ignored_label: If you ignore this
+if_ignored: The app may stop saving data.
+evidence: free
+false_positive: A drive that is shared with large temporary files can recover by itself.
+step 1: Free some space on that drive.
+step 2: Check this card again after the next review.

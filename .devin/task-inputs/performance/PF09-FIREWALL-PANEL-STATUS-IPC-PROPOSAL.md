@@ -1,6 +1,6 @@
 # PF09 firewall panel status IPC merge proposal
 
-Status: **proposal only; implementation deferred pending explicit owner approval**. PF09 does not approve a daemon/core IPC interface change by itself, so the implementation in this row intentionally keeps the existing three calls.
+Status: **not approved, revisit after PF15 results**. Owner decision 2026-12-25: deferred; keep the three separate local IPC calls. Revisit only if the macOS measurements in PF15 show the daemon as a significant part of idle energy. PF09 does not approve a daemon/core IPC interface change by itself, so the implementation in this row intentionally keeps the existing three calls.
 
 ## Current measured cost
 
