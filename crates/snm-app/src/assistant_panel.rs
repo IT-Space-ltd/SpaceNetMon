@@ -387,7 +387,7 @@ pub(crate) fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
         Ok(summary) => {
             app.set_assistant_data_status_text(
                 format!(
-                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
+                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {} · status-history rows: {}",
                     assistant::settings::format_bytes(summary.logical_size_bytes),
                     assistant::settings::format_bytes(summary.size_limit_bytes),
                     summary.baseline_apps,
@@ -399,6 +399,7 @@ pub(crate) fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
                     summary.feedback_entries,
                     summary.coverage_entries,
                     summary.finding_states,
+                    summary.status_history_rows,
                 )
                 .into(),
             );

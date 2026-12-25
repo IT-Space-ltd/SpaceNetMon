@@ -651,6 +651,7 @@ pub(crate) fn prune_baseline_retention(
 pub(crate) fn clear_learned_data_transaction(
     tx: &Transaction<'_>,
 ) -> rusqlite::Result<AssistantBaselineClearStats> {
+    super::status_history::clear_status_history_transaction(tx)?;
     let stats = AssistantBaselineClearStats {
         destinations: tx.execute("DELETE FROM assistant_baseline_destinations", [])?,
         hourly_rows: tx.execute("DELETE FROM assistant_baseline_hourly", [])?,
@@ -659,6 +660,7 @@ pub(crate) fn clear_learned_data_transaction(
     analyze_tables_after_clear(
         tx,
         &[
+            "assistant_status_history",
             "assistant_baseline_destinations",
             "assistant_baseline_hourly",
             "assistant_baseline_apps",
@@ -668,12 +670,14 @@ pub(crate) fn clear_learned_data_transaction(
 }
 
 pub fn clear_learned_data(db: &Db) -> rusqlite::Result<AssistantBaselineClearStats> {
-    db.with_connection(|conn| {
+    let stats = db.with_connection(|conn| -> rusqlite::Result<AssistantBaselineClearStats> {
         let transaction = conn.transaction()?;
         let stats = clear_learned_data_transaction(&transaction)?;
         transaction.commit()?;
         Ok(stats)
-    })
+    })?;
+    super::status_history::clear_status_history_memory(db);
+    Ok(stats)
 }
 
 const BASELINE_APP_COLUMNS: &str = "app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed,file_change_conn_key,file_change_item_key,file_change_previous_size,file_change_previous_modified_ns,file_change_detected";
@@ -1410,7 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_learned_data_removes_only_baseline_tables() {
+    fn clear_learned_data_removes_baseline_tables_and_store_a() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let mut ingestor = AssistantBaselineIngestor::new();
         let conn = connection("c1", "example.com", "203.0.113.10", 443);
@@ -1427,6 +1431,15 @@ mod tests {
         )
         .expect("coverage saves");
 
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_status_history
+                 (ts_ms,source,subject,state,reason_code,detail_int)
+                 VALUES (1,'firewall_enabled','','off','observed',NULL)",
+                [],
+            )
+        })
+        .expect("status history fixture inserts");
         let stats = clear_learned_data(&db).expect("clear succeeds");
         assert_eq!(
             stats,
@@ -1452,6 +1465,14 @@ mod tests {
                 .len()
                 == 1
         );
+        let status_rows = db
+            .with_connection(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM assistant_status_history", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+            .expect("status rows count");
+        assert_eq!(status_rows, 0);
     }
 
     #[test]

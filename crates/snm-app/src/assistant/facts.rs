@@ -78,6 +78,8 @@ pub enum FactSource {
     /// Read-only offline catalog domain-purpose tags copied onto scorecard
     /// items after scoring.
     CatalogPurpose,
+    /// App-local protection/status transition history loaded by the caller.
+    StatusHistory,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +186,18 @@ pub fn fact_value_text(value: &FactValue) -> String {
             output
         }
     }
+}
+
+/// Minute-precision UTC timestamp text used in approved card variables. The
+/// format intentionally matches the existing golden sample shape
+/// `2026-12-17 12:00` and is deterministic across platforms.
+pub(crate) fn format_unix_ms_minutes(unix_ms: i64) -> String {
+    let seconds = unix_ms.div_euclid(1000);
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]");
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()
+        .and_then(|datetime| datetime.format(&format).ok())
+        .unwrap_or_else(|| unix_ms.to_string())
 }
 
 /// Deterministically sanitizes an untrusted display string before it becomes
@@ -386,6 +400,11 @@ pub struct FactCollectorInput<'a> {
     /// sibling post-scoring metadata; it is not copied into ItemContext.
     pub baseline_apps: Option<&'a HashMap<String, super::baseline::AssistantBaselineApp>>,
     pub network_inventory: Option<&'a crate::network::NetworkInventory>,
+    /// Store A rows preloaded by the caller. The collector itself never opens
+    /// SQLite or derives transitions; it only projects the bounded snapshot.
+    pub status_history: Option<&'a super::status_history::StatusHistorySnapshot>,
+    /// Monotonic process uptime supplied by the caller so tests are deterministic.
+    pub app_uptime_ms: Option<u64>,
 }
 
 impl FactCollectorInput<'_> {
@@ -397,6 +416,7 @@ impl FactCollectorInput<'_> {
             && self.scorecard_items.is_none()
             && self.baseline_apps.is_none()
             && self.network_inventory.is_none()
+            && self.status_history.is_none()
     }
 }
 
@@ -455,6 +475,19 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         collect_network_inventory_facts(inventory, collected_at, &mut facts);
     } else {
         unavailable_sources.push(FactSource::NetworkInventory);
+    }
+
+    if let Some(history) = input.status_history {
+        collect_status_history_facts(
+            history,
+            input
+                .app_uptime_ms
+                .unwrap_or_else(super::status_history::process_uptime_ms),
+            collected_at,
+            &mut facts,
+        );
+    } else {
+        unavailable_sources.push(FactSource::StatusHistory);
     }
 
     unavailable_sources.push(FactSource::DaemonAudit);
@@ -1191,6 +1224,133 @@ impl QueryAggregate {
 
 fn unix_ms_i64(value: u64) -> i64 {
     value.min(i64::MAX as u64) as i64
+}
+
+fn push_exact_fact(
+    facts: &mut Vec<Fact>,
+    key: &str,
+    value: FactValue,
+    source: FactSource,
+    observed_at: UnixMillis,
+) {
+    push_fact(facts, FactKey::new(key), value, source, observed_at);
+}
+
+fn collect_status_history_facts(
+    history: &super::status_history::StatusHistorySnapshot,
+    app_uptime_ms: u64,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    use super::status_history::{StatusHistorySource, StatusHistoryState};
+    use super::thresholds::{APP_STARTUP_GRACE_MS, RULE_EXPIRY_FACT_COLLECTION_WINDOW_MS};
+
+    if let Some(since) = history.continuous_state_since(
+        StatusHistorySource::FirewallEnabled,
+        "",
+        StatusHistoryState::Off,
+    ) {
+        push_exact_fact(
+            facts,
+            "status.firewall.off_since_ms",
+            FactValue::TimestampUnixMs(since),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+    }
+    // There is deliberately no status.firewall.pause_end_ms fact: verification
+    // found no firewall timed-pause model in the existing status/control path.
+    if let Some(since) = history.continuous_state_since(
+        StatusHistorySource::DaemonReachable,
+        "",
+        StatusHistoryState::Fail,
+    ) {
+        push_exact_fact(
+            facts,
+            "status.daemon.unreachable_since_ms",
+            FactValue::TimestampUnixMs(since),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+    }
+
+    let expired = history.expired_rules_since(
+        observed_at
+            .0
+            .saturating_sub(RULE_EXPIRY_FACT_COLLECTION_WINDOW_MS),
+    );
+    if !expired.is_empty() {
+        push_exact_fact(
+            facts,
+            "status.rules.expired_recent",
+            FactValue::TextList(expired.iter().map(|(id, _)| id.clone()).collect()),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+        push_exact_fact(
+            facts,
+            "status.rules.expired_recent_ts_ms",
+            FactValue::IntegerList(expired.iter().map(|(_, ts)| *ts).collect()),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+    }
+
+    let mut list_ids = history
+        .rows()
+        .iter()
+        .filter(|row| row.source == StatusHistorySource::ListUpdate)
+        .filter_map(|row| row.subject.parse::<u32>().ok())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    list_ids.truncate(MAX_COLLECTED_ADBLOCK_LISTS);
+    for list_id in list_ids {
+        let Some(state) = history.list_update_state(list_id) else {
+            continue;
+        };
+        let prefix = format!("status.list.{list_id}");
+        push_exact_fact(
+            facts,
+            &format!("{prefix}.consecutive_failures"),
+            FactValue::Integer(state.countable_consecutive_failures),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+        if let Some(last_failure_ms) = state.last_failure_ms {
+            push_exact_fact(
+                facts,
+                &format!("{prefix}.last_failure_ms"),
+                FactValue::TimestampUnixMs(last_failure_ms),
+                FactSource::StatusHistory,
+                observed_at,
+            );
+        }
+        if let Some(reason) = state.last_failure_reason {
+            push_exact_fact(
+                facts,
+                &format!("{prefix}.last_reason"),
+                FactValue::Text(reason.as_str().to_string()),
+                FactSource::StatusHistory,
+                observed_at,
+            );
+        }
+    }
+
+    push_exact_fact(
+        facts,
+        "status.app.startup_grace",
+        FactValue::Boolean(app_uptime_ms < APP_STARTUP_GRACE_MS as u64),
+        FactSource::StatusHistory,
+        observed_at,
+    );
+    push_exact_fact(
+        facts,
+        "status.app.uptime_ms",
+        FactValue::DurationMs(app_uptime_ms),
+        FactSource::StatusHistory,
+        observed_at,
+    );
 }
 
 fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts: &mut Vec<Fact>) {
@@ -2124,6 +2284,7 @@ mod tests {
                 FactSource::DaemonAudit,
                 FactSource::Baseline,
                 FactSource::CatalogPurpose,
+                FactSource::StatusHistory,
             ]
         );
         const {
@@ -2823,5 +2984,136 @@ mod tests {
             );
         }
         assert!(!snapshot.unavailable_sources.contains(&FactSource::Baseline));
+    }
+    #[test]
+    fn status_history_facts_use_owner_visible_keys_and_bounded_lists() {
+        use crate::assistant::status_history::{
+            StatusHistoryRow, StatusHistorySource, StatusHistoryState, StatusReasonCode,
+            status_history_snapshot_for_test,
+        };
+        fn history_row(
+            ts_ms: i64,
+            source: StatusHistorySource,
+            subject: &str,
+            state: StatusHistoryState,
+            reason: StatusReasonCode,
+            detail: Option<i64>,
+        ) -> StatusHistoryRow {
+            StatusHistoryRow {
+                ts_ms,
+                source,
+                subject: subject.into(),
+                state,
+                reason_code: reason,
+                detail_int: detail,
+            }
+        }
+        let history = status_history_snapshot_for_test(vec![
+            history_row(
+                40_000,
+                StatusHistorySource::FirewallEnabled,
+                "",
+                StatusHistoryState::Off,
+                StatusReasonCode::Observed,
+                None,
+            ),
+            history_row(
+                41_000,
+                StatusHistorySource::DaemonReachable,
+                "",
+                StatusHistoryState::Fail,
+                StatusReasonCode::IpcError,
+                None,
+            ),
+            history_row(
+                42_000,
+                StatusHistorySource::RuleExpiry,
+                "temporary-browser",
+                StatusHistoryState::Expired,
+                StatusReasonCode::LifetimeExpired,
+                None,
+            ),
+            history_row(
+                41_500,
+                StatusHistorySource::ListUpdate,
+                "7",
+                StatusHistoryState::Fail,
+                StatusReasonCode::Timeout,
+                Some(1),
+            ),
+            history_row(
+                42_500,
+                StatusHistorySource::ListUpdate,
+                "7",
+                StatusHistoryState::Fail,
+                StatusReasonCode::Timeout,
+                Some(2),
+            ),
+            history_row(
+                43_000,
+                StatusHistorySource::ListUpdate,
+                "7",
+                StatusHistoryState::Fail,
+                StatusReasonCode::Timeout,
+                Some(3),
+            ),
+        ]);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                status_history: Some(&history),
+                app_uptime_ms: Some(30_000),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(50_000),
+        );
+        assert_eq!(
+            snapshot
+                .facts
+                .iter()
+                .find(|fact| fact.key.as_str() == "status.firewall.off_since_ms")
+                .map(|fact| &fact.value),
+            Some(&FactValue::TimestampUnixMs(40_000))
+        );
+        assert_eq!(
+            snapshot
+                .facts
+                .iter()
+                .find(|fact| fact.key.as_str() == "status.daemon.unreachable_since_ms")
+                .map(|fact| &fact.value),
+            Some(&FactValue::TimestampUnixMs(41_000))
+        );
+        assert!(
+            snapshot.facts.iter().any(|fact| {
+                fact.key.as_str() == "status.rules.expired_recent"
+                    && fact.value == FactValue::TextList(vec!["temporary-browser".into()])
+            }),
+            "expired rule ids are exposed as a bounded text list"
+        );
+        for (key, value) in [
+            ("status.list.7.consecutive_failures", FactValue::Integer(3)),
+            (
+                "status.list.7.last_failure_ms",
+                FactValue::TimestampUnixMs(43_000),
+            ),
+            (
+                "status.list.7.last_reason",
+                FactValue::Text("timeout".into()),
+            ),
+        ] {
+            assert!(
+                snapshot
+                    .facts
+                    .iter()
+                    .any(|fact| fact.key.as_str() == key && fact.value == value),
+                "missing status fact {key}"
+            );
+        }
+        assert!(
+            snapshot.facts.iter().any(|fact| {
+                fact.key.as_str() == "status.app.startup_grace"
+                    && fact.value == FactValue::Boolean(true)
+            }),
+            "startup grace is exposed as a boolean fact"
+        );
     }
 }

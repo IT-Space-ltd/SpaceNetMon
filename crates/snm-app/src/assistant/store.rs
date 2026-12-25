@@ -103,8 +103,10 @@ pub struct AssistantPruneStats {
     pub expired_feedback_entries: usize,
     pub expired_baseline_destination_rows: usize,
     pub expired_baseline_hourly_rows: usize,
+    pub expired_status_history_rows: usize,
     pub size_evicted_cache_entries: usize,
     pub size_evicted_baseline_rows: usize,
+    pub size_evicted_status_history_rows: usize,
     pub size_evicted_feedback_entries: usize,
     pub size_evicted_coverage_entries: usize,
     pub size_evicted_finding_states: usize,
@@ -124,6 +126,7 @@ pub struct AssistantResetStats {
     pub baseline_apps: usize,
     pub baseline_destinations: usize,
     pub baseline_hourly_rows: usize,
+    pub status_history_rows: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +142,7 @@ pub struct AssistantLocalDataSummary {
     pub baseline_apps: usize,
     pub baseline_destinations: usize,
     pub baseline_hourly_rows: usize,
+    pub status_history_rows: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -411,10 +415,16 @@ pub fn restore_dismissed_findings(db: &Db) -> rusqlite::Result<usize> {
 }
 
 pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
-    db.with_connection(|conn| {
+    let stats = db.with_connection(|conn| -> rusqlite::Result<AssistantResetStats> {
         let transaction = conn.transaction()?;
+        let status_history_rows = transaction
+            .query_row("SELECT COUNT(*) FROM assistant_status_history", [], |row| {
+                row.get::<_, i64>(0)
+            })?
+            .max(0) as usize;
         let baseline = super::baseline::clear_learned_data_transaction(&transaction)?;
         let stats = AssistantResetStats {
+            status_history_rows,
             dismissals: transaction.execute("DELETE FROM assistant_dismissals", [])?,
             cache_entries: transaction.execute("DELETE FROM assistant_cache", [])?,
             feedback_entries: transaction.execute("DELETE FROM assistant_feedback", [])?,
@@ -434,11 +444,14 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
                 "assistant_coverage",
                 "assistant_finding_state",
                 "assistant_app_mutes",
+                "assistant_status_history",
             ],
         )?;
         transaction.commit()?;
         Ok(stats)
-    })
+    })?;
+    super::status_history::clear_status_history_memory(db);
+    Ok(stats)
 }
 
 fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
@@ -452,6 +465,7 @@ fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
         "assistant_feedback" => "SELECT COUNT(*) FROM assistant_feedback",
         "assistant_coverage" => "SELECT COUNT(*) FROM assistant_coverage",
         "assistant_finding_state" => "SELECT COUNT(*) FROM assistant_finding_state",
+        "assistant_status_history" => "SELECT COUNT(*) FROM assistant_status_history",
         _ => unreachable!("unrecognized assistant table"),
     };
     conn.query_row(sql, [], |row| row.get::<_, i64>(0))
@@ -474,6 +488,7 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             baseline_apps,
             baseline_destinations,
             baseline_hourly_rows,
+            status_history_rows: table_count(conn, "assistant_status_history")?,
         })
     })
 }
@@ -483,7 +498,7 @@ pub fn prune_expired(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats>
 }
 
 pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats> {
-    db.with_connection(|conn| {
+    let stats = db.with_connection(|conn| -> rusqlite::Result<AssistantPruneStats> {
         let transaction = conn.transaction()?;
         let mut stats = AssistantPruneStats {
             expired_dismissals: transaction.execute(
@@ -504,11 +519,20 @@ pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPrune
             super::baseline::prune_baseline_retention(&transaction, now)?;
         stats.expired_baseline_destination_rows = expired_destinations;
         stats.expired_baseline_hourly_rows = expired_hourly;
+        stats.expired_status_history_rows = transaction.execute(
+            "DELETE FROM assistant_status_history WHERE ts_ms < ?1",
+            params![
+                now.saturating_mul(1000)
+                    .saturating_sub(super::status_history::STATUS_HISTORY_RETENTION_MS)
+            ],
+        )?;
         enforce_size_limit(&transaction, &mut stats)?;
         stats.logical_size_bytes = assistant_logical_size_bytes_conn(&transaction)?;
         transaction.commit()?;
         Ok(stats)
-    })
+    })?;
+    super::status_history::reload_status_history_memory(db);
+    Ok(stats)
 }
 
 fn delete_cache_size_excess(
@@ -539,6 +563,31 @@ fn delete_baseline_rows_size_excess(
     bytes_to_free: i64,
 ) -> rusqlite::Result<usize> {
     super::baseline::delete_baseline_size_excess(transaction, bytes_to_free)
+}
+
+fn delete_status_history_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT id, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY ts_ms ASC, id ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT id, ts_ms,
+                    16+LENGTH(CAST(source AS BLOB))+LENGTH(CAST(subject AS BLOB))
+                        +LENGTH(CAST(state AS BLOB))+LENGTH(CAST(reason_code AS BLOB))
+                        +(CASE WHEN detail_int IS NULL THEN 0 ELSE 8 END) AS row_bytes
+                FROM assistant_status_history
+            )
+        )
+        DELETE FROM assistant_status_history WHERE id IN (
+            SELECT id FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
 }
 
 fn delete_feedback_size_excess(
@@ -698,6 +747,12 @@ fn enforce_size_limit(
     enforce_table_size_limit(
         transaction,
         &mut logical_size_bytes,
+        delete_status_history_size_excess,
+        &mut stats.size_evicted_status_history_rows,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
         delete_feedback_size_excess,
         &mut stats.size_evicted_feedback_entries,
     )?;
@@ -735,7 +790,8 @@ fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64>
             COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) +
             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) +
             COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) +
-            COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
+            COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0) +
+            COALESCE((SELECT SUM(16+LENGTH(CAST(source AS BLOB))+LENGTH(CAST(subject AS BLOB))+LENGTH(CAST(state AS BLOB))+LENGTH(CAST(reason_code AS BLOB))+(CASE WHEN detail_int IS NULL THEN 0 ELSE 8 END)) FROM assistant_status_history),0)",
         [],
         |row| row.get::<_, i64>(0),
     )?;
@@ -830,7 +886,8 @@ mod tests {
                 "assistant_coverage",
                 "assistant_dismissals",
                 "assistant_feedback",
-                "assistant_finding_state"
+                "assistant_finding_state",
+                "assistant_status_history"
             ]
         );
 
@@ -850,43 +907,55 @@ mod tests {
         for (table, columns) in [
             (
                 "assistant_app_mutes",
-                [
+                &[
                     "app_key TEXT PRIMARY KEY",
                     "display TEXT NOT NULL",
                     "created INTEGER NOT NULL",
-                ],
+                ][..],
             ),
             (
                 "assistant_dismissals",
-                [
+                &[
                     "finding_key TEXT PRIMARY KEY",
                     "scope TEXT NOT NULL",
                     "until INTEGER",
-                ],
+                ][..],
             ),
             (
                 "assistant_feedback",
-                [
+                &[
                     "finding_key TEXT PRIMARY KEY",
                     "vote TEXT NOT NULL",
                     "created INTEGER NOT NULL",
-                ],
+                ][..],
             ),
             (
                 "assistant_coverage",
-                [
+                &[
                     "finding_kind TEXT PRIMARY KEY",
                     "count INTEGER NOT NULL",
                     "last_seen INTEGER NOT NULL",
-                ],
+                ][..],
             ),
             (
                 "assistant_finding_state",
-                [
+                &[
                     "finding_key TEXT PRIMARY KEY",
                     "first_seen_ms INTEGER NOT NULL",
                     "last_seen_ms INTEGER NOT NULL",
-                ],
+                ][..],
+            ),
+            (
+                "assistant_status_history",
+                &[
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT",
+                    "ts_ms INTEGER NOT NULL",
+                    "source TEXT NOT NULL",
+                    "subject TEXT NOT NULL DEFAULT ''",
+                    "state TEXT NOT NULL",
+                    "reason_code TEXT NOT NULL",
+                    "detail_int INTEGER",
+                ][..],
             ),
         ] {
             let sql = db
@@ -1228,6 +1297,15 @@ mod tests {
             },
         )
         .expect("app mute saves");
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_status_history
+                 (ts_ms,source,subject,state,reason_code,detail_int)
+                 VALUES (1,'firewall_enabled','','off','observed',NULL)",
+                [],
+            )
+        })
+        .expect("status history fixture saves");
         db.set_setting("unrelated_user_setting", "keep");
 
         let stats = reset_assistant_data(&db).expect("assistant reset succeeds");
@@ -1243,6 +1321,7 @@ mod tests {
                 baseline_apps: 0,
                 baseline_destinations: 0,
                 baseline_hourly_rows: 0,
+                status_history_rows: 1,
             }
         );
         let summary = assistant_local_data_summary(&db).expect("summary loads");
@@ -1252,6 +1331,7 @@ mod tests {
         assert_eq!(summary.coverage_entries, 0);
         assert_eq!(summary.finding_states, 0);
         assert_eq!(summary.app_mutes, 0);
+        assert_eq!(summary.status_history_rows, 0);
         assert_eq!(summary.logical_size_bytes, 0);
         assert_eq!(db.get_setting("unrelated_user_setting", ""), "keep");
     }
@@ -1374,6 +1454,37 @@ mod tests {
     }
 
     #[test]
+    fn status_history_maintenance_retention_compares_milliseconds_with_seconds_now() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let now = crate::assistant::status_history::STATUS_HISTORY_RETENTION_MS / 1000 + 100;
+        for (subject, ts_ms) in [("expired", 99_999), ("boundary", 100_000)] {
+            db.with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO assistant_status_history
+                     (ts_ms,source,subject,state,reason_code,detail_int)
+                     VALUES (?1,'rule_expiry',?2,'expired','lifetime_expired',NULL)",
+                    params![ts_ms, subject],
+                )
+            })
+            .expect("status history fixture saves");
+        }
+        let stats = maintain_local_data(&db, now).expect("maintenance succeeds");
+        assert_eq!(stats.expired_status_history_rows, 1);
+        let remaining = db
+            .with_connection(|conn| {
+                conn.prepare("SELECT subject FROM assistant_status_history ORDER BY subject")
+                    .and_then(|mut statement| {
+                        let rows = statement
+                            .query_map([], |row| row.get::<_, String>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()?;
+                        Ok(rows)
+                    })
+            })
+            .expect("remaining status rows load");
+        assert_eq!(remaining, vec!["boundary".to_string()]);
+    }
+
+    #[test]
     fn size_eviction_order_is_cache_then_oldest_baseline_then_feedback() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let one_mib = "x".repeat(1024 * 1024);
@@ -1465,6 +1576,15 @@ mod tests {
             },
         )
         .expect("dismissal saves");
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_status_history
+                 (ts_ms,source,subject,state,reason_code,detail_int)
+                 VALUES (19000000,'firewall_enabled','','off','observed',NULL)",
+                [],
+            )
+        })
+        .expect("status history fixture saves");
         db.with_connection(|conn| -> rusqlite::Result<()> {
             for index in 0..12_i64 {
                 conn.execute(
@@ -1487,6 +1607,7 @@ mod tests {
         let stats = maintain_local_data(&db, 20_000).expect("size maintenance succeeds");
         assert_eq!(stats.size_evicted_cache_entries, 1);
         assert!(stats.size_evicted_baseline_rows > 0);
+        assert_eq!(stats.size_evicted_status_history_rows, 1);
         assert_eq!(stats.size_evicted_feedback_entries, 1);
         assert_eq!(stats.size_evicted_coverage_entries, 1);
         assert_eq!(stats.size_evicted_finding_states, 1);
@@ -1497,6 +1618,7 @@ mod tests {
         let summary = assistant_local_data_summary(&db).expect("summary loads");
         assert_eq!(summary.cache_entries, 0);
         assert_eq!(summary.baseline_destinations, 0);
+        assert_eq!(summary.status_history_rows, 0);
         assert_eq!(summary.feedback_entries, 0);
         assert_eq!(summary.coverage_entries, 0);
         assert_eq!(summary.finding_states, 0);

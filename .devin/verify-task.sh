@@ -597,6 +597,27 @@ if [ "$ID" = "DT18" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt18-gui" || exit 1
 fi
 
+if [ "$ID" = "DT19" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::status_history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::status_history_facts_use_owner_visible_keys_and_bounded_lists -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r07_firewall_off_positive_boundary_missing_startup_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r08_daemon_unreachable_positive_boundary_missing_startup_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r09_rule_expiry_positive_boundary_missing_and_sensitivity_window -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::d02_list_update_failures_positive_boundary_reasons_missing_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt19_status_history_evaluators_emit_and_respect_group_settings_in_review -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::r09_dismissal_for_exact_expiry_set_is_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt19_evaluator_dismissals_are_honoured_without_inventing_app_mutes -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt19-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt19-budget" || exit 1
+    run_step python3 .devin/check-dt19-budget.py "$ROOT/.devin/verification/dt19-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

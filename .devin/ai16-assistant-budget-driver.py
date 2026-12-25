@@ -204,6 +204,7 @@ def assistant_store_summary(path: Path) -> dict:
         "assistant_feedback",
         "assistant_coverage",
         "assistant_finding_state",
+        "assistant_status_history",
     ]:
         counts[table] = query_one(conn, f"SELECT COUNT(*) FROM {table}")
     nonbaseline = query_one(
@@ -214,7 +215,8 @@ def assistant_store_summary(path: Path) -> dict:
         "COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) + "
         "COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) + "
         "COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) + "
-        "COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
+        "COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0) + "
+        "COALESCE((SELECT SUM(16+LENGTH(CAST(source AS BLOB))+LENGTH(CAST(subject AS BLOB))+LENGTH(CAST(state AS BLOB))+LENGTH(CAST(reason_code AS BLOB))+(CASE WHEN detail_int IS NULL THEN 0 ELSE 8 END)) FROM assistant_status_history),0)",
     )
     baseline = query_one(
         conn,

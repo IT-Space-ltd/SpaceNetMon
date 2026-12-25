@@ -14,8 +14,15 @@ pub const BUSY_RULE_GROUP_THRESHOLD: i64 = 5;
 pub const FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const UNUSED_FORWARDED_RULE_MIN_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-pub const DEFERRED_FIREWALL_PAUSE_GRACE_MS: i64 = 10 * 60 * 1000;
-pub const DEFERRED_SERVICE_CONNECT_GRACE_MS: i64 = 30 * 1000;
+pub const FIREWALL_OFF_DURATION_MS: i64 = 10 * 60 * 1000;
+pub const DAEMON_UNREACHABLE_DURATION_MS: i64 = 5 * 60 * 1000;
+pub const SERVICE_CONNECT_STARTUP_GRACE_MS: i64 = 30 * 1000;
+pub const APP_STARTUP_GRACE_MS: i64 = 60 * 1000;
+pub const RULE_EXPIRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+/// Status facts retain enough expiry rows for the widest High-sensitivity
+/// window; evaluators apply the actual scaled window at review time.
+pub const RULE_EXPIRY_FACT_COLLECTION_WINDOW_MS: i64 = RULE_EXPIRY_WINDOW_MS * 2;
+pub const LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD: i64 = 3;
 
 pub const STALE_LIST_OLDER_THAN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const MANY_DESTINATIONS_THRESHOLD_HOSTS: i64 = 50;

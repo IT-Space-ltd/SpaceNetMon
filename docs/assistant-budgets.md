@@ -1,6 +1,6 @@
 # Assistant deterministic budget evidence
 
-This page records the AI16 closeout budget measurements and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
 
 ## Reproduction
 
@@ -38,6 +38,32 @@ The final external verification run started at 2026-12-22 14:22:58 UTC against t
 | Physical SQLite including WAL/SHM | 1,849,920 bytes |
 
 The negative paused open/closed delta is noise-compatible evidence of no visible new continuous Assistant work, not proof of a zero-cost counterfactual. The original implementation-run tables below remain useful because they include additional empty-panel and memory-range context; both runs are Linux/Xvfb whole-process measurements with the same attribution and quantization limits.
+
+## DT19 Store A external verification run
+
+The DT19 verification row reran the same harness at 2026-12-25 11:18:18 UTC against the just-built release binary (SHA-256 `2387e904305f93dea7c06084aacf077426b33f88c245d93aa28c36e6ffa38953`, size 56,007,544 bytes). It passed the harness functional checks and `.devin/check-dt19-budget.py`. It measured:
+
+| DT19 measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 47.511 ms |
+| First populated content marker | 42.827 ms |
+| Final repeated-open visible measurements | 60.955 ms, 48.890 ms |
+| Final repeated-open content measurements | 56.264 ms, 44.366 ms |
+| Re-run click to coverage-database write detection | 0.323 s |
+| Re-run click to visible UI result badge detection | 0.336 s |
+| Whole-process CPU until UI result | 74.5% of one CPU for 0.336 s (about 0.25 CPU seconds) |
+| Scheduler events until UI result | 169.9/s over that short interval |
+| Paused closed-window means | 0.350% CPU, 7.64 scheduler events/s |
+| Paused open-window means | 0.300% CPU, 6.44 scheduler events/s |
+| Paused open-minus-closed delta | -0.050 percentage point, -1.197 scheduler events/s |
+| Repeated populated-open RSS deltas | 0 KiB, 0 KiB |
+| Coverage kinds/observations | 15 kinds, 180 observations |
+| Store A status-history rows | 4 |
+| Baseline logical content | 264,794 bytes |
+| Total assistant logical content | 276,576 bytes |
+| Physical SQLite including WAL/SHM | 2,010,336 bytes |
+
+The DT19 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. As with the AI16 measurements, the negative delta is noise-compatible evidence of no visible new continuous Assistant work rather than proof of a zero-cost counterfactual. The four Store A rows are the small isolated-fixture transitions observed by the harness, not a prescribed row count for real installations.
 
 ## Fixture and coverage evidence
 
@@ -130,16 +156,19 @@ The measured run validates a live bounded store but does not artificially destro
 - feedback rows expire after 365 days;
 - baseline destinations expire 30 days after their last observation;
 - baseline hourly rows retain the current slot plus the preceding 335 slots (14 days total);
+- DT19 status-history rows expire after 90 days and are capped at 2,000 rows oldest-first;
 - each application retains at most 200 destination rows;
 - baseline findings require at least seven days and 200 connections;
-- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
+- residual legacy cache rows are evicted first when the logical cap is reached, then oldest baseline rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, and finally oldest app mutes;
 - deleting a baseline application row also removes child destination/hour rows.
 
-The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before feedback rows, clear/reset table boundaries, maturity thresholds, and the AI16 full eviction-order regression test. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
+The focused test coverage includes exact 30-day/14-day boundary retention, size eviction of oldest cache rows before baseline rows, baseline rows before status-history rows and feedback rows, clear/reset table boundaries, maturity thresholds, the AI16 full eviction-order regression test, and the DT19 transition/batching/restart/90-day-retention/2,000-row-cap/clear-gating tests. External verification executes those tests; this document does not claim the implementation agent ran the app test binary locally.
 
 ## Continuous-work architecture
 
 The Assistant has no model idle thread, inference helper, download task, chat session, cloud client, or Assistant-specific polling timer. Reviews are queued only by startup, explicit Re-run, and firewall/adblock/Scorecard state changes, coalesced by the one-minute throttle. Normal-behaviour baseline ingestion runs inside existing connection-ingest batches when applications are observed and flushes through the existing maintenance path; executable metadata uses a bounded per-file refresh cache rather than an independent filesystem scan or hashing. Opening the panel only displays already prepared state and does not queue a new review by itself.
+
+DT19 Store A preserves that architecture. Firewall/daemon/timed-rule observations are recorded inside the already existing firewall-status worker immediately after its existing status poll; remote list-update outcomes are recorded inside already existing update worker paths. Neither path adds a thread, IPC call, polling timer, or review trigger. Ordinary ticks compare small in-memory state and perform no SQLite write when unchanged; pending changes flush at most once per 60 seconds in one transaction, with a shutdown flush. The DT19 verification row reran the same Linux Xvfb budget harness as `.devin/gui-assistant-budget.sh .devin/verification/dt19-budget`; that harness counts `assistant_status_history` rows and includes their logical bytes in `assistant-budget.json`. Its paused open/closed CPU and scheduler-event rates are the row-specific idle CPU/wake-up evidence, and `.devin/check-dt19-budget.py` fails the row if the open-minus-closed rise exceeds 0.3 CPU percentage points or 2 scheduler events/s. The final external DT19 measurements are recorded above and passed that checker.
 
 ## Interpretation limits
 

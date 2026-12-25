@@ -1,4 +1,4 @@
-use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis};
+use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis, format_unix_ms_minutes};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
 use super::host_match::host_matches_exact_or_dot_boundary;
 use super::playbooks::playbook_reference_for_finding;
@@ -9,7 +9,8 @@ use super::thresholds::{
     ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, BLOCKED_QUERY_SHARE_MIN_PERCENT,
     BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
     DISTINCT_BLOCKED_DOMAINS_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
-    HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS, LOW_DEVICE_KIND_CONFIDENCE,
+    HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
+    LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE,
     MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
     NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
     SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
@@ -122,14 +123,6 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
             ][..],
         ),
         (
-            "PB-D02",
-            &[
-                "per-list consecutive update-failure count",
-                "per-failure reason and attempt timestamps",
-                "offline-during-failure evidence",
-            ][..],
-        ),
-        (
             "PB-D03",
             &[
                 "exact per-domain blocked count in the last 24 hours beyond the bounded retained query log",
@@ -201,6 +194,7 @@ pub fn evaluate_threats_dns_network_tls(
     let mut findings = Vec::new();
     evaluate_low_scorecard_results(snapshot, &mut findings);
     evaluate_stale_lists(snapshot, context.sensitivity, &mut findings);
+    evaluate_list_update_failures(snapshot, context.sensitivity, &mut findings);
     evaluate_broad_allow_entries(snapshot, &mut findings);
     evaluate_custom_list_problems(snapshot, context.sensitivity, &mut findings);
     evaluate_new_network_devices(snapshot, context.sensitivity, &mut findings);
@@ -293,6 +287,29 @@ fn singleton_bool(snapshot: &FactSnapshot, collection: &str, field: &str) -> Opt
 fn singleton_integer(snapshot: &FactSnapshot, collection: &str, field: &str) -> Option<i64> {
     match singleton_value(snapshot, collection, field) {
         Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn exact_value<'a>(snapshot: &'a FactSnapshot, key: &str) -> Option<&'a FactValue> {
+    let key = FactKey::new(key).ok()?;
+    snapshot
+        .facts
+        .iter()
+        .find(|fact| fact.key == key)
+        .map(|fact| &fact.value)
+}
+
+fn exact_integer(snapshot: &FactSnapshot, key: &str) -> Option<i64> {
+    match exact_value(snapshot, key) {
+        Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn exact_text<'a>(snapshot: &'a FactSnapshot, key: &str) -> Option<&'a str> {
+    match exact_value(snapshot, key) {
+        Some(FactValue::Text(value)) => Some(value.as_str()),
         _ => None,
     }
 }
@@ -588,6 +605,54 @@ fn evaluate_stale_lists(
         if let Some(finding) = make_finding(
             "PB-D01",
             Severity::Low,
+            SubjectKind::List,
+            format!("adblock-list:{}", list.list_id),
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
+fn evaluate_list_update_failures(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let scaled_threshold = scale_direct(LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, sensitivity);
+    for list in collected_adblock_lists(snapshot) {
+        if !list.enabled {
+            continue;
+        }
+        let prefix = format!("status.list.{}", list.list_id);
+        let failures = exact_integer(snapshot, &format!("{prefix}.consecutive_failures"));
+        let reason = exact_text(snapshot, &format!("{prefix}.last_reason"));
+        let last_failure_ms = exact_integer(snapshot, &format!("{prefix}.last_failure_ms"));
+        let (Some(failures), Some(reason), Some(last_failure_ms)) =
+            (failures, reason, last_failure_ms)
+        else {
+            continue;
+        };
+        if failures < scaled_threshold {
+            continue;
+        }
+        if !matches!(reason, "http_status" | "parse" | "timeout") {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "list_name", FactValue::Text(list.name));
+        put_fact(&mut facts, "list_id", FactValue::Integer(list.list_id));
+        put_fact(&mut facts, "reason", FactValue::Text(reason.to_string()));
+        put_fact(&mut facts, "attempts", FactValue::Integer(failures));
+        put_fact(
+            &mut facts,
+            "last_failure_ms",
+            FactValue::TimestampUnixMs(last_failure_ms),
+        );
+        if let Some(finding) = make_finding(
+            "PB-D02",
+            Severity::Medium,
             SubjectKind::List,
             format!("adblock-list:{}", list.list_id),
             facts,
@@ -1661,15 +1726,6 @@ fn evaluate_dns_state_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
     }
 }
 
-fn format_unix_ms_minutes(unix_ms: i64) -> String {
-    let seconds = unix_ms.div_euclid(1000);
-    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]");
-    time::OffsetDateTime::from_unix_timestamp(seconds)
-        .ok()
-        .and_then(|datetime| datetime.format(&format).ok())
-        .unwrap_or_else(|| unix_ms.to_string())
-}
-
 fn evaluate_dns_list_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
     let lists = collected_adblock_lists(snapshot);
     if singleton_bool(snapshot, "adblock", "enabled") == Some(true)
@@ -2510,6 +2566,10 @@ fn evaluate_tls_findings_batch2(
 mod tests {
     use super::*;
     use crate::assistant::facts::{FactCollectorInput, collect_facts};
+    use crate::assistant::status_history::{
+        StatusHistoryRow, StatusHistorySource, StatusHistoryState, StatusReasonCode,
+        status_history_snapshot_for_test,
+    };
     use crate::network::{NetworkDevice, NetworkInventory};
     use crate::scorecard::{
         FactorHit, PREFERENCE_FEATURE_COUNT, ScoreBand, ScoreResult, ScoredItem,
@@ -4725,6 +4785,179 @@ mod tests {
         );
     }
 
+    fn list_update_failure_rows(
+        list_id: u32,
+        reasons: &[StatusReasonCode],
+    ) -> Vec<StatusHistoryRow> {
+        reasons
+            .iter()
+            .enumerate()
+            .map(|(index, reason)| StatusHistoryRow {
+                ts_ms: NOW - 10_000 + index as i64,
+                source: StatusHistorySource::ListUpdate,
+                subject: list_id.to_string(),
+                state: StatusHistoryState::Fail,
+                reason_code: *reason,
+                detail_int: Some(index as i64 + 1),
+            })
+            .collect()
+    }
+
+    fn evaluate_adblock_with_status_history(
+        status: &AdblockStatus,
+        rows: Option<Vec<StatusHistoryRow>>,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let history = rows.map(status_history_snapshot_for_test);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                adblock_status: Some(status),
+                status_history: history.as_ref(),
+                app_uptime_ms: Some(120_000),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    #[test]
+    fn d02_list_update_failures_positive_boundary_reasons_missing_and_sensitivity() {
+        let status = adblock_status(vec![adblock_list(7, "Custom", true, NOW_U64, 0)], "");
+        let three_http = list_update_failure_rows(
+            7,
+            &[
+                StatusReasonCode::HttpStatus,
+                StatusReasonCode::HttpStatus,
+                StatusReasonCode::HttpStatus,
+            ],
+        );
+        let evaluation = evaluate_adblock_with_status_history(
+            &status,
+            Some(three_http),
+            AssistantSensitivity::Normal,
+        );
+        let fires = finding(&evaluation, "PB-D02").expect("exactly three countable failures fires");
+        assert_eq!(fact_text(fires, "list_name"), Some("List 7".into()));
+        assert_eq!(fact_text(fires, "reason"), Some("http_status".into()));
+        assert_eq!(fact_integer(fires, "attempts"), Some(3));
+
+        let two_failures =
+            list_update_failure_rows(7, &[StatusReasonCode::Timeout, StatusReasonCode::Timeout]);
+        assert!(
+            finding(
+                &evaluate_adblock_with_status_history(
+                    &status,
+                    Some(two_failures),
+                    AssistantSensitivity::Normal,
+                ),
+                "PB-D02"
+            )
+            .is_none(),
+            "two failures is below the Normal boundary"
+        );
+
+        let network_only = list_update_failure_rows(
+            7,
+            &[
+                StatusReasonCode::Network,
+                StatusReasonCode::Network,
+                StatusReasonCode::Network,
+            ],
+        );
+        assert!(
+            finding(
+                &evaluate_adblock_with_status_history(
+                    &status,
+                    Some(network_only),
+                    AssistantSensitivity::Normal,
+                ),
+                "PB-D02"
+            )
+            .is_none(),
+            "the owner-approved no-network fallback excludes network failures"
+        );
+        let mixed = list_update_failure_rows(
+            7,
+            &[
+                StatusReasonCode::HttpStatus,
+                StatusReasonCode::Network,
+                StatusReasonCode::Timeout,
+            ],
+        );
+        assert!(
+            finding(
+                &evaluate_adblock_with_status_history(
+                    &status,
+                    Some(mixed),
+                    AssistantSensitivity::Normal,
+                ),
+                "PB-D02"
+            )
+            .is_none(),
+            "a network failure breaks the countable offline-excluded streak"
+        );
+
+        assert!(
+            finding(
+                &evaluate_adblock_with_status_history(&status, None, AssistantSensitivity::Normal),
+                "PB-D02"
+            )
+            .is_none(),
+            "missing list-update history does not guess failures"
+        );
+
+        let low = evaluate_adblock_with_status_history(
+            &status,
+            Some(list_update_failure_rows(
+                7,
+                &[
+                    StatusReasonCode::Parse,
+                    StatusReasonCode::Parse,
+                    StatusReasonCode::Parse,
+                ],
+            )),
+            AssistantSensitivity::Low,
+        );
+        assert!(
+            finding(&low, "PB-D02").is_none(),
+            "Low sensitivity doubles the consecutive-failure threshold to six"
+        );
+        let high = evaluate_adblock_with_status_history(
+            &status,
+            Some(list_update_failure_rows(7, &[StatusReasonCode::Parse])),
+            AssistantSensitivity::High,
+        );
+        assert!(
+            finding(&high, "PB-D02").is_some(),
+            "High sensitivity halves the threshold to one without reaching zero"
+        );
+
+        let disabled = adblock_status(vec![adblock_list(7, "Custom", false, NOW_U64, 0)], "");
+        let disabled_evaluation = evaluate_adblock_with_status_history(
+            &disabled,
+            Some(list_update_failure_rows(
+                7,
+                &[
+                    StatusReasonCode::HttpStatus,
+                    StatusReasonCode::HttpStatus,
+                    StatusReasonCode::HttpStatus,
+                ],
+            )),
+            AssistantSensitivity::Normal,
+        );
+        assert!(
+            finding(&disabled_evaluation, "PB-D02").is_none(),
+            "the approved card is limited to an enabled list"
+        );
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
         let deferred = deferred_threats_dns_network_tls_cards();
@@ -4735,11 +4968,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 "PB-T01", "PB-T02", "PB-T04", "PB-T05", "PB-T06", "PB-T07", "PB-T08", "PB-T09",
-                "PB-T10", "PB-T11", "PB-T12", "PB-D02", "PB-D03", "PB-D04", "PB-D05", "PB-D08",
-                "PB-L01", "PB-L02", "PB-L03",
+                "PB-T10", "PB-T11", "PB-T12", "PB-D03", "PB-D04", "PB-D05", "PB-D08", "PB-L01",
+                "PB-L02", "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 19);
+        assert_eq!(deferred.len(), 18);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }

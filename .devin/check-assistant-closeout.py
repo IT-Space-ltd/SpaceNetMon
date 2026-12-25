@@ -188,7 +188,7 @@ for relative, needle_text in [
     ("README.md", "docs/assistant-coverage-report.md"),
     ("README.md", "docs/assistant-budgets.md"),
     ("README.md", "docs/assistant-dependencies.md"),
-    ("REQUIREMENTS.md", "136 implemented deterministic evaluator kinds"),
+    ("REQUIREMENTS.md", "140 implemented deterministic evaluator kinds"),
     ("docs/assistant.md", "docs/assistant-coverage-report.md"),
     ("docs/assistant.md", "docs/assistant-budgets.md"),
     ("HANDOVER.md", "AI16 is complete and externally verified"),
@@ -197,12 +197,12 @@ for relative, needle_text in [
     if not path.is_file() or needle_text not in path.read_text(encoding="utf-8"):
         error(f"{relative} is missing required AI16 documentation text: {needle_text}")
 
-main_source = (ROOT / "crates/snm-app/src/main.rs").read_text(encoding="utf-8")
+help_source = (ROOT / "crates/snm-app/src/help_format.rs").read_text(encoding="utf-8")
 for needle_text in [
-    "160 embedded owner-approved cards: 136 implemented deterministic kinds",
+    "160 embedded owner-approved cards: 140 implemented deterministic kinds",
     "docs/assistant-budgets.md records exact numbers",
 ]:
-    if needle_text not in main_source:
+    if needle_text not in help_source:
         error(f"in-app Assistant help is missing AI16 closeout text: {needle_text}")
 
 wrapper_path = ROOT / ".devin/gui-assistant-budget.sh"

@@ -394,7 +394,7 @@ $playbook_summary
 $coverage_summary
 \`\`\`
 
-The byte-identity step proves QL07 itself did not alter the owner-approved \`cards.json\` or existing \`golden-renders.txt\`. The current coverage inventory is 160 embedded owner-approved cards, 136 implemented deterministic evaluator kinds, and 24 original deferred cards with exact missing facts; the byte-identity lock still applies specifically to the original `cards.json` and `golden-renders.txt`.
+The byte-identity step proves QL07 itself did not alter the owner-approved \`cards.json\` or existing \`golden-renders.txt\`. The current coverage inventory is 160 embedded owner-approved cards, 140 implemented deterministic evaluator kinds, and 20 original deferred cards with exact missing facts; the byte-identity lock still applies specifically to the original `cards.json` and `golden-renders.txt`.
 
 ## Installer/packaging consistency
 
@@ -444,7 +444,7 @@ A SKIP here means the Rust target or required cross C/SDK toolchain was unavaila
 - Historical FLAN-T5 measurements remain only in \`docs/archive/model-evaluation/\`, explicitly marked as archived evaluation evidence rather than product implementation or rebuild instructions. The external GitHub model release/tag cleanup remains outside this repository and is not claimed here.
 - Expected-destination suppression is owner-approved default-yes evaluator-only behavior; baseline learning is owner-approved default-on local-only behavior; Hungarian text is intentionally out of scope for now.
 - Terminal owner-wording gaps: $terminal_gaps_text
-- The 24 original deferred cards remain deferred with exact missing facts. The Catalog group is active with the five DT15 cards, the Baseline group with PB-B03/PB-B04, and the Purpose group with PB-U01/PB-U02/PB-U03. Protocol/Hygiene groups remain explicit no-op settings because their evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred; they are not hidden, counted as implemented, or counted as deferred playbook coverage.
+- The 20 original deferred cards remain deferred with exact missing facts. The Catalog group is active with the five DT15 cards, the Baseline group with PB-B03/PB-B04, and the Purpose group with PB-U01/PB-U02/PB-U03. Protocol/Hygiene groups remain explicit no-op settings because their evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred; they are not hidden, counted as implemented, or counted as deferred playbook coverage.
 
 ## Completion
 

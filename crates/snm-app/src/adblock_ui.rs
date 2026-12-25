@@ -20,6 +20,30 @@ pub(crate) fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockU
     });
 }
 
+pub(crate) fn record_adblock_list_update_result(
+    db: &Db,
+    list_id: u32,
+    result: &Result<bool, String>,
+) {
+    let (success, reason) = match result {
+        Ok(_) => (
+            true,
+            snm_app::assistant::status_history::StatusReasonCode::Ok,
+        ),
+        Err(error) => (
+            false,
+            snm_app::assistant::status_history::classify_list_update_error(error),
+        ),
+    };
+    let _ = snm_app::assistant::status_history::record_list_update_outcome(
+        db,
+        list_id,
+        success,
+        reason,
+        snm_app::assistant::status_history::now_unix_ms(),
+    );
+}
+
 pub(crate) fn update_all_adblock_lists(db: &Db) -> Result<(String, Vec<(String, String)>), String> {
     let status = adblock_client::status()?;
     struct Job {
@@ -73,6 +97,7 @@ pub(crate) fn update_all_adblock_lists(db: &Db) -> Result<(String, Vec<(String, 
             )?;
             Ok(true)
         });
+        record_adblock_list_update_result(db, job.list_id, &result);
         match result {
             Ok(true) => updated += 1,
             Ok(false) => unchanged += 1,

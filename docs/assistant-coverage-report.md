@@ -11,29 +11,30 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/playbooks/cards.json` | original embedded playbook cards | `9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf` |
 | `crates/snm-app/src/assistant/playbooks/catalog-cards.json` | catalog embedded playbook cards | `be8070ad3ff4f177e81ff3f075db5e8bb4ce38b9e80cce8f51f479a195f8135e` |
 | `crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json` | baseline/purpose embedded playbook cards | `892fd4e141153e4d227e7d93ebe7e666a976fb6e9ae6a634ce54f2c6262e3fd3` |
-| `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `2ecb9a7cd0cee7eb7173824a65f01a15507c819981a0e13b24850cee4e9c0e88` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `8637c51f544df814ea2e382f02443da2c5a048b0d28938c0af58712508e2efc9` |
-| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `1dcf7cf2fda24b0b0dba0726475e9bb68f921dff361a0d3a683c60dd697890a7` |
-| `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `3b01dc9094d435f417967d50cc792869cf7e2cac7e1f8878de663988c75ab407` |
-| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `3f895226c4f1298799ef1e1169d7b611e61303ca8e4993107e94a077948e0b94` |
-| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `a839965df3d922596b6ee2542f232d069b883e2d2233f960d2fa8925cff1096b` |
+| `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `fe2ebceb5a176e5db84ffec6aadd1a3d05b3cc89f243e7efeceae9288910e52a` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `31cb236223c06030c0897ef01e24a16287c27d14e3a2cc6bb43cc1fb98410092` |
+| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
+| `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
+| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `4179a34a52f58524318f7a7da43784012339cbc8f897f6c6af5963d7515529d2` |
+| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `30efb907cf64b3cd49d66a7862e861d1b943ecd8fbbef5dd095e51e8b01ef5e5` |
+| `crates/snm-app/src/assistant/status_history.rs` | Store A status-history bound | `925c9da5a88a08bdb39e28e0b04620ee26fe35a9f96895c1c6bf4e81d931b364` |
 
 ## Coverage summary
 
 | Result | Count |
 |---|---:|
 | Embedded owner-approved cards | 160 |
-| Implemented deterministic evaluator kinds | 136 |
-| Deferred cards with exact missing facts | 24 |
-| Implemented-card coverage of the embedded inventory | 85.0% |
+| Implemented deterministic evaluator kinds | 140 |
+| Deferred cards with exact missing facts | 20 |
+| Implemented-card coverage of the embedded inventory | 87.5% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
 | Finding group | Implemented | Deferred | Total |
 |---|---:|---:|---:|
-| Rules | 45 | 5 | 50 |
+| Rules | 48 | 2 | 50 |
 | Threats | 21 | 11 | 32 |
-| DNS | 25 | 5 | 30 |
+| DNS | 26 | 4 | 30 |
 | Network | 25 | 0 | 25 |
 | TLS | 10 | 3 | 13 |
 | Catalog | 5 | 0 | 5 |
@@ -46,9 +47,6 @@ The Protocol and Hygiene groups intentionally have zero rows in this table. hygi
 
 | Card | Title | Exact missing facts |
 |---|---|---|
-| PB-R07 | Firewall is off | firewall-disabled transition time<br>deliberate timed-pause start/end intent |
-| PB-R08 | Firewall service is not running | daemon-unreachable/error start time<br>startup-versus-continuing-outage reachability history |
-| PB-R09 | Temporary rules expired | expired-rule identities and transition times<br>post-expiry blocked-or-prompt evidence |
 | PB-R14 | Rule for an app that is gone | program-path existence evidence<br>removable/network-drive availability evidence |
 | PB-R16 | High-risk service open | exact service identity for the opened high-risk port |
 | PB-T01 | Connection to a listed bad address | exact source list name for the matching numeric threat indicator<br>exact per-application/IP count over a defined window<br>cross-platform process attribution<br>allowlist and low-confidence-list context |
@@ -62,7 +60,6 @@ The Protocol and Hygiene groups intentionally have zero rows in this table. hygi
 | PB-T10 | Inbound attempts from a listed address | exact source list name for the inbound matching threat indicator<br>exact inbound attempt count in the review window<br>list confidence and user allowlist context |
 | PB-T11 | Program listening on all interfaces | typed listening IP/port/protocol per application<br>user known-server list |
 | PB-T12 | Score got worse | previous score/band at the last review<br>previous-score timestamp |
-| PB-D02 | List update failed | per-list consecutive update-failure count<br>per-failure reason and attempt timestamps<br>offline-during-failure evidence |
 | PB-D03 | Heavy blocking of one domain | exact per-domain blocked count in the last 24 hours beyond the bounded retained query log |
 | PB-D04 | DNS bypass is active | positive process-attributed DNS-bypass evidence<br>exact resolver used by the bypassing lookup<br>whether bypass protection redirected that lookup |
 | PB-D05 | Encrypted DNS is off | verified fact that system DNS uses the app resolver<br>plaintext-versus-encrypted state of the resolver actually in use<br>user dismissal or network-required-DNS context |
@@ -71,11 +68,11 @@ The Protocol and Hygiene groups intentionally have zero rows in this table. hygi
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
+These are 20 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
 
 ## Runtime coverage data boundary
 
-Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
+Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
 
 Normal-behaviour baseline bounds used by the same local store are:
 
@@ -86,9 +83,11 @@ Normal-behaviour baseline bounds used by the same local store are:
 | Baseline maturity minimum connections | 200 |
 | Destination retention after last observation | 30 days |
 | Hourly byte-row retention | 14 days |
+| Status-history retention | 90 days |
+| Status-history row cap | 2000 |
 | Assistant logical-content cap | 10 MiB |
 
-Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Coverage and baseline rows are not telemetry.
+Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Coverage, baseline, and status-history rows are not telemetry.
 
 ## Complete card inventory
 
@@ -100,9 +99,9 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-R04 | Rules | original 44 | Allow-any rule | implemented | — |
 | PB-R05 | Rules | original 44 | Inbound service open to all interfaces | implemented | — |
 | PB-R06 | Rules | original 44 | Default policy is allow | implemented | — |
-| PB-R07 | Rules | original 44 | Firewall is off | deferred | firewall-disabled transition time<br>deliberate timed-pause start/end intent |
-| PB-R08 | Rules | original 44 | Firewall service is not running | deferred | daemon-unreachable/error start time<br>startup-versus-continuing-outage reachability history |
-| PB-R09 | Rules | original 44 | Temporary rules expired | deferred | expired-rule identities and transition times<br>post-expiry blocked-or-prompt evidence |
+| PB-R07 | Rules | original 44 | Firewall is off | implemented | — |
+| PB-R08 | Rules | original 44 | Firewall service is not running | implemented | — |
+| PB-R09 | Rules | original 44 | Temporary rules expired | implemented | — |
 | PB-R10 | Rules | original 44 | Priority conflict | implemented | — |
 | PB-R11 | Rules | original 44 | Rule without a note | implemented | — |
 | PB-R12 | Rules | original 44 | Rule not in a group | implemented | — |
@@ -123,7 +122,7 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-T11 | Threats | original 44 | Program listening on all interfaces | deferred | typed listening IP/port/protocol per application<br>user known-server list |
 | PB-T12 | Threats | original 44 | Score got worse | deferred | previous score/band at the last review<br>previous-score timestamp |
 | PB-D01 | DNS | original 44 | Block list is out of date | implemented | — |
-| PB-D02 | DNS | original 44 | List update failed | deferred | per-list consecutive update-failure count<br>per-failure reason and attempt timestamps<br>offline-during-failure evidence |
+| PB-D02 | DNS | original 44 | List update failed | implemented | — |
 | PB-D03 | DNS | original 44 | Heavy blocking of one domain | deferred | exact per-domain blocked count in the last 24 hours beyond the bounded retained query log |
 | PB-D04 | DNS | original 44 | DNS bypass is active | deferred | positive process-attributed DNS-bypass evidence<br>exact resolver used by the bypassing lookup<br>whether bypass protection redirected that lookup |
 | PB-D05 | DNS | original 44 | Encrypted DNS is off | deferred | verified fact that system DNS uses the app resolver<br>plaintext-versus-encrypted state of the resolver actually in use<br>user dismissal or network-required-DNS context |

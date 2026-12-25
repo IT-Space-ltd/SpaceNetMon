@@ -139,7 +139,7 @@ for needle in ['PB-U02', 'PB-U03', 'AssistantFindingGroup::Baseline', 'Assistant
 
 coverage = require('docs/assistant-coverage-report.md', '| Embedded owner-approved cards | 160 |', 'coverage report')
 for needle in [
-    '| Implemented deterministic evaluator kinds | 136 |',
+    '| Implemented deterministic evaluator kinds | 140 |',
     '| Baseline | 2 | 0 | 2 |',
     '| Purpose | 3 | 0 | 3 |',
 ]:

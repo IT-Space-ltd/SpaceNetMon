@@ -1,16 +1,18 @@
-use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis};
+use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis, format_unix_ms_minutes};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
 use super::playbooks::{PlaybookReference, playbook_reference_for_finding};
 use super::review::ordered_findings;
 use super::settings::AssistantSensitivity;
 use super::store::{AssistantDismissal, DismissalScope};
 use super::thresholds::{
-    BROAD_PORT_RANGE_THRESHOLD_PORTS, BROAD_REJECT_RULE_THRESHOLD_PORTS, BUSY_RULE_GROUP_THRESHOLD,
-    DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS, FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS,
-    INBOUND_ALLOW_MANY_PORTS_THRESHOLD, LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES,
-    OLD_ONCE_RULE_MIN_AGE_MS, RULE_WITHOUT_NOTE_MIN_AGE_MS, RULES_WITHOUT_GROUP_THRESHOLD,
+    APP_STARTUP_GRACE_MS, BROAD_PORT_RANGE_THRESHOLD_PORTS, BROAD_REJECT_RULE_THRESHOLD_PORTS,
+    BUSY_RULE_GROUP_THRESHOLD, DAEMON_UNREACHABLE_DURATION_MS,
+    DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS, FIREWALL_OFF_DURATION_MS,
+    FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS, INBOUND_ALLOW_MANY_PORTS_THRESHOLD,
+    LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES, OLD_ONCE_RULE_MIN_AGE_MS, RULE_EXPIRY_WINDOW_MS,
+    RULE_WITHOUT_NOTE_MIN_AGE_MS, RULES_WITHOUT_GROUP_THRESHOLD, SERVICE_CONNECT_STARTUP_GRACE_MS,
     UNUSED_FORWARDED_RULE_MIN_AGE_MS, UNUSED_RULE_MIN_AGE_MS, UNUSED_RULE_WITHOUT_HIT_MS,
-    VERY_LONG_TEMPORARY_RULE_SECONDS, scale_direct,
+    VERY_LONG_TEMPORARY_RULE_SECONDS, scale_direct, scale_inverse,
 };
 use ipnet::IpNet;
 use snm_core::PortRange;
@@ -42,27 +44,6 @@ pub struct RulesPolicyContext<'a> {
 
 pub fn deferred_rules_policy_cards() -> Vec<DeferredPolicyCard> {
     [
-        (
-            "PB-R07",
-            &[
-                "firewall-disabled transition time",
-                "deliberate timed-pause start/end intent",
-            ][..],
-        ),
-        (
-            "PB-R08",
-            &[
-                "daemon-unreachable/error start time",
-                "startup-versus-continuing-outage reachability history",
-            ][..],
-        ),
-        (
-            "PB-R09",
-            &[
-                "expired-rule identities and transition times",
-                "post-expiry blocked-or-prompt evidence",
-            ][..],
-        ),
         (
             "PB-R14",
             &[
@@ -154,6 +135,7 @@ pub fn evaluate_rules_policy(
         &mut findings,
     );
     evaluate_firewall_system_state_batch2(snapshot, context.sensitivity, &mut findings);
+    evaluate_status_history_rules(snapshot, context.sensitivity, &mut findings);
     evaluate_host_rule_hygiene_batch2(
         &rules,
         snapshot.collected_at,
@@ -284,6 +266,37 @@ fn singleton_integer(snapshot: &FactSnapshot, collection: &str, field: &str) -> 
     match singleton_value(snapshot, collection, field) {
         Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
         _ => None,
+    }
+}
+
+fn exact_value<'a>(snapshot: &'a FactSnapshot, key: &str) -> Option<&'a FactValue> {
+    let key = FactKey::new(key).ok()?;
+    snapshot
+        .facts
+        .iter()
+        .find(|fact| fact.key == key)
+        .map(|fact| &fact.value)
+}
+
+fn exact_integer(snapshot: &FactSnapshot, key: &str) -> Option<i64> {
+    match exact_value(snapshot, key) {
+        Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
+        Some(FactValue::DurationMs(value)) => Some((*value).min(i64::MAX as u64) as i64),
+        _ => None,
+    }
+}
+
+fn exact_text_list(snapshot: &FactSnapshot, key: &str) -> Vec<String> {
+    match exact_value(snapshot, key) {
+        Some(FactValue::TextList(values)) => values.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn exact_integer_list(snapshot: &FactSnapshot, key: &str) -> Vec<i64> {
+    match exact_value(snapshot, key) {
+        Some(FactValue::IntegerList(values)) => values.clone(),
+        _ => Vec::new(),
     }
 }
 
@@ -1424,6 +1437,112 @@ fn push_system_finding(
     }
 }
 
+fn canonical_expired_rule_set_subject(recent: &[(String, i64)]) -> String {
+    let mut sorted = recent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let mut subject = String::from("temporary-rules-expired");
+    for id in sorted {
+        subject.push('|');
+        subject.push_str(&id.len().to_string());
+        subject.push(':');
+        subject.push_str(id);
+    }
+    subject
+}
+
+fn evaluate_status_history_rules(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let now = snapshot.collected_at;
+    let uptime_ms = exact_integer(snapshot, "status.app.uptime_ms");
+
+    if let Some(off_since) = exact_integer(snapshot, "status.firewall.off_since_ms") {
+        let scaled_startup_grace = scale_direct(APP_STARTUP_GRACE_MS, sensitivity);
+        let startup_grace = uptime_ms.is_none_or(|uptime| uptime < scaled_startup_grace);
+        let off_duration = now.0.saturating_sub(off_since);
+        // Verification found no firewall timed-pause model, so the optional
+        // pause_end suppression is honestly absent rather than guessed.
+        if !startup_grace && off_duration >= scale_direct(FIREWALL_OFF_DURATION_MS, sensitivity) {
+            push_system_finding(
+                "PB-R07",
+                Severity::High,
+                "firewall.enabled",
+                system_facts(&[
+                    ("since", FactValue::Text(format_unix_ms_minutes(off_since))),
+                    ("off_since_ms", FactValue::TimestampUnixMs(off_since)),
+                ]),
+                now,
+                findings,
+            );
+        }
+    }
+
+    if let Some(unreachable_since) = exact_integer(snapshot, "status.daemon.unreachable_since_ms") {
+        // The approved PB-R08 card explicitly names the first 30 seconds, so
+        // this exclusion is fixed card wording rather than a sensitivity-scaled
+        // detection threshold.
+        let startup_grace =
+            uptime_ms.is_none_or(|uptime| uptime < SERVICE_CONNECT_STARTUP_GRACE_MS);
+        let unreachable_duration = now.0.saturating_sub(unreachable_since);
+        if !startup_grace
+            && unreachable_duration >= scale_direct(DAEMON_UNREACHABLE_DURATION_MS, sensitivity)
+        {
+            push_system_finding(
+                "PB-R08",
+                Severity::High,
+                "firewall.daemon-reachable",
+                system_facts(&[
+                    (
+                        "since",
+                        FactValue::Text(format_unix_ms_minutes(unreachable_since)),
+                    ),
+                    (
+                        "unreachable_since_ms",
+                        FactValue::TimestampUnixMs(unreachable_since),
+                    ),
+                ]),
+                now,
+                findings,
+            );
+        }
+    }
+
+    let expired_ids = exact_text_list(snapshot, "status.rules.expired_recent");
+    let expired_ts = exact_integer_list(snapshot, "status.rules.expired_recent_ts_ms");
+    if !expired_ids.is_empty() && expired_ids.len() == expired_ts.len() {
+        let scaled_window = scale_inverse(RULE_EXPIRY_WINDOW_MS, sensitivity);
+        let cutoff = now.0.saturating_sub(scaled_window);
+        let recent = expired_ids
+            .iter()
+            .zip(expired_ts.iter())
+            .filter(|(_, ts)| **ts >= cutoff)
+            .map(|(id, ts)| (id.clone(), *ts))
+            .collect::<Vec<_>>();
+        if !recent.is_empty() {
+            let subject_id = canonical_expired_rule_set_subject(&recent);
+            let mut facts = FactMap::new();
+            put_fact(
+                &mut facts,
+                "count",
+                FactValue::Integer(recent.len().min(i64::MAX as usize) as i64),
+            );
+            put_fact(
+                &mut facts,
+                "rule_names",
+                FactValue::TextList(recent.iter().map(|(id, _)| id.clone()).collect()),
+            );
+            put_fact(
+                &mut facts,
+                "expiry_times_ms",
+                FactValue::IntegerList(recent.iter().map(|(_, ts)| *ts).collect()),
+            );
+            push_system_finding("PB-R09", Severity::Low, subject_id, facts, now, findings);
+        }
+    }
+}
+
 fn evaluate_firewall_system_state_batch2(
     snapshot: &FactSnapshot,
     sensitivity: AssistantSensitivity,
@@ -2115,6 +2234,10 @@ fn evaluate_forwarded_rule_hygiene_batch2(
 mod tests {
     use super::*;
     use crate::assistant::facts::{FactCollectorInput, collect_facts};
+    use crate::assistant::status_history::{
+        StatusHistoryRow, StatusHistorySource, StatusHistoryState, StatusReasonCode,
+        status_history_snapshot_for_test,
+    };
     use crate::assistant::store::AssistantDismissal;
     use crate::network::{NetworkDevice, NetworkInventory};
     use snm_core::{
@@ -3368,16 +3491,301 @@ mod tests {
         );
     }
 
+    fn status_row(
+        ts_ms: i64,
+        source: StatusHistorySource,
+        subject: &str,
+        state: StatusHistoryState,
+        reason: StatusReasonCode,
+    ) -> StatusHistoryRow {
+        StatusHistoryRow {
+            ts_ms,
+            source,
+            subject: subject.into(),
+            state,
+            reason_code: reason,
+            detail_int: None,
+        }
+    }
+
+    fn evaluate_status_history_rows(
+        rows: Vec<StatusHistoryRow>,
+        uptime_ms: u64,
+        sensitivity: AssistantSensitivity,
+    ) -> RulesPolicyEvaluation {
+        let history = status_history_snapshot_for_test(rows);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                status_history: Some(&history),
+                app_uptime_ms: Some(uptime_ms),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_rules_policy(
+            &snapshot,
+            RulesPolicyContext {
+                sensitivity,
+                ..RulesPolicyContext::default()
+            },
+        )
+    }
+
+    #[test]
+    fn r07_firewall_off_positive_boundary_missing_startup_and_sensitivity() {
+        let row = |ts| {
+            status_row(
+                ts,
+                StatusHistorySource::FirewallEnabled,
+                "",
+                StatusHistoryState::Off,
+                StatusReasonCode::Observed,
+            )
+        };
+        let evaluation = evaluate_status_history_rows(
+            vec![row(NOW - FIREWALL_OFF_DURATION_MS)],
+            120_000,
+            AssistantSensitivity::Normal,
+        );
+        let fires = finding(&evaluation, "PB-R07").expect("exactly ten minutes off fires");
+        assert!(fact_text(fires, "since").is_some());
+
+        for (offset, uptime, sensitivity, label) in [
+            (
+                FIREWALL_OFF_DURATION_MS - 1,
+                120_000,
+                AssistantSensitivity::Normal,
+                "one millisecond below the boundary does not fire",
+            ),
+            (
+                FIREWALL_OFF_DURATION_MS,
+                30_000,
+                AssistantSensitivity::Normal,
+                "the startup grace suppresses the finding",
+            ),
+            (
+                FIREWALL_OFF_DURATION_MS,
+                120_000,
+                AssistantSensitivity::Low,
+                "Low sensitivity doubles the off duration to twenty minutes",
+            ),
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_history_rows(vec![row(NOW - offset)], uptime, sensitivity),
+                    "PB-R07"
+                )
+                .is_none(),
+                "{label}"
+            );
+        }
+
+        let high = evaluate_status_history_rows(
+            vec![row(NOW - FIREWALL_OFF_DURATION_MS / 2)],
+            120_000,
+            AssistantSensitivity::High,
+        );
+        assert!(
+            finding(&high, "PB-R07").is_some(),
+            "High sensitivity halves the off duration to five minutes"
+        );
+        assert!(
+            finding(
+                &evaluate_status_history_rows(Vec::new(), 120_000, AssistantSensitivity::Normal),
+                "PB-R07"
+            )
+            .is_none(),
+            "missing status-history facts do not guess a firewall-off duration"
+        );
+    }
+
+    #[test]
+    fn r08_daemon_unreachable_positive_boundary_missing_startup_and_sensitivity() {
+        let row = |ts| {
+            status_row(
+                ts,
+                StatusHistorySource::DaemonReachable,
+                "",
+                StatusHistoryState::Fail,
+                StatusReasonCode::IpcError,
+            )
+        };
+        let evaluation = evaluate_status_history_rows(
+            vec![row(NOW - DAEMON_UNREACHABLE_DURATION_MS)],
+            120_000,
+            AssistantSensitivity::Normal,
+        );
+        let fires = finding(&evaluation, "PB-R08").expect("exactly five minutes unreachable fires");
+        assert!(fact_text(fires, "since").is_some());
+
+        for (offset, uptime, sensitivity, label) in [
+            (
+                DAEMON_UNREACHABLE_DURATION_MS - 1,
+                120_000,
+                AssistantSensitivity::Normal,
+                "one millisecond below the boundary does not fire",
+            ),
+            (
+                DAEMON_UNREACHABLE_DURATION_MS,
+                SERVICE_CONNECT_STARTUP_GRACE_MS as u64 - 1,
+                AssistantSensitivity::Normal,
+                "the card's first-thirty-seconds service-connect grace suppresses it",
+            ),
+            (
+                DAEMON_UNREACHABLE_DURATION_MS,
+                120_000,
+                AssistantSensitivity::Low,
+                "Low sensitivity doubles the unreachable duration to ten minutes",
+            ),
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_history_rows(vec![row(NOW - offset)], uptime, sensitivity),
+                    "PB-R08"
+                )
+                .is_none(),
+                "{label}"
+            );
+        }
+
+        let high = evaluate_status_history_rows(
+            vec![row(NOW - DAEMON_UNREACHABLE_DURATION_MS / 2)],
+            120_000,
+            AssistantSensitivity::High,
+        );
+        assert!(
+            finding(&high, "PB-R08").is_some(),
+            "High sensitivity halves the unreachable duration"
+        );
+        assert!(
+            finding(
+                &evaluate_status_history_rows(Vec::new(), 120_000, AssistantSensitivity::Normal),
+                "PB-R08"
+            )
+            .is_none(),
+            "missing daemon status history does not guess unreachability"
+        );
+    }
+
+    #[test]
+    fn r09_rule_expiry_positive_boundary_missing_and_sensitivity_window() {
+        let row = |id: &str, ts| {
+            status_row(
+                ts,
+                StatusHistorySource::RuleExpiry,
+                id,
+                StatusHistoryState::Expired,
+                StatusReasonCode::LifetimeExpired,
+            )
+        };
+        let evaluation = evaluate_status_history_rows(
+            vec![row("temporary-browser", NOW)],
+            120_000,
+            AssistantSensitivity::Normal,
+        );
+        let fires = finding(&evaluation, "PB-R09").expect("a rule expiring now fires");
+        assert_eq!(fact_text(fires, "count"), Some("1".into()));
+
+        for (ts, sensitivity, label) in [
+            (
+                NOW - RULE_EXPIRY_WINDOW_MS - 1,
+                AssistantSensitivity::Normal,
+                "one millisecond outside the normal 24 hour window does not fire",
+            ),
+            (
+                NOW - RULE_EXPIRY_WINDOW_MS,
+                AssistantSensitivity::Low,
+                "Low sensitivity narrows the recency window to twelve hours",
+            ),
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_history_rows(
+                        vec![row("temporary-browser", ts)],
+                        120_000,
+                        sensitivity
+                    ),
+                    "PB-R09"
+                )
+                .is_none(),
+                "{label}"
+            );
+        }
+
+        for (ts, sensitivity, label) in [
+            (
+                NOW - RULE_EXPIRY_WINDOW_MS,
+                AssistantSensitivity::Normal,
+                "exactly twenty-four hours is inside the boundary",
+            ),
+            (
+                NOW - RULE_EXPIRY_WINDOW_MS - 1,
+                AssistantSensitivity::High,
+                "High sensitivity widens the recency window to forty-eight hours",
+            ),
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_history_rows(
+                        vec![row("temporary-browser", ts)],
+                        120_000,
+                        sensitivity
+                    ),
+                    "PB-R09"
+                )
+                .is_some(),
+                "{label}"
+            );
+        }
+        assert!(
+            finding(
+                &evaluate_status_history_rows(Vec::new(), 120_000, AssistantSensitivity::Normal),
+                "PB-R09"
+            )
+            .is_none(),
+            "missing expiry history does not invent expired rules"
+        );
+    }
+
+    #[test]
+    fn r09_expiry_set_subject_is_canonical_independent_of_recency_order() {
+        let row = |id: &str, ts| {
+            status_row(
+                ts,
+                StatusHistorySource::RuleExpiry,
+                id,
+                StatusHistoryState::Expired,
+                StatusReasonCode::LifetimeExpired,
+            )
+        };
+        let first = evaluate_status_history_rows(
+            vec![row("rule-a", NOW - 2_000), row("rule-b", NOW - 1_000)],
+            120_000,
+            AssistantSensitivity::Normal,
+        );
+        let second = evaluate_status_history_rows(
+            vec![row("rule-a", NOW - 1_000), row("rule-b", NOW - 2_000)],
+            120_000,
+            AssistantSensitivity::Normal,
+        );
+        let first = finding(&first, "PB-R09").expect("first expiry set fires");
+        let second = finding(&second, "PB-R09").expect("second expiry set fires");
+        assert_eq!(
+            first.subject.id, second.subject.id,
+            "the same expiry set keeps one dismissal identity regardless of event-time ordering"
+        );
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_rule_cards() {
         let deferred = deferred_rules_policy_cards();
-        assert_eq!(deferred.len(), 5);
+        assert_eq!(deferred.len(), 2);
         assert_eq!(
             deferred
                 .iter()
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["PB-R07", "PB-R08", "PB-R09", "PB-R14", "PB-R16"]
+            vec!["PB-R14", "PB-R16"]
         );
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }

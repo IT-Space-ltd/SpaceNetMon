@@ -10,9 +10,9 @@ The closure is intentionally shared with the rest of the local desktop applicati
 
 | Input | SHA-256 |
 |---|---|
-| `Cargo.lock` | `859dc428a33bb4c0d43dd00b00a90b68a204b76fe318bbfb1e4dd0b66e6b3b82` |
-| workspace `Cargo.toml` | `5208b40aa681c406f460a962652c1437ae02190b4a35cea3e7051b1f24674716` |
-| `crates/snm-app/Cargo.toml` | `5ba06d853de3bdfa2b6f2daaf13245faed8601ba948b67689e9a799ef37b54ac` |
+| `Cargo.lock` | `6f412ce0fa90818b9d92777618d5cca043e2205b3bcd041ebecc1386f7fc8706` |
+| workspace `Cargo.toml` | `0cdf0813c2ed1ca2f85fcb8f6c2b7c63900beca57de41b43cf7d3b40b2f2c838` |
+| `crates/snm-app/Cargo.toml` | `6b609086211acf58cc621c41e9edb440ae7f018b6f6f1a4352fb9f09f81ea884` |
 
 ## Target closure summary
 

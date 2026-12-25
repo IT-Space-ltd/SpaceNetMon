@@ -1179,6 +1179,7 @@ impl AppState {
 const ASSISTANT_MUTED_LIST_MAX_ROWS: usize = 200;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let _ = assistant::status_history::process_uptime_ms();
     snm_app::http::install_rustls_ring_provider();
     let args = std::env::args().collect::<Vec<_>>();
     if args.iter().any(|arg| arg == "--catalog-report") {
@@ -1294,7 +1295,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_adblock_status_worker(adblock_tx.clone());
     let (firewall_tx, firewall_source_rx) = bounded::<FirewallUiMessage>(32);
     let (firewall_event_tx, firewall_rx) = bounded::<FirewallUiMessage>(32);
-    firewall_ui::start_status_worker(firewall_tx.clone(), Arc::clone(&control));
+    firewall_ui::start_status_worker(firewall_tx.clone(), Arc::clone(&control), Arc::clone(&db));
     firewall_ui::start_threat_sync_worker(
         Arc::clone(&db),
         firewall_tx.clone(),
@@ -6408,7 +6409,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
-                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
+                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
                         stats.baseline_apps,
                         stats.baseline_destinations,
                         stats.baseline_hourly_rows,
@@ -6418,6 +6419,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         stats.feedback_entries,
                         stats.coverage_entries,
                         stats.finding_states,
+                        stats.status_history_rows,
                     );
                     db.log_event("assistant", &message);
                     refresh_assistant_local_data_status(&app, &db);
@@ -6468,7 +6470,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.assistant_clear_learned_clicked_at = Some(now);
                 app.set_assistant_clear_learned_confirm(true);
                 app.set_assistant_settings_status_text(
-                    "Click Confirm clear again within six seconds to erase only learned normal-behaviour baseline rows."
+                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows and assistant status history."
                         .into(),
                 );
                 return;
@@ -6479,7 +6481,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_clear_learned_clicked_at = None;
                     app.set_assistant_clear_learned_confirm(false);
                     let message = format!(
-                        "Cleared learned normal-behaviour baseline data: removed baseline apps: {}, destinations: {}, hourly rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        "Cleared learned normal-behaviour and assistant status-history data: removed baseline apps: {}, destinations: {}, hourly rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
                         stats.apps, stats.destinations, stats.hourly_rows
                     );
                     db.log_event("assistant", &message);
@@ -6734,6 +6736,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         )?;
                         Ok(true)
                     });
+                    record_adblock_list_update_result(&db, feed.list_id, &result);
                     messages.push(match result {
                         Ok(true) => format!("updated {}", feed.name),
                         Ok(false) => format!("{} unchanged", feed.name),
@@ -6790,9 +6793,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .next()
                     .unwrap_or("custom list")
                     .to_string();
-                let message = match download_text_capped(&url, &db).and_then(|content| {
-                    let content = content
-                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                let result = download_text_capped(&url, &db).and_then(|content| {
+                    let Some(content) = content else {
+                        return Ok(false);
+                    };
                     adblock_client::replace_list(
                         id,
                         &name,
@@ -6800,9 +6804,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "Custom",
                         Some(url.clone()),
                         content,
-                    )
-                }) {
-                    Ok(()) => format!("Updated adblock list from {name}"),
+                    )?;
+                    Ok(true)
+                });
+                record_adblock_list_update_result(&db, id, &result);
+                let message = match result {
+                    Ok(true) => format!("Updated adblock list from {name}"),
+                    Ok(false) => {
+                        "Could not import adblock list: list is unchanged since the cached copy"
+                            .to_string()
+                    }
                     Err(e) => format!("Could not import adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
@@ -6851,19 +6862,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tx = tx.clone();
             let db = Arc::clone(&db);
             std::thread::spawn(move || {
-                let message = match download_text_capped_fresh(feed.url, &db).and_then(|content| {
-                    let content = content
-                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                let list_id = stable_adblock_list_id(feed.url);
+                let result = download_text_capped_fresh(feed.url, &db).and_then(|content| {
+                    let Some(content) = content else {
+                        return Ok(false);
+                    };
                     adblock_client::replace_list(
-                        stable_adblock_list_id(feed.url),
+                        list_id,
                         feed.name,
                         feed.license,
                         feed.category,
                         Some(feed.url.into()),
                         content,
-                    )
-                }) {
-                    Ok(()) => format!("Added adblock list {}", feed.name),
+                    )?;
+                    Ok(true)
+                });
+                record_adblock_list_update_result(&db, list_id, &result);
+                let message = match result {
+                    Ok(true) => format!("Added adblock list {}", feed.name),
+                    Ok(false) => format!(
+                        "Could not add {}: list is unchanged since the cached copy",
+                        feed.name
+                    ),
                     Err(e) => format!("Could not add {}: {e}", feed.name),
                 };
                 if let Ok(mut pending) = PENDING_SUGGESTED_ADBLOCK.lock() {
@@ -6971,6 +6991,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let list_id = list_id as u32;
+                let mut update_attempted = false;
                 let outcome: Result<String, (String, String)> = (|| {
                     let status =
                         adblock_client::status().map_err(|e| ("adblock list".to_string(), e))?;
@@ -6991,6 +7012,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             format!("{} has no remote URL", list.name),
                         )
                     })?;
+                    update_attempted = true;
                     let content = match download_text_capped(&url, &db) {
                         Ok(Some(content)) => content,
                         Ok(None) => return Ok(format!("{} is unchanged", list.name)),
@@ -7008,6 +7030,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     Ok(format!("Updated adblock list {}", list.name))
                 })();
+                if update_attempted {
+                    let (success, reason) = match &outcome {
+                        Ok(_) => (
+                            true,
+                            snm_app::assistant::status_history::StatusReasonCode::Ok,
+                        ),
+                        Err((_, error)) => (
+                            false,
+                            snm_app::assistant::status_history::classify_list_update_error(error),
+                        ),
+                    };
+                    let _ = snm_app::assistant::status_history::record_list_update_outcome(
+                        &db,
+                        list_id,
+                        success,
+                        reason,
+                        snm_app::assistant::status_history::now_unix_ms(),
+                    );
+                }
                 match outcome {
                     Ok(message) => {
                         let _ = tx.send(AdblockUiMessage::Notice(message));
@@ -9316,6 +9357,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut state = state.borrow_mut();
         scorecard::flush_on_exit(&mut state.scorecard_ingest, &db);
         assistant::baseline::flush_on_exit(&mut state.assistant_baseline_ingest, &db);
+        let _ = assistant::status_history::flush_status_history_now(
+            &db,
+            assistant::status_history::now_unix_ms(),
+        );
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ pub mod playbooks;
 pub mod review;
 pub mod rules_policy;
 pub mod settings;
+pub mod status_history;
 pub mod store;
 pub mod suggest;
 pub mod threats_dns_network_tls;

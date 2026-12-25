@@ -1,6 +1,6 @@
 # Assistant fact availability report
 
-> Later scope note: this report covers only the original 44-card starting set. It is retained as the authoritative inventory for those 24 original deferred cards. The separately owner-approved batch-2 matrix and merged candidate live in `.devin/task-inputs/assistant/batch2-review/`; the batch-2 cards are implemented from existing typed collectors and are not additional deferrals from this report. The later DT14 catalog/protocol/baseline/purpose/hygiene series is not part of this inventory; its dedup, owner-wording templates, and fact audit live in `.devin/task-inputs/assistant/dt14-review/` and do not approve or implement those cards.
+> Later scope note: this report covers only the original 44-card starting set. It is retained as the authoritative inventory for the original cards. DT19 later implemented PB-R07, PB-R08, PB-R09, and PB-D02 through app-local Store A status history, leaving 20 original deferred cards. The separately owner-approved batch-2 matrix and merged candidate live in `.devin/task-inputs/assistant/batch2-review/`; the batch-2 cards are implemented from existing typed collectors and are not additional deferrals from this report. The later DT14 catalog/protocol/baseline/purpose/hygiene series is not part of this inventory; its dedup, owner-wording templates, and fact audit live in `.devin/task-inputs/assistant/dt14-review/` and do not approve or implement those cards.
 
 ## Scope and evidence rules
 
@@ -24,6 +24,15 @@ The daemon has an internal audit table, but the versioned IPC command/response s
 
 The requirements mention scorecard `decided_by`. The current `ScoredItem` has an integer `decision`/feedback value (`0` looks fine, `1` suspicious, `-1` absent), but no actor/provenance field named `decided_by`. The collector exposes only the existing typed integer and does not invent provenance.
 
+### DT19 status-history verification
+
+- `FirewallDaemonStatus` already carries the firewall `enabled` flag and rule list used by the existing firewall-status worker; DT19 records observations from that worker without adding IPC or polling. Daemon reachability is the existing `firewall_client::status()` success/error outcome.
+- There is **no firewall timed-pause model** in the existing status/control path. `status.firewall.pause_end_ms` is therefore deliberately absent and PB-R07 does not implement the optional timed-pause suppression; it does not guess user intent.
+- `FirewallRule` has `created_unix_ms` plus `RuleLifetime::Timed { seconds }`, not a separate `expires_at` field. DT19 computes expiry as created time plus the timed lifetime and records `rule_expiry` only when a previously observed timed rule disappears after that computed expiry time. Early deletion is not misreported as expiry. Because expired rules have already disappeared and `FirewallRule` has no separate display-name field, the only honest rule identity is the existing stable rule ID/display identity; the approved PB-R09 rendered variable is only `{count}`.
+- There is no independent offline/no-network fact. As the owner-approved DT19 fallback requires, PB-D02 counts only trailing failures classified as `http_status`, `parse`, or `timeout`; `network` failures break that countable streak. The raw consecutive count remains in Store A detail rows, while the exposed evaluator fact is the offline-excluded countable streak.
+- There is no separate app-closing fact or review pass after the process starts exiting. PB-R08 therefore cannot fire during shutdown because no Assistant review is evaluated there; its approved first-30-second service-start suppression is implemented from process uptime.
+- Store A rows use exactly `id`, `ts_ms`, `source`, `subject`, `state`, `reason_code`, and `detail_int`; sources/states/reason codes are fixed enums. The table is retained for 90 days, capped at 2,000 rows oldest-first, counted in the assistant-local 10 MiB logical bound, and emptied by Clear learned data/Reset assistant data. It is not gated by Learn normal behaviour because it records only the app's own protection/update state.
+
 ## Collector coverage implemented
 
 Implemented collectors cover:
@@ -33,13 +42,14 @@ Implemented collectors cover:
 - daemon version/uptime/capability status;
 - TLS inspection configuration/runtime status, scope entries, effective never-intercept list, and bounded flow decisions;
 - scorecard item identity, scores/bands, factor IDs, main factor, feedback decision, ports, destination, and timestamps;
-- network inventory devices, addresses, vendor/hostname/mDNS/SSDP evidence, open ports, kind/user labels, first/last seen, and gateway/cluster state.
+- network inventory devices, addresses, vendor/hostname/mDNS/SSDP evidence, open ports, kind/user labels, first/last seen, and gateway/cluster state;
+- DT19 Store A app-local protection status history: firewall on/off/unavailable transitions, daemon reachability transitions, computed temporary-rule expiry events, and remote adblock-list update outcomes/reason codes.
 
 Rows are bounded and truncated row counts are explicit facts. Time-ordered row families retain the newest rows first when a collector cap is tighter than the source cap. Display strings are control-stripped and length-capped; exact machine identifiers are retained only where needed for correlation/editor prefill and must not be reused as display text without sanitization/escaping. Empty platform/backend vectors are not converted into false claims of coverage.
 
 ## Supported cards
 
-The following 20 cards have the positive variable and firing facts in existing data. Some still have explicitly bounded coverage or missing user-suppression context noted after the table.
+The following 24 cards have the positive variable and firing facts in existing data. Some still have explicitly bounded coverage or missing user-suppression context noted after the table.
 
 | Card | Existing facts supporting it |
 |---|---|
@@ -49,6 +59,9 @@ The following 20 cards have the positive variable and firing facts in existing d
 | PB-R04 Allow-any rule | Enabled/action/direction plus absence or presence of program, destination, port, protocol, interface, and user limits. |
 | PB-R05 Inbound service open to all interfaces | Inbound rule direction/action/ports/protocol, interface, and remote endpoint/source scope. |
 | PB-R06 Default policy is allow | Inbound `input_policy` and outbound firewall `mode` (`silent_allow`, `silent_deny`, `ask`). |
+| PB-R07 Firewall is off | Store A firewall-enabled transition history, off-since timestamp, process uptime/startup grace. Timed-pause evidence does not exist and is honestly omitted. |
+| PB-R08 Firewall service is not running | Store A daemon-reachability transition history, unreachable-since timestamp, process uptime for the approved first-30-second suppression. |
+| PB-R09 Temporary rules expired | Store A computed temporary-rule expiry events with rule identity and expiry time inside the bounded recent window. |
 | PB-R10 Priority conflict | Opposite actions, priority, precedence, and all static match-scope fields needed to compare overlap. |
 | PB-R11 Rule without a note | Permanent lifetime, empty/nonempty note, creation time, built-in group/profile context. |
 | PB-R12 Rule not in a group | Rule group assignment and rule count. |
@@ -56,6 +69,7 @@ The following 20 cards have the positive variable and firing facts in existing d
 | PB-R15 Forwarded device without rules | Forwarding state, forwarded talker/observation address family/address, inventory addresses, and per-device forwarding rules. Positive rows are reliable evidence, but bounded talker inventory is not complete coverage. |
 | PB-T03 Low scorecard result | Scorecard item display identity, attention score, band (`high_attention` is the poor/high-risk band), active factor IDs/count, main factor/reason, and user feedback decision. |
 | PB-D01 Block list is out of date | Enabled state, list name, and last update timestamp per list. |
+| PB-D02 List update failed | Enabled state, list name, Store A per-list update outcome history, trailing offline-excluded consecutive failure count, last failure time, and fixed reason code. |
 | PB-D06 Allow list is too broad | Exact personal allow-list lines. Broadness can be evaluated deterministically from the pattern text. |
 | PB-D07 Custom list has problems | Custom-list category/name and exact unsupported-line count. |
 | PB-N01 New device on the network | Inventory first-seen time, display name/hostname/mDNS name, IP addresses, MAC, and offline vendor label. |
@@ -73,16 +87,16 @@ The following 20 cards have the positive variable and firing facts in existing d
 - PB-R15/PB-N03 can fill `device_name` only when forwarded-path evidence correlates exactly with a network-inventory display name. Otherwise the only honest identity is the observed address itself; no finding may invent a friendly device name, and owner wording may need to allow an address fallback.
 - PB-N01 uses inventory-local `first_seen` evidence. When the app first builds its inventory, every currently discovered device is new to the inventory; that does not prove the device is new to the network.
 - PB-N02 can fire only when open-port evidence exists. The inventory does not distinguish "scanned, zero open" from "not scanned" in its device row, so absence of a finding is not scan coverage.
+- PB-R07 cannot apply the card's deliberate timed-pause suppression because no timed-pause state exists. It still uses the DT19 startup-grace suppression and never infers intent.
+- PB-R09 follows the DT19 owner trigger of expiry within the effective recent window. It does not prove the original card prose's post-expiry blocked/prompt consequence from a durable traffic event; Store A records only the expiry transition. Rendered card wording remains byte-locked and is not broadened by the evaluator.
+- PB-D02's offline exclusion is reason-based because no independent offline fact exists. Repeated remote-refresh failures are stored with the consecutive-count detail changing as part of the list-update state; success/unchanged resets that count.
 
 ## Deferred cards
 
-The remaining 24 cards are deferred. "App-local" means the missing fact could be collected or retained in the unprivileged app/local database without a daemon schema change, subject to owner approval. "Daemon IPC" means data already exists inside the daemon but is not exposed over IPC. "Daemon collection" means new or changed daemon collection/schema/telemetry would be needed and is not pre-approved.
+The remaining 20 cards are deferred. "App-local" means the missing fact could be collected or retained in the unprivileged app/local database without a daemon schema change, subject to owner approval. "Daemon IPC" means data already exists inside the daemon but is not exposed over IPC. "Daemon collection" means new or changed daemon collection/schema/telemetry would be needed and is not pre-approved.
 
 | Card | Exact missing fact(s) | Possible home |
 |---|---|---|
-| PB-R07 Firewall is off | Firewall-disabled transition time (`since`); whether the disable was a deliberate timed pause and when that pause started/ends. Current status is only instantaneous. | App-local transition history going forward; existing audit rows would need read-only daemon IPC for historical evidence. |
-| PB-R08 Firewall service is not running | Daemon-unreachable/error start time (`since`); connection-state history distinguishing startup grace from a continuing outage. | App-local IPC reachability history; no daemon schema needed. |
-| PB-R09 Temporary rules expired | Identity/count of rules that transitioned to expired since the last review; expiry event time; post-expiry blocked/prompt evidence. Current rules do not retain a durable expiration event, and removed temporary rules disappear. | App-local rule snapshots plus existing decision events where available; complete historical proof may need daemon IPC audit access. |
 | PB-R14 Rule for an app that is gone | Program-path existence and filesystem type/removable-or-network-drive availability. Firewall rules contain the path but not current filesystem evidence, and the fact collectors do not probe the filesystem. | App-local filesystem check/retained evidence; no daemon schema. |
 | PB-R16 High-risk service open | Exact `service_name` for the opened high-risk port/rule. The firewall rule has ports but no service identity, and the approved fact-source list does not include the app's service catalog as an assistant fact source. | App-local static service-port metadata if the owner approves that source; no daemon schema. |
 | PB-T01 Connection to a listed bad address | Exact `list_name` for the matching threat indicator; exact per-app/IP count over a defined window; cross-platform process attribution; allowlist/low-confidence-list context. Threat-hit rows carry only kind/value/count-delta/last time, and blocked rows do not map kind/value back to a source list. | List-source mapping may be app-local if approved; exact cross-platform attribution/counters require daemon collection or additive daemon IPC metadata. |
@@ -96,7 +110,6 @@ The remaining 24 cards are deferred. "App-local" means the missing fact could be
 | PB-T10 Inbound attempts from a listed address | Exact `list_name`; exact inbound attempt count in the review window; list confidence/allowlist context. Inbound threat rows often have no process identity by design, but that card does not need one. | Source mapping may be app-local if approved; exact counters/attribution metadata require daemon collection or additive daemon IPC. |
 | PB-T11 Program listening on all interfaces | Typed listening IP/port/protocol per app and the user's known-server list. S11 embeds the endpoint in human-readable factor text and means "not exact-catalog verified", not "not user-known server". | App-local scorecard/context type exposure and user server-list storage; no daemon schema. |
 | PB-T12 Score got worse | Prior score/band at the last review, prior-score timestamp, and current/previous band transition. Current scorecard data has only the latest result. | App-local assistant snapshot storage (explicitly allowed in principle); no daemon schema. |
-| PB-D02 List update failed | Per-list consecutive failed-attempt count, per-failure reason, attempt timestamps, and offline-during-failure evidence. `AdblockStatus.last_error` is a single optional runtime error, not per-list update history. | App-local update-result history; no daemon schema. |
 | PB-D03 Heavy blocking of one domain | Exact per-domain blocked count in the last 24 hours. The bounded log can prove a lower bound but cannot truthfully fill `{count}` as a total after eviction. | Daemon-side counters or owner-approved card wording that states bounded/lower-bound evidence. |
 | PB-D04 DNS bypass is active | Positive process-attributed evidence that a lookup bypassed the system/app resolver, the exact resolver used, and whether protection redirected it. A port-53/853 connection is only a hint, not proof of DNS semantics or bypass outcome. | Daemon/firewall/capture correlation would be new collection or additive telemetry; must not be inferred. |
 | PB-D05 Encrypted DNS is off | Explicit fact that the system DNS is actually using the app resolver and that the resolver in use is plaintext. Configuration and resolver-running state do not prove system-DNS ownership; the daemon has internal verification logic but no exported boolean. | Additive daemon status export of existing verification state, or an app-local OS resolver reader if approved. No schema change expected. |
@@ -107,7 +120,7 @@ The remaining 24 cards are deferred. "App-local" means the missing fact could be
 
 ## Owner decisions raised by this inventory
 
-1. Whether additive app-local longitudinal stores should be added for review snapshots, rule transitions, resolver/update health, first-seen connection evidence, and typed listening evidence. These are the lowest-impact additions and do not require daemon schema changes.
+1. DT19 approved and implemented the app-local protection status-history store. Remaining additive app-local longitudinal-store questions concern review snapshots, resolver health, first-seen connection evidence, and typed listening evidence. These are the lowest-impact additions and do not require daemon schema changes.
 2. Whether a read-only audit IPC command should expose existing daemon audit rows. This would help transition/change-time questions but is a daemon interface change.
 3. Whether exact bounded-window counters should live in the daemon for DNS query counts, blocked retries, and threat hits. Polling bounded logs cannot be made lossless retroactively.
 4. Whether the service catalog, blacklist-source mapping, capture HTTP/plaintext evidence, and scorecard internal typed context may be added to the assistant's approved fact sources. They are existing app data but are not named in the approved fact-source list today.

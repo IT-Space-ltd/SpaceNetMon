@@ -175,6 +175,7 @@ fn should_forward_prompts(prompts_empty: bool, last_was_empty: &mut bool) -> boo
 pub fn start_status_worker(
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
     control: Arc<ControlState>,
+    db: Arc<snm_app::db::Db>,
 ) {
     spawn_named("snm-fw-status", move || {
         let _priority_applied = background_worker_priority();
@@ -190,6 +191,11 @@ pub fn start_status_worker(
             let status_started = snm_app::profile::start(profiling);
             let status = firewall_client::status();
             let status_us = snm_app::profile::micros_since(status_started);
+            let _ = snm_app::assistant::status_history::record_firewall_status_observation(
+                &db,
+                status.as_deref().ok(),
+                snm_app::assistant::status_history::now_unix_ms(),
+            );
             if let Ok(status) = &status {
                 prompt_sensitive = status.enabled && status.mode == "ask";
             }

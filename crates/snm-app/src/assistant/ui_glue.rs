@@ -332,6 +332,14 @@ pub fn start_review_worker(
 }
 
 pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewResult {
+    run_review_with_uptime(db, request, None)
+}
+
+fn run_review_with_uptime(
+    db: &Db,
+    request: &AssistantReviewRequest,
+    app_uptime_override_ms: Option<u64>,
+) -> AssistantReviewResult {
     let started_unix_ms = now_unix_millis();
     let collected_at = UnixMillis(started_unix_ms);
     let mut errors = Vec::new();
@@ -381,6 +389,16 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
     } else {
         Some(std::collections::HashMap::new())
     };
+    if let Err(error) = super::status_history::flush_status_history(db, started_unix_ms) {
+        errors.push(format!("could not flush assistant status history: {error}"));
+    }
+    let status_history = match super::status_history::status_history_snapshot(db) {
+        Ok(snapshot) => Some(snapshot),
+        Err(error) => {
+            errors.push(format!("could not load assistant status history: {error}"));
+            None
+        }
+    };
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -390,6 +408,10 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             scorecard_items: request.scorecard_items.as_deref(),
             baseline_apps: baseline_apps.as_ref(),
             network_inventory: request.network_inventory.as_ref(),
+            status_history: status_history.as_ref(),
+            app_uptime_ms: Some(
+                app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
+            ),
         },
         collected_at,
     );
@@ -610,9 +632,10 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::NetworkInventory => Some("network inventory"),
         FactSource::Baseline => Some("local baseline"),
         FactSource::CatalogPurpose => Some("domain-purpose catalog"),
-        FactSource::TlsInspectionStatus | FactSource::DaemonStatus | FactSource::DaemonAudit => {
-            None
-        }
+        FactSource::TlsInspectionStatus
+        | FactSource::DaemonStatus
+        | FactSource::DaemonAudit
+        | FactSource::StatusHistory => None,
     }
 }
 
@@ -1267,6 +1290,62 @@ mod tests {
             tls_status: None,
             scorecard_items: None,
             network_inventory: None,
+        }
+    }
+
+    fn insert_status_history_row(
+        db: &Db,
+        ts_ms: i64,
+        source: &str,
+        subject: &str,
+        state: &str,
+        reason: &str,
+        detail: Option<i64>,
+    ) {
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_status_history
+                 (ts_ms,source,subject,state,reason_code,detail_int)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                rusqlite::params![ts_ms, source, subject, state, reason, detail],
+            )
+        })
+        .expect("status-history fixture inserts");
+    }
+
+    fn adblock_status_with_list(list_id: u32, enabled: bool) -> AdblockStatus {
+        AdblockStatus {
+            enabled: true,
+            resolver_running: true,
+            paused_until_unix_ms: 0,
+            listen_port: 53,
+            bound_addresses: vec!["127.0.0.1".into()],
+            upstreams: vec!["192.0.2.53".into()],
+            blocked_answer: "refused".into(),
+            query_log_mode: "Full".into(),
+            encrypted_dns: snm_core::EncryptedDnsConfig::default(),
+            encrypted_dns_status: snm_core::EncryptedDnsRuntimeStatus::default(),
+            lan_dns: snm_core::LanDnsRuntimeStatus::default(),
+            domain_rule_count: 1,
+            network_rule_count: 0,
+            unsupported_lines: 0,
+            lists: vec![snm_core::AdblockListInfo {
+                list_id,
+                name: format!("List {list_id}"),
+                license: "CC0".into(),
+                category: "Custom".into(),
+                enabled,
+                url: Some("https://example.com/list.txt".into()),
+                domain_rules: 10,
+                network_rules: 0,
+                unsupported_lines: 0,
+                updated_unix_ms: now_unix_millis().max(0) as u64,
+            }],
+            stats: snm_core::AdblockStats::default(),
+            recent_queries: Vec::new(),
+            personal_allow_content: String::new(),
+            personal_block_content: String::new(),
+            last_error: None,
         }
     }
 
@@ -2228,6 +2307,272 @@ mod tests {
     }
 
     #[test]
+    fn dt19_status_history_evaluators_emit_and_respect_group_settings_in_review() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let now = now_unix_millis();
+        insert_status_history_row(
+            &db,
+            now - 11 * 60 * 1000,
+            "firewall_enabled",
+            "",
+            "off",
+            "observed",
+            None,
+        );
+        insert_status_history_row(
+            &db,
+            now - 6 * 60 * 1000,
+            "daemon_reachable",
+            "",
+            "fail",
+            "ipc_error",
+            None,
+        );
+        insert_status_history_row(
+            &db,
+            now - 60_000,
+            "rule_expiry",
+            "temporary-browser",
+            "expired",
+            "lifetime_expired",
+            None,
+        );
+        for attempt in 1..=3 {
+            insert_status_history_row(
+                &db,
+                now - 50_000 + attempt * 1_000,
+                "list_update",
+                "7",
+                "fail",
+                "http_status",
+                Some(attempt),
+            );
+        }
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        request.adblock_status = Some(adblock_status_with_list(7, true));
+        // The integration path uses an explicit uptime override so startup-grace
+        // behaviour remains deterministic rather than depending on test-runner
+        // wall-clock scheduling.
+        let result = run_review_with_uptime(&db, &request, Some(120_000));
+        let keys = store::finding_first_seen_map(&db).expect("finding state loads");
+        for kind in ["PB-R09", "PB-D02"] {
+            assert!(
+                keys.keys()
+                    .any(|key| key.as_str().starts_with(format!("{kind}|").as_str())),
+                "{kind} emitted through the complete review pipeline"
+            );
+        }
+        for kind in ["PB-R07", "PB-R08"] {
+            assert!(
+                keys.keys()
+                    .any(|key| key.as_str().starts_with(format!("{kind}|").as_str())),
+                "{kind} emitted through the complete review pipeline"
+            );
+        }
+        assert!(
+            result.errors.is_empty(),
+            "review errors: {:?}",
+            result.errors
+        );
+
+        let rules_off = Db::open_in_memory().expect("in-memory database opens");
+        for (ts, source, state, reason) in [
+            (now - 11 * 60 * 1000, "firewall_enabled", "off", "observed"),
+            (now - 6 * 60 * 1000, "daemon_reachable", "fail", "ipc_error"),
+            (now - 60_000, "rule_expiry", "expired", "lifetime_expired"),
+        ] {
+            insert_status_history_row(
+                &rules_off,
+                ts,
+                source,
+                if source == "rule_expiry" {
+                    "temporary-browser"
+                } else {
+                    ""
+                },
+                state,
+                reason,
+                None,
+            );
+        }
+        super::super::settings::set_finding_group_enabled(
+            &rules_off,
+            super::super::settings::AssistantFindingGroup::Rules,
+            false,
+        );
+        let filtered = run_review_with_uptime(
+            &rules_off,
+            &manual_firewall_review_request(quiet_firewall_status(Vec::new())),
+            Some(120_000),
+        );
+        assert_eq!(filtered.active_findings, 0);
+        assert!(
+            store::coverage_entries(&rules_off)
+                .expect("coverage loads")
+                .is_empty(),
+            "disabled Rules group suppresses R07/R08/R09 before persistence"
+        );
+
+        let dns_off = Db::open_in_memory().expect("in-memory database opens");
+        for attempt in 1..=3 {
+            insert_status_history_row(
+                &dns_off,
+                now - 50_000 + attempt * 1_000,
+                "list_update",
+                "7",
+                "fail",
+                "timeout",
+                Some(attempt),
+            );
+        }
+        super::super::settings::set_finding_group_enabled(
+            &dns_off,
+            super::super::settings::AssistantFindingGroup::Dns,
+            false,
+        );
+        let mut dns_request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        dns_request.adblock_status = Some(adblock_status_with_list(7, true));
+        let filtered = run_review(&dns_off, &dns_request);
+        assert_eq!(filtered.active_findings, 0);
+        assert!(
+            store::coverage_entries(&dns_off)
+                .expect("coverage loads")
+                .is_empty(),
+            "disabled DNS group suppresses D02 before persistence"
+        );
+    }
+
+    #[test]
+    fn r09_dismissal_for_exact_expiry_set_is_honoured() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let now = now_unix_millis();
+        for (offset, id) in [(2_000, "temporary-browser"), (1_000, "temporary-update")] {
+            insert_status_history_row(
+                &db,
+                now - offset,
+                "rule_expiry",
+                id,
+                "expired",
+                "lifetime_expired",
+                None,
+            );
+        }
+        let first = run_review(
+            &db,
+            &manual_firewall_review_request(quiet_firewall_status(Vec::new())),
+        );
+        let key = store::finding_first_seen_map(&db)
+            .expect("finding state loads")
+            .keys()
+            .find(|key| key.as_str().starts_with("PB-R09|"))
+            .cloned()
+            .expect("R09 finding key persists");
+        assert!(
+            first
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "the exact expiry set is initially visible"
+        );
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key,
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(
+            &db,
+            &manual_firewall_review_request(quiet_firewall_status(Vec::new())),
+        );
+        assert_eq!(second.active_findings, 1);
+        assert_eq!(second.total_findings, 0);
+        assert_eq!(second.dismissed_findings, 1);
+        assert!(second.findings.is_empty());
+    }
+
+    #[test]
+    fn dt19_evaluator_dismissals_are_honoured_without_inventing_app_mutes() {
+        let now = now_unix_millis();
+        for kind in ["PB-R07", "PB-R08", "PB-D02"] {
+            let db = Db::open_in_memory().expect("in-memory database opens");
+            match kind {
+                "PB-R07" => insert_status_history_row(
+                    &db,
+                    now - 11 * 60 * 1000,
+                    "firewall_enabled",
+                    "",
+                    "off",
+                    "observed",
+                    None,
+                ),
+                "PB-R08" => insert_status_history_row(
+                    &db,
+                    now - 6 * 60 * 1000,
+                    "daemon_reachable",
+                    "",
+                    "fail",
+                    "ipc_error",
+                    None,
+                ),
+                "PB-D02" => {
+                    for attempt in 1..=3 {
+                        insert_status_history_row(
+                            &db,
+                            now - 50_000 + attempt * 1_000,
+                            "list_update",
+                            "7",
+                            "fail",
+                            "parse",
+                            Some(attempt),
+                        );
+                    }
+                }
+                _ => unreachable!("fixed DT19 kind list"),
+            }
+            let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+            if kind == "PB-D02" {
+                request.adblock_status = Some(adblock_status_with_list(7, true));
+            }
+            let first = run_review_with_uptime(&db, &request, Some(120_000));
+            let view = first
+                .findings
+                .iter()
+                .find(|view| view.stable_key.starts_with(format!("{kind}|").as_str()))
+                .unwrap_or_else(|| panic!("{kind} is initially visible"));
+            assert!(
+                view.app_mute_key.is_none() && view.app_mute_keys.is_empty(),
+                "{kind} is a system/list finding and must not invent an application mute identity"
+            );
+            let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+                .expect("visible finding key is canonical");
+            store::save_dismissal(
+                &db,
+                &store::AssistantDismissal {
+                    finding_key: key.clone(),
+                    scope: store::DismissalScope::AlwaysForItem,
+                    until: None,
+                },
+            )
+            .expect("dismissal saves");
+            let second = run_review_with_uptime(&db, &request, Some(120_000));
+            assert!(
+                !second
+                    .findings
+                    .iter()
+                    .any(|view| view.stable_key == key.as_str()),
+                "{kind} dismissal is honoured"
+            );
+            assert!(
+                second.dismissed_findings >= 1,
+                "{kind} is counted as dismissed"
+            );
+        }
+    }
+
+    #[test]
     fn finding_group_checkbox_filters_evaluator_emission_before_persistence() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let mut rule = broad_allow_rule();
@@ -2302,7 +2647,7 @@ mod tests {
                 store::finding_first_seen_map(&normal_db)
                     .expect("first-seen state loads")
                     .keys()
-                    .any(|key| key.as_str().starts_with(&format!("{kind}|"))),
+                    .any(|key| key.as_str().starts_with(format!("{kind}|").as_str())),
                 "{kind} is emitted at Normal sensitivity"
             );
         }

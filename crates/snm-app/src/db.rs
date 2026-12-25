@@ -189,10 +189,20 @@ CREATE TABLE IF NOT EXISTS assistant_finding_state (
     finding_key TEXT PRIMARY KEY,
     first_seen_ms INTEGER NOT NULL,
     last_seen_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_status_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    detail_int INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_status_history_source_ts ON assistant_status_history(source,ts_ms);
 "#;
 
 pub struct Db {
     conn: Mutex<Connection>,
+    pub(crate) assistant_status_history: crate::assistant::status_history::StatusHistoryMemory,
 }
 
 fn now() -> i64 {
@@ -275,6 +285,8 @@ impl Db {
         apply_additive_migrations(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
         })
     }
 
@@ -283,6 +295,8 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
         })
     }
 
@@ -1375,7 +1389,8 @@ mod tests {
                 "assistant_coverage",
                 "assistant_dismissals",
                 "assistant_feedback",
-                "assistant_finding_state"
+                "assistant_finding_state",
+                "assistant_status_history"
             ]
         );
     }
