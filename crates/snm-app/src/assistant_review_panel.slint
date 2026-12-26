@@ -2,6 +2,18 @@ import { ScrollView } from "std-widgets.slint";
 import { ItSpaceTheme } from "theme.slint";
 import { AppButton } from "controls.slint";
 
+export struct AssistantProtectionChecklistRow {
+    row_key: string,
+    label_key: string,
+    label: string,
+    state_key: string,
+    state_label: string,
+    state_rank: int,
+    action_key: string,
+    action_label: string,
+    navigation_key: string,
+}
+
 export struct AssistantFindingRow {
     stable_key: string,
     severity_rank: int,
@@ -88,6 +100,28 @@ component AssistantConfidenceChip inherits Rectangle {
     }
 }
 
+component AssistantProtectionStateChip inherits Rectangle {
+    in property <int> state_rank;
+    in property <string> label;
+    width: 88px;
+    height: 20px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: root.state_rank == 2 ? ItSpaceTheme.success.transparentize(0.38) : root.state_rank == 1 ? ItSpaceTheme.warning.transparentize(0.34) : ItSpaceTheme.foreground.transparentize(0.68);
+    background: root.state_rank == 2 ? ItSpaceTheme.success.transparentize(0.88) : root.state_rank == 1 ? ItSpaceTheme.warning.transparentize(0.84) : ItSpaceTheme.control.transparentize(0.5);
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        color: root.state_rank == 2 ? ItSpaceTheme.success : root.state_rank == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.32);
+        font-size: 9.5px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 component AssistantSectionHeading inherits Text {
     color: ItSpaceTheme.foreground;
     font-size: 11px;
@@ -152,6 +186,9 @@ component AssistantSuggestionRow inherits VerticalLayout {
 
 export component AssistantReviewPanel inherits Rectangle {
     in property <[AssistantFindingRow]> rows: [];
+    in property <[AssistantProtectionChecklistRow]> protection_rows: [];
+    in property <string> protection_title_key: "";
+    in property <string> protection_title: "";
     in property <string> last_review_text: "No review yet";
     in property <string> status_text: "";
     in property <string> empty_title_text: "No review yet";
@@ -170,6 +207,7 @@ export component AssistantReviewPanel inherits Rectangle {
     callback help_requested();
     callback glossary_link_activated(int, string);
     callback glossary_row_requested(int);
+    callback protection_open_requested(string);
     in-out property <bool> glossary_callout_visible: false;
     in-out property <string> glossary_callout_title: "";
     in-out property <string> glossary_callout_body: "";
@@ -232,6 +270,60 @@ export component AssistantReviewPanel inherits Rectangle {
         Rectangle {
             height: 1px;
             background: ItSpaceTheme.foreground.transparentize(0.9);
+        }
+
+        Rectangle {
+            height: 208px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: ItSpaceTheme.control-border;
+            background: ItSpaceTheme.control.transparentize(0.52);
+            clip: true;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                Text {
+                    height: 16px;
+                    text: root.protection_title;
+                    color: ItSpaceTheme.foreground;
+                    font-size: 11px;
+                    font-weight: 750;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    spacing: 3px;
+                    for row in root.protection_rows: Rectangle {
+                        height: 26px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.surface-opaque.transparentize(0.28);
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            spacing: 7px;
+                            Text {
+                                width: 132px;
+                                height: parent.height;
+                                text: row.label;
+                                color: ItSpaceTheme.foreground;
+                                font-size: 10.5px;
+                                font-weight: 650;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            AssistantProtectionStateChip {
+                                state_rank: row.state_rank;
+                                label: row.state_label;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            AppButton {
+                                text: row.action_label;
+                                compact: true;
+                                clicked => { root.protection_open_requested(row.navigation_key); }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if root.rows.length == 0: VerticalLayout {

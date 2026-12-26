@@ -184,6 +184,105 @@ pub(crate) fn assistant_adjust_runtime_unavailable(
     }
 }
 
+pub(crate) fn current_assistant_protection_rows(
+    state: &AppState,
+) -> [assistant::ProtectionChecklistRow; assistant::PROTECTION_CHECKLIST_ROW_COUNT] {
+    let firewall_status = if state.assistant_firewall_status_available {
+        firewall_ui::last_firewall_status()
+    } else {
+        None
+    };
+    let adblock_status = if state.assistant_adblock_status_available {
+        LAST_ADBLOCK_STATUS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    } else {
+        None
+    };
+    let tls_status = firewall_ui::last_tls_status();
+    assistant::evaluate_protection_checklist(
+        firewall_status.as_ref(),
+        adblock_status.as_ref(),
+        tls_status.as_ref(),
+    )
+}
+
+pub(crate) fn assistant_protection_ui_rows(
+    rows: &[assistant::ProtectionChecklistRow; assistant::PROTECTION_CHECKLIST_ROW_COUNT],
+) -> Vec<AssistantProtectionChecklistRow> {
+    rows.iter()
+        .map(|row| AssistantProtectionChecklistRow {
+            row_key: row.row_key.into(),
+            label_key: row.label_key.into(),
+            label: row.label.into(),
+            state_key: row.state_key.into(),
+            state_label: row.state_label.into(),
+            state_rank: row.state_rank,
+            action_key: row.action_key.into(),
+            action_label: row.action_label.into(),
+            navigation_key: row.navigation_key.into(),
+        })
+        .collect()
+}
+
+pub(crate) fn publish_assistant_protection_checklist(
+    app: &AppWindow,
+    rows: &[assistant::ProtectionChecklistRow; assistant::PROTECTION_CHECKLIST_ROW_COUNT],
+) {
+    let title_key = assistant::protection_checklist::TITLE_KEY;
+    app.set_assistant_protection_title_key(title_key.into());
+    app.set_assistant_protection_title(
+        assistant::checklist_text(title_key)
+            .unwrap_or("Protection checklist")
+            .into(),
+    );
+    app.set_assistant_protection_rows(ModelRc::new(VecModel::from(assistant_protection_ui_rows(
+        rows,
+    ))));
+}
+
+pub(crate) fn refresh_assistant_protection_checklist(app: &AppWindow, state: &mut AppState) {
+    let rows = current_assistant_protection_rows(state);
+    if state.assistant_protection_rows.as_ref() != Some(&rows) {
+        publish_assistant_protection_checklist(app, &rows);
+        state.assistant_protection_rows = Some(rows);
+    }
+}
+
+pub(crate) fn handle_assistant_protection_open(app: &AppWindow, key: &str) {
+    use assistant::protection_checklist::{
+        TARGET_ADBLOCK_LIST_SETTINGS, TARGET_ENCRYPTED_DNS_SETTINGS,
+        TARGET_FIREWALL_CONTROL_SETTINGS, TARGET_FIREWALL_DEFAULT_POLICY_SETTINGS,
+        TARGET_THREAT_INTELLIGENCE_SETTINGS, TARGET_TLS_INSPECTION_SETTINGS,
+    };
+
+    app.set_assistant_review_visible(false);
+    match key {
+        TARGET_FIREWALL_CONTROL_SETTINGS | TARGET_FIREWALL_DEFAULT_POLICY_SETTINGS => {
+            app.set_current_tab(7);
+            app.set_firewall_section(0);
+        }
+        TARGET_THREAT_INTELLIGENCE_SETTINGS => {
+            app.set_current_tab(9);
+            app.set_settings_category(2);
+        }
+        TARGET_ADBLOCK_LIST_SETTINGS => {
+            app.set_current_tab(9);
+            app.set_settings_category(3);
+        }
+        TARGET_ENCRYPTED_DNS_SETTINGS => {
+            app.set_current_tab(9);
+            app.set_settings_category(3);
+        }
+        TARGET_TLS_INSPECTION_SETTINGS => {
+            app.set_current_tab(7);
+            app.set_firewall_section(7);
+        }
+        _ => {}
+    }
+}
+
 /// Builds the StyledText model value for one glossary-decorated markdown
 /// string. Generation is deterministic and validated by focused tests, so
 /// parsing should never fail; if it ever does, the row degrades to the exact
@@ -194,6 +293,7 @@ pub(crate) fn assistant_styled_text(markdown: &str, plain_fallback: &str) -> sli
 }
 
 pub(crate) fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
+    refresh_assistant_protection_checklist(app, state);
     // Row indices are rebuilt by every refresh, so a definition callout tied
     // to the previous row set is closed rather than left dangling.
     app.set_assistant_glossary_callout_visible(false);

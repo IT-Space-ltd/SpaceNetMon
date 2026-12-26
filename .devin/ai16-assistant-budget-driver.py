@@ -452,7 +452,7 @@ class XProbe:
         return matching >= 8
 
     def content_color_count(self) -> int:
-        crop = self.crop_image(725, 155, 510, 95)
+        crop = self.crop_image(725, 348, 510, 92)
         small = crop.resize((170, 32))
         return len(set(small.getdata()))
 

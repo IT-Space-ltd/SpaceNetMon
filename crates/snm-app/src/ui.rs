@@ -3,7 +3,7 @@ slint::slint! {
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ScorecardTab, ScoreRow, ScoreMarkRow } from "scorecard_tab.slint";
-    import { AssistantReviewPanel, AssistantFindingRow } from "assistant_review_panel.slint";
+    import { AssistantReviewPanel, AssistantFindingRow, AssistantProtectionChecklistRow } from "assistant_review_panel.slint";
     import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow, NetworkGraphListRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
@@ -1453,6 +1453,9 @@ slint::slint! {
         in-out property <bool> assistant_review_visible: false;
         in-out property <string> assistant_badge_text: "";
         in-out property <[AssistantFindingRow]> assistant_rows: [];
+        in-out property <[AssistantProtectionChecklistRow]> assistant_protection_rows: [];
+        in-out property <string> assistant_protection_title_key: "";
+        in-out property <string> assistant_protection_title: "";
         in-out property <string> assistant_last_review_text: "No review yet";
         in-out property <string> assistant_status_text: "";
         in-out property <string> assistant_empty_title_text: "No review yet";
@@ -2108,6 +2111,7 @@ slint::slint! {
         callback assistant_help_requested();
         callback assistant_glossary_link_activated(int, string);
         callback assistant_glossary_row_requested(int);
+        callback assistant_protection_open(string);
         callback assistant_review_changed(bool);
         callback assistant_learn_changed(bool);
         callback assistant_sensitivity_selected(int);
@@ -5990,6 +5994,9 @@ slint::slint! {
             width: min(560px, max(280px, root.width - 24px));
             height: max(300px, root.height - 82px);
             rows: root.assistant_rows;
+            protection_rows: root.assistant_protection_rows;
+            protection_title_key: root.assistant_protection_title_key;
+            protection_title: root.assistant_protection_title;
             last_review_text: root.assistant_last_review_text;
             status_text: root.assistant_status_text;
             empty_title_text: root.assistant_empty_title_text;
@@ -6008,6 +6015,7 @@ slint::slint! {
             help_requested => { root.assistant_help_requested(); }
             glossary_link_activated(row, link) => { root.assistant_glossary_link_activated(row, link); }
             glossary_row_requested(row) => { root.assistant_glossary_row_requested(row); }
+            protection_open_requested(key) => { root.assistant_protection_open(key); }
             glossary_callout_visible: root.assistant_glossary_callout_visible;
             glossary_callout_title: root.assistant_glossary_callout_title;
             glossary_callout_body: root.assistant_glossary_callout_body;

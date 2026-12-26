@@ -16,6 +16,7 @@ pub mod network_device_detectors;
 pub mod network_history;
 pub mod playbooks;
 pub mod program_files;
+pub mod protection_checklist;
 pub mod review;
 pub mod rolling_windows;
 pub mod rules_policy;
@@ -114,6 +115,11 @@ pub use playbooks::{
 };
 pub use program_files::{
     ProgramFileState, ProgramPathCheckReport, append_program_file_facts, check_rule_program_paths,
+};
+pub use protection_checklist::{
+    PROTECTION_CHECKLIST_ROW_COUNT, ProtectionChecklistRow, ProtectionChecklistRowKey,
+    ProtectionChecklistState, checklist_text, evaluate_protection_checklist,
+    protection_checklist_states,
 };
 pub use review::{
     FindingCase, ItemFindingsSummary, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases,

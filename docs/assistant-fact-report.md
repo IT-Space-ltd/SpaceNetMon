@@ -100,6 +100,17 @@ The requirements mention scorecard `decided_by`. The current `ScoredItem` has an
 - There is no cross-platform free-space facility enabled or exposed in the current application. The standard library has no portable free-space API, and the existing `sysinfo` dependency is built with `system` and `network` features rather than its optional disk feature. This pure slice adds no dependency or feature surface; later wiring must use only an approved existing facility or report the fact as unavailable rather than guessing.
 - The pure app-health helpers are Slint-independent functions over caller-supplied values. They do not collect facts, register findings, write SQLite rows, perform daemon/IPC/network/filesystem access, add threads or timers, apply sensitivity, or encode trigger constants. Their existence does not change the supported-card inventory because no evaluator is wired to them in this step.
 
+### Protection checklist status verification
+
+- The DT29 Protection checklist is a display projection, not a collector. It creates no `Fact` values, finding kinds, coverage rows, SQLite rows, or evaluator inputs. The exact existing status objects are copied only from the UI's current daemon-message caches: `FirewallDaemonStatus`, `AdblockStatus`, and `TlsInspectionStatus`.
+- `FirewallDaemonStatus.enabled` and `.active` are distinct booleans. The Firewall row is On only when both are true; a present status with either false is Off rather than unavailable.
+- `FirewallDaemonStatus.input_policy` uses the existing parser for daemon-canonical `allow_all`/`drop`/`reject` plus its compatibility aliases `allow`/`block`, and `.mode` uses the existing parser for daemon-canonical `ask`/`silent_allow`/`silent_deny` plus compatibility aliases `prompt`/`allow`/`deny`/`block`. `allow_all` inbound or `silent_allow` outbound (including their exact parser aliases) is allow-by-default; `ask` is not. Unknown future values are not coerced and make only the Default-policy row Not available.
+- Threat-list enablement evidence in the existing status is split between `threat_firewall_enabled`, `threat_firewall_active`, synchronized numeric-row count `threat_firewall_indicators`, and enabled domain-row count `threat_firewall_domain_indicators`. The Threat-blocking row is On only when enforcement is enabled and active and at least one synchronized enabled numeric or domain row exists. A present status with zero rows or inactive/disabled enforcement is Off; no attempt is made to infer list rows from local prose or stale state.
+- `AdblockStatus.enabled`, `.resolver_running`, and `paused_until_unix_ms` are the exact adblock state fields. A nonzero pause expiry means paused and therefore Off even if the resolver is still running.
+- `AdblockStatus.encrypted_dns.enabled` is the resolver configuration and `encrypted_dns_status.active` is the runtime state. Both must be true for the Encrypted-DNS row to be On.
+- `TlsInspectionStatus.implementation_available`, `.enabled`, and `.proxy_running` are distinct. Missing implementation is explicitly Not available; a present implementation with inspection disabled or proxy stopped is Off.
+- Availability is controlled by the app's existing status-availability flags/cache clearing. The projection never treats a missing status as Off, never reuses a stale status after the existing daemon-error path marks it unavailable, and adds no polling or IPC to refresh itself.
+
 ## Collector coverage implemented
 
 Implemented collectors cover:

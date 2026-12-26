@@ -32,6 +32,7 @@ DAILY_COUNTERS_PATH = ROOT / "crates/snm-app/src/assistant/daily_counters.rs"
 DNS_DETECTORS_PATH = ROOT / "crates/snm-app/src/assistant/dns_detectors.rs"
 NETWORK_DEVICE_DETECTORS_PATH = ROOT / "crates/snm-app/src/assistant/network_device_detectors.rs"
 APP_HEALTH_DETECTORS_PATH = ROOT / "crates/snm-app/src/assistant/app_health_detectors.rs"
+PROTECTION_CHECKLIST_PATH = ROOT / "crates/snm-app/src/assistant/protection_checklist.rs"
 REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
 
 GROUPS = {
@@ -440,6 +441,10 @@ def generate() -> str:
             APP_HEALTH_DETECTORS_PATH,
             "pure app-health analysis helpers with no evaluator wiring",
         ),
+        (
+            PROTECTION_CHECKLIST_PATH,
+            "read-only protection-checklist projection with no evaluator wiring",
+        ),
     ]
 
     lines = [
@@ -472,7 +477,7 @@ def generate() -> str:
             "",
             "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
             "",
-            "The pure DNS, network/device, and app-health helper sources listed in the input digests are reproducibility evidence only. They are not evaluator coverage: they currently contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card because no evaluator wiring uses them.",
+            "The pure DNS, network/device, and app-health helper sources listed in the input digests are reproducibility evidence only. They are not evaluator coverage: they currently contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card because no evaluator wiring uses them. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.",
             "",
             "| Finding group | Implemented | Retired duplicates | Deferred | Total |",
             "|---|---:|---:|---:|---:|",

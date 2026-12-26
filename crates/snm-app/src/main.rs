@@ -59,10 +59,10 @@ use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_app_ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
-    BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow,
-    FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphListRow, NetworkGraphNodeRow,
-    NetworkRow, ScoreMarkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow,
-    SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    AssistantProtectionChecklistRow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow,
+    FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphListRow,
+    NetworkGraphNodeRow, NetworkRow, ScoreMarkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
+    SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -890,6 +890,8 @@ struct AppState {
     scorecard_details_refresh_pending: bool,
     assistant_throttle: assistant::ui_glue::AssistantReviewThrottle,
     assistant_result: Option<assistant::ui_glue::AssistantReviewResult>,
+    assistant_protection_rows:
+        Option<[assistant::ProtectionChecklistRow; assistant::PROTECTION_CHECKLIST_ROW_COUNT]>,
     assistant_visible_rows: usize,
     assistant_expanded_keys: HashSet<String>,
     assistant_firewall_signature: Option<(bool, u64)>,
@@ -1061,6 +1063,7 @@ impl AppState {
             scorecard_details_refresh_pending: false,
             assistant_throttle: assistant::ui_glue::AssistantReviewThrottle::default(),
             assistant_result: None,
+            assistant_protection_rows: None,
             assistant_visible_rows: assistant::ui_glue::INITIAL_PRESENTED_CASES,
             assistant_expanded_keys: HashSet::new(),
             assistant_firewall_signature: None,
@@ -5904,6 +5907,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     });
+    app.on_assistant_protection_open({
+        let weak = app.as_weak();
+        move |key| {
+            if let Some(app) = weak.upgrade() {
+                handle_assistant_protection_open(&app, key.as_str());
+            }
+        }
+    });
     app.on_assistant_rerun({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -7932,6 +7943,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 state.icon_preferences,
                             );
                         }
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         app.set_threat_firewall_status(
                             if threat_sync_error.is_empty() {
                                 firewall_ui::threat_firewall_status_text(&status)
@@ -8541,6 +8556,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::TlsStatus(Ok(status)) => {
                         firewall_ui::apply_tls_status(&app, &status);
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         if status.enabled && status.ca_present && status.ca_days_remaining <= 30 {
                             // The TLS card already shows the countdown; this
                             // durable event fires at most once per day so the
@@ -8572,6 +8591,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::TlsStatus(Err(e)) => {
                         firewall_ui::clear_tls_status();
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         app.set_tls_status_text("TLS inspection daemon unavailable".into());
                         app.set_tls_error_text(e.into());
                     }
@@ -8580,6 +8603,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             let mut state = state.borrow_mut();
                             state.assistant_firewall_state_known = true;
                             state.assistant_firewall_status_available = false;
+                            refresh_assistant_protection_checklist(&app, &mut state);
                         }
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;
@@ -8743,6 +8767,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let _ = app_state
                             .assistant_daily_counter_ingest
                             .flush_if_due(&db, assistant::network_history::now_unix_ms());
+                        refresh_assistant_protection_checklist(&app, &mut app_state);
                         drop(app_state);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
                         if status.encrypted_dns.enabled && !dns_error.is_empty() {
@@ -8904,6 +8929,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             let mut state = state.borrow_mut();
                             state.assistant_adblock_state_known = true;
                             state.assistant_adblock_status_available = false;
+                            refresh_assistant_protection_checklist(&app, &mut state);
                         }
                         if !adblock_daemon_outage_notified {
                             adblock_daemon_outage_notified = true;
@@ -9561,6 +9587,62 @@ mod tests {
             personal_block_content: String::new(),
             last_error: None,
         }
+    }
+
+    #[test]
+    fn dt29_protection_checklist_golden_slint_property_values() {
+        let firewall = snm_core::FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            threat_firewall_enabled: true,
+            threat_firewall_active: true,
+            threat_firewall_indicators: 1,
+            ..Default::default()
+        };
+        let adblock = encrypted_status_for_test(
+            EncryptedDnsConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            snm_core::EncryptedDnsRuntimeStatus {
+                active: true,
+                ..Default::default()
+            },
+        );
+        let tls = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        });
+        let rows =
+            assistant::evaluate_protection_checklist(Some(&firewall), Some(&adblock), Some(&tls));
+        let ui_rows = assistant_protection_ui_rows(&rows);
+        let mut actual = format!(
+            "title_key={}\ntitle={}\n",
+            assistant::protection_checklist::TITLE_KEY,
+            assistant::checklist_text(assistant::protection_checklist::TITLE_KEY)
+                .expect("checklist title is registered")
+        );
+        for (index, row) in ui_rows.iter().enumerate() {
+            actual.push_str(&format!(
+                "row={}\nrow_key={}\nlabel_key={}\nlabel={}\nstate_key={}\nstate={}\nstate_rank={}\naction_key={}\naction={}\nnavigation={}\n",
+                index + 1,
+                row.row_key,
+                row.label_key,
+                row.label,
+                row.state_key,
+                row.state_label,
+                row.state_rank,
+                row.action_key,
+                row.action_label,
+                row.navigation_key,
+            ));
+        }
+        assert_eq!(
+            actual,
+            include_str!("../../../.devin/dt29-protection-checklist-golden.txt")
+        );
     }
 
     #[test]
