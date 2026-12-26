@@ -14,8 +14,9 @@ use super::context::{
     CatalogConfidence, ConnectionObservation, ItemContext, Prefetch, build_item_contexts,
 };
 use super::context_lines::{
-    CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, context_lines,
-    expected_destination_fact, install_folder_fact, program_file_changed_fact,
+    CONTEXT_HELP_LABEL_KEY, CONTEXT_HELP_TEXT_KEY, CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE,
+    ContextFacts, MAX_CONTEXT_LINES, context_lines, expected_destination_fact, install_folder_fact,
+    program_file_changed_fact, scorecard_context_text,
 };
 use super::factors::{factor_title, malware_port_description};
 use super::history::{ScoreHistoryPoint, history_day_label, load_histories, trend_summary};
@@ -23,9 +24,13 @@ use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
 };
 use super::rollup::{
-    AppRollup, AppRollupInput, ROLLUP_HELP_TEXT, ROLLUP_HELP_TITLE, app_rollups, is_new_within_days,
+    APP_SUMMARY_LABEL_KEY, APP_SUMMARY_VALUE_KEY, AppRollup, AppRollupInput, ROLLUP_HELP_TEXT,
+    ROLLUP_HELP_TITLE, app_rollups, is_new_within_days, scorecard_rollup_text,
 };
 use super::score::{ScoreBand, ScoreResult, score_item};
+use super::score_changes::{
+    SCORE_CHANGES_SECTION_TITLE_KEY, score_change_lines, score_change_text,
+};
 use super::store::{self, PreferenceModelState};
 use super::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
 
@@ -759,6 +764,20 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
                 .join("\n"),
         ));
     }
+    let change_lines = score_change_lines(&item.result);
+    if !change_lines.is_empty() {
+        rows.push(ScoreDetailRow {
+            is_section: true,
+            label: score_change_text(SCORE_CHANGES_SECTION_TITLE_KEY)
+                .expect("registered score-change section title key")
+                .into(),
+            value: String::new(),
+            history: Vec::new(),
+        });
+        for line in &change_lines {
+            rows.push(detail_row(line.factor_id, line.text.clone()));
+        }
+    }
     if !item.result.not_checked.is_empty() {
         rows.push(detail_row(
             "Not checked",
@@ -815,7 +834,7 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
             value: String::new(),
             history: Vec::new(),
         });
-        for line in context_rows.iter().take(5) {
+        for line in context_rows.iter().take(MAX_CONTEXT_LINES) {
             rows.push(detail_row(line.label, line.value.clone()));
         }
         rows.push(detail_row("", CONTEXT_LINES_NOTE));
@@ -828,7 +847,11 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
     rows
 }
 
-pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<ScoreDetailRow> {
+pub fn app_score_rows(
+    app_items: &[&ScoredItem],
+    learning_enabled: bool,
+    now_unix: i64,
+) -> Vec<ScoreDetailRow> {
     let mut rows = vec![ScoreDetailRow {
         is_section: true,
         label: "Why this score".into(),
@@ -864,6 +887,33 @@ pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<
             items.len()
         ),
     ));
+    // Display-only application summary above the per-destination roll-up. The
+    // band and review counts come straight from the existing roll-up model;
+    // the new-this-week count applies the same inclusive seven-day window to
+    // the already-scored items. Nothing here recomputes or rescales scoring.
+    let rollups = app_rollups(items.iter().map(|item| AppRollupInput {
+        app_key: &item.app_key,
+        app_name: &item.app_name,
+        attention_score: item.result.attention_score,
+        first_seen: item.first_seen,
+        last_seen: item.last_seen,
+    }));
+    for rollup in &rollups {
+        let new_this_week = items
+            .iter()
+            .filter(|item| item.app_key == rollup.app_key)
+            .filter(|item| is_new_within_days(item.first_seen, now_unix))
+            .count();
+        rows.push(detail_row(
+            scorecard_rollup_text(APP_SUMMARY_LABEL_KEY)
+                .expect("registered roll-up summary label key"),
+            scorecard_rollup_text(APP_SUMMARY_VALUE_KEY)
+                .expect("registered roll-up summary value key")
+                .replace("{band}", rollup.highest_band().label())
+                .replace("{review}", &rollup.attention_count().to_string())
+                .replace("{new}", &new_this_week.to_string()),
+        ));
+    }
     rows.push(detail_row("Learning", worst.learning_status.clone()));
     rows.push(detail_row(
         "Top scored destinations",
@@ -977,6 +1027,10 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         detail_row(
             "Rules in this version",
             "Rows use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, regular recorded start intervals, unencrypted administrative protocols, listener exposure, executable location, and mature local baseline comparisons.",
+        ),
+        detail_row(
+            scorecard_context_text(CONTEXT_HELP_LABEL_KEY).expect("scorecard context help label"),
+            scorecard_context_text(CONTEXT_HELP_TEXT_KEY).expect("scorecard context help text"),
         ),
         ScoreDetailRow {
             is_section: true,
@@ -1336,6 +1390,68 @@ fn capture_bytes_for(
         .collect()
 }
 
+/// Exact last-24-hour per-item traffic totals for the display-only context
+/// line, summed from capture minute buckets rather than the cumulative
+/// per-socket counters. Capture maintenance prunes those buckets only lazily,
+/// so this reader applies the current 24-hour cutoff itself. Because the
+/// buckets are minute-granular, a bucket that straddles the cutoff makes the
+/// exact split unknowable; the item is then omitted and the line stays hidden
+/// rather than presenting bytes from outside the window or guessing how much
+/// of the boundary minute belongs inside it. When that boundary minute has no
+/// bucket there was no attributed traffic in it, so the whole-minute sum is
+/// exact for the available capture-attribution evidence.
+///
+/// An item is considered only when every one of its connection keys has
+/// positive capture attribution evidence (`conn_bytes`), mirroring the
+/// conservative availability rule scoring already uses; a missing minute
+/// bucket then means zero attributed traffic inside the window, not missing
+/// evidence. Items with incomplete or absent capture attribution are omitted
+/// so their line stays hidden rather than estimated. This is presentation
+/// evidence only and never feeds scoring.
+fn capture_traffic_24h_for_items(
+    capture_state: &SharedCaptureState,
+    item_connection_keys: &HashMap<String, Vec<String>>,
+    now_unix: u64,
+) -> HashMap<String, (u64, u64)> {
+    let capture = capture_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cutoff_unix = now_unix.saturating_sub(24 * 60 * 60);
+    let boundary_minute = cutoff_unix / 60;
+    let boundary_aligned = cutoff_unix % 60 == 0;
+    let mut totals = HashMap::new();
+    for (item_key, keys) in item_connection_keys {
+        if keys.is_empty() || !keys.iter().all(|key| capture.conn_bytes.contains_key(key)) {
+            continue;
+        }
+        let mut received = 0_u64;
+        let mut sent = 0_u64;
+        let mut exact_window = true;
+        for key in keys {
+            if let Some(minutes) = capture.conn_minute_activity.peek(key) {
+                for (minute, counts) in minutes {
+                    if *minute < boundary_minute {
+                        continue;
+                    }
+                    if *minute == boundary_minute && !boundary_aligned {
+                        exact_window = false;
+                        break;
+                    }
+                    received = received.saturating_add(counts.rx);
+                    sent = sent.saturating_add(counts.tx);
+                }
+            }
+            if !exact_window {
+                break;
+            }
+        }
+        if exact_window {
+            totals.insert(item_key.clone(), (received, sent));
+        }
+    }
+    totals
+}
+
 pub const MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS: usize = 4096;
 
 /// Refreshes positive-only TCP outbound-initiation evidence for currently
@@ -1577,6 +1693,42 @@ fn run_scoring(
         || format!("items={}", contexts.len()),
         context_build_started,
     );
+    // Display-only SX08 fact inputs, derived strictly after scoring inputs are
+    // frozen. None of these values ever enter ItemContext or scoring.
+    let mut item_connection_keys = HashMap::<String, Vec<String>>::new();
+    for observation in &observations {
+        if let Some(key) = item_key_for_connection(observation.conn) {
+            let keys = item_connection_keys.entry(key).or_default();
+            if !keys.contains(&observation.conn.key) {
+                keys.push(observation.conn.key.clone());
+            }
+        }
+    }
+    let mut destination_apps = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for context in &contexts {
+        destination_apps
+            .entry(context.host_key.as_str())
+            .or_default()
+            .insert(context.app_key.as_str());
+    }
+    let network_history_apps = if contexts.is_empty() {
+        HashMap::new()
+    } else {
+        let keys = contexts
+            .iter()
+            .map(|context| context.app_key.clone())
+            .filter(|key| !key.is_empty())
+            .collect::<BTreeSet<_>>();
+        crate::assistant::network_history_snapshot_for_apps(db, &keys)
+            .map(|snapshot| snapshot.apps)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, row)| (key, row.days_seen))
+            .collect::<HashMap<String, i64>>()
+    };
+    let traffic_now_unix = u64::try_from(request.now_unix).unwrap_or(0);
+    let traffic_24h =
+        capture_traffic_24h_for_items(capture_state, &item_connection_keys, traffic_now_unix);
     let assistant_inputs_started = crate::benchmark::timer();
     let assistant_baseline_app_keys = contexts
         .iter()
@@ -1745,6 +1897,25 @@ fn run_scoring(
                     catalog_os,
                 ),
                 program_file_changed,
+                other_apps_same_destination: Some(
+                    destination_apps
+                        .get(context.host_key.as_str())
+                        .map(|apps| {
+                            apps.len().saturating_sub(usize::from(
+                                apps.contains(context.app_key.as_str()),
+                            ))
+                        })
+                        .unwrap_or(0),
+                ),
+                days_seen: network_history_apps
+                    .get(&context.app_key)
+                    .and_then(|days| u64::try_from(*days).ok())
+                    .or_else(|| {
+                        context
+                            .baseline
+                            .map(|baseline| u64::from(baseline.days_observed))
+                    }),
+                traffic_24h: traffic_24h.get(&context.item_key).copied(),
             };
             ScoredItem {
                 item_key: context.item_key.clone(),
@@ -2347,6 +2518,73 @@ mod tests {
         assert_eq!(chunked, complete);
     }
 
+    fn capture_state_with_minutes(minutes: &[(u64, (u64, u64))]) -> SharedCaptureState {
+        let state = crate::capture::new_shared_state();
+        let mut capture = state.lock().expect("capture state locks");
+        capture.conn_bytes.insert(
+            "conn-a".to_string(),
+            crate::capture::ByteCounts { rx: 1, tx: 1 },
+        );
+        capture.conn_minute_activity.insert(
+            "conn-a".to_string(),
+            minutes
+                .iter()
+                .map(|(minute, (rx, tx))| {
+                    (*minute, crate::capture::ByteCounts { rx: *rx, tx: *tx })
+                })
+                .collect(),
+        );
+        drop(capture);
+        state
+    }
+
+    fn one_item_capture_keys() -> HashMap<String, Vec<String>> {
+        HashMap::from([("app|host".to_string(), vec!["conn-a".to_string()])])
+    }
+
+    #[test]
+    fn capture_traffic_24h_filters_lazy_stale_buckets_at_read_time() {
+        // now=100_000 makes the exact cutoff 13_600, inside minute bucket 226.
+        // Bucket 225 is wholly outside the window and must be excluded even
+        // when lazy capture maintenance has not pruned it yet. Because no
+        // traffic exists in boundary bucket 226, the whole-minute sum is exact.
+        let state = capture_state_with_minutes(&[(225, (10, 10)), (227, (20, 30))]);
+        let totals = capture_traffic_24h_for_items(&state, &one_item_capture_keys(), 100_000);
+        assert_eq!(totals.get("app|host"), Some(&(20, 30)));
+    }
+
+    #[test]
+    fn capture_traffic_24h_hides_when_the_boundary_minute_cannot_be_split() {
+        // The same cutoff straddles minute bucket 226 (13_560..13_619). Any
+        // bytes in that bucket cannot be divided exactly across 13_600, so the
+        // display fact is unavailable rather than over- or under-counted.
+        let state = capture_state_with_minutes(&[(226, (1, 1)), (227, (20, 30))]);
+        let totals = capture_traffic_24h_for_items(&state, &one_item_capture_keys(), 100_000);
+        assert!(!totals.contains_key("app|host"));
+    }
+
+    #[test]
+    fn capture_traffic_24h_includes_an_exactly_aligned_boundary_minute() {
+        // At now=100_020 the cutoff is exactly 13_620, the start of minute
+        // bucket 227, so that whole bucket belongs to the trailing 24 hours.
+        let state = capture_state_with_minutes(&[(226, (10, 10)), (227, (20, 30))]);
+        let totals = capture_traffic_24h_for_items(&state, &one_item_capture_keys(), 100_020);
+        assert_eq!(totals.get("app|host"), Some(&(20, 30)));
+    }
+
+    #[test]
+    fn capture_traffic_24h_hides_incomplete_capture_attribution() {
+        let state = capture_state_with_minutes(&[(227, (20, 30))]);
+        let mut keys = one_item_capture_keys();
+        keys.insert(
+            "app|missing".to_string(),
+            vec!["conn-without-capture-evidence".to_string()],
+        );
+        let totals = capture_traffic_24h_for_items(&state, &keys, 100_000);
+        assert_eq!(totals.get("app|host"), Some(&(20, 30)));
+        assert!(!totals.contains_key("app|missing"));
+    }
+
     #[test]
     fn details_rows_explain_missing_score_and_score() {
         let missing = score_detail_rows(None, false);
@@ -2441,10 +2679,11 @@ mod tests {
     }
 
     #[test]
-    fn details_context_section_shows_at_most_five_lines_with_exact_note() {
+    fn details_context_section_shows_at_most_nine_lines_with_exact_note() {
         let mut scored = item("app|host", "App", "host.example", 30);
         scored.catalog_entry_name = "example-entry".into();
         scored.catalog_category = "security".into();
+        scored.asn = "AS64500 Example Cloud Services".into();
         scored.context_facts = crate::scorecard::ContextFacts {
             expected_destination: Some(true),
             destination_purposes: vec!["update".into()],
@@ -2453,13 +2692,16 @@ mod tests {
             security_program: true,
             install_folder_usual: Some(false),
             program_file_changed: Some(false),
+            other_apps_same_destination: Some(2),
+            days_seen: Some(4),
+            traffic_24h: Some((1024 * 1024, 2048 * 1024)),
         };
         let rows = score_detail_rows(Some(&scored), false);
         let section = rows
             .iter()
             .position(|row| row.is_section && row.label == "Context (not scored)")
             .expect("context section is visible");
-        let labels = rows[section + 1..section + 7]
+        let labels = rows[section + 1..section + 11]
             .iter()
             .map(|row| row.label.as_str())
             .collect::<Vec<_>>();
@@ -2471,10 +2713,14 @@ mod tests {
                 "Program type",
                 "Install folder",
                 "Program file",
+                "Shared destination",
+                "Application history",
+                "Traffic in the last 24 hours",
+                "Network owner type",
                 "",
             ]
         );
-        assert!(labels.len() <= 6);
+        assert!(labels.len() <= crate::scorecard::MAX_CONTEXT_LINES + 1);
         assert!(
             rows.iter()
                 .any(|row| row.value == crate::scorecard::CONTEXT_LINES_NOTE)
@@ -2727,6 +2973,9 @@ mod tests {
         assert!(text.contains("Scale cap"));
         assert!(text.contains("at most 1000 rows"));
         assert!(text.contains("Clear learned data"));
+        assert!(text.contains("Connection-open duration is not shown"));
+        assert!(text.contains("capture attribution is complete"));
+        assert!(text.contains("What would change this score"));
     }
 
     #[test]
@@ -2850,12 +3099,67 @@ mod tests {
     #[test]
     fn app_score_rows_have_a_section_header() {
         let scored = item("app|host", "App", "host.example", 30);
-        let rows = app_score_rows(&[&scored], false);
+        let rows = app_score_rows(&[&scored], false, 100);
         assert!(rows[0].is_section);
         assert_eq!(rows[0].label, "Why this score");
         assert!(rows.iter().any(
             |row| row.label == "Top scored destinations" && row.value.contains("host.example")
         ));
+    }
+
+    #[test]
+    fn app_summary_line_uses_rollup_band_counts_and_new_window() {
+        let mut new_review = item("app|new", "App", "new.example", 30);
+        new_review.first_seen = 90;
+        let mut old_high = item("app|old", "App", "old.example", 70);
+        old_high.first_seen = 10;
+        let rows = app_score_rows(&[&new_review, &old_high], false, 100);
+        let summary = rows
+            .iter()
+            .find(|row| row.label == "Application summary")
+            .expect("summary line exists above the roll-up");
+        assert_eq!(
+            summary.value,
+            "Highest band: High attention — 2 to review — 2 new this week"
+        );
+        let score_position = rows
+            .iter()
+            .position(|row| row.label == "Application score")
+            .expect("application score row exists");
+        let summary_position = rows
+            .iter()
+            .position(|row| row.label == "Application summary")
+            .expect("summary row exists");
+        let rollup_position = rows
+            .iter()
+            .position(|row| row.label == "Top scored destinations")
+            .expect("roll-up row exists");
+        assert!(score_position < summary_position);
+        assert!(summary_position < rollup_position);
+
+        let later = app_score_rows(
+            &[&new_review, &old_high],
+            false,
+            100 + crate::scorecard::rollup::NEW_ITEM_SECONDS + 1,
+        );
+        let expired = later
+            .iter()
+            .find(|row| row.label == "Application summary")
+            .expect("summary line exists");
+        assert_eq!(
+            expired.value, "Highest band: High attention — 2 to review — 0 new this week",
+            "the inclusive seven-day new window expires deterministically"
+        );
+    }
+
+    #[test]
+    fn rollup_summary_keyed_strings_are_registered() {
+        assert_eq!(
+            scorecard_rollup_text(APP_SUMMARY_LABEL_KEY),
+            Some("Application summary")
+        );
+        assert!(scorecard_rollup_text(APP_SUMMARY_VALUE_KEY).is_some());
+        assert_eq!(scorecard_rollup_text("scorecard.rollup.unknown"), None);
     }
 
     #[test]

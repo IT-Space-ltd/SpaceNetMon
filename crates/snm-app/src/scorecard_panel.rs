@@ -241,6 +241,7 @@ pub(crate) fn score_details_for_app(
     let rows = detail_rows_from_score(scorecard::app_score_rows(
         &items,
         state.scorecard_learning_enabled,
+        now_unix(),
     ));
     if missing && !app_keys.is_empty() && !state.scorecard_in_flight {
         submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);

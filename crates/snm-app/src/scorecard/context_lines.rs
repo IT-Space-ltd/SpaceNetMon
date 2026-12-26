@@ -27,6 +27,126 @@ const PROGRAM_FILE_UNCHANGED: &str = "Unchanged since last seen";
 const PROGRAM_FILE_CHANGED: &str = "Changed since last seen";
 const LIST_SEPARATOR: &str = ", ";
 
+/// Maximum number of zero-point context lines the details panel renders. The
+/// five SX01 catalog/program lines plus the four currently available SX08
+/// sharing/history/traffic/owner lines are the complete set. The owner-specified
+/// connection-open line is deliberately not represented: the collector has no
+/// exact connection-start/K01 fact, so that line must stay hidden rather than
+/// being derived from first socket-table observation time.
+pub const MAX_CONTEXT_LINES: usize = 9;
+
+pub const SHARING_LABEL_KEY: &str = "scorecard.context.sharing.label";
+pub const SHARING_VALUE_KEY: &str = "scorecard.context.sharing.value";
+pub const SHARING_VALUE_ONE_KEY: &str = "scorecard.context.sharing.value.one";
+pub const DAYS_SEEN_LABEL_KEY: &str = "scorecard.context.days_seen.label";
+pub const DAYS_SEEN_VALUE_KEY: &str = "scorecard.context.days_seen.value";
+pub const DAYS_SEEN_VALUE_ONE_KEY: &str = "scorecard.context.days_seen.value.one";
+pub const TRAFFIC_LABEL_KEY: &str = "scorecard.context.traffic.label";
+pub const TRAFFIC_VALUE_KEY: &str = "scorecard.context.traffic.value";
+pub const OWNER_TYPE_LABEL_KEY: &str = "scorecard.context.owner_type.label";
+pub const OWNER_TYPE_HOSTING_KEY: &str = "scorecard.context.owner_type.hosting";
+pub const OWNER_TYPE_CLOUD_KEY: &str = "scorecard.context.owner_type.cloud";
+pub const OWNER_TYPE_CDN_KEY: &str = "scorecard.context.owner_type.cdn";
+pub const OWNER_TYPE_ISP_KEY: &str = "scorecard.context.owner_type.isp";
+pub const CONTEXT_HELP_LABEL_KEY: &str = "scorecard.context.help.label";
+pub const CONTEXT_HELP_TEXT_KEY: &str = "scorecard.context.help.text";
+
+/// Returns the English text for a stable SX08 context-line string key.
+/// Hungarian or another translation can later replace the lookup body without
+/// changing the line model, tests, or detail-row plumbing.
+pub fn scorecard_context_text(key: &str) -> Option<&'static str> {
+    match key {
+        SHARING_LABEL_KEY => Some("Shared destination"),
+        SHARING_VALUE_KEY => Some("Also used by {n} other applications"),
+        SHARING_VALUE_ONE_KEY => Some("Also used by 1 other application"),
+        DAYS_SEEN_LABEL_KEY => Some("Application history"),
+        DAYS_SEEN_VALUE_KEY => Some("Seen on {n} days"),
+        DAYS_SEEN_VALUE_ONE_KEY => Some("Seen on 1 day"),
+        TRAFFIC_LABEL_KEY => Some("Traffic in the last 24 hours"),
+        TRAFFIC_VALUE_KEY => Some("{received} received, {sent} sent"),
+        OWNER_TYPE_LABEL_KEY => Some("Network owner type"),
+        OWNER_TYPE_HOSTING_KEY => Some("hosting"),
+        OWNER_TYPE_CLOUD_KEY => Some("cloud"),
+        OWNER_TYPE_CDN_KEY => Some("CDN"),
+        OWNER_TYPE_ISP_KEY => Some("ISP"),
+        CONTEXT_HELP_LABEL_KEY => Some("Context and score explanations"),
+        CONTEXT_HELP_TEXT_KEY => Some(
+            "Context lines are information only and do not change the score. Connection-open duration is not shown because exact socket creation time is unavailable. Last-24-hour traffic appears only when capture attribution is complete and minute data can exactly delimit the window; otherwise it is hidden. What would change this score uses the point contributions recorded by the scoring engine and never changes scoring.",
+        ),
+        _ => None,
+    }
+}
+
+fn keyed_text(key: &'static str) -> &'static str {
+    scorecard_context_text(key).expect("registered SX08 scorecard context string key")
+}
+
+const SHARED_DESTINATION_ID: &str = "shared_destination";
+const DAYS_SEEN_ID: &str = "days_seen";
+const TRAFFIC_ID: &str = "traffic_24h";
+const NETWORK_OWNER_TYPE_ID: &str = "network_owner_type";
+
+/// Network-owner type keyword classification for the zero-point owner line.
+/// The match is intentionally limited to exact whole-word ASCII keyword
+/// tokens in the offline ASN/owner name; anything else stays unknown and the
+/// line is hidden rather than guessed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkOwnerType {
+    Hosting,
+    Cloud,
+    Cdn,
+    Isp,
+}
+
+impl NetworkOwnerType {
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Hosting => OWNER_TYPE_HOSTING_KEY,
+            Self::Cloud => OWNER_TYPE_CLOUD_KEY,
+            Self::Cdn => OWNER_TYPE_CDN_KEY,
+            Self::Isp => OWNER_TYPE_ISP_KEY,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        keyed_text(self.label_key())
+    }
+
+    fn keyword(self) -> &'static str {
+        match self {
+            Self::Hosting => "hosting",
+            Self::Cloud => "cloud",
+            Self::Cdn => "cdn",
+            Self::Isp => "isp",
+        }
+    }
+}
+
+/// Classify an ASN/owner organisation string by exact whole-word ASCII
+/// keyword tokens only. The first exact keyword token in the name decides;
+/// concatenated names such as `Cloudflare` or `Hostinger` never match because
+/// the keyword is not a separate word, and names without an exact keyword
+/// return `None` so the line stays hidden.
+pub fn network_owner_type_fact(owner: &str) -> Option<NetworkOwnerType> {
+    for token in owner
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+    {
+        let lowercase = token.to_ascii_lowercase();
+        for owner_type in [
+            NetworkOwnerType::Hosting,
+            NetworkOwnerType::Cloud,
+            NetworkOwnerType::Cdn,
+            NetworkOwnerType::Isp,
+        ] {
+            if lowercase == owner_type.keyword() {
+                return Some(owner_type);
+            }
+        }
+    }
+    None
+}
+
 const DESTINATION_PURPOSE_LABELS: &[(&str, &str)] = &[
     ("update", "Update service"),
     ("telemetry", "Telemetry service"),
@@ -76,6 +196,20 @@ pub struct ContextFacts {
     /// observed executable proved a change. `None` means no usable comparison
     /// exists; it is never inferred from a different executable path.
     pub program_file_changed: Option<bool>,
+    /// Number of distinct other application keys sharing this item's
+    /// destination within the same scoring run. Computed only after scoring
+    /// from the already-built item set; it is never a scoring input.
+    pub other_apps_same_destination: Option<usize>,
+    /// Distinct days this application was seen with network use, taken from
+    /// the Store B network-history row when one exists and otherwise from the
+    /// scorecard baseline's observed-day count. `None` hides the line.
+    pub days_seen: Option<u64>,
+    /// Exact 24-hour received/sent byte totals summed from capture minute
+    /// buckets after applying the current read-time cutoff for the item's
+    /// connection keys. `None` means capture attribution is incomplete or the
+    /// minute buckets cannot delimit the exact window, so the line is hidden
+    /// rather than estimated.
+    pub traffic_24h: Option<(u64, u64)>,
 }
 
 fn destination_purpose_label(purpose: &str) -> Option<&'static str> {
@@ -142,10 +276,10 @@ pub(crate) fn program_file_changed_fact(
 }
 
 /// Build the owner-approved zero-point context lines in their fixed order.
-/// Unknown facts are omitted. The five line kinds are the complete set, so the
-/// returned vector can never exceed the details-panel limit of five lines.
+/// Unknown facts are omitted. The ten line kinds are the complete set, so the
+/// returned vector can never exceed the details-panel limit.
 pub fn context_lines(item: &ScoredItem, facts: &ContextFacts) -> Vec<ContextLine> {
-    let mut lines = Vec::with_capacity(5);
+    let mut lines = Vec::with_capacity(MAX_CONTEXT_LINES);
     let entry = item.catalog_entry_name.trim();
     if let Some(expected) = facts.expected_destination
         && !entry.is_empty()
@@ -224,7 +358,49 @@ pub fn context_lines(item: &ScoredItem, facts: &ContextFacts) -> Vec<ContextLine
         });
     }
 
-    lines.truncate(5);
+    if let Some(other_apps) = facts.other_apps_same_destination {
+        lines.push(ContextLine {
+            id: SHARED_DESTINATION_ID,
+            label: keyed_text(SHARING_LABEL_KEY),
+            value: if other_apps == 1 {
+                keyed_text(SHARING_VALUE_ONE_KEY).to_string()
+            } else {
+                keyed_text(SHARING_VALUE_KEY).replace("{n}", &other_apps.to_string())
+            },
+        });
+    }
+
+    if let Some(days) = facts.days_seen {
+        lines.push(ContextLine {
+            id: DAYS_SEEN_ID,
+            label: keyed_text(DAYS_SEEN_LABEL_KEY),
+            value: if days == 1 {
+                keyed_text(DAYS_SEEN_VALUE_ONE_KEY).to_string()
+            } else {
+                keyed_text(DAYS_SEEN_VALUE_KEY).replace("{n}", &days.to_string())
+            },
+        });
+    }
+
+    if let Some((received, sent)) = facts.traffic_24h {
+        lines.push(ContextLine {
+            id: TRAFFIC_ID,
+            label: keyed_text(TRAFFIC_LABEL_KEY),
+            value: keyed_text(TRAFFIC_VALUE_KEY)
+                .replace("{received}", &super::text::format_bytes(received))
+                .replace("{sent}", &super::text::format_bytes(sent)),
+        });
+    }
+
+    if let Some(owner_type) = network_owner_type_fact(&item.asn) {
+        lines.push(ContextLine {
+            id: NETWORK_OWNER_TYPE_ID,
+            label: keyed_text(OWNER_TYPE_LABEL_KEY),
+            value: owner_type.label().to_string(),
+        });
+    }
+
+    lines.truncate(MAX_CONTEXT_LINES);
     lines
 }
 
@@ -297,6 +473,18 @@ mod tests {
             security_program: true,
             install_folder_usual: Some(false),
             program_file_changed: Some(true),
+            other_apps_same_destination: None,
+            days_seen: None,
+            traffic_24h: None,
+        }
+    }
+
+    fn sx08_facts() -> ContextFacts {
+        ContextFacts {
+            other_apps_same_destination: Some(2),
+            days_seen: Some(9),
+            traffic_24h: Some((2 * 1024 * 1024, 512 * 1024)),
+            ..ContextFacts::default()
         }
     }
 
@@ -424,6 +612,151 @@ mod tests {
             },
         );
         assert_eq!(file[0].value, "Unchanged since last seen");
+    }
+
+    #[test]
+    fn sx08_lines_use_exact_keyed_text_and_follow_the_sx01_lines() {
+        let mut item = scored_item();
+        item.asn = "AS64500 Example Cloud Services".into();
+        let mut facts = full_facts();
+        facts.other_apps_same_destination = Some(2);
+        facts.days_seen = Some(9);
+        facts.traffic_24h = Some((2 * 1024 * 1024, 512 * 1024));
+        let lines = context_lines(&item, &facts);
+        assert_eq!(lines.len(), 9);
+        assert_eq!(
+            lines.iter().map(|line| line.id).collect::<Vec<_>>(),
+            vec![
+                "expected_destinations",
+                "destination_purpose",
+                "program_type",
+                "install_folder",
+                "program_file",
+                "shared_destination",
+                "days_seen",
+                "traffic_24h",
+                "network_owner_type",
+            ]
+        );
+        assert_eq!(lines[5].label, "Shared destination");
+        assert_eq!(lines[5].value, "Also used by 2 other applications");
+        assert_eq!(lines[6].label, "Application history");
+        assert_eq!(lines[6].value, "Seen on 9 days");
+        assert_eq!(lines[7].label, "Traffic in the last 24 hours");
+        assert_eq!(lines[7].value, "2.0 MiB received, 512.0 KiB sent");
+        assert_eq!(lines[8].label, "Network owner type");
+        assert_eq!(lines[8].value, "cloud");
+    }
+
+    #[test]
+    fn sx08_singular_forms_and_zero_sharing_are_exact() {
+        let item = scored_item();
+        let one_app = context_lines(
+            &item,
+            &ContextFacts {
+                other_apps_same_destination: Some(1),
+                ..ContextFacts::default()
+            },
+        );
+        assert_eq!(one_app[0].value, "Also used by 1 other application");
+        let zero_apps = context_lines(
+            &item,
+            &ContextFacts {
+                other_apps_same_destination: Some(0),
+                ..ContextFacts::default()
+            },
+        );
+        assert_eq!(zero_apps[0].value, "Also used by 0 other applications");
+        let one_day = context_lines(
+            &item,
+            &ContextFacts {
+                days_seen: Some(1),
+                ..ContextFacts::default()
+            },
+        );
+        assert_eq!(one_day[0].value, "Seen on 1 day");
+    }
+
+    #[test]
+    fn sx08_lines_hide_exactly_when_their_fact_is_unknown() {
+        let item = scored_item();
+        assert!(context_lines(&item, &ContextFacts::default()).is_empty());
+        for facts in [
+            ContextFacts {
+                other_apps_same_destination: Some(0),
+                ..ContextFacts::default()
+            },
+            ContextFacts {
+                days_seen: Some(3),
+                ..ContextFacts::default()
+            },
+            ContextFacts {
+                traffic_24h: Some((1, 2)),
+                ..ContextFacts::default()
+            },
+        ] {
+            assert_eq!(
+                context_lines(&item, &facts).len(),
+                1,
+                "each SX08 fact must produce exactly its own line"
+            );
+        }
+        assert!(
+            context_lines(&item, &sx08_facts())
+                .iter()
+                .all(|line| line.id != "network_owner_type"),
+            "the fixture ASN has no exact keyword so the owner line stays hidden"
+        );
+    }
+
+    #[test]
+    fn network_owner_type_matches_only_exact_whole_word_keywords() {
+        for (owner, expected) in [
+            ("AS12345 Hetzner Hosting", Some(NetworkOwnerType::Hosting)),
+            ("Amazon Cloud Services", Some(NetworkOwnerType::Cloud)),
+            ("ACME CDN Group", Some(NetworkOwnerType::Cdn)),
+            ("Example isp", Some(NetworkOwnerType::Isp)),
+            ("AS64500 Example Net", None),
+            ("Cloudflare", None),
+            ("Hostinger International", None),
+            ("CLOUDFLARENET", None),
+            ("", None),
+            ("AS15169 Google LLC", None),
+        ] {
+            assert_eq!(network_owner_type_fact(owner), expected, "{owner}");
+        }
+        assert_eq!(
+            network_owner_type_fact("Telekom ISP Cloud"),
+            Some(NetworkOwnerType::Isp),
+            "the first exact keyword token in the name decides deterministically"
+        );
+    }
+
+    #[test]
+    fn every_sx08_keyed_string_is_registered() {
+        for key in [
+            SHARING_LABEL_KEY,
+            SHARING_VALUE_KEY,
+            SHARING_VALUE_ONE_KEY,
+            DAYS_SEEN_LABEL_KEY,
+            DAYS_SEEN_VALUE_KEY,
+            DAYS_SEEN_VALUE_ONE_KEY,
+            TRAFFIC_LABEL_KEY,
+            TRAFFIC_VALUE_KEY,
+            OWNER_TYPE_LABEL_KEY,
+            OWNER_TYPE_HOSTING_KEY,
+            OWNER_TYPE_CLOUD_KEY,
+            OWNER_TYPE_CDN_KEY,
+            OWNER_TYPE_ISP_KEY,
+            CONTEXT_HELP_LABEL_KEY,
+            CONTEXT_HELP_TEXT_KEY,
+        ] {
+            assert!(
+                scorecard_context_text(key).is_some(),
+                "missing keyed string {key}"
+            );
+        }
+        assert_eq!(scorecard_context_text("scorecard.context.unknown"), None);
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod model;
 mod publication;
 mod rollup;
 mod score;
+mod score_changes;
 mod store;
 mod text;
 mod ui_glue;
@@ -23,7 +24,8 @@ pub use context::{
     Prefetch, build_item_contexts,
 };
 pub use context_lines::{
-    CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, ContextLine, context_lines,
+    CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, ContextLine, MAX_CONTEXT_LINES,
+    NetworkOwnerType, context_lines, network_owner_type_fact, scorecard_context_text,
 };
 pub use export::{CSV_HEADER, to_csv, to_csv_iter, write_csv_file};
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
@@ -46,6 +48,10 @@ pub use rollup::{
     NEWEST_SORT_LABEL, ROLLUP_HELP_TEXT, ROLLUP_HELP_TITLE, app_rollups, is_new_within_days,
 };
 pub use score::{ScoreBand, ScoreResult, band, score_item};
+pub use score_changes::{
+    SCORE_CHANGES_SECTION_TITLE, SCORE_CHANGES_SECTION_TITLE_KEY, ScoreChangeLine,
+    listed_points_sum, score_change_lines, score_change_text,
+};
 pub use store::app_key;
 pub use store::{
     ClearLearnedMode, PreferenceModelState, ScorecardFeedbackDecision, ScorecardFeedbackResolution,

@@ -11,6 +11,22 @@ pub const ROLLUP_HELP_TEXT: &str = "Applications view keeps one row per applicat
 pub const NEW_ITEM_DAYS: i64 = 7;
 pub const NEW_ITEM_SECONDS: i64 = NEW_ITEM_DAYS * 24 * 60 * 60;
 
+pub const APP_SUMMARY_LABEL_KEY: &str = "scorecard.rollup.summary.label";
+pub const APP_SUMMARY_VALUE_KEY: &str = "scorecard.rollup.summary.value";
+
+/// Returns the English text for a stable application roll-up string key.
+/// Hungarian or another translation can later replace the lookup body without
+/// changing the roll-up model, tests, or detail-row plumbing.
+pub fn scorecard_rollup_text(key: &str) -> Option<&'static str> {
+    match key {
+        APP_SUMMARY_LABEL_KEY => Some("Application summary"),
+        APP_SUMMARY_VALUE_KEY => {
+            Some("Highest band: {band} — {review} to review — {new} new this week")
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct AppRollupInput<'a> {
     pub app_key: &'a str,

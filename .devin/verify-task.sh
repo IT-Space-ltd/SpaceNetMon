@@ -832,6 +832,28 @@ if [ "$ID" = "SX07" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx07-gui" || exit 1
 fi
 
+if [ "$ID" = "SX08" ]; then
+    run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::score_changes::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::rollup::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::score::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::capture_traffic_24h -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::app_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::rollup_summary -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::export::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::assistant_links::tests -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx08-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/sx08-budget" || exit 1
+    run_step python3 .devin/check-sx08-budget.py "$ROOT/.devin/verification/sx08-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "NGX01" ]; then
     run_step cargo test -p snm-app --lib network::graph_info::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::review::tests::device_findings_index -- --test-threads=1 || exit 1
