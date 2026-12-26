@@ -548,7 +548,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                     "numeric threat drops are enforced, but macOS pf per-entry hit attribution is temporarily unavailable: {error}"
                 ));
             }
-            return warnings;
+            warnings
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         return Vec::new();
@@ -3189,7 +3189,7 @@ impl FirewallManager {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (id, decision, actor);
-            return Err("firewall prompts are not implemented on this platform".into());
+            Err("firewall prompts are not implemented on this platform".into())
         }
         #[cfg(target_os = "linux")]
         {

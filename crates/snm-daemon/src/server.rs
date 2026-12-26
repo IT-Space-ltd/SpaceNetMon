@@ -561,11 +561,11 @@ fn unix_user_is_admin(uid: u32) -> bool {
             return false;
         }
         groups.truncate(count as usize);
-        return groups.iter().any(|gid| {
+        groups.iter().any(|gid| {
             u32::try_from(*gid)
                 .map(|gid| wanted.contains(&(gid as libc::gid_t)))
                 .unwrap_or(false)
-        });
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
