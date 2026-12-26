@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use snm_app::ControlState;
 use snm_app::capture;
 use snm_app::models::Connection;
