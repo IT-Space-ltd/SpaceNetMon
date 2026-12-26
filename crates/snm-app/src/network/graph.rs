@@ -774,12 +774,12 @@ mod tests {
         for index in 0..80 {
             devices.push(device(
                 &format!("mac:aa:bb:cc:00:01:{index:02x}"),
-                if index % 2 == 0 {
+                if index.is_multiple_of(2) {
                     "physical:enp1s0"
                 } else {
                     "virtual:docker0"
                 },
-                index % 3 != 0,
+                !index.is_multiple_of(3),
             ));
         }
         let request = GraphLayoutRequest {

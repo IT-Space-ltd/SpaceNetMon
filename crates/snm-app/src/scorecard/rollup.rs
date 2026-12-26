@@ -164,13 +164,17 @@ mod tests {
     fn rollup_handles_one_thousand_rows_deterministically() {
         let inputs = (0..1000)
             .map(|index| {
-                let app = if index % 2 == 0 { "even" } else { "odd" };
+                let app = if index.is_multiple_of(2) {
+                    "even"
+                } else {
+                    "odd"
+                };
                 AppRollupInput {
                     app_key: app,
                     app_name: app,
-                    attention_score: if index % 10 == 0 {
+                    attention_score: if index.is_multiple_of(10) {
                         70
-                    } else if index % 3 == 0 {
+                    } else if index.is_multiple_of(3) {
                         30
                     } else {
                         1
