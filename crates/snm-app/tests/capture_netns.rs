@@ -163,6 +163,7 @@ fn sched_delta(start: Option<(u64, u64)>, end: Option<(u64, u64)>, elapsed: f64)
     )
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_high_rate_capture_preserves_counts_dns_and_sni() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
