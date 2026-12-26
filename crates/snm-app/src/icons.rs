@@ -1260,7 +1260,7 @@ fn canonical_name(value: &str) -> String {
     name
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn add_candidate(candidates: &mut Vec<String>, value: &str) {
     for candidate in [normalize_name(value), canonical_name(value)] {
         if !candidate.is_empty() && !candidates.contains(&candidate) {

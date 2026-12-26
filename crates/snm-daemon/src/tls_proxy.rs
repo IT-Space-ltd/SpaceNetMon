@@ -6,6 +6,7 @@ use rustls::pki_types::ServerName;
 use rustls::server::ResolvesServerCert;
 use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, Connection, ServerConfig, ServerConnection, StreamOwned};
+#[cfg(not(test))]
 use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::filter::{DomainDecision, normalize_query_name};
 use snm_core::{
@@ -2370,6 +2371,48 @@ fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[cfg(test)]
+static TEST_PLATFORM_EXTRA_ROOT: Mutex<Option<rustls::pki_types::CertificateDer<'static>>> =
+    Mutex::new(None);
+
+#[cfg(test)]
+fn test_platform_extra_root() -> Option<rustls::pki_types::CertificateDer<'static>> {
+    TEST_PLATFORM_EXTRA_ROOT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+#[cfg(test)]
+fn set_test_platform_extra_root(root: Option<rustls::pki_types::CertificateDer<'static>>) {
+    *TEST_PLATFORM_EXTRA_ROOT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = root;
+}
+
+#[cfg(not(test))]
+fn upstream_tls_client_config() -> Result<ClientConfig, String> {
+    ClientConfig::with_platform_verifier()
+        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))
+}
+
+#[cfg(test)]
+fn upstream_tls_client_config() -> Result<ClientConfig, String> {
+    let provider = tls_crypto_provider();
+    let verifier = if let Some(root) = test_platform_extra_root() {
+        rustls_platform_verifier::Verifier::new_with_extra_roots([root], provider.clone())
+    } else {
+        rustls_platform_verifier::Verifier::new(provider.clone())
+    }
+    .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("platform TLS protocol versions unavailable: {e}"))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth())
+}
+
 fn accept_client_tls(
     client: TcpStream,
     connect_host: &str,
@@ -2420,8 +2463,7 @@ fn connect_upstream_tls(
         connect_tcp(host, port, dial_addr).map_err(|e| format!("upstream connect failed: {e}"))?;
     let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
-    let mut config = ClientConfig::with_platform_verifier()
-        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    let mut config = upstream_tls_client_config()?;
     if let Some(protocols) = alpn_protocols {
         config.alpn_protocols = protocols;
     }
@@ -4032,6 +4074,7 @@ mod tests {
 
     impl Drop for SslCertFileGuard {
         fn drop(&mut self) {
+            set_test_platform_extra_root(None);
             if let Some(old) = &self.old {
                 unsafe {
                     std::env::set_var("SSL_CERT_FILE", old);
@@ -4046,9 +4089,14 @@ mod tests {
     }
 
     fn install_test_platform_root(ca_pem: &str) -> SslCertFileGuard {
+        let root = rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+            .next()
+            .expect("test CA PEM must contain a certificate")
+            .expect("test CA certificate must parse");
         let lock = SSL_CERT_FILE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_test_platform_extra_root(Some(root));
         let unique = SSL_CERT_FILE_UNIQUE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "snm-test-roots-{}-{}-{unique}.pem",
