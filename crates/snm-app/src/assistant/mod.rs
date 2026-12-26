@@ -11,6 +11,7 @@ pub mod findings;
 pub mod glossary;
 pub mod host_match;
 pub mod mute;
+pub mod network_device_detectors;
 pub mod network_history;
 pub mod playbooks;
 pub mod program_files;
@@ -72,6 +73,15 @@ pub use mute::{
     MAX_APP_MUTE_KEY_BYTES, canonical_app_mute_key, finding_app_key_candidates,
     finding_matches_muted_app, primary_app_mute_key, primary_app_mute_key_for_findings,
     primary_app_mute_key_from_facts,
+};
+pub use network_device_detectors::{
+    AppDestinationRecord, ConnectionStartTime, CountryFirstSeenRecord, DeviceLastSeenRecord,
+    FirstSeenCountryAssessment, ForwardingRuleAddressReferenceKind, ForwardingRuleAddressShape,
+    ForwardingRuleDirection, ForwardingRuleMatchBy, ForwardingRuleOldAddressReference,
+    LongOpenConnectionAssessment, NoRecordedNameCount, OpenConnectionEndpoint,
+    ParallelConnectionCount, UnseenDevice, assess_first_seen_country, assess_long_open_connection,
+    devices_unseen_for_at_least, forwarding_rules_referencing_old_device_address, newly_open_ports,
+    no_recorded_name_counts_reaching, parallel_connection_counts_reaching,
 };
 pub use network_history::{
     AssistantNetworkHistoryIngestor, NETWORK_HISTORY_APP_RETENTION_MS,
