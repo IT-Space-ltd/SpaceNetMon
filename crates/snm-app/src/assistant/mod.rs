@@ -1,4 +1,5 @@
 pub mod adjust;
+pub mod app_health_detectors;
 pub mod baseline;
 pub mod baseline_purpose;
 pub mod catalog;
@@ -29,6 +30,13 @@ pub mod ui_glue;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+pub use app_health_detectors::{
+    CaptureHealthAssessment, CaptureHealthInput, FileAgeAssessment, FileAgeInput,
+    FreeSpaceAssessment, FreeSpaceInput, IntegrityCheckAssessment, IntegrityCheckInput,
+    IntegrityCheckRecord, IntegrityCheckResult, StorageRatioAssessment, StorageRatioInput,
+    VersionBuildAgeAssessment, VersionBuildAgeInput, assess_capture_health, assess_file_age,
+    assess_free_space, assess_integrity_check, assess_storage_ratio, assess_version_build_age,
+};
 pub use baseline::{
     AssistantBaselineApp, AssistantBaselineClearStats, AssistantBaselineDestination,
     AssistantBaselineHour, AssistantBaselineIngestor, BASELINE_DESTINATION_RETENTION_SECS,

@@ -753,6 +753,17 @@ if [ "$ID" = "DT27a" ]; then
     run_step python3 .devin/check-dt27a-budget.py "$ROOT/.devin/verification/dt27a-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT28a" ]; then
+    run_step ./.devin/check-dt28a-app-health-detectors.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::app_health_detectors::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt28a-budget" || exit 1
+    run_step python3 .devin/check-dt28a-budget.py "$ROOT/.devin/verification/dt28a-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1
