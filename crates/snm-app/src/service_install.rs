@@ -395,7 +395,9 @@ fn read_windows_capture(path: &Path) -> String {
 fn decode_windows_capture(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe {
         let units = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect::<Vec<_>>();
         String::from_utf16_lossy(&units)

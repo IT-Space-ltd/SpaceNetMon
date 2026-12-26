@@ -1686,7 +1686,7 @@ pub(crate) mod tests {
         let mut permissions = std::fs::metadata(&path)
             .expect("fixture metadata loads")
             .permissions();
-        permissions.set_mode(0);
+        permissions.set_mode(0o0);
         std::fs::set_permissions(&path, permissions).expect("fixture permissions change");
         assert!(executable_mtime_ms(path.to_str().expect("utf-8 test path")).is_some());
         let mut permissions = std::fs::metadata(&path)

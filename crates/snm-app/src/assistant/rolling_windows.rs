@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn destination_window_counts_distinct_hosts_only_inside_ten_minutes() {
         let mut windows = AssistantRollingWindows::new();
-        let rows = vec![
+        let rows = [
             connection("old", "/opt/example", "old.example.com", "192.0.2.10"),
             connection("one", "/opt/example", "one.example.com", "192.0.2.11"),
             connection("two", "/opt/example", "two.example.com", "192.0.2.12"),
