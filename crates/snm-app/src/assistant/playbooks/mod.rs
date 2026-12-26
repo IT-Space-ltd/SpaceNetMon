@@ -223,6 +223,22 @@ pub const BASELINE_PURPOSE_PLAYBOOK_COUNT: usize = 5;
 pub const EMBEDDED_PLAYBOOK_COUNT: usize =
     ORIGINAL_PLAYBOOK_COUNT + CATALOG_PLAYBOOK_COUNT + BASELINE_PURPOSE_PLAYBOOK_COUNT;
 
+/// Owner-approved duplicate retirements. The retired card remains embedded so
+/// the approved playbook and golden-render bytes stay stable, but it is not an
+/// evaluatable finding kind; the replacement card is the implemented batch-2
+/// card that covers the same condition.
+pub const RETIRED_DUPLICATE_PLAYBOOKS: &[(&str, &str)] =
+    &[("PB-T08", "PB-T16"), ("PB-T11", "PB-T23")];
+
+pub fn retired_duplicate_replacement(card_id: &str) -> Option<&'static str> {
+    for &(retired, replacement) in RETIRED_DUPLICATE_PLAYBOOKS {
+        if retired == card_id {
+            return Some(replacement);
+        }
+    }
+    None
+}
+
 pub const EMBEDDED_PLAYBOOK_IDS: &[&str] = &[
     "PB-R01", "PB-R02", "PB-R03", "PB-R04", "PB-R05", "PB-R06", "PB-R07", "PB-R08", "PB-R09",
     "PB-R10", "PB-R11", "PB-R12", "PB-R13", "PB-R14", "PB-R15", "PB-R16", "PB-T01", "PB-T02",
@@ -623,6 +639,9 @@ pub fn is_known_adjust_target(target: &str) -> bool {
 }
 
 pub fn playbook_reference_for_finding(kind: &FindingKind) -> Option<PlaybookReference> {
+    if retired_duplicate_replacement(kind.as_str()).is_some() {
+        return None;
+    }
     let cards = embedded_playbooks().ok()?;
     cards.get(kind.as_str())?;
     PlaybookReference::new(kind.as_str()).ok()
@@ -2209,6 +2228,41 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn retired_duplicate_cards_remain_embedded_but_are_not_evaluatable() {
+        assert_eq!(
+            RETIRED_DUPLICATE_PLAYBOOKS,
+            &[("PB-T08", "PB-T16"), ("PB-T11", "PB-T23")]
+        );
+        let set = embedded_playbooks().expect("embedded playbooks");
+        for &(retired, replacement) in RETIRED_DUPLICATE_PLAYBOOKS {
+            assert!(
+                set.get(retired).is_some(),
+                "{retired} remains byte-locked embedded data"
+            );
+            assert!(
+                set.get(replacement).is_some(),
+                "{replacement} remains embedded"
+            );
+            assert_eq!(retired_duplicate_replacement(retired), Some(replacement));
+            assert!(
+                playbook_reference_for_finding(
+                    &FindingKind::new(retired).expect("valid retired finding kind")
+                )
+                .is_none(),
+                "{retired} must not be evaluatable after retirement"
+            );
+            assert!(
+                playbook_reference_for_finding(
+                    &FindingKind::new(replacement).expect("valid replacement finding kind")
+                )
+                .is_some(),
+                "{replacement} remains evaluatable"
+            );
+        }
+        assert_eq!(retired_duplicate_replacement("PB-T16"), None);
     }
 
     #[test]

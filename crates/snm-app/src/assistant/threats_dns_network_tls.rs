@@ -52,21 +52,6 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
             ][..],
         ),
         (
-            "PB-T08",
-            &[
-                "exact thirty-day application/destination history",
-                "catalog destination/CDN/update-host profile membership",
-                "typed trusted-or-known application state",
-            ][..],
-        ),
-        (
-            "PB-T11",
-            &[
-                "typed listening IP/port/protocol per application",
-                "user known-server list",
-            ][..],
-        ),
-        (
             "PB-D04",
             &[
                 "positive process-attributed DNS-bypass evidence",
@@ -7710,11 +7695,10 @@ mod tests {
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-T04", "PB-T08", "PB-T11", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02",
-                "PB-L03",
+                "PB-T04", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02", "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 9);
+        assert_eq!(deferred.len(), 7);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }

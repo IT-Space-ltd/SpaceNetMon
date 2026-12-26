@@ -178,21 +178,21 @@ def documentation_consistency(audit: Audit) -> None:
         "docs/assistant.md": (
             "does not use a cloud service, language model, helper inference process, model package, or model download",
             "There is no telemetry or upload channel",
-            "Ten original cards remain deferred after DT23. The Catalog group is active for the five DT15 cards, the Baseline group for two DT16 cards, and the Purpose group for three DT16 informational cards; Protocol/Hygiene settings groups remain honest no-op filters",
+            "Eight original cards remain deferred after DT24, while PB-T08 and PB-T11 are retired duplicates rather than deferred gaps. The Catalog group is active for the five DT15 cards, the Baseline group for two DT16 cards, and the Purpose group for three DT16 informational cards; Protocol/Hygiene settings groups remain honest no-op filters",
             "Linux compile/unit/Xvfb evidence",
         ),
         "README.md": (
-            "160 embedded owner-approved cards: 150 implemented deterministic kinds and 10 original cards still deferred",
+            "160 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, and 8 original cards still deferred",
             "There is no helper executable, inference runtime, model download/removal control",
             "Historical FLAN-T5 evaluation evidence is archived in `docs/archive/model-evaluation/`",
         ),
         "REQUIREMENTS.md": (
             "no telemetry, chat, cloud assistance, language-model runtime, helper process, model download",
-            "exactly 160 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, and the 10 original cards still deferred",
+            "exactly 160 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, 2 retired duplicates, and the 8 original cards still deferred",
             "Linux Xvfb Assistant budget evidence",
         ),
         "crates/snm-app/src/help_format.rs": (
-            "160 embedded owner-approved cards: 150 implemented deterministic kinds",
+            "160 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, and 8 original cards still deferred",
             "does not start a model helper, infer with a language model, download model files, use a network service",
         ),
     }
@@ -206,7 +206,8 @@ def documentation_consistency(audit: Audit) -> None:
     expected_counts = {
         "Embedded owner-approved cards": 160,
         "Implemented deterministic evaluator kinds": 150,
-        "Deferred cards with exact missing facts": 10,
+        "Retired duplicate cards not evaluated": 2,
+        "Deferred cards with exact missing facts": 8,
     }
     for label, expected in expected_counts.items():
         match = re.search(r"\| " + re.escape(label) + r" \| (\d+) \|", coverage)
@@ -218,7 +219,7 @@ def documentation_consistency(audit: Audit) -> None:
         audit.fail("coverage report does not expose the implemented DT16 baseline/purpose inventory")
     if "hygiene row DT17 is done as deferred" not in coverage:
         audit.fail("coverage report does not expose the DT17 done-as-deferred boundary")
-    audit.note("coverage-summary: cards=160 implemented_kinds=150 deferred_original_cards=10")
+    audit.note("coverage-summary: cards=160 implemented_kinds=150 retired_duplicates=2 deferred_original_cards=8")
 
 
 def release_workflow_audit(audit: Audit) -> None:

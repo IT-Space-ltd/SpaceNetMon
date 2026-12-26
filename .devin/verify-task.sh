@@ -715,6 +715,21 @@ if [ "$ID" = "DT23" ]; then
     run_step python3 .devin/check-dt23-budget.py "$ROOT/.devin/verification/dt23-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT24" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::retired_duplicate_cards_remain_embedded_but_are_not_evaluatable -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::batch2_scorecard_factor_cards_positive_negative_and_exact_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_destination_suppresses_t16_t17_t18_for_exact_subdomain_and_case_variants -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::deferred_inventory_contains_exactly_the_fact_blocked_rule_cards -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt24-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt24-budget" || exit 1
+    run_step python3 .devin/check-dt24-budget.py "$ROOT/.devin/verification/dt24-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

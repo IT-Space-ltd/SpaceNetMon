@@ -194,6 +194,36 @@ The DT23 paused open-minus-closed deltas satisfy the row budget because they do 
 
 DT23 uses the existing review worker and review request rather than adding a thread, polling timer, daemon/IPC interface, network access, or continuous filesystem scan. Catalog port metadata is copied only for ports already present in the bounded firewall/scorecard review batch; SX02 history is already batched on scored items; exact feedback/scoped-mark rows are loaded with key-filtered SQLite queries during the same review; and PB-R14 starts metadata-only checks for at most 200 unique program paths under a two-second work-start budget on the review worker. The two-second budget cannot preempt one already-blocking filesystem syscall. `.devin/check-dt23-budget.py` applies the same paused open-minus-closed limits and requires the harness accounting to remain present.
 
+## DT24 duplicate-retirement external verification run
+
+The DT24 verification row reran the same harness at 2026-12-26 03:18:30 UTC against the just-built release binary (SHA-256 `8094e221c8ce3c1b6a887050ff456d19aae6d574c510bc9f4eda4e9a92de97dd`, size 60,673,016 bytes). It passed the harness functional checks and `.devin/check-dt24-budget.py`. It measured:
+
+| DT24 measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 43.902 ms |
+| First populated content marker | 39.024 ms |
+| Final repeated-open visible measurements | 55.948 ms, 55.573 ms |
+| Final repeated-open content measurements | 51.283 ms, 50.911 ms |
+| Re-run click to coverage-database write detection | 0.288 s |
+| Re-run click to visible UI result badge detection | 0.292 s |
+| Whole-process CPU until UI result | 24.0% of one CPU for 0.292 s (about 0.07 CPU seconds) |
+| Scheduler events until UI result | 198.8/s over that short interval |
+| Paused closed-window means | 0.250% CPU, 5.74 scheduler events/s |
+| Paused open-window means | 0.300% CPU, 5.99 scheduler events/s |
+| Paused open-minus-closed delta | +0.050 percentage point, +0.249 scheduler events/s |
+| Repeated populated-open RSS deltas | -6,092 KiB, 0 KiB |
+| Coverage kinds/observations | 14 kinds, 178 observations |
+| Store A status-history rows | 4 |
+| Store B app/port/country/device rows | 8, 10, 0, 4 |
+| Store B network-history logical content | 1,124 bytes |
+| Store C domain/threat rows | 0, 0 |
+| Store C daily-counter logical content | 0 bytes |
+| Baseline logical content | 265,040 bytes |
+| Total assistant logical content | 277,740 bytes (2.65% of the 10 MiB cap) |
+| Physical SQLite including WAL/SHM | 2,149,936 bytes |
+
+The DT24 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. The small positive deltas are whole-process noise-compatible measurements, not proof of new continuous Assistant work: DT24 adds only constant retired-duplicate metadata plus a central finding-construction guard and no event ingestion, database write, thread, polling timer, daemon/IPC call, network access, or review trigger. The harness did not synthesize retired-card findings; retirement and replacement behavior are covered by the focused deterministic tests, while this harness measures continuous-work and local-store shape.
+
 ## Fixture and coverage evidence
 
 The isolated fixture preseeded eight mature synthetic baseline applications with 1,600 destination rows and 2,688 hourly rows, plus twenty stored local-network devices with six open service ports each. GeoIP automatic download and bundled-feed seeding were pre-marked only in the throwaway database so unrelated one-time network/seed work did not contaminate the measurement. The real host's ordinary socket/inventory data was still visible to the copied application, so host applications/devices could legitimately add rows.
@@ -309,6 +339,8 @@ DT21 rolling windows preserve the same architecture. Destination events are obse
 DT22 Store C preserves the same architecture. DNS rows are observed only inside the existing adblock-status path and outbound rows only inside the existing bounded connection-alert classification path; inbound rows use existing firewall blocked-history status rows already received by the firewall worker. No daemon/IPC interface, thread, polling timer, network scan, or review trigger is added. Pending fixed-key rows flush at most once per 60 seconds in one SQLite transaction, with a shutdown flush; learning-off discards pending rows immediately while existing rows age out normally. The DT22 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt22-budget`; `.devin/check-dt22-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. The focused library-only release test prints `DT22_HOT_PATH` timing/allocation evidence for repeated query and threat-counter observation; implementation documentation must not substitute numbers for that external evidence.
 
 DT23 fact plumbing preserves the same architecture. It adds no background scan or periodic filesystem pass: catalog metadata is batch-filtered from the already loaded offline catalog, score history is reused from the existing scored-item batch, feedback/scoped-mark timestamps are loaded only for keys in the current review, and program-path metadata checks run once per review on the existing worker under explicit path-count/time bounds. Unsupported platforms, removable/UNC/non-fixed paths, permission errors, cap overflow, and budget exhaustion are explicit unknown/excluded evidence rather than positive findings.
+
+DT24 duplicate retirement preserves the same architecture. It adds two constant metadata pairs and a central lookup guard in the existing finding-construction path; the byte-locked retired cards remain embedded data but are not evaluatable finding kinds. It adds no SQLite table or write, event ingestion, thread, polling timer, daemon/IPC interface, network scan, or review trigger. The DT24 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt24-budget`; `.devin/check-dt24-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. No separate hot-path microbenchmark is meaningful for this row because no network-event hot path changed.
 
 ## Interpretation limits
 

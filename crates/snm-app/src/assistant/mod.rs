@@ -79,10 +79,11 @@ pub use playbooks::{
     PLAYBOOK_SCHEMA_VERSION, PlaybookAdjust, PlaybookCard, PlaybookConfidenceFactRule,
     PlaybookEvidenceGroup, PlaybookEvidenceStrength, PlaybookGroup, PlaybookLoadError,
     PlaybookReference, PlaybookRenderError, PlaybookSet, PlaybookValidationIssue,
-    RenderedPlaybookCard, STARTING_PLAYBOOK_COUNT, STARTING_PLAYBOOK_IDS,
-    SUGGESTED_OPTION_KEEP_WATCHING, SUGGESTED_OPTION_MUTE_APP, embedded_playbooks,
-    is_known_adjust_target, load_playbook_cards_json, playbook_reference_for_finding,
-    render_playbook_card, stable_rendered_output,
+    RETIRED_DUPLICATE_PLAYBOOKS, RenderedPlaybookCard, STARTING_PLAYBOOK_COUNT,
+    STARTING_PLAYBOOK_IDS, SUGGESTED_OPTION_KEEP_WATCHING, SUGGESTED_OPTION_MUTE_APP,
+    embedded_playbooks, is_known_adjust_target, load_playbook_cards_json,
+    playbook_reference_for_finding, render_playbook_card, retired_duplicate_replacement,
+    stable_rendered_output,
 };
 pub use program_files::{
     ProgramFileState, ProgramPathCheckReport, append_program_file_facts, check_rule_program_paths,

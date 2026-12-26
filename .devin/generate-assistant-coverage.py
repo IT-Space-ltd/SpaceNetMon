@@ -20,6 +20,7 @@ CATALOG_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/catalog-card
 BASELINE_PURPOSE_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json"
 RULES_PATH = ROOT / "crates/snm-app/src/assistant/rules_policy.rs"
 THREATS_PATH = ROOT / "crates/snm-app/src/assistant/threats_dns_network_tls.rs"
+PLAYBOOKS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/mod.rs"
 CATALOG_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/catalog.rs"
 BASELINE_PURPOSE_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/baseline_purpose.rs"
 STORE_PATH = ROOT / "crates/snm-app/src/assistant/store.rs"
@@ -51,14 +52,21 @@ EXPECTED_BASELINE_PURPOSE_IDS = ["PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03
 EXPECTED_DEFERRED = {
     "PB-R16",
     "PB-T04",
-    "PB-T08",
-    "PB-T11",
     "PB-D04",
     "PB-D05",
     "PB-D08",
     "PB-L01",
     "PB-L02",
     "PB-L03",
+}
+
+
+# Owner canonical decision 2026-12-25: the retired card points to the kept
+# implemented duplicate, never the reverse. Retired cards remain embedded
+# byte-locked data but are not evaluatable finding kinds.
+RETIRED_DUPLICATES = {
+    "PB-T08": "PB-T16",
+    "PB-T11": "PB-T23",
 }
 
 
@@ -123,6 +131,25 @@ def u64_constant(source: str, name: str) -> int:
     raise ValueError(f"missing u64 constant {name}")
 
 
+def source_retired_duplicates(source: str) -> dict[str, str]:
+    match = re.search(
+        r"pub const RETIRED_DUPLICATE_PLAYBOOKS: &\[\(&str, &str\)\] =\s*&\[(?P<body>.*?)\];",
+        source,
+        re.S,
+    )
+    if not match:
+        raise ValueError("missing RETIRED_DUPLICATE_PLAYBOOKS metadata in playbooks/mod.rs")
+    pairs = re.findall(
+        r'\("(PB-[A-Z]\d+)",\s*"(PB-[A-Z]\d+)"\)', match.group("body")
+    )
+    retired = dict(pairs)
+    if retired != RETIRED_DUPLICATES:
+        raise ValueError(f"retired duplicate metadata mismatch: {retired}")
+    if "if retired_duplicate_replacement(kind.as_str()).is_some() {" not in source:
+        raise ValueError("playbook_reference_for_finding lacks the retired-duplicate guard")
+    return retired
+
+
 def load_cards(path: Path, name: str) -> list[dict]:
     cards_json = json.loads(path.read_text(encoding="utf-8"))
     cards = cards_json.get("cards")
@@ -131,7 +158,9 @@ def load_cards(path: Path, name: str) -> list[dict]:
     return cards
 
 
-def load_inputs() -> tuple[list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str]:
+def load_inputs() -> tuple[
+    list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str, str
+]:
     cards = load_cards(CARDS_PATH, "cards.json")
     catalog_cards = load_cards(CATALOG_CARDS_PATH, "catalog-cards.json")
     baseline_purpose_cards = load_cards(BASELINE_PURPOSE_CARDS_PATH, "baseline-purpose-cards.json")
@@ -150,6 +179,7 @@ def load_inputs() -> tuple[list[dict], list[dict], list[dict], dict[str, list[st
         STORE_PATH.read_text(encoding="utf-8")
         + BASELINE_PATH.read_text(encoding="utf-8")
         + NETWORK_HISTORY_PATH.read_text(encoding="utf-8"),
+        PLAYBOOKS_PATH.read_text(encoding="utf-8"),
     )
 
 
@@ -159,7 +189,9 @@ def validate(
     baseline_purpose_cards: list[dict],
     deferred: dict[str, list[str]],
     production: str,
+    playbooks_source: str,
 ) -> None:
+    source_retired_duplicates(playbooks_source)
     ids = [card.get("id") for card in cards]
     if len(ids) != 150 or len(set(ids)) != 150 or any(not isinstance(x, str) for x in ids):
         raise ValueError(f"original embedded inventory must contain exactly 150 unique string ids, got {len(ids)}")
@@ -193,10 +225,21 @@ def validate(
     unknown = sorted(set(deferred) - set(ids))
     if unknown:
         raise ValueError(f"deferred ids are not original embedded cards: {unknown}")
+    if set(deferred) & set(RETIRED_DUPLICATES):
+        raise ValueError("retired duplicate cards must not remain in the deferred inventory")
+    for retired, replacement in RETIRED_DUPLICATES.items():
+        if retired not in all_ids:
+            raise ValueError(f"retired card {retired} is missing from the embedded inventory")
+        if replacement not in all_ids:
+            raise ValueError(f"replacement card {replacement} is missing from the embedded inventory")
+        if replacement in deferred or replacement in RETIRED_DUPLICATES:
+            raise ValueError(f"replacement card {replacement} is not an implemented active card")
     not_in_production = [
         card_id
         for card_id in all_ids
-        if card_id not in deferred and card_id not in production
+        if card_id not in deferred
+        and card_id not in RETIRED_DUPLICATES
+        and card_id not in production
     ]
     if not_in_production:
         raise ValueError(
@@ -216,6 +259,7 @@ def generate() -> str:
         catalog_production,
         baseline_purpose_production,
         bounded_source,
+        playbooks_source,
     ) = load_inputs()
     production = (
         rules_production
@@ -226,7 +270,14 @@ def generate() -> str:
         + "\n"
         + baseline_purpose_production
     )
-    validate(cards, catalog_cards, baseline_purpose_cards, deferred, production)
+    validate(
+        cards,
+        catalog_cards,
+        baseline_purpose_cards,
+        deferred,
+        production,
+        playbooks_source,
+    )
 
     baseline_destinations = usize_constant(
         BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_MAX_DESTINATIONS_PER_APP"
@@ -328,7 +379,8 @@ def generate() -> str:
         letter = card_id[3]
         group = GROUPS[letter]
         is_deferred = card_id in deferred
-        status = "deferred" if is_deferred else "implemented"
+        is_retired = card_id in RETIRED_DUPLICATES
+        status = "retired-duplicate" if is_retired else "deferred" if is_deferred else "implemented"
         counts[status] += 1
         group_counts[group][status] += 1
         if letter == "C":
@@ -347,14 +399,19 @@ def generate() -> str:
                 "title": str(card.get("title", "")),
                 "status": status,
                 "missing": deferred.get(card_id, []),
+                "replacement": RETIRED_DUPLICATES.get(card_id),
             }
         )
 
     implemented = counts["implemented"]
+    retired_count = counts["retired-duplicate"]
     deferred_count = counts["deferred"]
     total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
-    if (implemented, deferred_count, total_cards) != (150, 10, 160):
-        raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}/{total_cards}")
+    if (implemented, retired_count, deferred_count, total_cards) != (150, 2, 8, 160):
+        raise ValueError(
+            "unexpected coverage count "
+            f"{implemented}/{retired_count}/{deferred_count}/{total_cards}"
+        )
 
     input_hashes = [
         (CARDS_PATH, "original embedded playbook cards"),
@@ -364,6 +421,7 @@ def generate() -> str:
         (THREATS_PATH, "threats/DNS/network/TLS evaluator and deferred inventory"),
         (CATALOG_EVALUATOR_PATH, "catalog evaluator"),
         (BASELINE_PURPOSE_EVALUATOR_PATH, "baseline/purpose evaluator"),
+        (PLAYBOOKS_PATH, "embedded inventory and retired-duplicate evaluation guard"),
         (STORE_PATH, "local coverage/store bound"),
         (BASELINE_PATH, "normal-behaviour baseline bound"),
         (STATUS_HISTORY_PATH, "Store A status-history bound"),
@@ -396,24 +454,44 @@ def generate() -> str:
             "|---|---:|",
             f"| Embedded owner-approved cards | {total_cards} |",
             f"| Implemented deterministic evaluator kinds | {implemented} |",
+            f"| Retired duplicate cards not evaluated | {retired_count} |",
             f"| Deferred cards with exact missing facts | {deferred_count} |",
             f"| Implemented-card coverage of the embedded inventory | {implemented / total_cards * 100:.1f}% |",
             "",
-            "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
+            "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
             "",
-            "| Finding group | Implemented | Deferred | Total |",
-            "|---|---:|---:|---:|",
+            "| Finding group | Implemented | Retired duplicates | Deferred | Total |",
+            "|---|---:|---:|---:|---:|",
         ]
     )
     for group in ("Rules", "Threats", "DNS", "Network", "TLS", "Catalog", "Baseline", "Purpose"):
         values = group_counts[group]
-        total = values["implemented"] + values["deferred"]
-        lines.append(f"| {group} | {values['implemented']} | {values['deferred']} | {total} |")
+        total = values["implemented"] + values["retired-duplicate"] + values["deferred"]
+        lines.append(
+            f"| {group} | {values['implemented']} | {values['retired-duplicate']} | {values['deferred']} | {total} |"
+        )
 
     lines.extend(
         [
             "",
             "The Protocol and Hygiene groups intentionally have zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. Protocol and Hygiene are not silently counted as either implemented or deferred playbook coverage, and their Settings checkboxes remain honest no-ops until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.",
+            "",
+            "## Retired duplicate cards",
+            "",
+            "The owner canonical decision is retirement from the original card to the implemented batch-2 duplicate: PB-T08 → PB-T16 and PB-T11 → PB-T23. The retired rows remain in the embedded inventory only because the owner-approved `cards.json` and golden renders are byte-locked; `playbook_reference_for_finding` refuses those ids, so they are not evaluatable finding kinds.",
+            "",
+            "| Retired card | Title | Kept implemented duplicate |",
+            "|---|---|---|",
+        ]
+    )
+    for row in rows:
+        if row["status"] == "retired-duplicate":
+            lines.append(
+                f"| {row['id']} | {markdown_cell(row['title'])} | {row['replacement']} |"
+            )
+
+    lines.extend(
+        [
             "",
             "## Deferred cards and exact missing facts",
             "",
@@ -432,7 +510,7 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are 10 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the truthful inventory is 150 implemented, 2 retired, and 8 deferred.",
             "",
             "## Runtime coverage data boundary",
             "",
@@ -460,12 +538,15 @@ def generate() -> str:
             "",
             "## Complete card inventory",
             "",
-            "| Card | Group | Series | Title | Status | Missing facts when deferred |",
+            "| Card | Group | Series | Title | Status | Missing facts or retirement pointer |",
             "|---|---|---|---|---|---|",
         ]
     )
     for row in rows:
-        missing = "<br>".join(markdown_cell(fact) for fact in row["missing"]) or "—"
+        missing = "<br>".join(markdown_cell(fact) for fact in row["missing"])
+        if row["replacement"] is not None:
+            missing = f"retired duplicate of {row['replacement']}"
+        missing = missing or "—"
         lines.append(
             "| {id} | {group} | {series} | {title} | {status} | {missing} |".format(
                 id=row["id"],
