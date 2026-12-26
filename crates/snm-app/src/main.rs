@@ -6648,10 +6648,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let tx = adblock_tx.clone();
         let weak = app.as_weak();
         move || {
-            if let Some(app) = weak.upgrade() {
-                if !app.get_daemon_service_installed() {
-                    return;
-                }
+            if let Some(app) = weak.upgrade()
+                && !app.get_daemon_service_installed()
+            {
+                return;
             }
             if ADBLOCK_INSTALL_RUNNING
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
