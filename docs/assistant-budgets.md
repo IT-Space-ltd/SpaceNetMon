@@ -1,6 +1,6 @@
 # Assistant deterministic budget evidence
 
-This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, the DT22 Store C measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, the DT22 Store C measurement, the DT23 fact-plumbing measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
 
 ## Reproduction
 
@@ -161,6 +161,39 @@ The Store C hot-path release evidence passed with exact output `DT22_HOT_PATH ex
 
 DT22 daily counters intentionally use the same harness rather than a new performance thread or compile-time claim. The harness store summary counts `assistant_domain_daily` and `assistant_threat_daily` and includes their logical bytes in `daily_counter_logical_bytes` plus total `logical_size_bytes`. `.devin/check-dt22-budget.py` applies the owner-required paused open-minus-closed limits and fails if Store C accounting is absent. The focused library-only release test runs with `--no-default-features` so Cargo does not pull the generated `snm-app-ui` crate into a Store C measurement that never uses it; no `cfg(feature)` code exists in `snm-app`, so the measured daily-counter implementation is the same production code used by the normal default-feature application build.
 
+
+## DT23 fact-plumbing external verification run
+
+The DT23 verification row reran the same harness at 2026-12-26 02:28:02 UTC against the just-built release binary (SHA-256 `3498629fddab0cb3bef2617c39bd9b48641943ee54f8b1d4ad9e53a3234c9b92`, size 60,671,608 bytes). It passed the harness functional checks and `.devin/check-dt23-budget.py`. It measured:
+
+| DT23 measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 59.304 ms |
+| First populated content marker | 54.646 ms |
+| Final repeated-open visible measurements | 54.366 ms, 58.944 ms |
+| Final repeated-open content measurements | 49.429 ms, 54.392 ms |
+| Re-run click to coverage-database write detection | 0.288 s |
+| Re-run click to visible UI result badge detection | 0.299 s |
+| Whole-process CPU until UI result | 63.6% of one CPU for 0.299 s (about 0.19 CPU seconds) |
+| Scheduler events until UI result | 107.1/s over that short interval |
+| Paused closed-window means | 0.300% CPU, 5.44 scheduler events/s |
+| Paused open-window means | 0.250% CPU, 5.04 scheduler events/s |
+| Paused open-minus-closed delta | -0.050 percentage point, -0.400 scheduler events/s |
+| Repeated populated-open RSS deltas | 0 KiB, 0 KiB |
+| Coverage kinds/observations | 14 kinds, 178 observations |
+| Store A status-history rows | 4 |
+| Store B app/port/country/device rows | 7, 8, 0, 4 |
+| Store B network-history logical content | 961 bytes |
+| Store C domain/threat rows | 0, 0 |
+| Store C daily-counter logical content | 0 bytes |
+| Baseline logical content | 264,650 bytes |
+| Total assistant logical content | 277,187 bytes (2.64% of the 10 MiB cap) |
+| Physical SQLite including WAL/SHM | 2,133,456 bytes |
+
+The DT23 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. The negative deltas are noise-compatible evidence of no visible new continuous Assistant work, not proof of a zero-cost counterfactual. As with earlier rows, whole-process CPU/RSS includes ordinary UI and application work and cannot isolate Assistant-only kernel cost. The fixture did not synthesize PB-R14/PB-T09/PB-T12 findings, so this harness measures continuous-work/store shape rather than claiming runtime positive coverage for those evaluators; their positive and negative behavior is covered by the focused deterministic tests.
+
+DT23 uses the existing review worker and review request rather than adding a thread, polling timer, daemon/IPC interface, network access, or continuous filesystem scan. Catalog port metadata is copied only for ports already present in the bounded firewall/scorecard review batch; SX02 history is already batched on scored items; exact feedback/scoped-mark rows are loaded with key-filtered SQLite queries during the same review; and PB-R14 starts metadata-only checks for at most 200 unique program paths under a two-second work-start budget on the review worker. The two-second budget cannot preempt one already-blocking filesystem syscall. `.devin/check-dt23-budget.py` applies the same paused open-minus-closed limits and requires the harness accounting to remain present.
+
 ## Fixture and coverage evidence
 
 The isolated fixture preseeded eight mature synthetic baseline applications with 1,600 destination rows and 2,688 hourly rows, plus twenty stored local-network devices with six open service ports each. GeoIP automatic download and bundled-feed seeding were pre-marked only in the throwaway database so unrelated one-time network/seed work did not contaminate the measurement. The real host's ordinary socket/inventory data was still visible to the copied application, so host applications/devices could legitimately add rows.
@@ -274,6 +307,8 @@ DT20 Store B preserves the same architecture. Connection rows are observed only 
 DT21 rolling windows preserve the same architecture. Destination events are observed only inside the existing collector snapshot path while learning is enabled; no SQLite write, flush, thread, polling timer, daemon/IPC call, network scan, or review trigger is added. The review request carries one bounded snapshot to the existing review worker and PB-T07 evaluates that snapshot once per review. The T04 minute-counter primitive is memory-only and deliberately not wired to aggregate blocked-history rows, so DT21 adds no database write path at all. The DT21 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt21-budget`; `.devin/check-dt21-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. The focused library-only release test prints `DT21_HOT_PATH` timing/allocation evidence for repeated rolling-window observation, bounded new-connection churn, and repeated blocked-minute increments; implementation documentation must not substitute numbers for that external evidence.
 
 DT22 Store C preserves the same architecture. DNS rows are observed only inside the existing adblock-status path and outbound rows only inside the existing bounded connection-alert classification path; inbound rows use existing firewall blocked-history status rows already received by the firewall worker. No daemon/IPC interface, thread, polling timer, network scan, or review trigger is added. Pending fixed-key rows flush at most once per 60 seconds in one SQLite transaction, with a shutdown flush; learning-off discards pending rows immediately while existing rows age out normally. The DT22 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt22-budget`; `.devin/check-dt22-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. The focused library-only release test prints `DT22_HOT_PATH` timing/allocation evidence for repeated query and threat-counter observation; implementation documentation must not substitute numbers for that external evidence.
+
+DT23 fact plumbing preserves the same architecture. It adds no background scan or periodic filesystem pass: catalog metadata is batch-filtered from the already loaded offline catalog, score history is reused from the existing scored-item batch, feedback/scoped-mark timestamps are loaded only for keys in the current review, and program-path metadata checks run once per review on the existing worker under explicit path-count/time bounds. Unsupported platforms, removable/UNC/non-fixed paths, permission errors, cap overflow, and budget exhaustion are explicit unknown/excluded evidence rather than positive findings.
 
 ## Interpretation limits
 

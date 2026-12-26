@@ -22,6 +22,15 @@ pub const RULE_EXPIRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 /// Status facts retain enough expiry rows for the widest High-sensitivity
 /// window; evaluators apply the actual scaled window at review time.
 pub const RULE_EXPIRY_FACT_COLLECTION_WINDOW_MS: i64 = RULE_EXPIRY_WINDOW_MS * 2;
+/// Review-worker filesystem metadata checks are bounded independently of
+/// detection sensitivity: the caps protect worst-case work and are not firing
+/// thresholds.
+pub const RULE_PROGRAM_METADATA_MAX_PATHS: usize = 200;
+pub const RULE_PROGRAM_METADATA_BUDGET_MS: u64 = 2_000;
+/// Score history is stored once per UTC day. This is the normal minimum age
+/// for the conservative end-of-day proof that a previous band entry is at
+/// least 24 hours old; sensitivity scales it like other firing-age thresholds.
+pub const SCORE_WORSE_PREVIOUS_MIN_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 pub const LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD: i64 = 3;
 
 pub const STALE_LIST_OLDER_THAN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
@@ -149,5 +158,8 @@ mod tests {
         assert_eq!(APP_PORT_HISTORY_MIN_AGE_MS, 14 * 24 * 60 * 60 * 1000);
         assert_eq!(APP_PORT_FIRST_USE_WINDOW_MS, 24 * 60 * 60 * 1000);
         assert_eq!(APP_PORT_INACTIVITY_WINDOW_MS, 30 * 24 * 60 * 60 * 1000);
+        assert_eq!(RULE_PROGRAM_METADATA_MAX_PATHS, 200);
+        assert_eq!(RULE_PROGRAM_METADATA_BUDGET_MS, 2_000);
+        assert_eq!(SCORE_WORSE_PREVIOUS_MIN_AGE_MS, 24 * 60 * 60 * 1000);
     }
 }

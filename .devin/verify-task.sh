@@ -692,6 +692,29 @@ if [ "$ID" = "DT22" ]; then
     run_step python3 .devin/check-dt22-budget.py "$ROOT/.devin/verification/dt22-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT23" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::program_files::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r14_missing_program_positive_negative_missing_fact_and_sensitivity_matrix -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::deferred_inventory_contains_exactly_the_fact_blocked_rule_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t09_plaintext_positive_exact_negatives_updater_local_and_missing_catalog -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t12_score_worse_positive_band_direction_age_boundary_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t12_looks_fine_after_history_entry_suppresses_item_and_scoped_marks -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_t09_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_r14_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_t12_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt23-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt23-budget" || exit 1
+    run_step python3 .devin/check-dt23-budget.py "$ROOT/.devin/verification/dt23-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

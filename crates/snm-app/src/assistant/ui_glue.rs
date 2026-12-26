@@ -2,7 +2,8 @@ use super::baseline_purpose::{BaselinePurposeEvalContext, evaluate_baseline_purp
 use super::catalog::{CatalogEvalContext, evaluate_catalog};
 use super::evidence::{evidence_lines_for_card, present_evidence};
 use super::facts::{
-    FactCollectorInput, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
+    FactCollectorInput, FactSnapshot, FactSource, FactValue, UnixMillis, collect_facts,
+    sanitize_fact_text,
 };
 use super::findings::{Finding, Severity};
 use super::glossary::{markdown_escape_plain, merge_glossary_term_ids};
@@ -72,6 +73,10 @@ pub struct AssistantReviewRequest {
     /// Bounded in-memory rolling connection-window snapshot captured on the
     /// existing collector tick. No daemon IPC or database table is involved.
     pub rolling_windows: Option<super::rolling_windows::RollingWindowsSnapshot>,
+    /// Relevant offline catalog port rows copied from the already loaded
+    /// UI-owned catalog. `None` means catalog evidence is unavailable; an
+    /// empty batch means the catalog is available but no row exists.
+    pub catalog_port_metadata: Option<super::facts::CatalogPortMetadataBatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,6 +431,42 @@ fn run_review_with_uptime(
             None
         }
     };
+    let scorecard_item_keys = scorecard_items
+        .iter()
+        .map(|item| item.item_key.clone())
+        .filter(|key| !key.is_empty())
+        .collect::<BTreeSet<_>>();
+    let scorecard_mark_keys = scorecard_items
+        .iter()
+        .flat_map(|item| [item.app_key.clone(), item.host_key.clone()])
+        .filter(|key| !key.is_empty())
+        .collect::<BTreeSet<_>>();
+    let scorecard_feedback = match crate::scorecard::try_load_feedback_decisions_for_items(
+        db,
+        scorecard_item_keys.iter().map(String::as_str),
+    ) {
+        Ok(rows) => Some(rows),
+        Err(error) => {
+            errors.push(format!(
+                "could not load scorecard feedback timestamps: {error}"
+            ));
+            None
+        }
+    };
+    let scorecard_marks = match crate::scorecard::try_load_marks_for_keys(
+        db,
+        scorecard_mark_keys.iter().map(String::as_str),
+    ) {
+        Ok(rows) => Some(rows),
+        Err(error) => {
+            errors.push(format!("could not load scorecard scoped marks: {error}"));
+            None
+        }
+    };
+    let program_path_report = request
+        .firewall_status
+        .as_ref()
+        .map(|status| super::program_files::check_rule_program_paths(&status.rules));
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -439,12 +480,31 @@ fn run_review_with_uptime(
             network_history: network_history.as_ref(),
             daily_counters: daily_counters.as_ref(),
             rolling_windows: request.rolling_windows.as_ref(),
+            catalog_port_metadata: request.catalog_port_metadata.as_ref(),
+            scorecard_feedback: scorecard_feedback.as_ref(),
+            scorecard_marks: scorecard_marks.as_deref(),
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
             ),
         },
         collected_at,
     );
+    let mut facts = snapshot.facts;
+    let mut unavailable_sources = snapshot.unavailable_sources;
+    if let (Some(status), Some(report)) = (
+        request.firewall_status.as_ref(),
+        program_path_report.as_ref(),
+    ) {
+        super::program_files::append_program_file_facts(
+            &mut facts,
+            &status.rules,
+            report,
+            collected_at,
+        );
+    } else {
+        unavailable_sources.push(FactSource::ProgramFileMetadata);
+    }
+    let snapshot = FactSnapshot::new(collected_at, facts, unavailable_sources);
     let prior_first_seen = match store::finding_first_seen_map(db) {
         Ok(map) => map,
         Err(error) => {
@@ -662,13 +722,16 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::NetworkInventory => Some("network inventory"),
         FactSource::Baseline => Some("local baseline"),
         FactSource::CatalogPurpose => Some("domain-purpose catalog"),
+        FactSource::CatalogPortMetadata => Some("catalog port metadata"),
         FactSource::TlsInspectionStatus
         | FactSource::DaemonStatus
         | FactSource::DaemonAudit
         | FactSource::StatusHistory
         | FactSource::NetworkHistory
         | FactSource::DailyCounters
-        | FactSource::RollingWindows => None,
+        | FactSource::RollingWindows
+        | FactSource::ProgramFileMetadata
+        | FactSource::ScorecardFeedback => None,
     }
 }
 
@@ -1299,6 +1362,22 @@ mod tests {
         }
     }
 
+    fn present_risky_program(test_name: &str) -> (String, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "snm-dt23-ui-{test_name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let directory = root.join("opt").join("risky");
+        std::fs::create_dir_all(&directory).expect("create temporary rule-program directory");
+        let file = directory.join("risky.app");
+        std::fs::write(&file, b"fixture").expect("create temporary rule-program fixture");
+        (file.to_string_lossy().into_owned(), root)
+    }
+
     fn quiet_firewall_status(rules: Vec<snm_core::FirewallRule>) -> snm_core::FirewallDaemonStatus {
         snm_core::FirewallDaemonStatus {
             enabled: true,
@@ -1325,6 +1404,7 @@ mod tests {
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
             rolling_windows: None,
+            catalog_port_metadata: None,
         }
     }
 
@@ -1446,6 +1526,7 @@ mod tests {
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
             rolling_windows: None,
+            catalog_port_metadata: None,
         }
     }
 
@@ -1618,8 +1699,9 @@ mod tests {
     #[test]
     fn persisted_app_mute_suppresses_related_rule_findings_in_review() {
         let db = Db::open_in_memory().expect("in-memory database opens");
+        let (program_path, fixture_root) = present_risky_program("mute-review");
         let mut rule = broad_allow_rule();
-        rule.program = Some("/opt/risky/risky.app".to_string());
+        rule.program = Some(program_path);
         rule.program_sha256 = Some("a".repeat(64));
         let status = quiet_firewall_status(vec![rule]);
         let baseline = run_review(&db, &manual_firewall_review_request(status.clone()));
@@ -1644,6 +1726,7 @@ mod tests {
         assert_eq!(muted.total_findings, 0);
         assert_eq!(muted.dismissed_findings, 1);
         assert!(muted.findings.is_empty());
+        let _ = std::fs::remove_dir_all(fixture_root);
     }
 
     #[test]
@@ -1999,6 +2082,18 @@ mod tests {
         assert_eq!(
             user_visible_source_label(FactSource::NetworkInventory),
             Some("network inventory")
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::CatalogPortMetadata),
+            Some("catalog port metadata")
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::ProgramFileMetadata),
+            None
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::ScorecardFeedback),
+            None
         );
         assert_eq!(user_visible_source_label(FactSource::DaemonAudit), None);
         assert_eq!(user_visible_source_label(FactSource::DaemonStatus), None);
@@ -2860,6 +2955,326 @@ mod tests {
         );
     }
 
+    fn dt23_catalog_batch() -> super::super::facts::CatalogPortMetadataBatch {
+        let mut rows = BTreeMap::new();
+        rows.insert(
+            80,
+            crate::catalog::CatalogPortMetadata {
+                port: 80,
+                protocols: "tcp".into(),
+                purpose: "web".into(),
+                cleartext: true,
+                usually_internal: false,
+                note: "fixture".into(),
+                source_type: "fixture".into(),
+                source_ref: "fixture".into(),
+            },
+        );
+        super::super::facts::CatalogPortMetadataBatch {
+            rows,
+            omitted_port_count: 0,
+        }
+    }
+
+    fn dt23_t09_review_request() -> AssistantReviewRequest {
+        let mut item = informational_catalog_item();
+        item.ports = vec![80];
+        item.service = "http".into();
+        item.catalog_category = String::new();
+        item.catalog_entry_name = String::new();
+        item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_protected_path = false;
+        item.catalog_file_name_match = false;
+        item.catalog_dual_use = false;
+        item.catalog_install_folders = Vec::new();
+        item.catalog_location_hint_count = 0;
+        item.catalog_unresolved_location_hint_count = 0;
+        let mut request = manual_catalog_review_request(item);
+        request.catalog_port_metadata = Some(dt23_catalog_batch());
+        request
+    }
+
+    #[test]
+    fn dt23_t09_review_render_dismissal_mute_and_group_are_honoured() {
+        let request = dt23_t09_review_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-T09|"))
+            .expect("T09 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "Example App is talking to cdn.example.com without encryption on port 80."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("example"));
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key,
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let dismissed = run_review(&db, &request);
+        assert!(
+            !dismissed
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T09|")),
+            "an exact persistent dismissal hides the finding"
+        );
+
+        let muted_db = Db::open_in_memory().expect("second in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "example".into(),
+                display: "Example App".into(),
+                created: 1,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T09|")),
+            "the exact normalized application mute hides T09"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("third in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T09|")),
+            "disabled Threats group suppresses T09 before persistence"
+        );
+    }
+
+    fn dt23_missing_program_request() -> (AssistantReviewRequest, String) {
+        let program_path = std::env::temp_dir()
+            .join(format!(
+                "snm-dt23-ui-missing-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ))
+            .join("missing.app")
+            .to_string_lossy()
+            .into_owned();
+        let mut rule = broad_allow_rule();
+        rule.program = Some(program_path.clone());
+        rule.remote_host = Some("example.com".into());
+        rule.remote_port = Some(443);
+        rule.protocol = Some("tcp".into());
+        rule.user = Some("test-user".into());
+        rule.program_sha256 = Some("a".repeat(64));
+        rule.group = "User rules".into();
+        (
+            manual_firewall_review_request(quiet_firewall_status(vec![rule])),
+            program_path,
+        )
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn dt23_r14_review_render_dismissal_mute_and_group_are_honoured() {
+        let (request, program_path) = dt23_missing_program_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-R14|"))
+            .expect("R14 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            format!(
+                "The rule broad-allow is for a program that cannot be found at {program_path}."
+            )
+        );
+        let mute_key = view.app_mute_key.clone().expect("rule program identity");
+        assert_eq!(
+            mute_key,
+            super::super::mute::canonical_app_mute_key(&program_path)
+        );
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key,
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let dismissed = run_review(&db, &request);
+        assert!(
+            !dismissed
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R14|")),
+            "an exact persistent dismissal hides R14"
+        );
+
+        let muted_db = Db::open_in_memory().expect("second in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: mute_key,
+                display: "missing.app".into(),
+                created: 1,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R14|")),
+            "the exact normalized program mute hides R14"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("third in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Rules,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R14|")),
+            "disabled Rules group suppresses R14 before persistence"
+        );
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[test]
+    fn dt23_r14_is_unavailable_on_unsupported_platforms() {
+        let (request, _) = dt23_missing_program_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let result = run_review(&db, &request);
+        assert!(
+            !result
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-R14|")),
+            "unsupported platforms must not guess fixed-local filesystem evidence"
+        );
+    }
+
+    fn dt23_t12_review_request() -> AssistantReviewRequest {
+        let mut item = informational_catalog_item();
+        item.catalog_category = String::new();
+        item.catalog_entry_name = String::new();
+        item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_protected_path = false;
+        item.catalog_file_name_match = false;
+        item.catalog_dual_use = false;
+        item.catalog_install_folders = Vec::new();
+        item.catalog_location_hint_count = 0;
+        item.catalog_unresolved_location_hint_count = 0;
+        item.result.attention_score = 70;
+        item.result.band = crate::scorecard::ScoreBand::Review;
+        let current_day = now_unix_millis().div_euclid(24 * 60 * 60 * 1000);
+        item.history = vec![crate::scorecard::ScoreHistoryPoint {
+            day: current_day - 3,
+            score: 20,
+            band: crate::scorecard::ScoreBand::Low,
+        }];
+        manual_catalog_review_request(item)
+    }
+
+    #[test]
+    fn dt23_t12_review_render_dismissal_mute_and_group_are_honoured() {
+        let request = dt23_t12_review_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-T12|"))
+            .expect("T12 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "The score of Example App to cdn.example.com went from 20 to 70."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("example"));
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key,
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let dismissed = run_review(&db, &request);
+        assert!(
+            !dismissed
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T12|")),
+            "an exact persistent dismissal hides T12"
+        );
+
+        let muted_db = Db::open_in_memory().expect("second in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "example".into(),
+                display: "Example App".into(),
+                created: 1,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T12|")),
+            "the exact normalized application mute hides T12"
+        );
+
+        let grouped_db = Db::open_in_memory().expect("third in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &grouped_db,
+            super::super::settings::AssistantFindingGroup::Threats,
+            false,
+        );
+        let grouped = run_review(&grouped_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-T12|")),
+            "disabled Threats group suppresses T12 before persistence"
+        );
+    }
+
     fn dt21_review_request(count: usize) -> AssistantReviewRequest {
         let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
         request.rolling_windows = Some(dt21_rolling_snapshot(count, 10 * 60 * 1000));
@@ -3123,8 +3538,9 @@ mod tests {
     #[test]
     fn finding_group_checkbox_filters_evaluator_emission_before_persistence() {
         let db = Db::open_in_memory().expect("in-memory database opens");
+        let (program_path, fixture_root) = present_risky_program("group-filter");
         let mut rule = broad_allow_rule();
-        rule.program = Some("/opt/risky/risky.app".to_string());
+        rule.program = Some(program_path);
         rule.program_sha256 = Some("a".repeat(64));
         let status = quiet_firewall_status(vec![rule]);
         let baseline = run_review(&db, &manual_firewall_review_request(status.clone()));
@@ -3181,6 +3597,7 @@ mod tests {
             unrelated_group.active_findings, 1,
             "disabling an unrelated group leaves Rules findings untouched"
         );
+        let _ = std::fs::remove_dir_all(fixture_root);
     }
 
     #[test]

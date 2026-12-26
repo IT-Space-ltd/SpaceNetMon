@@ -71,7 +71,7 @@ pub struct CatalogPortMetadata {
 }
 
 impl CatalogPortMetadata {
-    fn supports_protocol(&self, protocol: &str) -> bool {
+    pub fn supports_protocol(&self, protocol: &str) -> bool {
         match self.protocols.as_str() {
             "tcp+udp" => matches!(protocol, "tcp" | "udp"),
             exact => exact == protocol,

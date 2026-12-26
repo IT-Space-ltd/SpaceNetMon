@@ -8,7 +8,9 @@ use crate::capture::ByteCounts;
 use crate::db::{Db, analyze_tables_after_clear};
 use crate::identify::normalize_exe_name_limited;
 use crate::models::Connection;
-use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
+use rusqlite::{
+    Connection as SqliteConnection, OptionalExtension, Transaction, params, params_from_iter,
+};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -108,6 +110,12 @@ pub enum ScorecardFeedbackSource {
     Item,
     App,
     Destination,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScorecardFeedbackDecision {
+    pub label: i32,
+    pub ts: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -832,9 +840,9 @@ pub fn remove_mark(db: &Db, scope: ScorecardMarkScope, key: &str) -> bool {
     .is_ok()
 }
 
-pub fn load_marks(db: &Db) -> Vec<ScorecardMark> {
+pub fn try_load_marks(db: &Db) -> rusqlite::Result<Vec<ScorecardMark>> {
     db.with_connection(|conn| {
-        let result = (|| -> rusqlite::Result<Vec<ScorecardMark>> {
+        (|| -> rusqlite::Result<Vec<ScorecardMark>> {
             let mut stmt = conn.prepare(
                 "SELECT scope,key,decision,expires_at,created_at FROM scorecard_marks ORDER BY scope,key",
             )?;
@@ -865,8 +873,64 @@ pub fn load_marks(db: &Db) -> Vec<ScorecardMark> {
                 });
             }
             Ok(marks)
-        })();
-        result.unwrap_or_default()
+        })()
+    })
+}
+
+pub fn load_marks(db: &Db) -> Vec<ScorecardMark> {
+    try_load_marks(db).unwrap_or_default()
+}
+
+pub fn try_load_marks_for_keys<'a>(
+    db: &Db,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<Vec<ScorecardMark>> {
+    let keys = keys
+        .into_iter()
+        .filter(|key| !key.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    db.with_connection(|conn| {
+        (|| -> rusqlite::Result<Vec<ScorecardMark>> {
+            let mut marks = Vec::new();
+            for chunk in keys.chunks(200) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "SELECT scope,key,decision,expires_at,created_at FROM scorecard_marks WHERE key IN ({placeholders}) ORDER BY scope,key"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (scope, key, decision, expires_at, created_at) = row?;
+                    let Some(scope) = ScorecardMarkScope::parse(&scope) else {
+                        continue;
+                    };
+                    if !(0..=1).contains(&decision) || !valid_mark_key(&key) {
+                        continue;
+                    }
+                    marks.push(ScorecardMark {
+                        scope,
+                        key,
+                        decision: decision as u8,
+                        expires_at,
+                        created_at,
+                    });
+                }
+            }
+            Ok(marks)
+        })()
     })
 }
 
@@ -1021,6 +1085,88 @@ pub fn load_or_train_preference_model(db: &Db, trained_at: i64) -> PreferenceMod
             PreferenceModelState::Insufficient { decisions }
         }
     }
+}
+
+pub fn try_load_feedback_decisions_for_items<'a>(
+    db: &Db,
+    item_keys: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashMap<String, ScorecardFeedbackDecision>> {
+    let keys = item_keys
+        .into_iter()
+        .filter(|key| !key.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    db.with_connection(|conn| {
+        (|| -> rusqlite::Result<HashMap<String, ScorecardFeedbackDecision>> {
+            let mut decisions = HashMap::new();
+            for chunk in keys.chunks(200) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "SELECT item_key,label,ts FROM score_feedback WHERE item_key IN ({placeholders})"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (item_key, label, ts) = row?;
+                    if (0..=1).contains(&label) {
+                        decisions.insert(
+                            item_key,
+                            ScorecardFeedbackDecision {
+                                label: label as i32,
+                                ts,
+                            },
+                        );
+                    }
+                }
+            }
+            Ok(decisions)
+        })()
+    })
+}
+
+pub fn try_load_feedback_decisions(
+    db: &Db,
+) -> rusqlite::Result<HashMap<String, ScorecardFeedbackDecision>> {
+    db.with_connection(|conn| {
+        (|| -> rusqlite::Result<HashMap<String, ScorecardFeedbackDecision>> {
+            let mut stmt = conn.prepare("SELECT item_key,label,ts FROM score_feedback")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            let mut decisions = HashMap::new();
+            for row in rows {
+                let (item_key, label, ts) = row?;
+                if (0..=1).contains(&label) {
+                    decisions.insert(
+                        item_key,
+                        ScorecardFeedbackDecision {
+                            label: label as i32,
+                            ts,
+                        },
+                    );
+                }
+            }
+            Ok(decisions)
+        })()
+    })
+}
+
+pub fn load_feedback_decisions(db: &Db) -> HashMap<String, ScorecardFeedbackDecision> {
+    try_load_feedback_decisions(db).unwrap_or_default()
 }
 
 pub fn load_feedback(db: &Db) -> HashMap<String, i32> {
@@ -2155,6 +2301,44 @@ mod tests {
             resolve_feedback(None, Some(&suspicious_app), Some(&destination), TS, None),
             Some(1)
         );
+    }
+
+    #[test]
+    fn keyed_feedback_and_mark_loading_preserves_exact_timestamps() {
+        let db = Db::open_in_memory().unwrap();
+        write_decision(&db, 1, false);
+        write_decision(&db, 2, true);
+        let decisions = try_load_feedback_decisions_for_items(&db, ["app|host1"]).unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(
+            decisions.get("app|host1"),
+            Some(&ScorecardFeedbackDecision {
+                label: 0,
+                ts: TS + 1,
+            })
+        );
+
+        assert!(save_mark(
+            &db,
+            ScorecardMarkScope::App,
+            "keyed.app",
+            0,
+            ScorecardMarkExpiry::Never,
+            TS + 20,
+        ));
+        assert!(save_mark(
+            &db,
+            ScorecardMarkScope::Destination,
+            "keyed.example",
+            0,
+            ScorecardMarkExpiry::Never,
+            TS + 30,
+        ));
+        let marks = try_load_marks_for_keys(&db, ["keyed.app"]).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].scope, ScorecardMarkScope::App);
+        assert_eq!(marks[0].key, "keyed.app");
+        assert_eq!(marks[0].created_at, TS + 20);
     }
 
     #[test]

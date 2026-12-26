@@ -49,13 +49,10 @@ EXPECTED_CATALOG_IDS = ["PB-C01", "PB-C03", "PB-C04", "PB-C05", "PB-C06"]
 EXPECTED_BASELINE_PURPOSE_IDS = ["PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03"]
 
 EXPECTED_DEFERRED = {
-    "PB-R14",
     "PB-R16",
     "PB-T04",
     "PB-T08",
-    "PB-T09",
     "PB-T11",
-    "PB-T12",
     "PB-D04",
     "PB-D05",
     "PB-D08",
@@ -356,7 +353,7 @@ def generate() -> str:
     implemented = counts["implemented"]
     deferred_count = counts["deferred"]
     total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
-    if (implemented, deferred_count, total_cards) != (147, 13, 160):
+    if (implemented, deferred_count, total_cards) != (150, 10, 160):
         raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}/{total_cards}")
 
     input_hashes = [
@@ -435,7 +432,7 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are 13 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "These are 10 of the original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
             "",
             "## Runtime coverage data boundary",
             "",

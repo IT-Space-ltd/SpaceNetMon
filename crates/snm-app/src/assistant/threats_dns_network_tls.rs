@@ -1,4 +1,6 @@
-use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis, format_unix_ms_minutes};
+use super::facts::{
+    FactKey, FactMap, FactSnapshot, FactSource, FactValue, UnixMillis, format_unix_ms_minutes,
+};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
 use super::host_match::host_matches_exact_or_dot_boundary;
 use super::playbooks::playbook_reference_for_finding;
@@ -17,8 +19,8 @@ use super::thresholds::{
     MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
     NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS, NEW_DEVICE_INVENTORY_WINDOW_MS,
     OUTBOUND_LISTED_CONNECTION_THRESHOLD, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
-    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
-    scale_direct, scale_inverse,
+    SCORE_WORSE_PREVIOUS_MIN_AGE_MS, SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS,
+    TLS_CA_RENEWAL_WARNING_DAYS, scale_direct, scale_inverse,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleAction, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,25 +60,10 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
             ][..],
         ),
         (
-            "PB-T09",
-            &[
-                "positive plaintext-protocol evidence",
-                "local-network destination classification for the connection",
-                "signed-updater application context",
-            ][..],
-        ),
-        (
             "PB-T11",
             &[
                 "typed listening IP/port/protocol per application",
                 "user known-server list",
-            ][..],
-        ),
-        (
-            "PB-T12",
-            &[
-                "previous score/band at the last review",
-                "previous-score timestamp",
             ][..],
         ),
         (
@@ -156,6 +143,8 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_first_network_use(snapshot, context.sensitivity, &mut findings);
     evaluate_first_use_ports(snapshot, context.sensitivity, &mut findings);
     evaluate_many_destinations_short_time(snapshot, context.sensitivity, &mut findings);
+    evaluate_plaintext_connections(snapshot, &mut findings);
+    evaluate_score_worse(snapshot, context.sensitivity, &mut findings);
     evaluate_daily_counter_cards(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
@@ -396,6 +385,8 @@ struct CollectedScorecardItem {
     catalog_entry_name: String,
     catalog_expected_domain_suffixes: Vec<String>,
     catalog_protected_path: bool,
+    looks_fine_effective: bool,
+    looks_fine_ts_ms: Option<i64>,
 }
 
 fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardItem> {
@@ -466,6 +457,8 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                 ),
                 catalog_protected_path: bool_field(&fields, "catalog_protected_path")
                     .unwrap_or(false),
+                looks_fine_effective: bool_field(&fields, "looks_fine_effective").unwrap_or(false),
+                looks_fine_ts_ms: integer_field(&fields, "looks_fine_ts"),
             })
         })
         .collect::<Vec<_>>();
@@ -2729,6 +2722,250 @@ fn unscoped_firewall_allow_covers_ip(rules: &[CollectedFirewallAllowRule], targe
     })
 }
 
+fn evaluate_plaintext_connections(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    if snapshot
+        .unavailable_sources
+        .contains(&FactSource::CatalogPortMetadata)
+    {
+        return;
+    }
+    for fields in scoped_rows(snapshot, "scorecard_item_port").into_values() {
+        if bool_field(&fields, "catalog_row_present") != Some(true)
+            || bool_field(&fields, "catalog_protocol_matches") != Some(true)
+            || bool_field(&fields, "catalog_cleartext") != Some(true)
+            || bool_field(&fields, "happened_in_review_window") != Some(true)
+            || bool_field(&fields, "is_local") != Some(false)
+            || bool_field(&fields, "catalog_updater_class") == Some(true)
+        {
+            continue;
+        }
+        let remote_ip = text_field(&fields, "remote_ip").unwrap_or_default();
+        if remote_ip
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .is_some_and(crate::collector::is_private_or_local)
+        {
+            continue;
+        }
+        let item_key = text_field(&fields, "item_key").unwrap_or_default();
+        let app = text_field(&fields, "app_display").unwrap_or_default();
+        let destination = text_field(&fields, "destination_display").unwrap_or_default();
+        let protocol = text_field(&fields, "protocol").unwrap_or_default();
+        let Some(port) = integer_field(&fields, "port") else {
+            continue;
+        };
+        if item_key.is_empty()
+            || app.is_empty()
+            || destination.is_empty()
+            || !matches!(protocol, "tcp" | "udp")
+            || port <= 0
+        {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "app", FactValue::Text(app.to_string()));
+        put_fact(
+            &mut facts,
+            "destination",
+            FactValue::Text(destination.to_string()),
+        );
+        put_fact(&mut facts, "port", FactValue::Integer(port));
+        put_fact(
+            &mut facts,
+            "item_key",
+            FactValue::Text(item_key.to_string()),
+        );
+        put_fact(
+            &mut facts,
+            "app_key",
+            FactValue::Text(
+                text_field(&fields, "app_key")
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+        );
+        put_fact(
+            &mut facts,
+            "exe",
+            FactValue::Text(text_field(&fields, "exe").unwrap_or_default().to_string()),
+        );
+        put_fact(
+            &mut facts,
+            "protocol",
+            FactValue::Text(protocol.to_string()),
+        );
+        put_fact(
+            &mut facts,
+            "catalog_service_name",
+            FactValue::Text(
+                text_field(&fields, "catalog_service_name")
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+        );
+        put_fact(&mut facts, "catalog_cleartext", FactValue::Boolean(true));
+        put_fact(
+            &mut facts,
+            "review_window_membership",
+            FactValue::Boolean(true),
+        );
+        let subject = format!("{}|{}|{}", item_key, protocol, port);
+        if let Some(finding) = make_finding(
+            "PB-T09",
+            Severity::Medium,
+            SubjectKind::App,
+            subject,
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
+fn band_rank(band: &str) -> Option<i64> {
+    match band {
+        "low" => Some(0),
+        "review" => Some(1),
+        "high_attention" => Some(2),
+        _ => None,
+    }
+}
+
+fn evaluate_score_worse(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    if snapshot
+        .unavailable_sources
+        .contains(&FactSource::ScorecardFeedback)
+    {
+        return;
+    }
+    #[derive(Clone, Debug)]
+    struct HistoryRow {
+        day: i64,
+        score: i64,
+        band: String,
+        day_start_ms: i64,
+        day_end_ms: i64,
+    }
+
+    let mut histories: BTreeMap<String, Vec<HistoryRow>> = BTreeMap::new();
+    for fields in scoped_rows(snapshot, "scorecard_score_history").into_values() {
+        if text_field(&fields, "timestamp_precision") != Some("utc_day") {
+            continue;
+        }
+        let Some(item_key) = text_field(&fields, "item_key") else {
+            continue;
+        };
+        let (Some(day), Some(score), Some(band), Some(day_start_ms), Some(day_end_ms)) = (
+            integer_field(&fields, "day"),
+            integer_field(&fields, "score"),
+            text_field(&fields, "band"),
+            integer_field(&fields, "day_start"),
+            integer_field(&fields, "day_end"),
+        ) else {
+            continue;
+        };
+        histories
+            .entry(item_key.to_string())
+            .or_default()
+            .push(HistoryRow {
+                day,
+                score,
+                band: band.to_string(),
+                day_start_ms,
+                day_end_ms,
+            });
+    }
+
+    let minimum_age_ms = scale_direct(SCORE_WORSE_PREVIOUS_MIN_AGE_MS, sensitivity);
+    for item in collected_scorecard_items(snapshot) {
+        let Some(rows) = histories.get(&item.item_key) else {
+            continue;
+        };
+        let Some(previous) = rows
+            .iter()
+            .filter(|row| row.day_end_ms <= snapshot.collected_at.0.saturating_sub(minimum_age_ms))
+            .max_by_key(|row| (row.day_end_ms, row.day))
+        else {
+            continue;
+        };
+        let (Some(current_rank), Some(previous_rank)) =
+            (band_rank(&item.band), band_rank(&previous.band))
+        else {
+            continue;
+        };
+        if current_rank <= previous_rank {
+            continue;
+        }
+        if item.decision == 0 {
+            if !item.looks_fine_effective {
+                continue;
+            }
+            let Some(looks_fine_ts_ms) = item.looks_fine_ts_ms else {
+                continue;
+            };
+            // History rows have UTC-day precision only. A looks-fine decision
+            // on or after the row's UTC day is treated as potentially later
+            // rather than inventing an exact intra-day ordering the SX02 store
+            // does not persist.
+            if looks_fine_ts_ms >= previous.day_start_ms {
+                continue;
+            }
+        }
+
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "item", FactValue::Text(item.display.clone()));
+        put_fact(
+            &mut facts,
+            "item_key",
+            FactValue::Text(item.item_key.clone()),
+        );
+        put_fact(&mut facts, "app_key", FactValue::Text(item.app_key.clone()));
+        put_fact(&mut facts, "exe", FactValue::Text(item.exe.clone()));
+        put_fact(&mut facts, "old_score", FactValue::Integer(previous.score));
+        put_fact(
+            &mut facts,
+            "new_score",
+            FactValue::Integer(item.attention_score),
+        );
+        put_fact(
+            &mut facts,
+            "previous_band",
+            FactValue::Text(previous.band.clone()),
+        );
+        put_fact(&mut facts, "new_band", FactValue::Text(item.band.clone()));
+        put_fact(
+            &mut facts,
+            "previous_ts_ms",
+            FactValue::TimestampUnixMs(previous.day_start_ms),
+        );
+        put_fact(
+            &mut facts,
+            "previous_day_end_ms",
+            FactValue::TimestampUnixMs(previous.day_end_ms),
+        );
+        put_fact(
+            &mut facts,
+            "score_history_precision",
+            FactValue::Text("utc_day".into()),
+        );
+        if let Some(finding) = make_finding(
+            "PB-T12",
+            Severity::Low,
+            SubjectKind::App,
+            item.item_key.clone(),
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
 fn evaluate_daily_counter_cards(
     snapshot: &FactSnapshot,
     sensitivity: AssistantSensitivity,
@@ -3488,7 +3725,9 @@ mod tests {
     };
     use crate::network::{NetworkDevice, NetworkInventory};
     use crate::scorecard::{
-        FactorHit, PREFERENCE_FEATURE_COUNT, ScoreBand, ScoreResult, ScoredItem,
+        FactorHit, PREFERENCE_FEATURE_COUNT, ScoreBand, ScoreHistoryPoint, ScoreResult,
+        ScorecardFeedbackDecision, ScorecardFeedbackSource, ScorecardMark, ScorecardMarkScope,
+        ScoredItem,
     };
     use snm_core::{
         AdblockListInfo, AdblockStatus, FirewallDaemonStatus, FirewallRule, ForwardedDeviceRule,
@@ -7046,6 +7285,422 @@ mod tests {
         );
     }
 
+    fn catalog_port_batch(
+        port: u16,
+        protocols: &str,
+        cleartext: bool,
+    ) -> crate::assistant::facts::CatalogPortMetadataBatch {
+        let mut rows = BTreeMap::new();
+        rows.insert(
+            port,
+            crate::catalog::CatalogPortMetadata {
+                port,
+                protocols: protocols.into(),
+                purpose: "test-service".into(),
+                cleartext,
+                usually_internal: false,
+                note: "fixture".into(),
+                source_type: "fixture".into(),
+                source_ref: "fixture".into(),
+            },
+        );
+        crate::assistant::facts::CatalogPortMetadataBatch {
+            rows,
+            omitted_port_count: 0,
+        }
+    }
+
+    fn evaluate_scorecard_catalog(
+        item: &ScoredItem,
+        catalog: Option<&crate::assistant::facts::CatalogPortMetadataBatch>,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let items = std::slice::from_ref(item);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                scorecard_items: Some(items),
+                catalog_port_metadata: catalog,
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_snapshot(&snapshot)
+    }
+
+    #[test]
+    fn t09_plaintext_positive_exact_negatives_updater_local_and_missing_catalog() {
+        let catalog = catalog_port_batch(80, "tcp", true);
+        let item = active_scorecard_item(80);
+        let evaluation = evaluate_scorecard_catalog(&item, Some(&catalog));
+        let card = finding(&evaluation, "PB-T09").expect("cleartext external catalog row fires");
+        assert_eq!(card.severity, Severity::Medium);
+        assert_eq!(fact_text(card, "app"), Some("Risky App".into()));
+        assert_eq!(fact_text(card, "destination"), Some("bad.example".into()));
+        assert_eq!(fact_integer(card, "port"), Some(80));
+        assert_eq!(
+            fact_text(card, "catalog_service_name"),
+            Some("test-service".into())
+        );
+
+        let encrypted = catalog_port_batch(80, "tcp", false);
+        assert!(
+            finding(
+                &evaluate_scorecard_catalog(&item, Some(&encrypted)),
+                "PB-T09"
+            )
+            .is_none(),
+            "the port alone is not plaintext evidence"
+        );
+        let no_row = crate::assistant::facts::CatalogPortMetadataBatch::default();
+        assert!(
+            finding(&evaluate_scorecard_catalog(&item, Some(&no_row)), "PB-T09").is_none(),
+            "no catalog row means no firing"
+        );
+        let udp_only = catalog_port_batch(80, "udp", true);
+        assert!(
+            finding(
+                &evaluate_scorecard_catalog(&item, Some(&udp_only)),
+                "PB-T09"
+            )
+            .is_none(),
+            "the curated row must cover the observed transport"
+        );
+        assert!(
+            finding(&evaluate_scorecard_catalog(&item, None), "PB-T09").is_none(),
+            "missing catalog facts make the evaluator unavailable rather than guessed"
+        );
+        let mut unknown_transport = active_scorecard_item(80);
+        unknown_transport.proto.clear();
+        assert!(
+            finding(
+                &evaluate_scorecard_catalog(&unknown_transport, Some(&catalog)),
+                "PB-T09"
+            )
+            .is_none(),
+            "an empty observed transport is not exact transport evidence"
+        );
+
+        let mut local = active_scorecard_item(80);
+        local.is_local = true;
+        assert!(
+            finding(
+                &evaluate_scorecard_catalog(&local, Some(&catalog)),
+                "PB-T09"
+            )
+            .is_none(),
+            "the existing local/private/loopback classification suppresses local destinations"
+        );
+        let mut private_ip = active_scorecard_item(80);
+        private_ip.remote_ip = "192.168.1.20".into();
+        assert!(
+            finding(
+                &evaluate_scorecard_catalog(&private_ip, Some(&catalog)),
+                "PB-T09"
+            )
+            .is_none(),
+            "a directly classified private remote address is not external plaintext evidence"
+        );
+
+        for (category, background) in [("update", ""), ("", "updater")] {
+            let mut updater = active_scorecard_item(80);
+            updater.catalog_category = category.into();
+            updater.catalog_background_class = background.into();
+            assert!(
+                finding(
+                    &evaluate_scorecard_catalog(&updater, Some(&catalog)),
+                    "PB-T09"
+                )
+                .is_none(),
+                "exact updater catalog classes implement the updater exclusion"
+            );
+        }
+
+        for sensitivity in [
+            AssistantSensitivity::Low,
+            AssistantSensitivity::Normal,
+            AssistantSensitivity::High,
+        ] {
+            let evaluation = evaluate_threats_dns_network_tls(
+                &collect_facts(
+                    FactCollectorInput {
+                        scorecard_items: Some(std::slice::from_ref(&item)),
+                        catalog_port_metadata: Some(&catalog),
+                        ..FactCollectorInput::default()
+                    },
+                    UnixMillis(NOW),
+                ),
+                ThreatsDnsNetworkTlsContext {
+                    sensitivity,
+                    ..ThreatsDnsNetworkTlsContext::default()
+                },
+            );
+            assert!(
+                finding(&evaluation, "PB-T09").is_some(),
+                "T09 has no numeric detection threshold to scale"
+            );
+        }
+    }
+
+    fn evaluate_score_history_fixture(
+        item: &ScoredItem,
+        feedback: Option<&std::collections::HashMap<String, ScorecardFeedbackDecision>>,
+        marks: Option<&[ScorecardMark]>,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                scorecard_items: Some(std::slice::from_ref(item)),
+                scorecard_feedback: feedback,
+                scorecard_marks: marks,
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    fn t12_item(history_day: i64, previous_band: ScoreBand, current_band: ScoreBand) -> ScoredItem {
+        let mut item = scored_item(current_band, -1, Vec::new());
+        item.history = vec![ScoreHistoryPoint {
+            day: history_day,
+            score: 20,
+            band: previous_band,
+        }];
+        item
+    }
+
+    #[test]
+    fn t12_score_worse_positive_band_direction_age_boundary_and_sensitivity() {
+        let feedback = std::collections::HashMap::new();
+        let marks = Vec::new();
+        let item = t12_item(98, ScoreBand::Low, ScoreBand::Review);
+        let evaluation = evaluate_score_history_fixture(
+            &item,
+            Some(&feedback),
+            Some(&marks),
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-T12").expect("low-to-review worsening fires");
+        assert_eq!(card.severity, Severity::Low);
+        assert_eq!(fact_integer(card, "old_score"), Some(20));
+        assert_eq!(fact_integer(card, "new_score"), Some(70));
+        assert_eq!(fact_text(card, "previous_band"), Some("low".into()));
+        assert_eq!(fact_text(card, "new_band"), Some("review".into()));
+        assert_eq!(
+            fact_integer(card, "previous_ts_ms"),
+            Some(98 * DAY_MS),
+            "the exposed timestamp is the honest UTC-day start representation"
+        );
+
+        let flat = t12_item(98, ScoreBand::Review, ScoreBand::Review);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &flat,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none()
+        );
+        let improved = t12_item(98, ScoreBand::HighAttention, ScoreBand::Review);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &improved,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "improving bands do not fire"
+        );
+        let too_new = t12_item(99, ScoreBand::Low, ScoreBand::Review);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &too_new,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "UTC-day-end proof keeps a less-than-24-hour entry unavailable"
+        );
+
+        let low_boundary = t12_item(98, ScoreBand::Low, ScoreBand::Review);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &low_boundary,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Low
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "Low doubles the minimum entry age"
+        );
+        let low_old_enough = t12_item(97, ScoreBand::Low, ScoreBand::Review);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &low_old_enough,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Low
+                ),
+                "PB-T12"
+            )
+            .is_some()
+        );
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &item,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::High
+                ),
+                "PB-T12"
+            )
+            .is_some(),
+            "High halves the minimum entry age and this row is far outside it"
+        );
+
+        let no_history = scored_item(ScoreBand::Review, -1, Vec::new());
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &no_history,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "missing score history does not invent a previous band"
+        );
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &item,
+                    None,
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "missing feedback timestamps make the suppression fact unavailable"
+        );
+
+        let mut acknowledged_without_timestamp = t12_item(98, ScoreBand::Low, ScoreBand::Review);
+        acknowledged_without_timestamp.decision = 0;
+        acknowledged_without_timestamp.decision_source = Some(ScorecardFeedbackSource::Item);
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &acknowledged_without_timestamp,
+                    Some(&feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "an effective looks-fine state without an exact timestamp is not treated as unacknowledged"
+        );
+    }
+
+    #[test]
+    fn t12_looks_fine_after_history_entry_suppresses_item_and_scoped_marks() {
+        let empty_feedback = std::collections::HashMap::new();
+        let empty_marks = Vec::new();
+        let mut item = t12_item(98, ScoreBand::Low, ScoreBand::Review);
+        item.decision = 0;
+        item.decision_source = Some(ScorecardFeedbackSource::Item);
+        let mut feedback = std::collections::HashMap::new();
+        feedback.insert(
+            item.item_key.clone(),
+            ScorecardFeedbackDecision {
+                label: 0,
+                ts: 98 * 86_400 + 3_600,
+            },
+        );
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &item,
+                    Some(&feedback),
+                    Some(&empty_marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "a looks-fine item decision inside the UTC history day is conservatively treated as potentially after the imprecise entry"
+        );
+
+        feedback.insert(
+            item.item_key.clone(),
+            ScorecardFeedbackDecision {
+                label: 0,
+                ts: 98 * 86_400 - 1,
+            },
+        );
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &item,
+                    Some(&feedback),
+                    Some(&empty_marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_some(),
+            "a looks-fine decision before the history day does not acknowledge the later worsening"
+        );
+
+        let mut scoped = t12_item(98, ScoreBand::Low, ScoreBand::Review);
+        scoped.decision = 0;
+        scoped.decision_source = Some(ScorecardFeedbackSource::App);
+        let marks = vec![ScorecardMark {
+            scope: ScorecardMarkScope::App,
+            key: scoped.app_key.clone(),
+            decision: 0,
+            expires_at: None,
+            created_at: 98 * 86_400 + 60,
+        }];
+        assert!(
+            finding(
+                &evaluate_score_history_fixture(
+                    &scoped,
+                    Some(&empty_feedback),
+                    Some(&marks),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-T12"
+            )
+            .is_none(),
+            "an active scoped looks-fine mark uses its exact stored creation timestamp"
+        );
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
         let deferred = deferred_threats_dns_network_tls_cards();
@@ -7055,11 +7710,11 @@ mod tests {
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-T04", "PB-T08", "PB-T09", "PB-T11", "PB-T12", "PB-D04", "PB-D05", "PB-D08",
-                "PB-L01", "PB-L02", "PB-L03",
+                "PB-T04", "PB-T08", "PB-T11", "PB-D04", "PB-D05", "PB-D08", "PB-L01", "PB-L02",
+                "PB-L03",
             ]
         );
-        assert_eq!(deferred.len(), 11);
+        assert_eq!(deferred.len(), 9);
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }
 }

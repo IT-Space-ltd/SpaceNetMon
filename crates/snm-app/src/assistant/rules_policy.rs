@@ -43,19 +43,10 @@ pub struct RulesPolicyContext<'a> {
 }
 
 pub fn deferred_rules_policy_cards() -> Vec<DeferredPolicyCard> {
-    [
-        (
-            "PB-R14",
-            &[
-                "program-path existence evidence",
-                "removable/network-drive availability evidence",
-            ][..],
-        ),
-        (
-            "PB-R16",
-            &["exact service identity for the opened high-risk port"][..],
-        ),
-    ]
+    [(
+        "PB-R16",
+        &["verified high-risk port list for opened-service evaluation"][..],
+    )]
     .into_iter()
     .filter_map(|(id, missing)| {
         let kind = FindingKind::new(id).ok()?;
@@ -101,6 +92,7 @@ pub fn evaluate_rules_policy(
     evaluate_duplicate_rules(&rules, snapshot.collected_at, &mut findings);
     evaluate_shadowed_rules(&rules, &groups, snapshot.collected_at, &mut findings);
     evaluate_allow_any_rules(&rules, &groups, snapshot.collected_at, &mut findings);
+    evaluate_missing_rule_programs(&rules, snapshot.collected_at, &mut findings);
     evaluate_open_inbound_rules(&rules, &groups, snapshot.collected_at, &mut findings);
     evaluate_default_policy(input_policy, mode, snapshot.collected_at, &mut findings);
     evaluate_priority_conflicts(&rules, &groups, snapshot.collected_at, &mut findings);
@@ -377,6 +369,8 @@ struct CollectedRule {
     program_sha256: Option<String>,
     program_script: Option<String>,
     program_script_sha256: Option<String>,
+    program_file_state: String,
+    program_file_fixed_local: bool,
     remote_host: Option<String>,
     ports: Vec<PortRange>,
     covered_port_count: i64,
@@ -462,6 +456,11 @@ fn collected_rules(snapshot: &FactSnapshot) -> Vec<CollectedRule> {
                 program_script_sha256: optional_text(
                     text_field(&fields, "program_script_sha256").unwrap_or_default(),
                 ),
+                program_file_state: text_field(&fields, "program_file_state")
+                    .unwrap_or("unknown")
+                    .to_string(),
+                program_file_fixed_local: bool_field(&fields, "program_file_fixed_local")
+                    .unwrap_or(false),
                 remote_host: optional_text(text_field(&fields, "remote_host").unwrap_or_default()),
                 ports,
                 covered_port_count: integer_field(&fields, "remote_port_covered_count")
@@ -870,6 +869,43 @@ fn evaluate_allow_any_rules(
             rule.id.clone(),
             facts,
             now,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
+fn evaluate_missing_rule_programs(
+    rules: &[CollectedRule],
+    observed_at: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    for rule in rules {
+        let Some(program) = rule.program.as_ref() else {
+            continue;
+        };
+        if rule.program_file_state != "not_found" || !rule.program_file_fixed_local {
+            continue;
+        }
+        let mut facts = rule_fact_map(rule);
+        put_fact(&mut facts, "app_path", FactValue::Text(program.clone()));
+        put_fact(
+            &mut facts,
+            "program_file_state",
+            FactValue::Text(rule.program_file_state.clone()),
+        );
+        put_fact(
+            &mut facts,
+            "fixed_local_drive",
+            FactValue::Boolean(rule.program_file_fixed_local),
+        );
+        if let Some(finding) = make_finding(
+            "PB-R14",
+            Severity::Low,
+            SubjectKind::Rule,
+            rule.id.clone(),
+            facts,
+            observed_at,
         ) {
             findings.push(finding);
         }
@@ -3776,16 +3812,121 @@ mod tests {
         );
     }
 
+    fn evaluate_status_with_program_states(
+        status: &FirewallDaemonStatus,
+        states: Vec<(&str, crate::assistant::ProgramFileState)>,
+        sensitivity: AssistantSensitivity,
+    ) -> RulesPolicyEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        let report = crate::assistant::ProgramPathCheckReport {
+            results: states
+                .into_iter()
+                .map(|(path, state)| (path.to_string(), state))
+                .collect(),
+            candidate_path_count: 1,
+            checked_path_count: 1,
+            ..crate::assistant::ProgramPathCheckReport::default()
+        };
+        let mut facts = snapshot.facts.clone();
+        crate::assistant::append_program_file_facts(
+            &mut facts,
+            &status.rules,
+            &report,
+            UnixMillis(NOW),
+        );
+        let snapshot = FactSnapshot::new(
+            snapshot.collected_at,
+            facts,
+            snapshot.unavailable_sources.clone(),
+        );
+        evaluate_rules_policy(
+            &snapshot,
+            RulesPolicyContext {
+                sensitivity,
+                ..RulesPolicyContext::default()
+            },
+        )
+    }
+
+    #[test]
+    fn r14_missing_program_positive_negative_missing_fact_and_sensitivity_matrix() {
+        let path = "/opt/dt23-missing-app".to_string();
+        let mut missing = rule("missing-program");
+        missing.program = Some(path.clone());
+        let status = status_with_rules(vec![missing]);
+        let evaluation = evaluate_status_with_program_states(
+            &status,
+            vec![(path.as_str(), crate::assistant::ProgramFileState::NotFound)],
+            AssistantSensitivity::Normal,
+        );
+        let r14 = finding(&evaluation, "PB-R14").expect("clean fixed-local not-found fires");
+        assert_eq!(r14.severity, Severity::Low);
+        assert_eq!(r14.subject.id, "missing-program");
+        assert_eq!(fact_text(r14, "rule_name"), Some("missing-program".into()));
+        assert_eq!(fact_text(r14, "app_path"), Some(path.clone()));
+
+        for state in [
+            crate::assistant::ProgramFileState::Present,
+            crate::assistant::ProgramFileState::PermissionDenied,
+            crate::assistant::ProgramFileState::Unknown,
+            crate::assistant::ProgramFileState::ExcludedStorage,
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_with_program_states(
+                        &status,
+                        vec![(path.as_str(), state)],
+                        AssistantSensitivity::Normal,
+                    ),
+                    "PB-R14"
+                )
+                .is_none(),
+                "{state:?} is not positive missing-program evidence"
+            );
+        }
+
+        for sensitivity in [
+            AssistantSensitivity::Low,
+            AssistantSensitivity::Normal,
+            AssistantSensitivity::High,
+        ] {
+            assert!(
+                finding(
+                    &evaluate_status_with_program_states(
+                        &status,
+                        vec![(path.as_str(), crate::assistant::ProgramFileState::NotFound)],
+                        sensitivity,
+                    ),
+                    "PB-R14"
+                )
+                .is_some(),
+                "R14 has no numeric threshold, so sensitivity must not change exact filesystem evidence"
+            );
+        }
+
+        let unchecked = evaluate_status(&status);
+        assert!(
+            finding(&unchecked, "PB-R14").is_none(),
+            "without review-worker filesystem facts the evaluator remains unavailable rather than guessing"
+        );
+    }
+
     #[test]
     fn deferred_inventory_contains_exactly_the_fact_blocked_rule_cards() {
         let deferred = deferred_rules_policy_cards();
-        assert_eq!(deferred.len(), 2);
+        assert_eq!(deferred.len(), 1);
         assert_eq!(
             deferred
                 .iter()
                 .map(|card| card.playbook_id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["PB-R14", "PB-R16"]
+            vec!["PB-R16"]
         );
         assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
     }

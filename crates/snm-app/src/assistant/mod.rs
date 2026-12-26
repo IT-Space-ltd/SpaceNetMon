@@ -12,6 +12,7 @@ pub mod host_match;
 pub mod mute;
 pub mod network_history;
 pub mod playbooks;
+pub mod program_files;
 pub mod review;
 pub mod rolling_windows;
 pub mod rules_policy;
@@ -50,8 +51,9 @@ pub use evidence::{
     format_port_list, infer_legacy_confidence_rule, present_evidence,
 };
 pub use facts::{
-    DAEMON_AUDIT_IPC_AVAILABLE, Fact, FactCollectorInput, FactKey, FactMap, FactSnapshot,
-    FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text, scoped_fact_key,
+    CatalogPortMetadataBatch, DAEMON_AUDIT_IPC_AVAILABLE, Fact, FactCollectorInput, FactKey,
+    FactMap, FactSnapshot, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
+    scoped_fact_key,
 };
 pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
 pub use host_match::{
@@ -81,6 +83,9 @@ pub use playbooks::{
     SUGGESTED_OPTION_KEEP_WATCHING, SUGGESTED_OPTION_MUTE_APP, embedded_playbooks,
     is_known_adjust_target, load_playbook_cards_json, playbook_reference_for_finding,
     render_playbook_card, stable_rendered_output,
+};
+pub use program_files::{
+    ProgramFileState, ProgramPathCheckReport, append_program_file_facts, check_rule_program_paths,
 };
 pub use review::{
     FindingCase, ItemFindingsSummary, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases,

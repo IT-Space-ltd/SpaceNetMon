@@ -86,6 +86,12 @@ pub enum FactSource {
     DailyCounters,
     /// Bounded in-memory rolling connection windows maintained by the collector.
     RollingWindows,
+    /// Read-only offline catalog port metadata preloaded by the caller.
+    CatalogPortMetadata,
+    /// Bounded filesystem metadata checks performed on the review worker.
+    ProgramFileMetadata,
+    /// Local Scorecard feedback decisions and scoped marks loaded by the caller.
+    ScorecardFeedback,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +168,9 @@ pub const MAX_COLLECTED_SCORECARD_ITEMS: usize = 1000;
 pub const MAX_COLLECTED_NETWORK_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
 pub const MAX_COLLECTED_TLS_SCOPE_ENTRIES: usize = snm_core::MAX_TLS_INSPECTION_SCOPE_ENTRIES;
 pub const MAX_COLLECTED_TLS_FLOWS: usize = 256;
+pub const MAX_COLLECTED_CATALOG_PORTS: usize = 128;
+pub const MAX_CATALOG_PORTS_PER_RULE: usize = 32;
+pub const MAX_COLLECTED_SCORECARD_ITEM_PORT_ROWS: usize = 2_048;
 
 /// The daemon has an audit table, but the current versioned IPC enum has no
 /// read-only audit command or audit wire type. Collectors therefore always
@@ -394,6 +403,16 @@ fn truncated_count(total: usize, retained: usize) -> FactValue {
     integer_usize(total.saturating_sub(retained))
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CatalogPortMetadataBatch {
+    /// One row per destination/rule port. `None` input means catalog evidence
+    /// is unavailable; an empty map means an available catalog simply has no
+    /// matching port row.
+    pub rows: BTreeMap<u16, crate::catalog::CatalogPortMetadata>,
+    /// Relevant ports not queried because the bounded review input was full.
+    pub omitted_port_count: usize,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FactCollectorInput<'a> {
     pub firewall_status: Option<&'a FirewallDaemonStatus>,
@@ -415,6 +434,14 @@ pub struct FactCollectorInput<'a> {
     pub daily_counters: Option<&'a super::daily_counters::DailyCounterSnapshot>,
     /// Bounded in-memory rolling-window snapshot captured by the caller.
     pub rolling_windows: Option<&'a super::rolling_windows::RollingWindowsSnapshot>,
+    /// Offline catalog port rows relevant to this bounded review batch.
+    pub catalog_port_metadata: Option<&'a CatalogPortMetadataBatch>,
+    /// Exact item feedback labels plus their storage timestamps. The collector
+    /// does not open SQLite itself; the review worker preloads this map.
+    pub scorecard_feedback:
+        Option<&'a HashMap<String, crate::scorecard::ScorecardFeedbackDecision>>,
+    /// Scoped app/destination Scorecard marks preloaded by the review worker.
+    pub scorecard_marks: Option<&'a [crate::scorecard::ScorecardMark]>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
     pub app_uptime_ms: Option<u64>,
 }
@@ -432,6 +459,9 @@ impl FactCollectorInput<'_> {
             && self.network_history.is_none()
             && self.daily_counters.is_none()
             && self.rolling_windows.is_none()
+            && self.catalog_port_metadata.is_none()
+            && self.scorecard_feedback.is_none()
+            && self.scorecard_marks.is_none()
     }
 }
 
@@ -444,7 +474,12 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
     let mut unavailable_sources = Vec::new();
 
     if let Some(status) = input.firewall_status {
-        collect_firewall_status_facts(status, collected_at, &mut facts);
+        collect_firewall_status_facts(
+            status,
+            input.catalog_port_metadata,
+            collected_at,
+            &mut facts,
+        );
     } else {
         unavailable_sources.extend([
             FactSource::FirewallRules,
@@ -453,6 +488,27 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
             FactSource::ForwardedDeviceRules,
             FactSource::ThreatIndicatorHits,
         ]);
+    }
+
+    if let Some(metadata) = input.catalog_port_metadata {
+        for (field, value) in [
+            ("row_count", integer_usize(metadata.rows.len())),
+            (
+                "omitted_port_count",
+                integer_usize(metadata.omitted_port_count),
+            ),
+        ] {
+            push_singleton(
+                &mut facts,
+                "catalog_port",
+                field,
+                value,
+                FactSource::CatalogPortMetadata,
+                collected_at,
+            );
+        }
+    } else {
+        unavailable_sources.push(FactSource::CatalogPortMetadata);
     }
 
     if let Some(status) = input.adblock_status {
@@ -474,7 +530,15 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
     }
 
     if let Some(items) = input.scorecard_items {
-        collect_scorecard_facts(items, input.baseline_apps, collected_at, &mut facts);
+        collect_scorecard_facts(
+            items,
+            input.baseline_apps,
+            input.catalog_port_metadata,
+            input.scorecard_feedback,
+            input.scorecard_marks,
+            collected_at,
+            &mut facts,
+        );
         if input.baseline_apps.is_none() {
             unavailable_sources.push(FactSource::Baseline);
         }
@@ -483,7 +547,14 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
             FactSource::Scorecard,
             FactSource::Baseline,
             FactSource::CatalogPurpose,
+            FactSource::ScorecardFeedback,
         ]);
+    }
+
+    if input.scorecard_items.is_some()
+        && (input.scorecard_feedback.is_none() || input.scorecard_marks.is_none())
+    {
+        unavailable_sources.push(FactSource::ScorecardFeedback);
     }
 
     if let Some(inventory) = input.network_inventory {
@@ -571,6 +642,7 @@ fn forwarded_expiry_text(expiry: &ForwardedDeviceRuleExpiry) -> String {
 
 fn collect_firewall_status_facts(
     status: &FirewallDaemonStatus,
+    catalog_port_metadata: Option<&CatalogPortMetadataBatch>,
     observed_at: UnixMillis,
     facts: &mut Vec<Fact>,
 ) {
@@ -723,6 +795,7 @@ fn collect_firewall_status_facts(
         collect_firewall_rule_facts(
             rule,
             precedence_positions.get(rule.id.as_str()).copied(),
+            catalog_port_metadata,
             observed_at,
             facts,
         );
@@ -1058,33 +1131,30 @@ fn collect_firewall_status_facts(
     }
 }
 
-fn covered_port_count(ranges: &[snm_core::PortRange]) -> u64 {
-    let mut normalized = ranges
+fn normalized_port_ranges(ranges: &[snm_core::PortRange]) -> Vec<(u16, u16)> {
+    let mut sorted = ranges
         .iter()
         .filter(|range| range.start <= range.end)
         .map(|range| (range.start, range.end))
         .collect::<Vec<_>>();
-    normalized.sort_unstable();
-    let mut count = 0_u64;
-    let mut current: Option<(u16, u16)> = None;
-    for (start, end) in normalized {
-        match current {
-            Some((current_start, current_end))
-                if u32::from(start) <= u32::from(current_end) + 1 =>
-            {
-                current = Some((current_start, current_end.max(end)));
+    sorted.sort_unstable();
+    let mut normalized: Vec<(u16, u16)> = Vec::new();
+    for (start, end) in sorted {
+        match normalized.last_mut() {
+            Some((_, current_end)) if u32::from(start) <= u32::from(*current_end) + 1 => {
+                *current_end = (*current_end).max(end);
             }
-            Some((current_start, current_end)) => {
-                count += u64::from(current_end - current_start) + 1;
-                current = Some((start, end));
-            }
-            None => current = Some((start, end)),
+            _ => normalized.push((start, end)),
         }
     }
-    if let Some((start, end)) = current {
-        count += u64::from(end - start) + 1;
-    }
-    count
+    normalized
+}
+
+fn covered_port_count(ranges: &[snm_core::PortRange]) -> u64 {
+    normalized_port_ranges(ranges)
+        .into_iter()
+        .map(|(start, end)| u64::from(end - start) + 1)
+        .sum()
 }
 
 fn effective_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
@@ -1099,9 +1169,43 @@ fn effective_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
     ports
 }
 
+pub fn expanded_rule_ports(rule: &FirewallRule, maximum: usize) -> (Vec<u16>, bool) {
+    let mut ports = Vec::new();
+    let mut truncated = false;
+    for (start, end) in normalized_port_ranges(&effective_rule_ports(rule)) {
+        if ports.len() >= maximum {
+            truncated = true;
+            break;
+        }
+        let width = u64::from(end - start) + 1;
+        let retain = width.min((maximum - ports.len()) as u64);
+        for offset in 0..retain {
+            ports.push(start.saturating_add(offset as u16));
+        }
+        if retain < width {
+            truncated = true;
+            break;
+        }
+    }
+    (ports, truncated)
+}
+
+fn length_encoded_identity(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .map(|part| format!("{}:{}", part.len(), part))
+        .collect()
+}
+
+fn catalog_protocol_matches(row: &crate::catalog::CatalogPortMetadata, protocol: &str) -> bool {
+    let protocol = protocol.trim().to_ascii_lowercase();
+    protocol.is_empty() || protocol == "any" || row.supports_protocol(&protocol)
+}
+
 fn collect_firewall_rule_facts(
     rule: &FirewallRule,
     precedence_index: Option<usize>,
+    catalog_port_metadata: Option<&CatalogPortMetadataBatch>,
     observed_at: UnixMillis,
     facts: &mut Vec<Fact>,
 ) {
@@ -1207,6 +1311,76 @@ fn collect_firewall_rule_facts(
             FactSource::FirewallRules,
             observed_at,
         );
+    }
+
+    if let Some(batch) = catalog_port_metadata {
+        let protocol = rule.protocol.clone().unwrap_or_default();
+        let (ports, truncated) = expanded_rule_ports(rule, MAX_CATALOG_PORTS_PER_RULE);
+        let mut first_service_name = String::new();
+        let mut service_names = Vec::new();
+        for port in &ports {
+            let row = batch.rows.get(port);
+            let protocol_matches = row.is_some_and(|row| catalog_protocol_matches(row, &protocol));
+            if let Some(row) = row.filter(|_| protocol_matches)
+                && first_service_name.is_empty()
+            {
+                first_service_name = row.purpose.clone();
+            }
+            if let Some(row) = row.filter(|_| protocol_matches)
+                && !service_names.contains(&row.purpose)
+            {
+                service_names.push(row.purpose.clone());
+            }
+            let port_text = port.to_string();
+            let identity = length_encoded_identity(&[&rule.id, &protocol, &port_text]);
+            for (field, value) in [
+                ("rule_id", text(rule.id.clone())),
+                ("port", integer(u64::from(*port))),
+                ("protocol", text(protocol.clone())),
+                ("catalog_row_present", boolean(row.is_some())),
+                ("catalog_protocol_matches", boolean(protocol_matches)),
+                (
+                    "service_name",
+                    text(
+                        row.filter(|_| protocol_matches)
+                            .map_or("", |row| row.purpose.as_str()),
+                    ),
+                ),
+                (
+                    "catalog_cleartext",
+                    boolean(row.is_some_and(|row| row.cleartext)),
+                ),
+                (
+                    "catalog_usually_internal",
+                    boolean(row.is_some_and(|row| row.usually_internal)),
+                ),
+            ] {
+                push_scoped(
+                    facts,
+                    "firewall_rule_port",
+                    &identity,
+                    field,
+                    value,
+                    FactSource::CatalogPortMetadata,
+                    observed_at,
+                );
+            }
+        }
+        for (field, value) in [
+            ("service_name", text(first_service_name)),
+            ("catalog_service_names", FactValue::TextList(service_names)),
+            ("catalog_port_rows_limited", boolean(truncated)),
+        ] {
+            push_scoped(
+                facts,
+                "firewall_rule",
+                &rule.id,
+                field,
+                value,
+                FactSource::CatalogPortMetadata,
+                observed_at,
+            );
+        }
     }
 }
 
@@ -2091,9 +2265,60 @@ fn collect_tls_facts(status: &TlsInspectionStatus, observed_at: UnixMillis, fact
     }
 }
 
+fn score_band_text(band: crate::scorecard::ScoreBand) -> &'static str {
+    match band {
+        crate::scorecard::ScoreBand::Low => "low",
+        crate::scorecard::ScoreBand::Review => "review",
+        crate::scorecard::ScoreBand::HighAttention => "high_attention",
+    }
+}
+
+fn looks_fine_evidence(
+    item: &crate::scorecard::ScoredItem,
+    feedback: &HashMap<String, crate::scorecard::ScorecardFeedbackDecision>,
+    marks: &[crate::scorecard::ScorecardMark],
+    now_unix: i64,
+) -> Option<(i64, &'static str)> {
+    if item.decision != 0 {
+        return None;
+    }
+    match item.decision_source {
+        Some(crate::scorecard::ScorecardFeedbackSource::Item) => feedback
+            .get(&item.item_key)
+            .filter(|decision| decision.label == 0)
+            .map(|decision| (decision.ts, "item")),
+        Some(crate::scorecard::ScorecardFeedbackSource::App) => marks
+            .iter()
+            .filter(|mark| {
+                mark.scope == crate::scorecard::ScorecardMarkScope::App
+                    && mark.key == item.app_key
+                    && mark.decision == 0
+                    && mark.is_active(now_unix)
+            })
+            .map(|mark| mark.created_at)
+            .max()
+            .map(|ts| (ts, "app")),
+        Some(crate::scorecard::ScorecardFeedbackSource::Destination) => marks
+            .iter()
+            .filter(|mark| {
+                mark.scope == crate::scorecard::ScorecardMarkScope::Destination
+                    && mark.key == item.host_key
+                    && mark.decision == 0
+                    && mark.is_active(now_unix)
+            })
+            .map(|mark| mark.created_at)
+            .max()
+            .map(|ts| (ts, "destination")),
+        None => None,
+    }
+}
+
 fn collect_scorecard_facts(
     items: &[crate::scorecard::ScoredItem],
     baseline_apps: Option<&HashMap<String, super::baseline::AssistantBaselineApp>>,
+    catalog_port_metadata: Option<&CatalogPortMetadataBatch>,
+    scorecard_feedback: Option<&HashMap<String, crate::scorecard::ScorecardFeedbackDecision>>,
+    scorecard_marks: Option<&[crate::scorecard::ScorecardMark]>,
     observed_at: UnixMillis,
     facts: &mut Vec<Fact>,
 ) {
@@ -2128,6 +2353,8 @@ fn collect_scorecard_facts(
         FactSource::Scorecard,
         observed_at,
     );
+    let mut item_port_rows_total = 0_usize;
+    let mut item_port_rows_emitted = 0_usize;
     for item in rows {
         let active_factor_ids = item
             .result
@@ -2141,11 +2368,7 @@ fn collect_scorecard_facts(
             .iter()
             .map(|hit| hit.id.to_string())
             .collect::<Vec<_>>();
-        let band = match item.result.band {
-            crate::scorecard::ScoreBand::Low => "low",
-            crate::scorecard::ScoreBand::Review => "review",
-            crate::scorecard::ScoreBand::HighAttention => "high_attention",
-        };
+        let band = score_band_text(item.result.band);
         for (field, value) in [
             ("item_key", text(item.item_key.clone())),
             ("app_key", text(item.app_key.clone())),
@@ -2272,6 +2495,41 @@ fn collect_scorecard_facts(
                 observed_at,
             );
         }
+        if let (Some(feedback), Some(marks)) = (scorecard_feedback, scorecard_marks) {
+            let evidence =
+                looks_fine_evidence(item, feedback, marks, observed_at.0.div_euclid(1000));
+            for (field, value) in [
+                (
+                    "looks_fine_effective",
+                    FactValue::Boolean(evidence.is_some()),
+                ),
+                (
+                    "looks_fine_source",
+                    text(evidence.map(|(_, source)| source).unwrap_or("")),
+                ),
+            ] {
+                push_scoped(
+                    facts,
+                    "scorecard_item",
+                    &item.item_key,
+                    field,
+                    value,
+                    FactSource::ScorecardFeedback,
+                    observed_at,
+                );
+            }
+            if let Some((ts, _)) = evidence {
+                push_scoped(
+                    facts,
+                    "scorecard_item",
+                    &item.item_key,
+                    "looks_fine_ts",
+                    timestamp_seconds(ts),
+                    FactSource::ScorecardFeedback,
+                    observed_at,
+                );
+            }
+        }
         push_scoped(
             facts,
             "scorecard_item",
@@ -2285,6 +2543,111 @@ fn collect_scorecard_facts(
             FactSource::CatalogPurpose,
             observed_at,
         );
+        for point in &item.history {
+            let day_start_ms = point.day.saturating_mul(24 * 60 * 60 * 1000);
+            let day_end_ms = day_start_ms.saturating_add(24 * 60 * 60 * 1000 - 1);
+            let day_text = point.day.to_string();
+            let identity = length_encoded_identity(&[&item.item_key, &day_text]);
+            for (field, value) in [
+                ("item_key", text(item.item_key.clone())),
+                ("day", signed_integer(point.day)),
+                ("score", signed_integer(i64::from(point.score))),
+                ("band", text(score_band_text(point.band))),
+                ("day_start", FactValue::TimestampUnixMs(day_start_ms)),
+                ("day_end", FactValue::TimestampUnixMs(day_end_ms)),
+                ("timestamp_precision", text("utc_day")),
+            ] {
+                push_scoped(
+                    facts,
+                    "scorecard_score_history",
+                    &identity,
+                    field,
+                    value,
+                    FactSource::Scorecard,
+                    observed_at,
+                );
+            }
+        }
+
+        if let Some(batch) = catalog_port_metadata {
+            let item_protocol = item.proto.trim().to_ascii_lowercase();
+            let ports = item.ports.iter().copied().collect::<BTreeSet<_>>();
+            item_port_rows_total += ports.len();
+            for port in ports {
+                if item_port_rows_emitted >= MAX_COLLECTED_SCORECARD_ITEM_PORT_ROWS {
+                    break;
+                }
+                item_port_rows_emitted += 1;
+                let row = batch.rows.get(&port);
+                let protocol_matches = !item_protocol.is_empty()
+                    && row.is_some_and(|row| row.supports_protocol(&item_protocol));
+                let port_text = port.to_string();
+                let identity = length_encoded_identity(&[&item.item_key, &item.proto, &port_text]);
+                let updater_class = item.catalog_category.eq_ignore_ascii_case("update")
+                    || item
+                        .catalog_background_class
+                        .eq_ignore_ascii_case("updater");
+                for (field, value) in [
+                    ("item_key", text(item.item_key.clone())),
+                    ("app_key", text(item.app_key.clone())),
+                    ("host_key", text(item.host_key.clone())),
+                    ("app_display", text(sanitize_fact_text(&item.app_name))),
+                    (
+                        "destination_display",
+                        text(sanitize_fact_text(&item.destination)),
+                    ),
+                    ("exe", text(item.exe.clone())),
+                    ("remote_ip", text(item.remote_ip.clone())),
+                    ("protocol", text(item.proto.clone())),
+                    ("port", integer(u64::from(port))),
+                    ("active_now", boolean(item.active_now)),
+                    (
+                        "active_leaves_computer",
+                        boolean(item.active_leaves_computer),
+                    ),
+                    ("is_local", boolean(item.is_local)),
+                    ("last_seen", timestamp_seconds(item.last_seen)),
+                    ("happened_in_review_window", boolean(true)),
+                    (
+                        "catalog_category",
+                        text(sanitize_fact_text(&item.catalog_category)),
+                    ),
+                    (
+                        "catalog_background_class",
+                        text(sanitize_fact_text(&item.catalog_background_class)),
+                    ),
+                    ("catalog_updater_class", boolean(updater_class)),
+                    ("catalog_row_present", boolean(row.is_some())),
+                    ("catalog_protocol_matches", boolean(protocol_matches)),
+                    (
+                        "catalog_service_name",
+                        text(
+                            row.filter(|_| protocol_matches)
+                                .map_or("", |row| row.purpose.as_str()),
+                        ),
+                    ),
+                    (
+                        "catalog_cleartext",
+                        boolean(row.is_some_and(|row| row.cleartext)),
+                    ),
+                    (
+                        "catalog_usually_internal",
+                        boolean(row.is_some_and(|row| row.usually_internal)),
+                    ),
+                ] {
+                    push_scoped(
+                        facts,
+                        "scorecard_item_port",
+                        &identity,
+                        field,
+                        value,
+                        FactSource::CatalogPortMetadata,
+                        observed_at,
+                    );
+                }
+            }
+        }
+
         if let Some(baseline) = baseline_apps.and_then(|apps| apps.get(&item.app_key)) {
             push_scoped(
                 facts,
@@ -2325,6 +2688,16 @@ fn collect_scorecard_facts(
                 }
             }
         }
+    }
+    if catalog_port_metadata.is_some() {
+        push_singleton(
+            facts,
+            "scorecard",
+            "item_port_rows_truncated",
+            truncated_count(item_port_rows_total, item_port_rows_emitted),
+            FactSource::CatalogPortMetadata,
+            observed_at,
+        );
     }
 }
 
@@ -2646,6 +3019,8 @@ mod tests {
                 FactSource::NetworkHistory,
                 FactSource::DailyCounters,
                 FactSource::RollingWindows,
+                FactSource::CatalogPortMetadata,
+                FactSource::ScorecardFeedback,
             ]
         );
         const {
@@ -2766,6 +3141,68 @@ mod tests {
                 .contains(&FactSource::FirewallRules)
         );
         assert!(first.unavailable_sources.contains(&FactSource::DaemonAudit));
+    }
+
+    #[test]
+    fn firewall_catalog_service_facts_treat_any_as_a_rule_transport_wildcard() {
+        let mut rule = collector_rule("rule-any", RulePriority::Normal, "");
+        rule.remote_ports = vec![snm_core::PortRange::single(80)];
+        rule.protocol = Some("any".into());
+        let status = FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            rules: vec![rule],
+            ..FirewallDaemonStatus::default()
+        };
+        let mut rows = BTreeMap::new();
+        rows.insert(
+            80,
+            crate::catalog::CatalogPortMetadata {
+                port: 80,
+                protocols: "tcp".into(),
+                purpose: "web".into(),
+                cleartext: true,
+                usually_internal: false,
+                note: "fixture".into(),
+                source_type: "fixture".into(),
+                source_ref: "fixture".into(),
+            },
+        );
+        let catalog = CatalogPortMetadataBatch {
+            rows,
+            omitted_port_count: 0,
+        };
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(&status),
+                catalog_port_metadata: Some(&catalog),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(10_000),
+        );
+        let port_identity = length_encoded_identity(&["rule-any", "any", "80"]);
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "firewall_rule_port",
+                &port_identity,
+                "catalog_protocol_matches"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "firewall_rule_port",
+                &port_identity,
+                "service_name"
+            ),
+            Some(&FactValue::Text("web".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "firewall_rule", "rule-any", "service_name"),
+            Some(&FactValue::Text("web".into()))
+        );
     }
 
     fn adblock_status_with_queries(
@@ -3116,7 +3553,7 @@ mod tests {
             context_facts: crate::scorecard::ContextFacts::default(),
             history: Vec::new(),
         };
-        let items = [item];
+        let items = [item.clone()];
         let snapshot = collect_facts(
             FactCollectorInput {
                 scorecard_items: Some(&items),
@@ -3239,6 +3676,113 @@ mod tests {
             !snapshot
                 .unavailable_sources
                 .contains(&FactSource::Scorecard)
+        );
+        assert!(
+            snapshot
+                .unavailable_sources
+                .contains(&FactSource::ScorecardFeedback)
+        );
+
+        let mut dt23_item = item;
+        dt23_item.decision = 0;
+        dt23_item.decision_source = Some(crate::scorecard::ScorecardFeedbackSource::Item);
+        dt23_item.ports = vec![80];
+        dt23_item.history = vec![crate::scorecard::ScoreHistoryPoint {
+            day: 10,
+            score: 20,
+            band: crate::scorecard::ScoreBand::Low,
+        }];
+        let items = [dt23_item];
+        let mut catalog_rows = BTreeMap::new();
+        catalog_rows.insert(
+            80,
+            crate::catalog::CatalogPortMetadata {
+                port: 80,
+                protocols: "tcp".into(),
+                purpose: "web".into(),
+                cleartext: true,
+                usually_internal: false,
+                note: "fixture".into(),
+                source_type: "fixture".into(),
+                source_ref: "fixture".into(),
+            },
+        );
+        let catalog = CatalogPortMetadataBatch {
+            rows: catalog_rows,
+            omitted_port_count: 0,
+        };
+        let mut feedback = HashMap::new();
+        feedback.insert(
+            "app|host".to_string(),
+            crate::scorecard::ScorecardFeedbackDecision { label: 0, ts: 200 },
+        );
+        let marks = Vec::new();
+        let dt23_snapshot = collect_facts(
+            FactCollectorInput {
+                scorecard_items: Some(&items),
+                catalog_port_metadata: Some(&catalog),
+                scorecard_feedback: Some(&feedback),
+                scorecard_marks: Some(&marks),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(100_000),
+        );
+        assert_eq!(
+            entity_value(
+                &dt23_snapshot,
+                "scorecard_item",
+                "app|host",
+                "looks_fine_ts"
+            ),
+            Some(&FactValue::TimestampUnixMs(200_000))
+        );
+        let history_identity = length_encoded_identity(&["app|host", "10"]);
+        assert_eq!(
+            entity_value(
+                &dt23_snapshot,
+                "scorecard_score_history",
+                &history_identity,
+                "day_start"
+            ),
+            Some(&FactValue::TimestampUnixMs(10 * 24 * 60 * 60 * 1000))
+        );
+        assert_eq!(
+            entity_value(
+                &dt23_snapshot,
+                "scorecard_score_history",
+                &history_identity,
+                "timestamp_precision"
+            ),
+            Some(&FactValue::Text("utc_day".into()))
+        );
+        let port_identity = length_encoded_identity(&["app|host", "tcp", "80"]);
+        assert_eq!(
+            entity_value(
+                &dt23_snapshot,
+                "scorecard_item_port",
+                &port_identity,
+                "catalog_cleartext"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &dt23_snapshot,
+                "scorecard_item_port",
+                &port_identity,
+                "happened_in_review_window"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert!(
+            !dt23_snapshot
+                .unavailable_sources
+                .contains(&FactSource::CatalogPortMetadata)
+        );
+        assert!(
+            !dt23_snapshot
+                .unavailable_sources
+                .contains(&FactSource::ScorecardFeedback)
         );
     }
 

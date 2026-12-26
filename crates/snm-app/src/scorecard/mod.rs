@@ -48,13 +48,15 @@ pub use rollup::{
 pub use score::{ScoreBand, ScoreResult, band, score_item};
 pub use store::app_key;
 pub use store::{
-    ClearLearnedMode, PreferenceModelState, ScorecardFeedbackResolution, ScorecardFeedbackSource,
-    ScorecardIngestor, ScorecardMark, ScorecardMarkExpiry, ScorecardMarkScope, clear_learned,
-    delete_decision, flush_if_due, flush_on_exit, ingest, learning_enabled, load_baselines,
-    load_baselines_before_day, load_feedback, load_feedback_samples, load_marks,
-    load_or_train_preference_model, maintain, remove_mark, reset_suggestions, resolve_feedback,
-    resolve_feedback_detailed, retention_days, save_decision, save_mark, set_learning_enabled,
-    set_retention_days,
+    ClearLearnedMode, PreferenceModelState, ScorecardFeedbackDecision, ScorecardFeedbackResolution,
+    ScorecardFeedbackSource, ScorecardIngestor, ScorecardMark, ScorecardMarkExpiry,
+    ScorecardMarkScope, clear_learned, delete_decision, flush_if_due, flush_on_exit, ingest,
+    learning_enabled, load_baselines, load_baselines_before_day, load_feedback,
+    load_feedback_decisions, load_feedback_samples, load_marks, load_or_train_preference_model,
+    maintain, remove_mark, reset_suggestions, resolve_feedback, resolve_feedback_detailed,
+    retention_days, save_decision, save_mark, set_learning_enabled, set_retention_days,
+    try_load_feedback_decisions, try_load_feedback_decisions_for_items, try_load_marks,
+    try_load_marks_for_keys,
 };
 pub(crate) use store::{destination_key, has_destination_key};
 pub use text::LEARNING_STORAGE_DISCLOSURE;

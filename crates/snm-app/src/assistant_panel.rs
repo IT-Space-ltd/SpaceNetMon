@@ -1,5 +1,46 @@
 use crate::*;
 
+fn catalog_port_metadata_for_review(
+    state: &AppState,
+    firewall_status: Option<&snm_core::FirewallDaemonStatus>,
+    scorecard_items: Option<&[crate::scorecard::ScoredItem]>,
+) -> Option<assistant::CatalogPortMetadataBatch> {
+    if !state.catalog.is_available() {
+        return None;
+    }
+    let mut ports = std::collections::BTreeSet::new();
+    if let Some(status) = firewall_status {
+        for rule in &status.rules {
+            let (rule_ports, _) = assistant::facts::expanded_rule_ports(
+                rule,
+                assistant::facts::MAX_CATALOG_PORTS_PER_RULE,
+            );
+            ports.extend(rule_ports);
+        }
+    }
+    if let Some(items) = scorecard_items {
+        for item in items {
+            ports.extend(item.ports.iter().copied());
+        }
+    }
+    let relevant_port_count = ports.len();
+    let mut rows = std::collections::BTreeMap::new();
+    for port in ports
+        .iter()
+        .copied()
+        .take(assistant::facts::MAX_COLLECTED_CATALOG_PORTS)
+    {
+        if let Some(metadata) = state.catalog.port_metadata_for_port(port) {
+            rows.insert(port, metadata);
+        }
+    }
+    Some(assistant::CatalogPortMetadataBatch {
+        rows,
+        omitted_port_count: relevant_port_count
+            .saturating_sub(assistant::facts::MAX_COLLECTED_CATALOG_PORTS.min(relevant_port_count)),
+    })
+}
+
 pub(crate) fn assistant_review_request(
     state: &AppState,
     trigger: assistant::ui_glue::AssistantReviewTrigger,
@@ -8,13 +49,22 @@ pub(crate) fn assistant_review_request(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let firewall_status = if state.assistant_firewall_status_available {
+        firewall_ui::last_firewall_status()
+    } else {
+        None
+    };
+    let scorecard_items = state
+        .scorecard_review_published
+        .then(|| state.scorecard_items.clone());
+    let catalog_port_metadata = catalog_port_metadata_for_review(
+        state,
+        firewall_status.as_ref(),
+        scorecard_items.as_deref(),
+    );
     assistant::ui_glue::AssistantReviewRequest {
         trigger,
-        firewall_status: if state.assistant_firewall_status_available {
-            firewall_ui::last_firewall_status()
-        } else {
-            None
-        },
+        firewall_status,
         adblock_status: if state.assistant_adblock_status_available {
             adblock_status
         } else {
@@ -22,9 +72,7 @@ pub(crate) fn assistant_review_request(
         },
         daemon_status: None,
         tls_status: firewall_ui::last_tls_status(),
-        scorecard_items: state
-            .scorecard_review_published
-            .then(|| state.scorecard_items.clone()),
+        scorecard_items,
         network_inventory: state.network_inventory.clone(),
         network_history_port_reuse_observations: state
             .assistant_network_history_ingest
@@ -34,6 +82,7 @@ pub(crate) fn assistant_review_request(
             crate::now_unix().saturating_mul(1000),
             assistant::thresholds::MANY_DESTINATIONS_WINDOW_MS,
         )),
+        catalog_port_metadata,
     }
 }
 
