@@ -4144,6 +4144,15 @@ mod tests {
                 params.not_after = now + time::Duration::hours(2);
             }
         }
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, certificate_host);
+        params.key_usages = vec![
+            rcgen::KeyUsagePurpose::DigitalSignature,
+            rcgen::KeyUsagePurpose::KeyEncipherment,
+        ];
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
         let cert = params.signed_by(&leaf_key, &issuer).unwrap();
         (ca_pem, cert.pem(), leaf_key.serialize_pem())
     }
