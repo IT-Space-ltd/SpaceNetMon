@@ -1,5 +1,6 @@
 use interprocess::local_socket::{ConnectOptions, Stream};
 use redb::{ReadableDatabase, ReadableTable};
+#[cfg(target_os = "linux")]
 use sha2::Digest;
 use snm_ipc::{IpcCommand, IpcResult, WireRequest, WireResponse, read_frame, write_frame};
 use std::process::{Child, Command};
@@ -69,8 +70,10 @@ impl Drop for TestDaemon {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct ChildProcess(Child);
 
+#[cfg(target_os = "linux")]
 impl ChildProcess {
     fn spawn(command: &str, args: &[&str]) -> Self {
         Self(
@@ -88,6 +91,7 @@ impl ChildProcess {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for ChildProcess {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -811,6 +815,7 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_transparent_application_block_uses_local_process_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -935,6 +940,7 @@ fn netns_transparent_application_block_uses_local_process_attribution() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1035,6 +1041,7 @@ fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1148,6 +1155,7 @@ fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() 
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1281,6 +1289,7 @@ fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1380,6 +1389,7 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_lan_explicit_proxy_acl_rebind_and_udp443_fallback() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1758,6 +1768,7 @@ fn netns_lan_explicit_proxy_acl_rebind_and_udp443_fallback() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -2135,6 +2146,7 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
 }
 
 #[cfg(feature = "tls-inspection")]
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_forwarded_device_interface_and_mac_pins_are_enforced() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -2466,6 +2478,7 @@ fn netns_forwarded_device_interface_and_mac_pins_are_enforced() {
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -2561,6 +2574,7 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_per_application_reject_fails_outbound_tcp_connect_fast() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -2648,6 +2662,7 @@ fn netns_per_application_reject_fails_outbound_tcp_connect_fast() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_numeric_threat_indicators_enforce_outbound_drops() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -2946,6 +2961,7 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_numeric_threat_indicators_enforce_forwarded_drops() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -3130,6 +3146,7 @@ fn netns_numeric_threat_indicators_enforce_forwarded_drops() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_routed_threat_forward_exceptions_bypass_only_configured_sources() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -3483,6 +3500,7 @@ fn netns_routed_threat_forward_exceptions_bypass_only_configured_sources() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_forwarded_device_rules_match_mac_and_follow_neighbour_ip_changes() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -4091,6 +4109,7 @@ fn netns_forwarded_device_rules_match_mac_and_follow_neighbour_ip_changes() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_static_block_rule_reports_exact_rule_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -4201,6 +4220,7 @@ fn netns_static_block_rule_reports_exact_rule_attribution() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_once_block_rule_expires_after_first_kernel_hit() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -4331,6 +4351,7 @@ fn netns_once_block_rule_expires_after_first_kernel_hit() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_until_app_exits_program_rule_expires_after_script_process_exit() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -4446,6 +4467,7 @@ fn netns_until_app_exits_program_rule_expires_after_script_process_exit() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -4833,6 +4855,7 @@ fn netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni() 
     assert!(!output.status.success(), "TLS nft table was not removed");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn netns_dns_bypass_config_syncs_but_stays_gated_without_local_resolver() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
