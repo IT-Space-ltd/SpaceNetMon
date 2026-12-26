@@ -562,6 +562,34 @@ impl Catalog {
         None
     }
 
+    /// Distinct lowercase catalog domain-suffix identifiers used as the
+    /// deterministic well-known-service comparison set for DNS review. Exact
+    /// host identifiers are deliberately excluded: the Assistant compares
+    /// registrable/suffix service names, not every host row in the catalog.
+    pub fn dns_behavior_domain_suffixes(&self) -> Vec<String> {
+        let mut domains = Vec::new();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Ok(mut stmt) =
+                conn.prepare("SELECT DISTINCT value FROM identifier WHERE id_type='domain_suffix'")
+            else {
+                continue;
+            };
+            let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+                continue;
+            };
+            domains.extend(rows.flatten().filter_map(|value| {
+                let value = value.trim().trim_end_matches('.').to_ascii_lowercase();
+                (!value.is_empty()).then_some(value)
+            }));
+        }
+        domains.sort();
+        domains.dedup();
+        domains
+    }
+
     pub fn domains_for_entry(&self, entry_name: &str) -> Vec<String> {
         let Some(conn) = self.conn.as_ref() else {
             return Vec::new();

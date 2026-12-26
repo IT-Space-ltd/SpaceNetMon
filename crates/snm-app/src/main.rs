@@ -853,6 +853,7 @@ struct AppState {
     icon_preferences: icons::IconPreferences,
     geo: Arc<GeoResolver>,
     catalog: crate::catalog::Catalog,
+    assistant_dns_lookalike_index: Arc<assistant::dns_detectors::DnsLookAlikeServiceIndex>,
     catalog_loading: bool,
     userdb: crate::userdb::UserDb,
     catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
@@ -1026,6 +1027,9 @@ impl AppState {
             icon_preferences: icons::IconPreferences::default(),
             geo: Arc::new(GeoResolver::load_default()),
             catalog: crate::catalog::Catalog::loading(),
+            assistant_dns_lookalike_index: Arc::new(
+                assistant::dns_detectors::DnsLookAlikeServiceIndex::default(),
+            ),
             catalog_loading: true,
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
             catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
@@ -1153,6 +1157,10 @@ impl AppState {
     }
 
     fn install_catalog(&mut self, catalog: crate::catalog::Catalog) {
+        self.assistant_dns_lookalike_index =
+            Arc::new(assistant::dns_detectors::DnsLookAlikeServiceIndex::new(
+                catalog.dns_behavior_domain_suffixes(),
+            ));
         self.catalog = catalog;
         self.catalog_loading = false;
         self.domain_catalog_cache.clear();

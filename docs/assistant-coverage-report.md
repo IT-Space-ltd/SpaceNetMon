@@ -13,7 +13,7 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json` | baseline/purpose embedded playbook cards | `892fd4e141153e4d227e7d93ebe7e666a976fb6e9ae6a634ce54f2c6262e3fd3` |
 | `crates/snm-app/src/assistant/playbooks/batch3-cards.json` | batch3 embedded playbook cards | `64d68fe3e4484252bc5b8ddb14b1645b987d92793c2697e6baef36c4f45dbaaf` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `48d4a56d5326dbb9ddfedd2664c530b5d60e8a73405c9cfd2c17f17ba0e6b05f` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `143b6bd8f6dbf66fba787746af05481651465d8e035c0080f8cc2f53964b0b48` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `73f7245855deaffae939cf17d502b356f84e4c5589a46166bd98ae61c528cd71` |
 | `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
 | `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
 | `crates/snm-app/src/assistant/playbooks/mod.rs` | embedded inventory and retired-duplicate evaluation guard | `62642706f3d136b87f7c75ce7d7aea69fe0ad1f91676729fa78e226f6b1c159d` |
@@ -23,7 +23,7 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/network_history.rs` | Store B network-history bound | `39ce95b680e52c7b5a3099c28829c19bcaf8fd6518e0a3231ddb25b99bf69346` |
 | `crates/snm-app/src/assistant/daily_counters.rs` | Store C daily-counter bounds | `c33347667aa538f4ced072758d5328bf94b6441c0b237e37f8b2a70f32aac9ef` |
 | `crates/snm-app/src/assistant/rolling_windows.rs` | in-memory rolling-window bounds | `9fec6a1aad9052bd2d4882069bafe41705da404c832aba6a54f5407f6b9db95b` |
-| `crates/snm-app/src/assistant/dns_detectors.rs` | pure DNS analysis helpers with no evaluator wiring | `c50a7e26ccbf1540435590f6ddd923fca957a27f53fc6d1d065641de4cb661e3` |
+| `crates/snm-app/src/assistant/dns_detectors.rs` | pure DNS analysis helpers wired by the DT26b evaluator | `0fb8aa5a385eaa316389b0ad6311aca14c914030bd02155889c1f74093563a99` |
 | `crates/snm-app/src/assistant/network_device_detectors.rs` | pure network/device analysis helpers with no evaluator wiring | `1383a3995b75d205a33b58036233f1abdfbdc1b142c3e283b7f646f7b2f597e5` |
 | `crates/snm-app/src/assistant/app_health_detectors.rs` | pure app-health analysis helpers with no evaluator wiring | `da6805820dba3766fc04c713068eb1a69d92eb21e12a488194ed0069b530f865` |
 | `crates/snm-app/src/assistant/protection_checklist.rs` | read-only protection-checklist projection with no evaluator wiring | `76da800f47a2890d1074bd09048810ba510a7e1d1a76f8c42f319486e094cba7` |
@@ -33,21 +33,21 @@ This closeout report is generated only from repository source data. It is a cove
 | Result | Count |
 |---|---:|
 | Embedded owner-approved cards | 179 |
-| Implemented deterministic evaluator kinds | 150 |
+| Implemented deterministic evaluator kinds | 156 |
 | Retired duplicate cards not evaluated | 2 |
 | Deferred cards with exact missing facts | 8 |
-| Batch-3 cards pending evaluator wiring | 19 |
-| Implemented-card coverage of the embedded inventory | 83.8% |
+| Batch-3 cards pending evaluator wiring | 13 |
+| Implemented-card coverage of the embedded inventory | 87.2% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
-The pure DNS, network/device, and app-health helper sources listed in the input digests are reproducibility evidence only. They are not evaluator coverage: they currently contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card because no evaluator wiring uses them. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.
+The pure DNS helper source listed in the input digests is a wired DT26b dependency, while DNS card coverage is still determined only by the production evaluator source. The pure network/device and app-health helper sources remain reproducibility evidence only: no evaluator wiring uses them yet, so they contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.
 
 | Finding group | Implemented | Retired duplicates | Deferred | Pending wiring | Total |
 |---|---:|---:|---:|---:|---:|
 | Rules | 49 | 0 | 1 | 0 | 50 |
 | Threats | 29 | 2 | 1 | 0 | 32 |
-| DNS | 27 | 0 | 3 | 6 | 36 |
+| DNS | 33 | 0 | 3 | 0 | 36 |
 | Network | 25 | 0 | 0 | 7 | 32 |
 | TLS | 10 | 0 | 3 | 0 | 13 |
 | Catalog | 5 | 0 | 0 | 0 | 5 |
@@ -68,16 +68,10 @@ The owner canonical decision is retirement from the original card to the impleme
 
 ## Batch-3 cards pending evaluator wiring
 
-These 19 owner-approved DT25 cards are embedded and byte-locked, but their evaluators are intentionally not registered until DT26b, DT27b, and DT28b. They are neither implemented coverage nor deferred because of missing facts.
+These owner-approved DT25 cards are embedded and byte-locked. PB-Y01 through PB-Y06 are wired by DT26b and therefore appear as implemented rows rather than in this pending table; the remaining PB-K/PB-N/PB-H evaluators are intentionally not registered until DT27b and DT28b. Pending rows are neither implemented coverage nor deferred because of missing facts.
 
 | Card | Title | Wiring row |
 |---|---|---|
-| PB-Y01 | Unusually long DNS names | DT26b |
-| PB-Y02 | Unusual kinds of DNS lookups | DT26b |
-| PB-Y03 | Many lookups that failed | DT26b |
-| PB-Y04 | Random-looking DNS names | DT26b |
-| PB-Y05 | Name similar to a known service | DT26b |
-| PB-Y06 | Application mostly blocked | DT26b |
 | PB-K01 | Connection open for a very long time | DT27b |
 | PB-K02 | Many parallel connections | DT27b |
 | PB-K03 | First connection to a new country | DT27b |
@@ -105,7 +99,7 @@ These 19 owner-approved DT25 cards are embedded and byte-locked, but their evalu
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the implemented/deferred inventory remains 150 implemented, 2 retired, and 8 deferred, with 19 batch-3 cards pending wiring after DT25.
+These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the pre-DT26b implemented/deferred inventory was 150 implemented, 2 retired, and 8 deferred; DT26b then adds PB-Y01 through PB-Y06, leaving 13 batch-3 cards pending wiring.
 
 ## Runtime coverage data boundary
 
@@ -295,12 +289,12 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-U01 | Purpose | baseline/purpose batch | Update service | implemented | — |
 | PB-U02 | Purpose | baseline/purpose batch | Telemetry or crash-report service | implemented | — |
 | PB-U03 | Purpose | baseline/purpose batch | Time, certificate-check or sign-in service | implemented | — |
-| PB-Y01 | DNS | batch 3 | Unusually long DNS names | pending-wiring | — |
-| PB-Y02 | DNS | batch 3 | Unusual kinds of DNS lookups | pending-wiring | — |
-| PB-Y03 | DNS | batch 3 | Many lookups that failed | pending-wiring | — |
-| PB-Y04 | DNS | batch 3 | Random-looking DNS names | pending-wiring | — |
-| PB-Y05 | DNS | batch 3 | Name similar to a known service | pending-wiring | — |
-| PB-Y06 | DNS | batch 3 | Application mostly blocked | pending-wiring | — |
+| PB-Y01 | DNS | batch 3 | Unusually long DNS names | implemented | — |
+| PB-Y02 | DNS | batch 3 | Unusual kinds of DNS lookups | implemented | — |
+| PB-Y03 | DNS | batch 3 | Many lookups that failed | implemented | — |
+| PB-Y04 | DNS | batch 3 | Random-looking DNS names | implemented | — |
+| PB-Y05 | DNS | batch 3 | Name similar to a known service | implemented | — |
+| PB-Y06 | DNS | batch 3 | Application mostly blocked | implemented | — |
 | PB-K01 | Network | batch 3 | Connection open for a very long time | pending-wiring | — |
 | PB-K02 | Network | batch 3 | Many parallel connections | pending-wiring | — |
 | PB-K03 | Network | batch 3 | First connection to a new country | pending-wiring | — |

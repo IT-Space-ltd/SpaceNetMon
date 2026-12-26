@@ -765,6 +765,24 @@ if [ "$ID" = "DT26a" ]; then
     run_step python3 .devin/check-dt26a-budget.py "$ROOT/.devin/verification/dt26a-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT26b" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt26b-budget.py ./.devin/check-assistant-closeout.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step bash -n ./.devin/check-dt26b-dns-wiring.sh || exit 1
+    run_step ./.devin/check-dt26b-dns-wiring.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::dns_detectors::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::adblock_query_events_emit_bounded_attribution_catalog_and_lookalike_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib dt26b -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt26b_y01_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt26b-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt26b-budget" || exit 1
+    run_step python3 .devin/check-dt26b-budget.py "$ROOT/.devin/verification/dt26b-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "DT27a" ]; then
     run_step ./.devin/check-dt27a-network-device-detectors.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1

@@ -1,3 +1,9 @@
+use super::dns_detectors::{
+    DnsCountScope, DnsCountSubject, DnsQueryObservation, blocked_lookup_ratios_by_app,
+    blocked_ratio_reaches, dns_name_is_builtin_content_network, dns_name_matches_any_suffix,
+    failing_name_counts, long_name_counts_by_app, random_looking_name_counts_by_app,
+    unusual_query_type_counts_by_app,
+};
 use super::facts::{
     FactKey, FactMap, FactSnapshot, FactSource, FactValue, UnixMillis, format_unix_ms_minutes,
 };
@@ -12,6 +18,11 @@ use super::thresholds::{
     APP_PORT_FIRST_USE_WINDOW_MS, APP_PORT_HISTORY_MIN_AGE_MS, APP_PORT_INACTIVITY_WINDOW_MS,
     BLOCKED_QUERY_SHARE_MIN_PERCENT, BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
     DAILY_COUNTER_7D_WINDOW_MS, DAILY_COUNTER_24H_WINDOW_MS, DISTINCT_BLOCKED_DOMAINS_THRESHOLD,
+    DNS_BEHAVIOR_WINDOW_MS, DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD,
+    DNS_LONG_NAME_DISTINCT_THRESHOLD, DNS_LONG_NAME_MIN_CHARS, DNS_LOOKALIKE_MIN_LABEL_CHARS,
+    DNS_MOSTLY_BLOCKED_MIN_LOOKUPS, DNS_MOSTLY_BLOCKED_MIN_PERCENT,
+    DNS_RANDOM_MAIN_LABEL_MIN_CHARS, DNS_RANDOM_MIN_ENTROPY_BITS_X100,
+    DNS_RANDOM_NAME_DISTINCT_THRESHOLD, DNS_UNUSUAL_QUERY_TYPE_THRESHOLD,
     EXACT_HEAVILY_BLOCKED_DOMAIN_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
     HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
     INBOUND_LISTED_ATTEMPTS_THRESHOLD, LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD,
@@ -131,6 +142,7 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_plaintext_connections(snapshot, &mut findings);
     evaluate_score_worse(snapshot, context.sensitivity, &mut findings);
     evaluate_daily_counter_cards(snapshot, context.sensitivity, &mut findings);
+    evaluate_dns_behavior(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
@@ -3696,6 +3708,501 @@ fn evaluate_tls_findings_batch2(
     }
 }
 
+#[derive(Clone, Debug)]
+struct CollectedDnsQueryEvent {
+    row_index: i64,
+    timestamp_ms: u64,
+    name: String,
+    query_type: String,
+    result: String,
+    app_key: Option<String>,
+    lookalike_catalog_domain: Option<String>,
+}
+
+fn collected_dns_query_events(snapshot: &FactSnapshot) -> Vec<CollectedDnsQueryEvent> {
+    let mut events = scoped_rows(snapshot, "adblock_query_event")
+        .into_values()
+        .filter_map(|fields| {
+            let timestamp_ms =
+                integer_field(&fields, "timestamp").and_then(|value| u64::try_from(value).ok())?;
+            let name = text_field(&fields, "name")?.trim().to_string();
+            if name.is_empty() {
+                return None;
+            }
+            let app_key = text_field(&fields, "app_key")
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            Some(CollectedDnsQueryEvent {
+                row_index: integer_field(&fields, "row_index").unwrap_or(0),
+                timestamp_ms,
+                name,
+                query_type: text_field(&fields, "query_type")
+                    .unwrap_or_default()
+                    .to_string(),
+                result: text_field(&fields, "result")
+                    .unwrap_or_default()
+                    .to_string(),
+                app_key,
+                lookalike_catalog_domain: text_field(&fields, "lookalike_catalog_domain")
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string),
+            })
+        })
+        .collect::<Vec<_>>();
+    events.sort_by(|left, right| {
+        right
+            .timestamp_ms
+            .cmp(&left.timestamp_ms)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.row_index.cmp(&right.row_index))
+    });
+    events
+}
+
+#[derive(Clone, Debug)]
+struct CollectedDnsCatalogApp {
+    display: String,
+    process_name: String,
+    exe: String,
+    catalog_matched: bool,
+    catalog_category: String,
+    catalog_background_class: String,
+    expected_domain_suffixes: Vec<String>,
+    expected_domain_suffixes_truncated: bool,
+}
+
+fn collected_dns_catalog_apps(snapshot: &FactSnapshot) -> BTreeMap<String, CollectedDnsCatalogApp> {
+    scoped_rows(snapshot, "dns_app_catalog")
+        .into_values()
+        .filter_map(|fields| {
+            let app_key = text_field(&fields, "app_key")?.trim().to_string();
+            if app_key.is_empty() {
+                return None;
+            }
+            Some((
+                app_key.clone(),
+                CollectedDnsCatalogApp {
+                    display: text_field(&fields, "display")
+                        .unwrap_or_default()
+                        .to_string(),
+                    process_name: text_field(&fields, "process_name")
+                        .unwrap_or_default()
+                        .to_string(),
+                    exe: text_field(&fields, "exe").unwrap_or_default().to_string(),
+                    catalog_matched: bool_field(&fields, "catalog_matched").unwrap_or(false),
+                    catalog_category: text_field(&fields, "catalog_category")
+                        .unwrap_or_default()
+                        .to_string(),
+                    catalog_background_class: text_field(&fields, "catalog_background_class")
+                        .unwrap_or_default()
+                        .to_string(),
+                    expected_domain_suffixes: text_list_field(&fields, "expected_domain_suffixes"),
+                    expected_domain_suffixes_truncated: bool_field(
+                        &fields,
+                        "expected_domain_suffixes_truncated",
+                    )
+                    .unwrap_or(false),
+                },
+            ))
+        })
+        .collect()
+}
+
+fn dns_query_observations(events: &[CollectedDnsQueryEvent]) -> Vec<DnsQueryObservation<'_>> {
+    events
+        .iter()
+        .map(|event| DnsQueryObservation {
+            timestamp_ms: event.timestamp_ms,
+            name: event.name.as_str(),
+            query_type: event.query_type.as_str(),
+            result: event.result.as_str(),
+            app_key: event.app_key.as_deref(),
+        })
+        .collect()
+}
+
+fn dns_catalog_filtered_observations<'a>(
+    observations: &[DnsQueryObservation<'a>],
+    catalog_apps: &BTreeMap<String, CollectedDnsCatalogApp>,
+    exclude_mail_txt: bool,
+) -> Vec<DnsQueryObservation<'a>> {
+    observations
+        .iter()
+        .copied()
+        .filter(|observation| {
+            let Some(app_key) = observation.app_key else {
+                return false;
+            };
+            let Some(metadata) = catalog_apps.get(app_key) else {
+                return false;
+            };
+            if metadata.expected_domain_suffixes_truncated {
+                return false;
+            }
+            if dns_name_matches_any_suffix(
+                observation.name,
+                metadata.expected_domain_suffixes.iter().map(String::as_str),
+            ) {
+                return false;
+            }
+            !(exclude_mail_txt
+                && observation.query_type.trim().eq_ignore_ascii_case("TXT")
+                && metadata
+                    .catalog_category
+                    .trim()
+                    .eq_ignore_ascii_case("email"))
+        })
+        .collect()
+}
+
+fn scaled_usize_threshold(value: i64, sensitivity: AssistantSensitivity) -> usize {
+    usize::try_from(scale_direct(value, sensitivity)).unwrap_or(usize::MAX)
+}
+
+fn dns_behavior_window_minutes(window_ms: u64) -> i64 {
+    (window_ms / 60_000).min(i64::MAX as u64) as i64
+}
+
+fn put_dns_app_facts(
+    facts: &mut FactMap,
+    app_key: &str,
+    catalog_apps: &BTreeMap<String, CollectedDnsCatalogApp>,
+) {
+    put_fact(facts, "app_key", FactValue::Text(app_key.to_string()));
+    if let Some(metadata) = catalog_apps.get(app_key) {
+        let display = if metadata.display.is_empty() {
+            app_key
+        } else {
+            metadata.display.as_str()
+        };
+        put_fact(facts, "app", FactValue::Text(display.to_string()));
+        if !metadata.display.is_empty() {
+            put_fact(
+                facts,
+                "app_display",
+                FactValue::Text(metadata.display.clone()),
+            );
+        }
+        if !metadata.process_name.is_empty() {
+            put_fact(
+                facts,
+                "process_name",
+                FactValue::Text(metadata.process_name.clone()),
+            );
+        }
+        if !metadata.exe.is_empty() {
+            put_fact(facts, "exe", FactValue::Text(metadata.exe.clone()));
+        }
+        put_fact(
+            facts,
+            "catalog_matched",
+            FactValue::Boolean(metadata.catalog_matched),
+        );
+        if !metadata.catalog_category.is_empty() {
+            put_fact(
+                facts,
+                "catalog_category",
+                FactValue::Text(metadata.catalog_category.clone()),
+            );
+        }
+        if !metadata.catalog_background_class.is_empty() {
+            put_fact(
+                facts,
+                "catalog_background_class",
+                FactValue::Text(metadata.catalog_background_class.clone()),
+            );
+        }
+    } else {
+        put_fact(facts, "app", FactValue::Text(app_key.to_string()));
+    }
+}
+
+fn push_dns_behavior_app_finding(
+    kind: &str,
+    severity: Severity,
+    app_key: &str,
+    count: usize,
+    catalog_apps: &BTreeMap<String, CollectedDnsCatalogApp>,
+    window_ms: u64,
+    collected_at: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    let mut facts = FactMap::new();
+    put_dns_app_facts(&mut facts, app_key, catalog_apps);
+    put_fact(&mut facts, "count", FactValue::Integer(count as i64));
+    put_fact(
+        &mut facts,
+        "minutes",
+        FactValue::Integer(dns_behavior_window_minutes(window_ms)),
+    );
+    if let Some(finding) = make_finding(
+        kind,
+        severity,
+        SubjectKind::App,
+        app_key,
+        facts,
+        collected_at,
+    ) {
+        findings.push(finding);
+    }
+}
+
+fn evaluate_dns_behavior(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let events = collected_dns_query_events(snapshot);
+    if events.is_empty() {
+        return;
+    }
+    let observations = dns_query_observations(&events);
+    let catalog_apps = collected_dns_catalog_apps(snapshot);
+    let now_ms = snapshot.collected_at.0.max(0) as u64;
+    // The approved card wording presents this evidence window as a fixed
+    // sample-shape property; sensitivity scales the firing counts, not the
+    // window length written into the cards.
+    let window_ms = DNS_BEHAVIOR_WINDOW_MS.max(0) as u64;
+    let expected_filtered = dns_catalog_filtered_observations(&observations, &catalog_apps, false);
+
+    let long_threshold = scaled_usize_threshold(DNS_LONG_NAME_DISTINCT_THRESHOLD, sensitivity);
+    for summary in long_name_counts_by_app(
+        expected_filtered.iter().copied(),
+        now_ms,
+        window_ms,
+        DNS_LONG_NAME_MIN_CHARS,
+    ) {
+        let DnsCountSubject::App(app_key) = summary.subject else {
+            continue;
+        };
+        if summary.distinct_name_count() >= long_threshold {
+            push_dns_behavior_app_finding(
+                "PB-Y01",
+                Severity::Medium,
+                app_key,
+                summary.distinct_name_count(),
+                &catalog_apps,
+                window_ms,
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    let unusual_filtered = dns_catalog_filtered_observations(&observations, &catalog_apps, true);
+    let unusual_threshold = scaled_usize_threshold(DNS_UNUSUAL_QUERY_TYPE_THRESHOLD, sensitivity);
+    for summary in unusual_query_type_counts_by_app(
+        unusual_filtered.iter().copied(),
+        now_ms,
+        window_ms,
+        &["TXT", "NULL", "ANY"],
+    ) {
+        let DnsCountSubject::App(app_key) = summary.subject else {
+            continue;
+        };
+        if summary.matching_queries >= unusual_threshold {
+            push_dns_behavior_app_finding(
+                "PB-Y02",
+                Severity::Medium,
+                app_key,
+                summary.matching_queries,
+                &catalog_apps,
+                window_ms,
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    let failing_threshold =
+        scaled_usize_threshold(DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD, sensitivity);
+    for summary in failing_name_counts(
+        observations.iter().copied(),
+        now_ms,
+        window_ms,
+        &["NXDOMAIN"],
+        DnsCountScope::PerApp,
+    ) {
+        let DnsCountSubject::App(app_key) = summary.subject else {
+            continue;
+        };
+        if summary.distinct_name_count() < failing_threshold {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_dns_app_facts(&mut facts, app_key, &catalog_apps);
+        let scope = catalog_apps
+            .get(app_key)
+            .map(|metadata| metadata.display.as_str())
+            .filter(|display| !display.is_empty())
+            .unwrap_or(app_key);
+        put_fact(&mut facts, "scope", FactValue::Text(scope.to_string()));
+        put_fact(
+            &mut facts,
+            "count",
+            FactValue::Integer(summary.distinct_name_count() as i64),
+        );
+        put_fact(
+            &mut facts,
+            "minutes",
+            FactValue::Integer(dns_behavior_window_minutes(window_ms)),
+        );
+        if let Some(finding) = make_finding(
+            "PB-Y03",
+            Severity::Low,
+            SubjectKind::App,
+            app_key,
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+    let unattributed_observations = observations
+        .iter()
+        .copied()
+        .filter(|observation| observation.app_key.is_none());
+    for summary in failing_name_counts(
+        unattributed_observations,
+        now_ms,
+        window_ms,
+        &["NXDOMAIN"],
+        DnsCountScope::Computer,
+    ) {
+        if summary.distinct_name_count() < failing_threshold {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_fact(&mut facts, "scope", FactValue::Text("this computer".into()));
+        put_fact(
+            &mut facts,
+            "count",
+            FactValue::Integer(summary.distinct_name_count() as i64),
+        );
+        put_fact(
+            &mut facts,
+            "minutes",
+            FactValue::Integer(dns_behavior_window_minutes(window_ms)),
+        );
+        if let Some(finding) = make_finding(
+            "PB-Y03",
+            Severity::Low,
+            SubjectKind::System,
+            "computer",
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+
+    let random_threshold = scaled_usize_threshold(DNS_RANDOM_NAME_DISTINCT_THRESHOLD, sensitivity);
+    let minimum_entropy = DNS_RANDOM_MIN_ENTROPY_BITS_X100 as f64 / 100.0;
+    let random_filtered = expected_filtered
+        .iter()
+        .copied()
+        .filter(|observation| !dns_name_is_builtin_content_network(observation.name));
+    for summary in random_looking_name_counts_by_app(
+        random_filtered,
+        now_ms,
+        window_ms,
+        DNS_RANDOM_MAIN_LABEL_MIN_CHARS,
+        minimum_entropy,
+    ) {
+        let DnsCountSubject::App(app_key) = summary.subject else {
+            continue;
+        };
+        if summary.distinct_name_count() >= random_threshold {
+            push_dns_behavior_app_finding(
+                "PB-Y04",
+                Severity::Medium,
+                app_key,
+                summary.distinct_name_count(),
+                &catalog_apps,
+                window_ms,
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    if sensitivity == AssistantSensitivity::High {
+        let mut seen = BTreeSet::new();
+        for event in &events {
+            let Some(app_key) = event.app_key.as_deref() else {
+                continue;
+            };
+            let Some(similar_to) = event.lookalike_catalog_domain.as_deref() else {
+                continue;
+            };
+            let domain = event.name.trim().trim_end_matches('.').to_ascii_lowercase();
+            if domain.is_empty()
+                || !seen.insert((app_key.to_string(), domain.clone(), similar_to.to_string()))
+            {
+                continue;
+            }
+            let mut facts = FactMap::new();
+            put_dns_app_facts(&mut facts, app_key, &catalog_apps);
+            put_fact(&mut facts, "domain", FactValue::Text(domain.clone()));
+            put_fact(
+                &mut facts,
+                "similar_to",
+                FactValue::Text(similar_to.to_string()),
+            );
+            put_fact(
+                &mut facts,
+                "lookalike_min_label_chars",
+                FactValue::Integer(DNS_LOOKALIKE_MIN_LABEL_CHARS as i64),
+            );
+            if let Some(finding) = make_finding(
+                "PB-Y05",
+                Severity::Low,
+                SubjectKind::App,
+                format!("{app_key}|{domain}"),
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
+
+    if singleton_text(snapshot, "adblock", "query_log_mode") != Some("Full") {
+        return;
+    }
+    let minimum_total = scaled_usize_threshold(DNS_MOSTLY_BLOCKED_MIN_LOOKUPS, sensitivity);
+    let minimum_percent = u32::try_from(scale_direct(DNS_MOSTLY_BLOCKED_MIN_PERCENT, sensitivity))
+        .unwrap_or(u32::MAX);
+    for ratio in
+        blocked_lookup_ratios_by_app(observations.iter().copied(), now_ms, u64::MAX, &["blocked"])
+    {
+        if !blocked_ratio_reaches(ratio.blocked, ratio.total, minimum_total, minimum_percent) {
+            continue;
+        }
+        let mut facts = FactMap::new();
+        put_dns_app_facts(&mut facts, ratio.app_key, &catalog_apps);
+        put_fact(
+            &mut facts,
+            "blocked",
+            FactValue::Integer(ratio.blocked as i64),
+        );
+        put_fact(&mut facts, "total", FactValue::Integer(ratio.total as i64));
+        put_fact(&mut facts, "query_log_mode", FactValue::Text("Full".into()));
+        if let Some(finding) = make_finding(
+            "PB-Y06",
+            Severity::Medium,
+            SubjectKind::App,
+            ratio.app_key,
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4987,6 +5494,744 @@ mod tests {
             client_process_name: process_name.map(str::to_string),
             client_exe: process_name.map(|name| format!("/usr/bin/{name}")),
         }
+    }
+
+    fn dns_behavior_query(
+        name: &str,
+        query_type: &str,
+        result: &str,
+        age_ms: u64,
+        process_name: Option<&str>,
+    ) -> snm_core::AdblockQueryLogEntry {
+        let mut row = adblock_query(name, result, NOW_U64 - age_ms, process_name);
+        row.query_type = query_type.into();
+        row
+    }
+
+    fn dns_catalog_metadata(
+        apps: &[(&str, &str, &[&str])],
+        lookalike_domains: &[&str],
+    ) -> crate::assistant::facts::CatalogDnsMetadataBatch {
+        let apps = apps
+            .iter()
+            .map(|(app_key, category, expected)| {
+                (
+                    (*app_key).to_string(),
+                    crate::assistant::facts::CatalogDnsAppMetadata {
+                        app_key: (*app_key).to_string(),
+                        process_name: (*app_key).to_string(),
+                        exe: format!("/usr/bin/{app_key}"),
+                        display_name: (*app_key).to_string(),
+                        catalog_matched: !category.is_empty() || !expected.is_empty(),
+                        catalog_entry_name: (!category.is_empty() || !expected.is_empty())
+                            .then(|| format!("{app_key}-entry"))
+                            .unwrap_or_default(),
+                        catalog_category: (*category).to_string(),
+                        catalog_background_class: String::new(),
+                        expected_domain_suffixes: expected
+                            .iter()
+                            .map(|domain| (*domain).to_string())
+                            .collect(),
+                        expected_domain_suffixes_truncated: false,
+                    },
+                )
+            })
+            .collect();
+        crate::assistant::facts::CatalogDnsMetadataBatch {
+            apps,
+            omitted_app_count: 0,
+            lookalike_services: std::sync::Arc::new(
+                crate::assistant::dns_detectors::DnsLookAlikeServiceIndex::new(
+                    lookalike_domains
+                        .iter()
+                        .map(|domain| (*domain).to_string())
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        }
+    }
+
+    fn default_dns_catalog_metadata() -> crate::assistant::facts::CatalogDnsMetadataBatch {
+        dns_catalog_metadata(&[("sample", "", &[])], &["microsoft.com"])
+    }
+
+    fn evaluate_adblock_dns(
+        status: &AdblockStatus,
+        metadata: Option<&crate::assistant::facts::CatalogDnsMetadataBatch>,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                adblock_status: Some(status),
+                catalog_dns_metadata: metadata,
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    fn distinct_count(evaluation: &ThreatsDnsNetworkTlsEvaluation, kind: &str) -> usize {
+        evaluation
+            .findings
+            .iter()
+            .filter(|finding| finding.kind.as_str() == kind)
+            .count()
+    }
+
+    #[test]
+    fn dt26b_y01_long_names_fire_boundary_exclusions_and_missing_attribution() {
+        let metadata = default_dns_catalog_metadata();
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("{}{}.example", "a".repeat(58), index),
+                    "A",
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal);
+        let long_name_finding =
+            finding(&evaluation, "PB-Y01").expect("20 distinct long names fire");
+        assert_eq!(long_name_finding.severity, Severity::Medium);
+        assert_eq!(fact_text(long_name_finding, "app"), Some("sample".into()));
+        assert_eq!(fact_integer(long_name_finding, "count"), Some(20));
+        assert_eq!(fact_integer(long_name_finding, "minutes"), Some(10));
+
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, None, AssistantSensitivity::Normal),
+                "PB-Y01"
+            )
+            .is_none(),
+            "unknown catalog exclusion facts suppress rather than guessing"
+        );
+
+        status.recent_queries.pop();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y01"
+            )
+            .is_none(),
+            "19 distinct names are below the Normal boundary"
+        );
+
+        let mut outside = batch2_dns_base();
+        outside.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("{}{}.example", "a".repeat(58), index),
+                    "A",
+                    "forwarded",
+                    10 * 60 * 1000 + 1,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&outside, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y01"
+            )
+            .is_none(),
+            "rows outside the fixed ten-minute window do not count"
+        );
+
+        let mut unattributed = batch2_dns_base();
+        unattributed.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("{}{}.example", "a".repeat(58), index),
+                    "A",
+                    "forwarded",
+                    1_000,
+                    None,
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&unattributed, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y01"
+            )
+            .is_none(),
+            "per-app cards never fire without process attribution"
+        );
+    }
+
+    #[test]
+    fn dt26b_y01_expected_domain_and_sensitivity_scaling() {
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("{}{}.expected.example", "a".repeat(52), index),
+                    "A",
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        let excluded = dns_catalog_metadata(&[("sample", "", &["expected.example"])], &[]);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&excluded), AssistantSensitivity::Normal),
+                "PB-Y01"
+            )
+            .is_none(),
+            "catalog expected domains implement the card exclusion"
+        );
+
+        let metadata = default_dns_catalog_metadata();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Low),
+                "PB-Y01"
+            )
+            .is_none(),
+            "Low sensitivity doubles the count threshold"
+        );
+        status.recent_queries.truncate(10);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::High),
+                "PB-Y01"
+            )
+            .is_some(),
+            "High sensitivity halves the count threshold"
+        );
+    }
+
+    #[test]
+    fn dt26b_y02_unusual_types_count_lookups_and_mail_txt_exclusion() {
+        let metadata = default_dns_catalog_metadata();
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    "same.example",
+                    ["TXT", "NULL", "ANY"][index % 3],
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal);
+        let unusual_type_finding = finding(&evaluation, "PB-Y02").expect("20 unusual lookups fire");
+        assert_eq!(fact_integer(unusual_type_finding, "count"), Some(20));
+        status.recent_queries.pop();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y02"
+            )
+            .is_none(),
+            "19 unusual lookups do not fire"
+        );
+
+        let mut txt_only = batch2_dns_base();
+        txt_only.recent_queries = (0..20)
+            .map(|_| dns_behavior_query("same.example", "TXT", "forwarded", 1_000, Some("sample")))
+            .collect();
+        let mail = dns_catalog_metadata(&[("sample", "email", &[])], &[]);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&txt_only, Some(&mail), AssistantSensitivity::Normal),
+                "PB-Y02"
+            )
+            .is_none(),
+            "mail applications are excluded for TXT only"
+        );
+        txt_only.recent_queries[0].query_type = "NULL".into();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&txt_only, Some(&mail), AssistantSensitivity::Normal),
+                "PB-Y02"
+            )
+            .is_none(),
+            "the remaining 19 TXT rows are still excluded for a mail app"
+        );
+
+        let mut null_only = batch2_dns_base();
+        null_only.recent_queries = (0..20)
+            .map(|_| dns_behavior_query("same.example", "NULL", "forwarded", 1_000, Some("sample")))
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&null_only, Some(&mail), AssistantSensitivity::Normal),
+                "PB-Y02"
+            )
+            .is_some(),
+            "the mail exclusion is limited to TXT rows"
+        );
+
+        let mut sensitivity_rows = batch2_dns_base();
+        sensitivity_rows.recent_queries = (0..20)
+            .map(|index| {
+                dns_behavior_query(
+                    "same.example",
+                    ["TXT", "NULL", "ANY"][index % 3],
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(
+                    &sensitivity_rows,
+                    Some(&metadata),
+                    AssistantSensitivity::Low
+                ),
+                "PB-Y02"
+            )
+            .is_none(),
+            "Low sensitivity doubles the unusual-query count threshold"
+        );
+        sensitivity_rows.recent_queries.truncate(10);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(
+                    &sensitivity_rows,
+                    Some(&metadata),
+                    AssistantSensitivity::High
+                ),
+                "PB-Y02"
+            )
+            .is_some(),
+            "High sensitivity halves the unusual-query count threshold"
+        );
+    }
+
+    #[test]
+    fn dt26b_y03_nxdomain_app_or_computer_scope_and_boundaries() {
+        let mut metadata = default_dns_catalog_metadata();
+        metadata
+            .apps
+            .get_mut("sample")
+            .expect("sample metadata")
+            .display_name = "Sample App".into();
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..30)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("missing-{index}.example"),
+                    "A",
+                    "NXDOMAIN",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal);
+        let failing_name_finding =
+            finding(&evaluation, "PB-Y03").expect("30 distinct NXDOMAIN names fire");
+        assert_eq!(failing_name_finding.severity, Severity::Low);
+        assert_eq!(
+            fact_text(failing_name_finding, "scope"),
+            Some("Sample App".into())
+        );
+        assert_eq!(fact_integer(failing_name_finding, "count"), Some(30));
+        assert_eq!(
+            distinct_count(&evaluation, "PB-Y03"),
+            1,
+            "fully attributed evidence emits one app-scoped row"
+        );
+
+        status.recent_queries.pop();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y03"
+            )
+            .is_none(),
+            "29 distinct failing names do not fire"
+        );
+
+        let mut computer = batch2_dns_base();
+        computer.recent_queries = (0..30)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("missing-{index}.example"),
+                    "A",
+                    "nxdomain",
+                    1_000,
+                    None,
+                )
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&computer, Some(&metadata), AssistantSensitivity::Normal);
+        let computer_finding =
+            finding(&evaluation, "PB-Y03").expect("unattributed rows may use computer scope");
+        assert_eq!(
+            fact_text(computer_finding, "scope"),
+            Some("this computer".into())
+        );
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&computer, None, AssistantSensitivity::Normal),
+                "PB-Y03"
+            )
+            .is_some(),
+            "computer-scope failing lookups do not depend on catalog exclusions"
+        );
+
+        let mut forwarded = batch2_dns_base();
+        forwarded.recent_queries = (0..30)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("missing-{index}.example"),
+                    "A",
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&forwarded, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y03"
+            )
+            .is_none(),
+            "the verified production blocked/forwarded result strings never satisfy NXDOMAIN"
+        );
+
+        let mut sensitivity_rows = batch2_dns_base();
+        sensitivity_rows.recent_queries = (0..30)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("missing-{index}.example"),
+                    "A",
+                    "NXDOMAIN",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(
+                    &sensitivity_rows,
+                    Some(&metadata),
+                    AssistantSensitivity::Low
+                ),
+                "PB-Y03"
+            )
+            .is_none(),
+            "Low sensitivity doubles the failing-name count threshold"
+        );
+        sensitivity_rows.recent_queries.truncate(15);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(
+                    &sensitivity_rows,
+                    Some(&metadata),
+                    AssistantSensitivity::High
+                ),
+                "PB-Y03"
+            )
+            .is_some(),
+            "High sensitivity halves the failing-name count threshold"
+        );
+    }
+
+    #[test]
+    fn dt26b_y04_random_names_entropy_window_exclusions_and_sensitivity() {
+        let metadata = default_dns_catalog_metadata();
+        let alphabet = "abcdefghijklmn".chars().collect::<Vec<_>>();
+        let random_name = |shift: usize| {
+            alphabet
+                .iter()
+                .cycle()
+                .skip(shift)
+                .take(14)
+                .collect::<String>()
+                + ".test"
+        };
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..10)
+            .map(|index| {
+                dns_behavior_query(&random_name(index), "A", "forwarded", 1_000, Some("sample"))
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal);
+        let random_name_finding =
+            finding(&evaluation, "PB-Y04").expect("10 random-looking distinct names fire");
+        assert_eq!(fact_integer(random_name_finding, "count"), Some(10));
+        assert_eq!(fact_integer(random_name_finding, "minutes"), Some(10));
+        status.recent_queries.pop();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y04"
+            )
+            .is_none(),
+            "9 distinct random-looking names do not fire"
+        );
+
+        let excluded = dns_catalog_metadata(&[("sample", "", &["test"])], &[]);
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..10)
+            .map(|index| {
+                dns_behavior_query(&random_name(index), "A", "forwarded", 1_000, Some("sample"))
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&excluded), AssistantSensitivity::Normal),
+                "PB-Y04"
+            )
+            .is_none(),
+            "catalog expected domains suppress random-name counting"
+        );
+
+        let mut content_network = batch2_dns_base();
+        content_network.recent_queries = (0..10)
+            .map(|index| {
+                dns_behavior_query(
+                    &(random_name(index).replace(".test", ".fastly.net")),
+                    "A",
+                    "forwarded",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(
+                    &content_network,
+                    Some(&metadata),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-Y04"
+            )
+            .is_none(),
+            "the fixed built-in content-network suffix list suppresses random-name counting"
+        );
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Low),
+                "PB-Y04"
+            )
+            .is_none(),
+            "Low sensitivity doubles the distinct-name threshold"
+        );
+        status.recent_queries.truncate(5);
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::High),
+                "PB-Y04"
+            )
+            .is_some(),
+            "High sensitivity halves the distinct-name threshold"
+        );
+    }
+
+    #[test]
+    fn dt26b_y05_lookalike_is_high_only_exact_match_safe_and_attributed() {
+        let metadata = default_dns_catalog_metadata();
+        let mut status = batch2_dns_base();
+        status.recent_queries = vec![dns_behavior_query(
+            "microsft.com",
+            "A",
+            "forwarded",
+            1_000,
+            Some("sample"),
+        )];
+        let high = evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::High);
+        let lookalike_finding =
+            finding(&high, "PB-Y05").expect("edit-distance-one catalog domain fires at High");
+        assert_eq!(lookalike_finding.severity, Severity::Low);
+        assert_eq!(fact_text(lookalike_finding, "app"), Some("sample".into()));
+        assert_eq!(
+            fact_text(lookalike_finding, "domain"),
+            Some("microsft.com".into())
+        );
+        assert_eq!(
+            fact_text(lookalike_finding, "similar_to"),
+            Some("microsoft.com".into())
+        );
+        for sensitivity in [AssistantSensitivity::Normal, AssistantSensitivity::Low] {
+            assert!(
+                finding(
+                    &evaluate_adblock_dns(&status, Some(&metadata), sensitivity),
+                    "PB-Y05"
+                )
+                .is_none(),
+                "Y05 never fires outside High sensitivity"
+            );
+        }
+
+        for safe_name in ["microsoft.com", "login.microsoft.com"] {
+            let mut safe = batch2_dns_base();
+            safe.recent_queries = vec![dns_behavior_query(
+                safe_name,
+                "A",
+                "forwarded",
+                1_000,
+                Some("sample"),
+            )];
+            assert!(
+                finding(
+                    &evaluate_adblock_dns(&safe, Some(&metadata), AssistantSensitivity::High),
+                    "PB-Y05"
+                )
+                .is_none(),
+                "{safe_name} is exact or a subdomain and cannot fire"
+            );
+        }
+        let mut unattributed = batch2_dns_base();
+        unattributed.recent_queries = vec![dns_behavior_query(
+            "microsft.com",
+            "A",
+            "forwarded",
+            1_000,
+            None,
+        )];
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&unattributed, Some(&metadata), AssistantSensitivity::High),
+                "PB-Y05"
+            )
+            .is_none(),
+            "the program variable cannot be filled without attribution"
+        );
+    }
+
+    #[test]
+    fn dt26b_y06_mostly_blocked_requires_full_log_and_exact_ratio() {
+        let metadata = default_dns_catalog_metadata();
+        let mut status = batch2_dns_base();
+        status.recent_queries = (0..50)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("name-{index}.example"),
+                    "A",
+                    if index < 40 { "blocked" } else { "forwarded" },
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        let evaluation =
+            evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal);
+        let mostly_blocked_finding =
+            finding(&evaluation, "PB-Y06").expect("exactly 40 of 50 blocked fires");
+        assert_eq!(fact_integer(mostly_blocked_finding, "blocked"), Some(40));
+        assert_eq!(fact_integer(mostly_blocked_finding, "total"), Some(50));
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, None, AssistantSensitivity::Normal),
+                "PB-Y06"
+            )
+            .is_some(),
+            "mostly-blocked evidence has no catalog exclusion dependency"
+        );
+
+        status.recent_queries[40].result = "blocked".into();
+        status.recent_queries[41].result = "blocked".into();
+        status.recent_queries.pop();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&status, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y06"
+            )
+            .is_none(),
+            "fewer than 50 total lookups do not fire"
+        );
+
+        let mut ratio_below = batch2_dns_base();
+        ratio_below.recent_queries = (0..50)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("name-{index}.example"),
+                    "A",
+                    if index < 39 { "blocked" } else { "forwarded" },
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&ratio_below, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y06"
+            )
+            .is_none(),
+            "39 of 50 is below the exact 80 percent boundary"
+        );
+
+        let mut blocked_only = batch2_dns_base();
+        blocked_only.query_log_mode = "BlockedOnly".into();
+        blocked_only.recent_queries = (0..50)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("name-{index}.example"),
+                    "A",
+                    "blocked",
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&blocked_only, Some(&metadata), AssistantSensitivity::Normal),
+                "PB-Y06"
+            )
+            .is_none(),
+            "BlockedOnly logging cannot prove the denominator"
+        );
+
+        let mut high_fixture = batch2_dns_base();
+        high_fixture.recent_queries = (0..25)
+            .map(|index| {
+                dns_behavior_query(
+                    &format!("name-{index}.example"),
+                    "A",
+                    if index < 10 { "blocked" } else { "forwarded" },
+                    1_000,
+                    Some("sample"),
+                )
+            })
+            .collect();
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&high_fixture, Some(&metadata), AssistantSensitivity::High),
+                "PB-Y06"
+            )
+            .is_some(),
+            "High sensitivity halves the lookup-count and share thresholds"
+        );
+        assert!(
+            finding(
+                &evaluate_adblock_dns(&high_fixture, Some(&metadata), AssistantSensitivity::Low),
+                "PB-Y06"
+            )
+            .is_none(),
+            "Low sensitivity doubles those thresholds"
+        );
     }
 
     #[test]

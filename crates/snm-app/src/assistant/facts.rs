@@ -8,6 +8,7 @@ use snm_core::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter, Write as _};
+use std::sync::Arc;
 
 pub type FactMap = BTreeMap<FactKey, FactValue>;
 
@@ -88,6 +89,8 @@ pub enum FactSource {
     RollingWindows,
     /// Read-only offline catalog port metadata preloaded by the caller.
     CatalogPortMetadata,
+    /// Read-only offline catalog DNS/process metadata preloaded by the caller.
+    CatalogDnsMetadata,
     /// Bounded filesystem metadata checks performed on the review worker.
     ProgramFileMetadata,
     /// Local Scorecard feedback decisions and scoped marks loaded by the caller.
@@ -163,6 +166,8 @@ pub const MAX_COLLECTED_THREAT_INDICATOR_HITS: usize = 1024;
 pub const MAX_COLLECTED_FORWARDED_OBSERVATIONS: usize = 256;
 pub const MAX_COLLECTED_ADBLOCK_LISTS: usize = 256;
 pub const MAX_COLLECTED_ADBLOCK_QUERIES: usize = snm_core::MAX_DNS_QUERY_LOG_ENTRIES;
+pub const MAX_COLLECTED_DNS_CATALOG_APPS: usize = 128;
+pub const MAX_DNS_CATALOG_EXPECTED_DOMAINS_PER_APP: usize = 64;
 pub const MAX_COLLECTED_PERSONAL_LIST_LINES: usize = 1024;
 pub const MAX_COLLECTED_SCORECARD_ITEMS: usize = 1000;
 pub const MAX_COLLECTED_NETWORK_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
@@ -413,6 +418,33 @@ pub struct CatalogPortMetadataBatch {
     pub omitted_port_count: usize,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CatalogDnsAppMetadata {
+    pub app_key: String,
+    pub process_name: String,
+    pub exe: String,
+    pub display_name: String,
+    pub catalog_matched: bool,
+    pub catalog_entry_name: String,
+    pub catalog_category: String,
+    pub catalog_background_class: String,
+    pub expected_domain_suffixes: Vec<String>,
+    pub expected_domain_suffixes_truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CatalogDnsMetadataBatch {
+    /// One row per distinct canonical process-attributed application key in
+    /// the bounded DNS query input. Rows exist both for catalog matches and
+    /// proven non-matches; absence of a key means the bounded metadata input
+    /// did not answer that lookup.
+    pub apps: BTreeMap<String, CatalogDnsAppMetadata>,
+    pub omitted_app_count: usize,
+    /// Shared deterministic catalog domain-suffix index. It is reference data
+    /// only and is never copied into per-query facts.
+    pub lookalike_services: Arc<super::dns_detectors::DnsLookAlikeServiceIndex>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FactCollectorInput<'a> {
     pub firewall_status: Option<&'a FirewallDaemonStatus>,
@@ -436,6 +468,8 @@ pub struct FactCollectorInput<'a> {
     pub rolling_windows: Option<&'a super::rolling_windows::RollingWindowsSnapshot>,
     /// Offline catalog port rows relevant to this bounded review batch.
     pub catalog_port_metadata: Option<&'a CatalogPortMetadataBatch>,
+    /// Offline catalog DNS/process metadata relevant to the bounded query log.
+    pub catalog_dns_metadata: Option<&'a CatalogDnsMetadataBatch>,
     /// Exact item feedback labels plus their storage timestamps. The collector
     /// does not open SQLite itself; the review worker preloads this map.
     pub scorecard_feedback:
@@ -460,6 +494,7 @@ impl FactCollectorInput<'_> {
             && self.daily_counters.is_none()
             && self.rolling_windows.is_none()
             && self.catalog_port_metadata.is_none()
+            && self.catalog_dns_metadata.is_none()
             && self.scorecard_feedback.is_none()
             && self.scorecard_marks.is_none()
     }
@@ -511,8 +546,34 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         unavailable_sources.push(FactSource::CatalogPortMetadata);
     }
 
+    if let Some(metadata) = input.catalog_dns_metadata {
+        for (field, value) in [
+            ("available", boolean(true)),
+            ("app_row_count", integer_usize(metadata.apps.len())),
+            (
+                "omitted_app_count",
+                integer_usize(metadata.omitted_app_count),
+            ),
+            (
+                "lookalike_domain_count",
+                integer_usize(metadata.lookalike_services.len()),
+            ),
+        ] {
+            push_singleton(
+                &mut facts,
+                "catalog_dns",
+                field,
+                value,
+                FactSource::CatalogDnsMetadata,
+                collected_at,
+            );
+        }
+    } else {
+        unavailable_sources.push(FactSource::CatalogDnsMetadata);
+    }
+
     if let Some(status) = input.adblock_status {
-        collect_adblock_facts(status, collected_at, &mut facts);
+        collect_adblock_facts(status, input.catalog_dns_metadata, collected_at, &mut facts);
     } else {
         unavailable_sources.extend([FactSource::AdblockStatus, FactSource::AdblockRecentQueries]);
     }
@@ -1798,7 +1859,40 @@ fn collect_status_history_facts(
     );
 }
 
-fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts: &mut Vec<Fact>) {
+fn dns_query_event_app_key(entry: &snm_core::AdblockQueryLogEntry) -> String {
+    let identity = entry
+        .client_exe
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            entry
+                .client_process_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        });
+    identity
+        .map(super::mute::canonical_app_mute_key)
+        .unwrap_or_default()
+}
+
+fn lookalike_catalog_domain(metadata: &CatalogDnsMetadataBatch, name: &str) -> Option<String> {
+    let candidates = metadata.lookalike_services.potential_matches(name);
+    super::dns_detectors::look_alike_service_match(
+        name,
+        &candidates,
+        super::thresholds::DNS_LOOKALIKE_MIN_LABEL_CHARS,
+    )
+    .map(str::to_string)
+}
+
+fn collect_adblock_facts(
+    status: &AdblockStatus,
+    catalog_dns_metadata: Option<&CatalogDnsMetadataBatch>,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
     for (field, value) in [
         ("enabled", boolean(status.enabled)),
         ("resolver_running", boolean(status.resolver_running)),
@@ -1893,6 +1987,42 @@ fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts:
         }
     }
 
+    if let Some(metadata) = catalog_dns_metadata {
+        for app in metadata.apps.values() {
+            for (field, value) in [
+                ("app_key", text(app.app_key.clone())),
+                ("process_name", text(sanitize_fact_text(&app.process_name))),
+                ("exe", text(app.exe.clone())),
+                ("display", text(sanitize_fact_text(&app.display_name))),
+                ("catalog_matched", boolean(app.catalog_matched)),
+                ("catalog_entry_name", text(app.catalog_entry_name.clone())),
+                ("catalog_category", text(app.catalog_category.clone())),
+                (
+                    "catalog_background_class",
+                    text(app.catalog_background_class.clone()),
+                ),
+                (
+                    "expected_domain_suffixes",
+                    FactValue::TextList(app.expected_domain_suffixes.clone()),
+                ),
+                (
+                    "expected_domain_suffixes_truncated",
+                    boolean(app.expected_domain_suffixes_truncated),
+                ),
+            ] {
+                push_scoped(
+                    facts,
+                    "dns_app_catalog",
+                    &app.app_key,
+                    field,
+                    value,
+                    FactSource::CatalogDnsMetadata,
+                    observed_at,
+                );
+            }
+        }
+    }
+
     let hour_cutoff = observed_at.0.saturating_sub(60 * 60 * 1000);
     let day_cutoff = observed_at.0.saturating_sub(24 * 60 * 60 * 1000);
     let query_total = status.recent_queries.len();
@@ -1929,7 +2059,7 @@ fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts:
         observed_at,
     );
     let mut aggregates = BTreeMap::<QueryAggregateKey, QueryAggregate>::new();
-    for entry in query_entries {
+    for entry in query_entries.iter().copied() {
         let domain = entry.name.trim().trim_end_matches('.').to_ascii_lowercase();
         if domain.is_empty() {
             continue;
@@ -2013,6 +2143,64 @@ fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts:
                 field,
                 value,
                 FactSource::AdblockRecentQueries,
+                observed_at,
+            );
+        }
+    }
+
+    let mut lookalike_cache = BTreeMap::<String, Option<String>>::new();
+    for (row_index, entry) in query_entries.iter().enumerate() {
+        let identity = format!("{row_index:04}");
+        let name = entry.name.trim().trim_end_matches('.');
+        let app_key = dns_query_event_app_key(entry);
+        let lookalike_checked = catalog_dns_metadata.is_some() && !app_key.is_empty();
+        let lookalike = if lookalike_checked {
+            let cache_key = name.to_ascii_lowercase();
+            lookalike_cache
+                .entry(cache_key)
+                .or_insert_with(|| {
+                    catalog_dns_metadata
+                        .filter(|_| !name.is_empty())
+                        .and_then(|metadata| lookalike_catalog_domain(metadata, name))
+                })
+                .clone()
+        } else {
+            None
+        };
+        for (field, value) in [
+            ("row_index", integer_usize(row_index)),
+            ("timestamp", timestamp_ms(entry.time_unix_ms)),
+            ("name", text(name.to_string())),
+            ("name_display", text(sanitize_fact_text(name))),
+            ("query_type", text(entry.query_type.trim().to_string())),
+            ("result", text(entry.result.trim().to_string())),
+            ("app_key", text(app_key.clone())),
+            ("attributed", boolean(!app_key.is_empty())),
+        ] {
+            push_scoped(
+                facts,
+                "adblock_query_event",
+                &identity,
+                field,
+                value,
+                FactSource::AdblockRecentQueries,
+                observed_at,
+            );
+        }
+        for (field, value) in [
+            ("lookalike_catalog_checked", boolean(lookalike_checked)),
+            (
+                "lookalike_catalog_domain",
+                text(lookalike.unwrap_or_default()),
+            ),
+        ] {
+            push_scoped(
+                facts,
+                "adblock_query_event",
+                &identity,
+                field,
+                value,
+                FactSource::CatalogDnsMetadata,
                 observed_at,
             );
         }
@@ -3020,6 +3208,7 @@ mod tests {
                 FactSource::DailyCounters,
                 FactSource::RollingWindows,
                 FactSource::CatalogPortMetadata,
+                FactSource::CatalogDnsMetadata,
                 FactSource::ScorecardFeedback,
             ]
         );
@@ -3296,6 +3485,126 @@ mod tests {
             !snapshot
                 .unavailable_sources
                 .contains(&FactSource::AdblockRecentQueries)
+        );
+    }
+
+    #[test]
+    fn adblock_query_events_emit_bounded_attribution_catalog_and_lookalike_facts() {
+        let observed_at = UnixMillis(2_000_000_000);
+        let attributed = snm_core::AdblockQueryLogEntry {
+            time_unix_ms: 1_999_000_000,
+            name: "Microsft.Com.".into(),
+            query_type: "A".into(),
+            result: "forwarded".into(),
+            matched_pattern: None,
+            list_id: None,
+            client_addr: Some("127.0.0.1".into()),
+            client_pid: Some(4242),
+            client_process_name: Some("sample".into()),
+            client_exe: Some("/usr/bin/sample".into()),
+        };
+        let mut unattributed = attributed.clone();
+        unattributed.time_unix_ms = 1_998_000_000;
+        unattributed.client_process_name = None;
+        unattributed.client_exe = None;
+        unattributed.client_pid = None;
+        let status = adblock_status_with_queries(vec![unattributed, attributed]);
+        let metadata = CatalogDnsMetadataBatch {
+            apps: BTreeMap::from([(
+                "sample".to_string(),
+                CatalogDnsAppMetadata {
+                    app_key: "sample".into(),
+                    process_name: "sample".into(),
+                    exe: "/usr/bin/sample".into(),
+                    display_name: "Sample App".into(),
+                    catalog_matched: true,
+                    catalog_entry_name: "sample-entry".into(),
+                    catalog_category: "email".into(),
+                    catalog_background_class: "interactive".into(),
+                    expected_domain_suffixes: vec!["sample.example".into()],
+                    expected_domain_suffixes_truncated: false,
+                },
+            )]),
+            omitted_app_count: 0,
+            lookalike_services: std::sync::Arc::new(
+                crate::assistant::dns_detectors::DnsLookAlikeServiceIndex::new(vec![
+                    "microsoft.com".to_string(),
+                ]),
+            ),
+        };
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                adblock_status: Some(&status),
+                catalog_dns_metadata: Some(&metadata),
+                ..FactCollectorInput::default()
+            },
+            observed_at,
+        );
+
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query_event", "0000", "name"),
+            Some(&FactValue::Text("Microsft.Com".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query_event", "0000", "app_key"),
+            Some(&FactValue::Text("sample".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query_event", "0000", "attributed"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "adblock_query_event",
+                "0000",
+                "lookalike_catalog_checked"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "adblock_query_event",
+                "0000",
+                "lookalike_catalog_domain"
+            ),
+            Some(&FactValue::Text("microsoft.com".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query_event", "0001", "app_key"),
+            Some(&FactValue::Text(String::new()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "adblock_query_event",
+                "0001",
+                "lookalike_catalog_checked"
+            ),
+            Some(&FactValue::Boolean(false))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "dns_app_catalog", "sample", "display"),
+            Some(&FactValue::Text("Sample App".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "dns_app_catalog", "sample", "catalog_category"),
+            Some(&FactValue::Text("email".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "dns_app_catalog",
+                "sample",
+                "expected_domain_suffixes"
+            ),
+            Some(&FactValue::TextList(vec!["sample.example".into()]))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::CatalogDnsMetadata)
         );
     }
 

@@ -66,6 +66,18 @@ pub const OUTBOUND_LISTED_CONNECTION_THRESHOLD: i64 = 1;
 pub const DAILY_COUNTER_24H_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 pub const DAILY_COUNTER_7D_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
+pub const DNS_BEHAVIOR_WINDOW_MS: i64 = 10 * 60 * 1000;
+pub const DNS_LONG_NAME_MIN_CHARS: usize = 60;
+pub const DNS_LONG_NAME_DISTINCT_THRESHOLD: i64 = 20;
+pub const DNS_UNUSUAL_QUERY_TYPE_THRESHOLD: i64 = 20;
+pub const DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD: i64 = 30;
+pub const DNS_RANDOM_NAME_DISTINCT_THRESHOLD: i64 = 10;
+pub const DNS_RANDOM_MAIN_LABEL_MIN_CHARS: usize = 12;
+pub const DNS_RANDOM_MIN_ENTROPY_BITS_X100: i64 = 380;
+pub const DNS_LOOKALIKE_MIN_LABEL_CHARS: usize = 8;
+pub const DNS_MOSTLY_BLOCKED_MIN_LOOKUPS: i64 = 50;
+pub const DNS_MOSTLY_BLOCKED_MIN_PERCENT: i64 = 80;
+
 pub const NETWORK_HISTORY_MIN_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const NEW_APP_FIRST_USE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 pub const APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -161,5 +173,20 @@ mod tests {
         assert_eq!(RULE_PROGRAM_METADATA_MAX_PATHS, 200);
         assert_eq!(RULE_PROGRAM_METADATA_BUDGET_MS, 2_000);
         assert_eq!(SCORE_WORSE_PREVIOUS_MIN_AGE_MS, 24 * 60 * 60 * 1000);
+    }
+
+    #[test]
+    fn dt26b_dns_behavior_defaults_are_centralized() {
+        assert_eq!(DNS_BEHAVIOR_WINDOW_MS, 10 * 60 * 1000);
+        assert_eq!(DNS_LONG_NAME_MIN_CHARS, 60);
+        assert_eq!(DNS_LONG_NAME_DISTINCT_THRESHOLD, 20);
+        assert_eq!(DNS_UNUSUAL_QUERY_TYPE_THRESHOLD, 20);
+        assert_eq!(DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD, 30);
+        assert_eq!(DNS_RANDOM_NAME_DISTINCT_THRESHOLD, 10);
+        assert_eq!(DNS_RANDOM_MAIN_LABEL_MIN_CHARS, 12);
+        assert_eq!(DNS_RANDOM_MIN_ENTROPY_BITS_X100, 380);
+        assert_eq!(DNS_LOOKALIKE_MIN_LABEL_CHARS, 8);
+        assert_eq!(DNS_MOSTLY_BLOCKED_MIN_LOOKUPS, 50);
+        assert_eq!(DNS_MOSTLY_BLOCKED_MIN_PERCENT, 80);
     }
 }

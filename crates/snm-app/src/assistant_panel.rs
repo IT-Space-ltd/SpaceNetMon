@@ -41,6 +41,117 @@ fn catalog_port_metadata_for_review(
     })
 }
 
+fn catalog_dns_metadata_for_review(
+    state: &AppState,
+    adblock_status: Option<&snm_core::AdblockStatus>,
+) -> Option<assistant::facts::CatalogDnsMetadataBatch> {
+    if !state.catalog.is_available() {
+        return None;
+    }
+    let mut attributions = std::collections::BTreeMap::<String, (String, String)>::new();
+    if let Some(status) = adblock_status {
+        for entry in &status.recent_queries {
+            let process = entry
+                .client_process_name
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default();
+            let exe = entry
+                .client_exe
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default();
+            let identity = if exe.is_empty() { process } else { exe };
+            if identity.is_empty() {
+                continue;
+            }
+            let app_key = assistant::mute::canonical_app_mute_key(identity);
+            if app_key.is_empty() {
+                continue;
+            }
+            attributions
+                .entry(app_key)
+                .or_insert_with(|| (process.to_string(), exe.to_string()));
+        }
+    }
+    let relevant_app_count = attributions.len();
+    let mut apps = std::collections::BTreeMap::new();
+    for (app_key, (process, exe)) in attributions
+        .into_iter()
+        .take(assistant::facts::MAX_COLLECTED_DNS_CATALOG_APPS)
+    {
+        let found = state.catalog.lookup_process(&process, &exe);
+        let additive = found
+            .as_ref()
+            .and_then(|found| state.catalog.additive_facts_for_entry(&found.name));
+        let mut expected_domain_suffixes = additive
+            .as_ref()
+            .map(|facts| {
+                facts
+                    .expected_domains
+                    .iter()
+                    .map(|domain| {
+                        domain
+                            .domain_suffix
+                            .trim()
+                            .trim_end_matches('.')
+                            .to_ascii_lowercase()
+                    })
+                    .filter(|domain| !domain.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        expected_domain_suffixes.sort();
+        expected_domain_suffixes.dedup();
+        let expected_domain_suffixes_truncated = expected_domain_suffixes.len()
+            > assistant::facts::MAX_DNS_CATALOG_EXPECTED_DOMAINS_PER_APP;
+        expected_domain_suffixes
+            .truncate(assistant::facts::MAX_DNS_CATALOG_EXPECTED_DOMAINS_PER_APP);
+        let display_name = found
+            .as_ref()
+            .map(|found| found.display_name.clone())
+            .filter(|display| !display.trim().is_empty())
+            .unwrap_or_else(|| {
+                if process.is_empty() {
+                    app_key.clone()
+                } else {
+                    process.clone()
+                }
+            });
+        apps.insert(
+            app_key.clone(),
+            assistant::facts::CatalogDnsAppMetadata {
+                app_key,
+                process_name: process,
+                exe,
+                display_name,
+                catalog_matched: found.is_some(),
+                catalog_entry_name: found
+                    .as_ref()
+                    .map(|found| found.name.clone())
+                    .unwrap_or_default(),
+                catalog_category: found
+                    .as_ref()
+                    .map(|found| found.category.clone())
+                    .unwrap_or_default(),
+                catalog_background_class: additive
+                    .as_ref()
+                    .map(|facts| facts.background_class.clone())
+                    .unwrap_or_default(),
+                expected_domain_suffixes,
+                expected_domain_suffixes_truncated,
+            },
+        );
+    }
+    Some(assistant::facts::CatalogDnsMetadataBatch {
+        apps,
+        omitted_app_count: relevant_app_count.saturating_sub(
+            assistant::facts::MAX_COLLECTED_DNS_CATALOG_APPS.min(relevant_app_count),
+        ),
+        lookalike_services: std::sync::Arc::clone(&state.assistant_dns_lookalike_index),
+    })
+}
+
 pub(crate) fn assistant_review_request(
     state: &AppState,
     trigger: assistant::ui_glue::AssistantReviewTrigger,
@@ -48,7 +159,8 @@ pub(crate) fn assistant_review_request(
     let adblock_status = LAST_ADBLOCK_STATUS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+        .clone()
+        .filter(|_| state.assistant_adblock_status_available);
     let firewall_status = if state.assistant_firewall_status_available {
         firewall_ui::last_firewall_status()
     } else {
@@ -62,14 +174,11 @@ pub(crate) fn assistant_review_request(
         firewall_status.as_ref(),
         scorecard_items.as_deref(),
     );
+    let catalog_dns_metadata = catalog_dns_metadata_for_review(state, adblock_status.as_ref());
     assistant::ui_glue::AssistantReviewRequest {
         trigger,
         firewall_status,
-        adblock_status: if state.assistant_adblock_status_available {
-            adblock_status
-        } else {
-            None
-        },
+        adblock_status,
         daemon_status: None,
         tls_status: firewall_ui::last_tls_status(),
         scorecard_items,
@@ -83,6 +192,7 @@ pub(crate) fn assistant_review_request(
             assistant::thresholds::MANY_DESTINATIONS_WINDOW_MS,
         )),
         catalog_port_metadata,
+        catalog_dns_metadata,
     }
 }
 

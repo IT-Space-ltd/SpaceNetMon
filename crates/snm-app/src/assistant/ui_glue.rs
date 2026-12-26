@@ -77,6 +77,9 @@ pub struct AssistantReviewRequest {
     /// UI-owned catalog. `None` means catalog evidence is unavailable; an
     /// empty batch means the catalog is available but no row exists.
     pub catalog_port_metadata: Option<super::facts::CatalogPortMetadataBatch>,
+    /// Bounded offline catalog DNS/process metadata and the shared catalog
+    /// domain-suffix comparison index. None means catalog evidence is unavailable.
+    pub catalog_dns_metadata: Option<super::facts::CatalogDnsMetadataBatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +484,7 @@ fn run_review_with_uptime(
             daily_counters: daily_counters.as_ref(),
             rolling_windows: request.rolling_windows.as_ref(),
             catalog_port_metadata: request.catalog_port_metadata.as_ref(),
+            catalog_dns_metadata: request.catalog_dns_metadata.as_ref(),
             scorecard_feedback: scorecard_feedback.as_ref(),
             scorecard_marks: scorecard_marks.as_deref(),
             app_uptime_ms: Some(
@@ -723,6 +727,7 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::Baseline => Some("local baseline"),
         FactSource::CatalogPurpose => Some("domain-purpose catalog"),
         FactSource::CatalogPortMetadata => Some("catalog port metadata"),
+        FactSource::CatalogDnsMetadata => Some("catalog DNS metadata"),
         FactSource::TlsInspectionStatus
         | FactSource::DaemonStatus
         | FactSource::DaemonAudit
@@ -1469,6 +1474,7 @@ mod tests {
             network_history_port_reuse_observations: Default::default(),
             rolling_windows: None,
             catalog_port_metadata: None,
+            catalog_dns_metadata: None,
         }
     }
 
@@ -1591,6 +1597,7 @@ mod tests {
             network_history_port_reuse_observations: Default::default(),
             rolling_windows: None,
             catalog_port_metadata: None,
+            catalog_dns_metadata: None,
         }
     }
 
@@ -2150,6 +2157,10 @@ mod tests {
         assert_eq!(
             user_visible_source_label(FactSource::CatalogPortMetadata),
             Some("catalog port metadata")
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::CatalogDnsMetadata),
+            Some("catalog DNS metadata")
         );
         assert_eq!(
             user_visible_source_label(FactSource::ProgramFileMetadata),
@@ -2976,6 +2987,126 @@ mod tests {
             client_process_name: Some("dns-client".into()),
             client_exe: Some("/usr/bin/dns-client".into()),
         }
+    }
+
+    fn dt26b_dns_catalog_metadata() -> super::super::facts::CatalogDnsMetadataBatch {
+        super::super::facts::CatalogDnsMetadataBatch {
+            apps: BTreeMap::from([(
+                "sample".to_string(),
+                super::super::facts::CatalogDnsAppMetadata {
+                    app_key: "sample".into(),
+                    process_name: "sample".into(),
+                    exe: "/usr/bin/sample".into(),
+                    display_name: "sample".into(),
+                    catalog_matched: false,
+                    catalog_entry_name: String::new(),
+                    catalog_category: String::new(),
+                    catalog_background_class: String::new(),
+                    expected_domain_suffixes: Vec::new(),
+                    expected_domain_suffixes_truncated: false,
+                },
+            )]),
+            omitted_app_count: 0,
+            lookalike_services: std::sync::Arc::new(
+                super::super::dns_detectors::DnsLookAlikeServiceIndex::new(Vec::new()),
+            ),
+        }
+    }
+
+    fn dt26b_y01_review_request() -> AssistantReviewRequest {
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        let mut adblock = adblock_status_with_list(1, true);
+        adblock.recent_queries = (0..20)
+            .map(|index| {
+                let mut row = dt22_query_row(&format!("{}{}.example", "a".repeat(58), index), None);
+                row.result = "forwarded".into();
+                row.client_process_name = Some("sample".into());
+                row.client_exe = Some("/usr/bin/sample".into());
+                row
+            })
+            .collect();
+        request.adblock_status = Some(adblock);
+        request.catalog_dns_metadata = Some(dt26b_dns_catalog_metadata());
+        request
+    }
+
+    #[test]
+    fn dt26b_y01_review_render_dismissal_mute_and_group_are_honoured() {
+        let request = dt26b_y01_review_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-Y01|"))
+            .expect("Y01 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "sample looked up 20 different very long DNS names in the last 10 minutes."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("sample"));
+        assert_eq!(view.adjusts.len(), 1);
+        assert_eq!(view.adjusts[0].target, "assistant_settings");
+        assert_eq!(
+            view.adjusts[0].actions,
+            vec![
+                "mute_application".to_string(),
+                "edit_sensitivity".to_string()
+            ]
+        );
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "Y01 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "sample".into(),
+                display: "sample".into(),
+                created: 1,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-Y01|")),
+            "Y01 app mute is honoured"
+        );
+
+        let dns_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &dns_db,
+            super::super::settings::AssistantFindingGroup::Dns,
+            false,
+        );
+        let dns_off = run_review(&dns_db, &request);
+        assert!(
+            !dns_off
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-Y01|")),
+            "disabled DNS group suppresses Y01 before persistence"
+        );
     }
 
     fn seed_dt22_daily_counters(db: &Db, now: i64) {

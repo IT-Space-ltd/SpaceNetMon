@@ -441,7 +441,7 @@ def generate() -> str:
     deferred_count = counts["deferred"]
     pending_count = counts["pending-wiring"]
     total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards) + len(batch3_cards)
-    if (implemented, retired_count, deferred_count, pending_count, total_cards) != (150, 2, 8, 19, 179):
+    if (implemented, retired_count, deferred_count, pending_count, total_cards) != (156, 2, 8, 13, 179):
         raise ValueError(
             "unexpected coverage count "
             f"{implemented}/{retired_count}/{deferred_count}/{pending_count}/{total_cards}"
@@ -463,7 +463,7 @@ def generate() -> str:
         (NETWORK_HISTORY_PATH, "Store B network-history bound"),
         (DAILY_COUNTERS_PATH, "Store C daily-counter bounds"),
         (ROLLING_WINDOWS_PATH, "in-memory rolling-window bounds"),
-        (DNS_DETECTORS_PATH, "pure DNS analysis helpers with no evaluator wiring"),
+        (DNS_DETECTORS_PATH, "pure DNS analysis helpers wired by the DT26b evaluator"),
         (
             NETWORK_DEVICE_DETECTORS_PATH,
             "pure network/device analysis helpers with no evaluator wiring",
@@ -509,7 +509,7 @@ def generate() -> str:
             "",
             "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
             "",
-            "The pure DNS, network/device, and app-health helper sources listed in the input digests are reproducibility evidence only. They are not evaluator coverage: they currently contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card because no evaluator wiring uses them. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.",
+            "The pure DNS helper source listed in the input digests is a wired DT26b dependency, while DNS card coverage is still determined only by the production evaluator source. The pure network/device and app-health helper sources remain reproducibility evidence only: no evaluator wiring uses them yet, so they contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.",
             "",
             "| Finding group | Implemented | Retired duplicates | Deferred | Pending wiring | Total |",
             "|---|---:|---:|---:|---:|---:|",
@@ -546,7 +546,7 @@ def generate() -> str:
             "",
             "## Batch-3 cards pending evaluator wiring",
             "",
-            "These 19 owner-approved DT25 cards are embedded and byte-locked, but their evaluators are intentionally not registered until DT26b, DT27b, and DT28b. They are neither implemented coverage nor deferred because of missing facts.",
+            "These owner-approved DT25 cards are embedded and byte-locked. PB-Y01 through PB-Y06 are wired by DT26b and therefore appear as implemented rows rather than in this pending table; the remaining PB-K/PB-N/PB-H evaluators are intentionally not registered until DT27b and DT28b. Pending rows are neither implemented coverage nor deferred because of missing facts.",
             "",
             "| Card | Title | Wiring row |",
             "|---|---|---|",
@@ -577,7 +577,7 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the implemented/deferred inventory remains 150 implemented, 2 retired, and 8 deferred, with 19 batch-3 cards pending wiring after DT25.",
+            "These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the pre-DT26b implemented/deferred inventory was 150 implemented, 2 retired, and 8 deferred; DT26b then adds PB-Y01 through PB-Y06, leaving 13 batch-3 cards pending wiring.",
             "",
             "## Runtime coverage data boundary",
             "",

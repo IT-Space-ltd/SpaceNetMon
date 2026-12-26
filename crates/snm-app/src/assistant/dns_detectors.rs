@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
 const CONTENT_NETWORK_SUFFIXES: &[&str] = &[
@@ -484,6 +484,86 @@ fn trailing_labels(name: &str, label_count: usize) -> Option<&str> {
     (labels_seen == label_count).then_some(name)
 }
 
+/// Bounded deterministic index used by production wiring to avoid scanning
+/// every catalog domain for every bounded query-log row. It preserves the
+/// exact `look_alike_service_match` result because any exact/suffix or
+/// edit-distance-one pair must have the same service label count and a
+/// compared length within one byte.
+#[derive(Clone, Debug, Default)]
+pub struct DnsLookAlikeServiceIndex {
+    services: Vec<String>,
+    by_label_count_and_len: BTreeMap<(usize, usize), Vec<usize>>,
+    label_counts: Vec<usize>,
+}
+
+impl DnsLookAlikeServiceIndex {
+    pub fn new(services: impl IntoIterator<Item = String>) -> Self {
+        let mut services = services
+            .into_iter()
+            .filter_map(|service| {
+                let canonical = canonical_dns_name(&service).to_ascii_lowercase();
+                (valid_dot_labels(&canonical)).then_some(canonical)
+            })
+            .collect::<Vec<_>>();
+        services.sort();
+        services.dedup();
+        let mut by_label_count_and_len: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (index, service) in services.iter().enumerate() {
+            let label_count = service.bytes().filter(|byte| *byte == b'.').count() + 1;
+            by_label_count_and_len
+                .entry((label_count, service.len()))
+                .or_default()
+                .push(index);
+        }
+        let mut label_counts = by_label_count_and_len
+            .keys()
+            .map(|(label_count, _)| *label_count)
+            .collect::<Vec<_>>();
+        label_counts.sort_unstable();
+        label_counts.dedup();
+        Self {
+            services,
+            by_label_count_and_len,
+            label_counts,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.services.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.services.is_empty()
+    }
+
+    /// Conservative candidate slice for the exact pure matcher. The filter is
+    /// only a performance index: exact/suffix services are never removed
+    /// because their compared trailing labels have the same length, and every
+    /// edit-distance-one pair differs in length by at most one byte.
+    pub fn potential_matches<'a>(&'a self, candidate: &str) -> Vec<&'a str> {
+        let candidate = canonical_dns_name(candidate);
+        if !valid_dot_labels(candidate) {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for label_count in &self.label_counts {
+            let Some(compared_candidate) = trailing_labels(candidate, *label_count) else {
+                continue;
+            };
+            let compared_len = compared_candidate.len();
+            for service_len in compared_len.saturating_sub(1)..=compared_len.saturating_add(1) {
+                if let Some(indices) = self
+                    .by_label_count_and_len
+                    .get(&(*label_count, service_len))
+                {
+                    matches.extend(indices.iter().map(|index| self.services[*index].as_str()));
+                }
+            }
+        }
+        matches
+    }
+}
+
 pub fn look_alike_service_match<'a>(
     candidate: &str,
     well_known_services: &[&'a str],
@@ -810,6 +890,37 @@ mod tests {
             look_alike_service_match("icrosoft.com", &services, 6),
             Some("microsoft.com")
         );
+    }
+
+    #[test]
+    fn look_alike_index_is_conservative_against_full_service_scans() {
+        let services = [
+            "microsoft.com",
+            "apple.com",
+            "example.co.uk",
+            "cdn.microsoft.com",
+        ];
+        let owned = services
+            .iter()
+            .map(|service| (*service).to_string())
+            .collect::<Vec<_>>();
+        let index = DnsLookAlikeServiceIndex::new(owned);
+        assert_eq!(index.len(), services.len());
+        for candidate in [
+            "microsft.com",
+            "www.microsft.com",
+            "microsoft.com",
+            "login.microsoft.com",
+            "microsoft.com.evil",
+            "exampl.co.uk",
+            "sub.exampl.co.uk",
+            "unrelated.test",
+        ] {
+            let full = look_alike_service_match(candidate, &services, 6);
+            let filtered_services = index.potential_matches(candidate);
+            let filtered = look_alike_service_match(candidate, &filtered_services, 6);
+            assert_eq!(filtered, full, "indexed lookup for {candidate}");
+        }
     }
 
     #[test]
