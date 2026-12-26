@@ -39,6 +39,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `catalog-semantic-hash.py` — order-independent semantic catalog snapshot/compare helper. It is the honest builder-reproducibility audit because SQLite bytes, numeric row ids/insertion order, and build metadata are layout details rather than logical catalog content; embedded checksums remain corruption validation but can be row-order sensitive.
 - `check-cb07-closeout.sh` — read-only security/network catalog closeout gate composing the cumulative and immutable CB01j/CB01k/CB01l reconciliation gates with exact schema-4 counts, license/packaging evidence, semantic fingerprints, duplicate/conflict accounting, skipped-item documentation, and report-only threat-feed consistency. It is frozen CB07/schema-4 row evidence, not a forward-compatible current-artifact gate after later additive schema rows. CB07 external verification runs it after a semantic snapshot/rebuild/compare sequence.
 - `check-security.sh` — cargo audit, cargo deny, and committed-secret scan.
+- `check-mac00-ci.py` — read-only MAC00 static gate for the every-push GitHub Actions macOS job contract, including command order, SHA-256 checkout settings, shared Linux/macOS cache and timeout parity, HANDOVER wording, and `docs/macos-ci.md` coverage.
 - `WORKLOG.md` — one-line completion log maintained by task agents.
 
 ## Running the loop

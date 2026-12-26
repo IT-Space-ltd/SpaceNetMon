@@ -777,6 +777,12 @@ if [ "$ID" = "DT29" ]; then
     run_step python3 .devin/check-dt29-budget.py "$ROOT/.devin/verification/dt29-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "MAC00" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac00-ci.py || exit 1
+    run_step python3 ./.devin/check-mac00-ci.py || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "FW08" ]; then
     run_step bash -n ./.devin/gui-smoke-fw08-service-uninstall.sh || exit 1
     run_step cargo test -p snm-app --lib service_install::tests -- --test-threads=1 || exit 1

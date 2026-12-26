@@ -7,6 +7,7 @@
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
 - No running release GUI or privileged `spacenetmond` process was observed in the SC06 finalize check; start a new release GUI explicitly when runtime inspection is needed. A GUI restart does **not** update or restart an installed privileged daemon.
+- The GitHub Actions macOS job is the gate for macOS code.
 
 ## Git/auth workflow
 
