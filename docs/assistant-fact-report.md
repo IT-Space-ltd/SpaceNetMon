@@ -74,6 +74,13 @@ The requirements mention scorecard `decided_by`. The current `ScoredItem` has an
 - The owner-approved card JSON and golden renders remain byte-locked and unchanged. The retired cards remain embedded for that compatibility reason only. Central retired-duplicate metadata in `assistant/playbooks/mod.rs` makes `playbook_reference_for_finding` refuse PB-T08 and PB-T11, so the normal evaluator finding-construction path cannot emit them.
 - The pre-DT24 owner forecast was 152 implemented, 2 retired, and 6 deferred of 160. Verified source reality is instead 150 implemented, 2 retired, and 8 deferred: PB-T04 still lacks an unthrottled per-attempt blocked-event origin without forbidden daemon/IPC changes, and PB-R16 still lacks the owner-required verified high-risk port list. This report does not force the forecast count.
 
+### DNS pure-helper verification
+
+- The production resolver records query rows with result strings `blocked` or `forwarded`; it does not expose a separate negative-answer result. CNAME-discovered blocked answers are also recorded as `blocked`. Query-log mode can further reduce this bounded evidence to blocked-only rows or no rows.
+- The resolver retains at most 500 recent query rows. This is a bounded diagnostic tail, not a lossless DNS event stream.
+- `client_process_name` and `client_exe` are populated only through best-effort Linux `/proc` socket-inode attribution. They are absent on non-Linux platforms and can be absent even on Linux when the process or socket disappears before attribution. Per-application use is therefore conditional on exact attribution fields; unattributed rows are not guesses about the whole computer.
+- The pure DNS analysis helpers are Slint-independent functions over caller-supplied row-shaped values. They do not collect facts, register findings, write SQLite rows, perform daemon/IPC/network access, add threads or timers, or apply sensitivity. Their existence does not change the supported-card inventory because no evaluator is wired to them in this step.
+
 ## Collector coverage implemented
 
 Implemented collectors cover:

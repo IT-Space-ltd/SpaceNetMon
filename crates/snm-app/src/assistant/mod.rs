@@ -4,6 +4,7 @@ pub mod baseline_purpose;
 pub mod catalog;
 pub mod cleanup;
 pub mod daily_counters;
+pub mod dns_detectors;
 pub mod evidence;
 pub mod facts;
 pub mod findings;
@@ -44,6 +45,14 @@ pub use daily_counters::{
     DAILY_COUNTER_SETTING_SINCE_MS, DAILY_DOMAIN_ROWS_PER_DAY_CAP, DAILY_THREAT_ROWS_PER_DAY_CAP,
     DailyCounterClearStats, DailyCounterSnapshot, DailyDomainCounter, DailyThreatCounter,
     daily_counter_snapshot, utc_day_key,
+};
+pub use dns_detectors::{
+    DnsBlockedLookupRatio, DnsCountScope, DnsCountSubject, DnsNameWindowSummary,
+    DnsQueryObservation, ascii_case_insensitive_levenshtein, blocked_lookup_ratios_by_app,
+    blocked_ratio_reaches, dns_name_is_builtin_content_network, dns_name_matches_any_suffix,
+    dns_name_matches_exact_or_dot_boundary, failing_name_counts, is_random_looking_dns_name,
+    long_name_counts_by_app, look_alike_service_match, random_looking_name_counts_by_app,
+    shannon_entropy_bits, unusual_query_type_counts_by_app,
 };
 pub use evidence::{
     EvidenceConfidence, EvidenceFactLine, EvidencePresentation, confidence_for_lines,

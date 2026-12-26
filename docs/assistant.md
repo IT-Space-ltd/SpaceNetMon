@@ -176,6 +176,14 @@ PB-R14 performs metadata-only program-path checks on the existing Assistant revi
 
 PB-R16 remains deferred: verification found no owner-verified high-risk port list in `rules_policy.rs`. The approved card examples are not an exhaustive machine-usable list, so DT23 does not invent one even though catalog service-name facts are now plumbed.
 
+## Pure DNS query-analysis helpers
+
+The non-UI Assistant library contains pure DNS query-analysis helpers. They operate only on caller-supplied timestamp, name, query-type, result, and application-attribution fields; they have no database, daemon, IPC, network, or global-state access. The helpers cover byte-distribution entropy, ASCII case-insensitive edit distance, exact-or-dot-boundary suffix matching, inclusive sliding-window counts for long names, selected query types, failing results, random-looking first labels, and blocked/total lookup ratios, plus deterministic look-alike comparisons against caller-supplied service names. Output rows borrow the caller's strings and are sorted deterministically.
+
+These helpers are not wired into review evaluation. They add no finding, card, fact, user-visible runtime string, SQLite table, thread, polling timer, or network transfer, and sensitivity/trigger values are not baked into them. Per-app counting skips missing or empty attribution; the whole-computer counting scope can include unattributed rows. The random-name primitive treats the first DNS label as the main label and excludes a small private built-in content-network suffix constant; application-specific catalog exclusions remain inputs for later wiring rather than being guessed inside the helper.
+
+Resolver verification for the current build found a bounded recent-query log of 500 rows. Production rows currently use the result strings `blocked` and `forwarded`; no separate negative-answer result is exposed. Query process name and executable attribution are best-effort Linux `/proc` socket-inode evidence and are absent on other platforms or when the owning process cannot be resolved. Future use of these helpers must therefore treat negative-answer and per-application evidence as unavailable unless the exact fields are present; they must not infer either fact.
+
 ## Feedback, coverage, and normal-behaviour baseline
 
 The thumbs-up and thumbs-down controls store one local vote per stable finding key in `assistant_feedback`. For a merged case, the chosen vote is applied to every current key in that visible case. Feedback never leaves the device and does not change finding order, enforcement, firewall rules, or whether a finding fires. Feedback rows are retained for at most 365 days and are included in the assistant-local 10 MiB logical-content bound.

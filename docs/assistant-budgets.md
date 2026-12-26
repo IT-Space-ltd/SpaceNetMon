@@ -1,6 +1,6 @@
 # Assistant deterministic budget evidence
 
-This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, the DT22 Store C measurement, the DT23 fact-plumbing measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
+This page records the AI16 closeout budget measurements, the DT19 Store A confirmation measurement, the DT20 Store B measurement, the DT21 rolling-window measurement, the DT22 Store C measurement, the DT23 fact-plumbing measurement, the DT24 duplicate-retirement measurement, the DT26a pure-helper measurement, and the meaning of their numbers. It is evidence for the deterministic Assistant only; it is not a general application performance report and not Windows, macOS, or FreeBSD runtime evidence.
 
 ## Reproduction
 
@@ -224,6 +224,37 @@ The DT24 verification row reran the same harness at 2026-12-26 03:18:30 UTC agai
 
 The DT24 paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. The small positive deltas are whole-process noise-compatible measurements, not proof of new continuous Assistant work: DT24 adds only constant retired-duplicate metadata plus a central finding-construction guard and no event ingestion, database write, thread, polling timer, daemon/IPC call, network access, or review trigger. The harness did not synthesize retired-card findings; retirement and replacement behavior are covered by the focused deterministic tests, while this harness measures continuous-work and local-store shape.
 
+
+## DT26a pure-helper external verification run
+
+The DT26a verification row reran the same harness before the final PASS at 2026-12-26T05:21:23+01:00 against the just-built release binary (SHA-256 `7f33e6aa7e249250b260609472e3bcea9a95dbb89c90d8dd96dabd28b40bda4c`, size 60,670,456 bytes). It passed the harness functional checks and `.devin/check-dt26a-budget.py`. It measured:
+
+| DT26a measurement | Recorded value |
+|---|---:|
+| First populated panel visible | 55.094 ms |
+| First populated content marker | 50.160 ms |
+| Final repeated-open visible measurements | 56.126 ms, 55.954 ms |
+| Final repeated-open content measurements | 51.262 ms, 51.151 ms |
+| Re-run click to coverage-database write detection | 0.288 s |
+| Re-run click to visible UI result badge detection | 0.291 s |
+| Whole-process CPU until UI result | 20.6% of one CPU for 0.291 s (about 0.06 CPU seconds) |
+| Scheduler events until UI result | 195.9/s over that short interval |
+| Paused closed-window means | 0.250% CPU, 6.39 scheduler events/s |
+| Paused open-window means | 0.250% CPU, 5.09 scheduler events/s |
+| Paused open-minus-closed delta | -0.000001 percentage point, -1.298 scheduler events/s |
+| Repeated populated-open RSS deltas | 0 KiB, 0 KiB |
+| Coverage kinds/observations | 14 kinds, 178 observations |
+| Store A status-history rows | 4 |
+| Store B app/port/country/device rows | 7, 9, 0, 4 |
+| Store B network-history logical content | 1,005 bytes |
+| Store C domain/threat rows | 0, 0 |
+| Store C daily-counter logical content | 0 bytes |
+| Baseline logical content | 264,847 bytes |
+| Total assistant logical content | 277,428 bytes (2.65% of the 10 MiB cap) |
+| Physical SQLite including WAL/SHM | 2,145,816 bytes |
+
+The DT26a paused open-minus-closed deltas satisfy the row budget because they do not exceed +0.3 CPU percentage points or +2 scheduler events/s. The near-zero and negative deltas are noise-compatible evidence of no visible new continuous Assistant work, not proof of a zero-cost counterfactual. DT26a adds only pure helper functions plus tests and documentation; they have no production caller, event ingestion path, database write, thread, polling timer, daemon/IPC call, network access, review trigger, or hot-path invocation in this slice. The harness therefore provides regression evidence that the surrounding Assistant runtime shape did not acquire continuous work while these helpers were added.
+
 ## Fixture and coverage evidence
 
 The isolated fixture preseeded eight mature synthetic baseline applications with 1,600 destination rows and 2,688 hourly rows, plus twenty stored local-network devices with six open service ports each. GeoIP automatic download and bundled-feed seeding were pre-marked only in the throwaway database so unrelated one-time network/seed work did not contaminate the measurement. The real host's ordinary socket/inventory data was still visible to the copied application, so host applications/devices could legitimately add rows.
@@ -341,6 +372,8 @@ DT22 Store C preserves the same architecture. DNS rows are observed only inside 
 DT23 fact plumbing preserves the same architecture. It adds no background scan or periodic filesystem pass: catalog metadata is batch-filtered from the already loaded offline catalog, score history is reused from the existing scored-item batch, feedback/scoped-mark timestamps are loaded only for keys in the current review, and program-path metadata checks run once per review on the existing worker under explicit path-count/time bounds. Unsupported platforms, removable/UNC/non-fixed paths, permission errors, cap overflow, and budget exhaustion are explicit unknown/excluded evidence rather than positive findings.
 
 DT24 duplicate retirement preserves the same architecture. It adds two constant metadata pairs and a central lookup guard in the existing finding-construction path; the byte-locked retired cards remain embedded data but are not evaluatable finding kinds. It adds no SQLite table or write, event ingestion, thread, polling timer, daemon/IPC interface, network scan, or review trigger. The DT24 verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt24-budget`; `.devin/check-dt24-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. No separate hot-path microbenchmark is meaningful for this row because no network-event hot path changed.
+
+DT26a pure DNS query-analysis helpers preserve the same architecture. They are not wired into collection, review evaluation, finding emission, SQLite storage, or any network-event hot path. The row therefore adds no thread, polling timer, daemon/IPC interface, network access, write batch, or continuous work. Its verification block reruns the same harness as `.devin/gui-assistant-budget.sh .devin/verification/dt26a-budget`; `.devin/check-dt26a-budget.py` applies the same paused open-minus-closed 0.3 CPU percentage point and 2 scheduler-events/s limits. No separate hot-path microbenchmark is meaningful for this row because the helpers have no production caller in this slice.
 
 ## Interpretation limits
 
