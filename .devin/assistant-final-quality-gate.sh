@@ -119,9 +119,9 @@ run_step "cargo check --workspace" \
 run_step "cargo test --workspace --no-fail-fast" \
     "$CAPPED" cargo test --workspace --no-fail-fast
 run_step "assistant playbook lint" \
-    "$CAPPED" cargo run -p snm-app --bin playbook-lint
+    "$CAPPED" cargo run -p snm-app --bin playbook-lint --no-default-features
 run_step "approved playbook byte identity" \
-    git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt
+    git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt
 run_step "focused assistant tests" \
     "$CAPPED" cargo test -p snm-app --lib assistant:: -- --test-threads=1
 run_step "deterministic assistant closeout consistency" \
@@ -394,7 +394,7 @@ $playbook_summary
 $coverage_summary
 \`\`\`
 
-The byte-identity step proves QL07 itself did not alter the owner-approved \`cards.json\` or existing \`golden-renders.txt\`. The current coverage inventory is 160 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, 2 retired duplicates, and 8 original deferred cards with exact missing facts; the byte-identity lock still applies specifically to the original `cards.json` and `golden-renders.txt`.
+The byte-identity step proves QL07 itself did not alter the owner-approved \`cards.json\` or existing \`golden-renders.txt\`. The current coverage inventory is 179 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, 2 retired duplicates, 19 batch-3 cards pending evaluator wiring, and 8 original deferred cards with exact missing facts; the byte-identity lock applies to every owner-approved embedded card/golden file: original `cards.json`/`golden-renders.txt`, catalog, baseline/purpose, and DT25 batch-3 card/golden files.
 
 ## Installer/packaging consistency
 
@@ -444,7 +444,7 @@ A SKIP here means the Rust target or required cross C/SDK toolchain was unavaila
 - Historical FLAN-T5 measurements remain only in \`docs/archive/model-evaluation/\`, explicitly marked as archived evaluation evidence rather than product implementation or rebuild instructions. The external GitHub model release/tag cleanup remains outside this repository and is not claimed here.
 - Expected-destination suppression is owner-approved default-yes evaluator-only behavior; baseline learning is owner-approved default-on local-only behavior; Hungarian text is intentionally out of scope for now.
 - Terminal owner-wording gaps: $terminal_gaps_text
-- The 8 original deferred cards remain deferred with exact missing facts, while PB-T08 and PB-T11 are retired duplicates of implemented PB-T16/PB-T23 rather than deferred gaps. The Catalog group is active with the five DT15 cards, the Baseline group with PB-B03/PB-B04, and the Purpose group with PB-U01/PB-U02/PB-U03. Protocol/Hygiene groups remain explicit no-op settings because their evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred; they are not hidden, counted as implemented, or counted as deferred playbook coverage.
+- The 8 original deferred cards remain deferred with exact missing facts, while PB-T08 and PB-T11 are retired duplicates of implemented PB-T16/PB-T23 rather than deferred gaps. The 19 DT25 batch-3 cards are embedded and byte-locked but remain pending evaluator wiring rather than implemented coverage. The Catalog group is active with the five DT15 cards, the Baseline group with PB-B03/PB-B04, and the Purpose group with PB-U01/PB-U02/PB-U03. Protocol/Hygiene groups remain explicit no-op settings because their evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred; they are not hidden, counted as implemented, or counted as deferred playbook coverage.
 
 ## Completion
 

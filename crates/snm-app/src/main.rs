@@ -913,6 +913,8 @@ struct AppState {
     assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_clear_learned_clicked_at: Option<std::time::Instant>,
+    assistant_pending_mute_key: Option<String>,
+    assistant_pending_mute_display: Option<String>,
     assistant_maintain_day: i64,
     history_index: i32,
     map_points: Vec<MapPointInfo>,
@@ -1087,6 +1089,8 @@ impl AppState {
             assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows::new(),
             assistant_reset_clicked_at: None,
             assistant_clear_learned_clicked_at: None,
+            assistant_pending_mute_key: None,
+            assistant_pending_mute_display: None,
             assistant_maintain_day: 0,
             history_index: 0,
             map_points: Vec::new(),
@@ -6269,6 +6273,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let value = assistant::settings::AssistantSensitivity::from_index(index);
             assistant::settings::set_sensitivity(&db, value);
             app.set_assistant_sensitivity_index(value.index());
+            app.set_assistant_settings_focus(0);
             let multiplier = match value {
                 assistant::settings::AssistantSensitivity::Low => "x2",
                 assistant::settings::AssistantSensitivity::Normal => "x1",
@@ -6307,6 +6312,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let group = assistant::settings::AssistantFindingGroup::from_index(index);
             assistant::settings::set_finding_group_enabled(&db, group, enabled);
             app.set_assistant_group_enabled(assistant_group_enabled_model(&db));
+            app.set_assistant_settings_focus(0);
             let mut state = state.borrow_mut();
             let review_message = if !state.assistant_review_enabled {
                 "Review is off, so the change applies when Review is enabled."
@@ -6376,6 +6382,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                 }
             }
+        }
+    });
+    app.on_assistant_confirm_pending_mute({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_pending_mute_confirm(&app, &mut state, &db, &tx);
+        }
+    });
+    app.on_assistant_cancel_pending_mute({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            cancel_assistant_pending_mute(&app, &mut state);
         }
     });
     app.on_assistant_restore_dismissed({

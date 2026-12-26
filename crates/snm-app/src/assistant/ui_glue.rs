@@ -881,13 +881,43 @@ fn render_case_view(
     let first = &rendered[0];
     let mut adjusts = Vec::<AssistantAdjustView>::new();
     let mut suggestion_adjusts = Vec::<super::suggest::SuggestionAdjustInput>::new();
-    'adjusts: for (card_index, (finding, _, card)) in rendered_pairs.iter().enumerate() {
+    'adjusts: for (card_index, (finding, playbook_card, card)) in rendered_pairs.iter().enumerate()
+    {
         for (adjust_position, adjust) in card.adjust.iter().enumerate() {
             if adjusts.len() >= MAX_PRESENTED_ADJUSTMENTS {
                 break 'adjusts;
             }
             let adjust_index = adjusts.len();
-            let prefill = deterministic_prefill_values(&finding.facts, &adjust.prefill_keys);
+            let mut prefill = deterministic_prefill_values(&finding.facts, &adjust.prefill_keys);
+            if adjust.target == "assistant_settings" {
+                if adjust.prefill_keys.iter().any(|key| key == "finding_group")
+                    && !prefill.contains_key("finding_group")
+                    && playbook_card.id.starts_with("PB-Y")
+                {
+                    prefill.insert("finding_group".into(), "DNS".into());
+                }
+                if adjust
+                    .actions
+                    .iter()
+                    .any(|action| action == "edit_assistant_group")
+                    && !prefill.contains_key("group")
+                {
+                    let group = if playbook_card.id.starts_with("PB-H") {
+                        Some("Hygiene")
+                    } else if playbook_card.id.starts_with("PB-K")
+                        || matches!(playbook_card.id.as_str(), "PB-N26" | "PB-N28")
+                    {
+                        Some("Network")
+                    } else if playbook_card.id.starts_with("PB-Y") {
+                        Some("DNS")
+                    } else {
+                        None
+                    };
+                    if let Some(group) = group {
+                        prefill.insert("group".into(), group.into());
+                    }
+                }
+            }
             suggestion_adjusts.push(super::suggest::SuggestionAdjustInput {
                 card_index,
                 adjust_index,
@@ -1147,6 +1177,7 @@ fn adjust_label(target: &str) -> &'static str {
         "network_graph_highlight_devices" => "Show devices",
         "scorecard_details" => "Scorecard details",
         "app_details" => "App details",
+        "assistant_settings" => "Assistant settings",
         _ => "Adjust",
     }
 }
@@ -1335,6 +1366,39 @@ mod tests {
             super::super::playbooks::PlaybookReference::new("PB-R01")
                 .expect("valid playbook reference"),
         )
+    }
+
+    fn rendered_batch3_case(kind: &str, entries: &[(&str, FactValue)]) -> AssistantFindingView {
+        let mut facts = super::super::facts::FactMap::new();
+        for (key, value) in entries {
+            facts.insert(
+                super::super::facts::FactKey::new(*key).expect("valid fact key"),
+                value.clone(),
+            );
+        }
+        let finding = Finding::new(
+            super::super::findings::FindingKind::new(kind).expect("valid kind"),
+            Severity::Low,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::App,
+                "sample-app",
+            )
+            .expect("valid subject"),
+            facts,
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new(kind)
+                .expect("valid playbook reference"),
+        );
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
+        view
     }
 
     fn broad_allow_rule() -> snm_core::FirewallRule {
@@ -2164,6 +2228,119 @@ mod tests {
         );
         assert!(view.adjusts[0].unavailable_reason.is_none());
         assert!(!view.plain_words.contains("AI-generated summary"));
+    }
+
+    #[test]
+    fn batch3_assistant_settings_actions_render_with_deterministic_prefill() {
+        let y01 = rendered_batch3_case(
+            "PB-Y01",
+            &[
+                ("app", FactValue::Text("sample-app".into())),
+                ("count", FactValue::Integer(7)),
+                ("minutes", FactValue::Integer(10)),
+            ],
+        );
+        assert_eq!(y01.adjusts.len(), 1);
+        assert_eq!(y01.adjusts[0].target, "assistant_settings");
+        assert_eq!(y01.adjusts[0].label, "Assistant settings");
+        assert_eq!(
+            y01.adjusts[0].actions,
+            vec![
+                "mute_application".to_string(),
+                "edit_sensitivity".to_string()
+            ]
+        );
+        assert_eq!(
+            y01.adjusts[0]
+                .prefill
+                .get("finding_group")
+                .map(String::as_str),
+            Some("DNS")
+        );
+        assert!(y01.adjusts[0].unavailable_reason.is_none());
+        let suggestion_ids = y01
+            .suggestions
+            .iter()
+            .map(|suggestion| suggestion.id.as_str())
+            .collect::<Vec<_>>();
+        assert!(suggestion_ids.contains(&"mute_application"));
+        assert!(suggestion_ids.contains(&"edit_sensitivity"));
+
+        let k03 = rendered_batch3_case(
+            "PB-K03",
+            &[
+                ("app", FactValue::Text("sample-app".into())),
+                ("country", FactValue::Text("Exampleland".into())),
+            ],
+        );
+        assert_eq!(
+            k03.adjusts[0].actions,
+            vec!["edit_assistant_group".to_string()]
+        );
+        assert_eq!(
+            k03.adjusts[0].prefill.get("group").map(String::as_str),
+            Some("Network")
+        );
+
+        let h02 = rendered_batch3_case(
+            "PB-H02",
+            &[("state", FactValue::Text("sample-state".into()))],
+        );
+        assert_eq!(
+            h02.adjusts[0].prefill.get("group").map(String::as_str),
+            Some("Hygiene")
+        );
+    }
+
+    #[test]
+    fn batch3_app_mute_key_filters_findings_in_review_filter() {
+        let finding = Finding::new(
+            super::super::findings::FindingKind::new("PB-Y01").expect("valid kind"),
+            Severity::Medium,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::App,
+                "sample-app|destination.example.test",
+            )
+            .expect("valid subject"),
+            super::super::facts::FactMap::new(),
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new("PB-Y01")
+                .expect("valid playbook reference"),
+        );
+        let filtered = filter_findings_with_dismissals(
+            vec![finding],
+            &[],
+            &BTreeSet::from(["sample-app".to_string()]),
+            10_000,
+        );
+        assert!(filtered.visible_findings.is_empty());
+        assert_eq!(filtered.suppressed_findings, 1);
+    }
+
+    #[test]
+    fn assistant_settings_mute_adjust_requires_pending_confirmation_in_ui_wiring() {
+        let ui_source = include_str!("../ui.rs");
+        let panel_source = include_str!("../assistant_panel.rs");
+        let main_source = include_str!("../main.rs");
+        assert!(ui_source.contains("assistant_pending_mute_visible"));
+        assert!(ui_source.contains("assistant_confirm_pending_mute();"));
+        assert!(ui_source.contains("assistant_cancel_pending_mute();"));
+        assert!(
+            panel_source.contains("state.assistant_pending_mute_key = Some(stored_key.clone());")
+        );
+        assert!(panel_source.contains("handle_assistant_pending_mute_confirm"));
+        assert!(
+            panel_source
+                .contains("confirm_assistant_app_mute(app, state, db, tx, stored_key, display);")
+        );
+        assert!(panel_source.contains("handle_assistant_adjust_request_with_action("));
+        assert!(panel_source.contains("assistant_settings_click_actions"));
+        assert!(panel_source.contains("Some(suggestion_id.as_str())"));
+        assert!(panel_source.contains("assistant::store::save_app_mute(db, &mute)"));
+        assert!(panel_source.contains("result.findings.retain"));
+        assert!(panel_source.contains("canonical_app_mute_key(key) == stored_key"));
+        assert!(main_source.contains("app.on_assistant_confirm_pending_mute({"));
+        assert!(main_source.contains("app.on_assistant_cancel_pending_mute({"));
     }
 
     #[test]

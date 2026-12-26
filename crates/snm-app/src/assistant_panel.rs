@@ -795,18 +795,30 @@ pub(crate) fn handle_assistant_adjust_request(
     row: i32,
     slot: i32,
 ) {
-    let Some((target, prefill, actions, unavailable)) = state
+    handle_assistant_adjust_request_with_action(app, state, row, slot, None);
+}
+
+fn handle_assistant_adjust_request_with_action(
+    app: &AppWindow,
+    state: &mut AppState,
+    row: i32,
+    slot: i32,
+    selected_action: Option<&str>,
+) {
+    let Some((target, prefill, actions, unavailable, finding_mute_key)) = state
         .assistant_result
         .as_ref()
         .and_then(|result| result.findings.get(row.max(0) as usize))
-        .and_then(|finding| finding.adjusts.get(slot.max(0) as usize))
-        .map(|adjust| {
-            (
-                adjust.target.clone(),
-                adjust.prefill.clone(),
-                adjust.actions.clone(),
-                adjust.unavailable_reason.clone(),
-            )
+        .and_then(|finding| {
+            finding.adjusts.get(slot.max(0) as usize).map(|adjust| {
+                (
+                    adjust.target.clone(),
+                    adjust.prefill.clone(),
+                    adjust.actions.clone(),
+                    adjust.unavailable_reason.clone(),
+                    finding.app_mute_key.clone(),
+                )
+            })
         })
     else {
         app.set_assistant_status_text(
@@ -818,7 +830,21 @@ pub(crate) fn handle_assistant_adjust_request(
         app.set_assistant_status_text(format!("{reason}; no editor was opened.").into());
         return;
     }
-    let plan = match assistant::adjust::plan_adjustment(&target, &prefill, &actions) {
+    let planned_actions = if target == "assistant_settings" {
+        let Some(actions) =
+            assistant::adjust::assistant_settings_click_actions(&actions, selected_action)
+        else {
+            app.set_assistant_status_text(
+                "Assistant settings action is not declared by this card; no setting or mute was changed."
+                    .into(),
+            );
+            return;
+        };
+        actions
+    } else {
+        actions.clone()
+    };
+    let plan = match assistant::adjust::plan_adjustment(&target, &prefill, &planned_actions) {
         Ok(plan) => plan,
         Err(error) => {
             app.set_assistant_status_text(error.user_message().into());
@@ -1108,6 +1134,61 @@ pub(crate) fn handle_assistant_adjust_request(
                 open_scorecard_item_details(app, state, &item);
                 Ok("Scorecard details opened for the referenced item".to_string())
             }
+            assistant::adjust::AssistantAdjustPlan::AssistantSettings {
+                focus,
+                group,
+                mute_app,
+            } => {
+                app.set_current_tab(9);
+                app.set_settings_category(7);
+                let mut message = match focus {
+                    assistant::adjust::AssistantSettingsFocus::Sensitivity => {
+                        app.set_assistant_settings_focus(1);
+                        app.invoke_focus_assistant_sensitivity_control();
+                        "Assistant settings opened with Sensitivity focused".to_string()
+                    }
+                    assistant::adjust::AssistantSettingsFocus::FindingGroups => {
+                        app.set_assistant_settings_focus(2);
+                        app.invoke_focus_assistant_group_controls();
+                        format!(
+                            "Assistant settings opened with the {} finding-group control focused",
+                            group.as_deref().unwrap_or("referenced")
+                        )
+                    }
+                    assistant::adjust::AssistantSettingsFocus::MutedApplications => {
+                        app.set_assistant_settings_focus(3);
+                        "Assistant settings opened at Muted applications".to_string()
+                    }
+                };
+                if let Some(app_fact) = mute_app.as_deref() {
+                    let Some(stored_key) = finding_mute_key
+                        .as_deref()
+                        .map(assistant::canonical_app_mute_key)
+                        .filter(|key| !key.is_empty())
+                    else {
+                        return Err(format!(
+                            "no deterministic application mute key is available for {app_fact:?}; nothing was muted"
+                        ));
+                    };
+                    state.assistant_pending_mute_key = Some(stored_key.clone());
+                    state.assistant_pending_mute_display = Some(stored_key.clone());
+                    app.set_assistant_pending_mute_display(stored_key.clone().into());
+                    app.set_assistant_pending_mute_detail(
+                        format!(
+                            "Mute Assistant findings for {stored_key} on this device? This hides exact normalized-key findings across destinations until you unmute it. It does not change firewall rules or application network access."
+                        )
+                        .into(),
+                    );
+                    app.set_assistant_pending_mute_visible(true);
+                    message.push_str(
+                        "; the application mute is staged as a draft and runs only after Confirm mute",
+                    );
+                } else {
+                    clear_assistant_pending_mute(app, state);
+                }
+                message.push_str("; no setting was changed");
+                Ok(message)
+            }
             assistant::adjust::AssistantAdjustPlan::AppDetails { app: app_name } => {
                 if !state.rows.values().any(|conn| conn.app == app_name) {
                     return Err(format!(
@@ -1298,7 +1379,58 @@ pub(crate) fn handle_assistant_mute_request(
         );
         return;
     };
-    let display = stored_key.clone();
+    confirm_assistant_app_mute(app, state, db, tx, stored_key.clone(), stored_key);
+}
+
+fn clear_assistant_pending_mute(app: &AppWindow, state: &mut AppState) {
+    state.assistant_pending_mute_key = None;
+    state.assistant_pending_mute_display = None;
+    app.set_assistant_pending_mute_visible(false);
+    app.set_assistant_pending_mute_display("".into());
+    app.set_assistant_pending_mute_detail("".into());
+}
+
+pub(crate) fn cancel_assistant_pending_mute(app: &AppWindow, state: &mut AppState) {
+    let had_pending = state.assistant_pending_mute_key.is_some();
+    clear_assistant_pending_mute(app, state);
+    app.set_assistant_settings_status_text(
+        if had_pending {
+            "The staged application mute was cancelled. Nothing was hidden."
+        } else {
+            "There is no staged application mute to cancel."
+        }
+        .into(),
+    );
+}
+
+pub(crate) fn handle_assistant_pending_mute_confirm(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+) {
+    let Some(stored_key) = state.assistant_pending_mute_key.clone() else {
+        app.set_assistant_settings_status_text(
+            "There is no staged application mute to confirm; nothing was hidden.".into(),
+        );
+        return;
+    };
+    let display = state
+        .assistant_pending_mute_display
+        .clone()
+        .unwrap_or_else(|| stored_key.clone());
+    clear_assistant_pending_mute(app, state);
+    confirm_assistant_app_mute(app, state, db, tx, stored_key, display);
+}
+
+fn confirm_assistant_app_mute(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    stored_key: String,
+    display: String,
+) {
     let mute = assistant::AssistantAppMute {
         app_key: stored_key.clone(),
         display: display.clone(),
@@ -1355,12 +1487,11 @@ pub(crate) fn handle_assistant_mute_request(
     refresh_scorecard_table(app, state);
     refresh_open_details(app, state);
     refresh_network_graph_if_visible(app, state);
-    app.set_assistant_status_text(
-        format!(
-            "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Unmute individual keys in Settings > Assistant under Muted applications; Restore dismissed there still clears every dismissal and app mute. {review_message}"
-        )
-        .into(),
+    let message = format!(
+        "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Unmute individual keys in Settings > Assistant under Muted applications; Restore dismissed there still clears every dismissal and app mute. {review_message}"
     );
+    app.set_assistant_status_text(message.clone().into());
+    app.set_assistant_settings_status_text(message.into());
 }
 
 pub(crate) fn handle_assistant_suggestion_request(
@@ -1371,7 +1502,7 @@ pub(crate) fn handle_assistant_suggestion_request(
     row: i32,
     slot: i32,
 ) {
-    let Some((finding, action, app_wide_mute)) = state
+    let Some((finding, action, app_wide_mute, suggestion_id)) = state
         .assistant_result
         .as_ref()
         .and_then(|result| result.findings.get(row.max(0) as usize))
@@ -1384,6 +1515,7 @@ pub(crate) fn handle_assistant_suggestion_request(
                         finding.clone(),
                         suggestion.action.clone(),
                         suggestion.app_wide,
+                        suggestion.id.clone(),
                     )
                 })
         })
@@ -1395,7 +1527,13 @@ pub(crate) fn handle_assistant_suggestion_request(
     };
     match action {
         assistant::AssistantSuggestionAction::Adjust(adjust_index) => {
-            handle_assistant_adjust_request(app, state, row, adjust_index as i32);
+            handle_assistant_adjust_request_with_action(
+                app,
+                state,
+                row,
+                adjust_index as i32,
+                Some(suggestion_id.as_str()),
+            );
         }
         assistant::AssistantSuggestionAction::KeepWatching => {
             handle_assistant_dismiss_request(app, state, db, tx, row, 0);

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/cards.json"
 CATALOG_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/catalog-cards.json"
 BASELINE_PURPOSE_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json"
+BATCH3_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/batch3-cards.json"
 RULES_PATH = ROOT / "crates/snm-app/src/assistant/rules_policy.rs"
 THREATS_PATH = ROOT / "crates/snm-app/src/assistant/threats_dns_network_tls.rs"
 PLAYBOOKS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/mod.rs"
@@ -46,12 +47,21 @@ GROUPS = {
     "B": "Baseline",
     "U": "Purpose",
     "S": "Hygiene",
+    "Y": "DNS",
+    "K": "Network",
+    "H": "Hygiene",
 }
 
 ORIGINAL_MAXIMUM = {"R": 16, "T": 12, "D": 8, "N": 5, "L": 3}
 EXPECTED_MAXIMUM = {"R": 50, "T": 32, "D": 30, "N": 25, "L": 13}
 EXPECTED_CATALOG_IDS = ["PB-C01", "PB-C03", "PB-C04", "PB-C05", "PB-C06"]
 EXPECTED_BASELINE_PURPOSE_IDS = ["PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03"]
+EXPECTED_BATCH3_IDS = [
+    "PB-Y01", "PB-Y02", "PB-Y03", "PB-Y04", "PB-Y05", "PB-Y06",
+    "PB-K01", "PB-K02", "PB-K03", "PB-K04",
+    "PB-N26", "PB-N27", "PB-N28",
+    "PB-H01", "PB-H02", "PB-H03", "PB-H04", "PB-H05", "PB-H06",
+]
 
 EXPECTED_DEFERRED = {
     "PB-R16",
@@ -163,11 +173,12 @@ def load_cards(path: Path, name: str) -> list[dict]:
 
 
 def load_inputs() -> tuple[
-    list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str, str
+    list[dict], list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str, str
 ]:
     cards = load_cards(CARDS_PATH, "cards.json")
     catalog_cards = load_cards(CATALOG_CARDS_PATH, "catalog-cards.json")
     baseline_purpose_cards = load_cards(BASELINE_PURPOSE_CARDS_PATH, "baseline-purpose-cards.json")
+    batch3_cards = load_cards(BATCH3_CARDS_PATH, "batch3-cards.json")
     deferred = {}
     deferred.update(deferred_inventory(RULES_PATH))
     deferred.update(deferred_inventory(THREATS_PATH))
@@ -175,6 +186,7 @@ def load_inputs() -> tuple[
         cards,
         catalog_cards,
         baseline_purpose_cards,
+        batch3_cards,
         deferred,
         production_source(RULES_PATH),
         production_source(THREATS_PATH),
@@ -191,6 +203,7 @@ def validate(
     cards: list[dict],
     catalog_cards: list[dict],
     baseline_purpose_cards: list[dict],
+    batch3_cards: list[dict],
     deferred: dict[str, list[str]],
     production: str,
     playbooks_source: str,
@@ -218,9 +231,12 @@ def validate(
     baseline_purpose_ids = [card.get("id") for card in baseline_purpose_cards]
     if baseline_purpose_ids != EXPECTED_BASELINE_PURPOSE_IDS:
         raise ValueError(f"baseline/purpose card inventory mismatch: {baseline_purpose_ids}")
-    all_ids = ids + catalog_ids + baseline_purpose_ids
-    if len(all_ids) != 160 or len(set(all_ids)) != 160:
-        raise ValueError("combined embedded inventory must contain exactly 160 unique cards")
+    batch3_ids = [card.get("id") for card in batch3_cards]
+    if batch3_ids != EXPECTED_BATCH3_IDS:
+        raise ValueError(f"batch3 card inventory mismatch: {batch3_ids}")
+    all_ids = ids + catalog_ids + baseline_purpose_ids + batch3_ids
+    if len(all_ids) != 179 or len(set(all_ids)) != 179:
+        raise ValueError("combined embedded inventory must contain exactly 179 unique cards")
 
     if set(deferred) != EXPECTED_DEFERRED:
         missing = sorted(EXPECTED_DEFERRED - set(deferred))
@@ -243,6 +259,7 @@ def validate(
         for card_id in all_ids
         if card_id not in deferred
         and card_id not in RETIRED_DUPLICATES
+        and card_id not in batch3_ids
         and card_id not in production
     ]
     if not_in_production:
@@ -257,6 +274,7 @@ def generate() -> str:
         cards,
         catalog_cards,
         baseline_purpose_cards,
+        batch3_cards,
         deferred,
         rules_production,
         threats_production,
@@ -278,6 +296,7 @@ def generate() -> str:
         cards,
         catalog_cards,
         baseline_purpose_cards,
+        batch3_cards,
         deferred,
         production,
         playbooks_source,
@@ -378,19 +397,29 @@ def generate() -> str:
     counts = Counter()
     group_counts: dict[str, Counter] = defaultdict(Counter)
     rows = []
-    for card in cards + catalog_cards + baseline_purpose_cards:
+    for card in cards + catalog_cards + baseline_purpose_cards + batch3_cards:
         card_id = card["id"]
         letter = card_id[3]
         group = GROUPS[letter]
         is_deferred = card_id in deferred
         is_retired = card_id in RETIRED_DUPLICATES
-        status = "retired-duplicate" if is_retired else "deferred" if is_deferred else "implemented"
+        status = (
+            "retired-duplicate"
+            if is_retired
+            else "deferred"
+            if is_deferred
+            else "pending-wiring"
+            if card_id in EXPECTED_BATCH3_IDS and card_id not in production
+            else "implemented"
+        )
         counts[status] += 1
         group_counts[group][status] += 1
         if letter == "C":
             series = "catalog batch"
         elif letter in {"B", "U"}:
             series = "baseline/purpose batch"
+        elif letter in {"Y", "K", "H"} or card_id in {"PB-N26", "PB-N27", "PB-N28"}:
+            series = "batch 3"
         elif int(card_id[4:]) <= ORIGINAL_MAXIMUM[letter]:
             series = "original 44"
         else:
@@ -410,17 +439,19 @@ def generate() -> str:
     implemented = counts["implemented"]
     retired_count = counts["retired-duplicate"]
     deferred_count = counts["deferred"]
-    total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
-    if (implemented, retired_count, deferred_count, total_cards) != (150, 2, 8, 160):
+    pending_count = counts["pending-wiring"]
+    total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards) + len(batch3_cards)
+    if (implemented, retired_count, deferred_count, pending_count, total_cards) != (150, 2, 8, 19, 179):
         raise ValueError(
             "unexpected coverage count "
-            f"{implemented}/{retired_count}/{deferred_count}/{total_cards}"
+            f"{implemented}/{retired_count}/{deferred_count}/{pending_count}/{total_cards}"
         )
 
     input_hashes = [
         (CARDS_PATH, "original embedded playbook cards"),
         (CATALOG_CARDS_PATH, "catalog embedded playbook cards"),
         (BASELINE_PURPOSE_CARDS_PATH, "baseline/purpose embedded playbook cards"),
+        (BATCH3_CARDS_PATH, "batch3 embedded playbook cards"),
         (RULES_PATH, "rules/policy evaluator and deferred inventory"),
         (THREATS_PATH, "threats/DNS/network/TLS evaluator and deferred inventory"),
         (CATALOG_EVALUATOR_PATH, "catalog evaluator"),
@@ -473,27 +504,28 @@ def generate() -> str:
             f"| Implemented deterministic evaluator kinds | {implemented} |",
             f"| Retired duplicate cards not evaluated | {retired_count} |",
             f"| Deferred cards with exact missing facts | {deferred_count} |",
+            f"| Batch-3 cards pending evaluator wiring | {pending_count} |",
             f"| Implemented-card coverage of the embedded inventory | {implemented / total_cards * 100:.1f}% |",
             "",
             "Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.",
             "",
             "The pure DNS, network/device, and app-health helper sources listed in the input digests are reproducibility evidence only. They are not evaluator coverage: they currently contribute no finding kind, runtime fact, coverage row, SQLite row, or embedded card because no evaluator wiring uses them. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.",
             "",
-            "| Finding group | Implemented | Retired duplicates | Deferred | Total |",
-            "|---|---:|---:|---:|---:|",
+            "| Finding group | Implemented | Retired duplicates | Deferred | Pending wiring | Total |",
+            "|---|---:|---:|---:|---:|---:|",
         ]
     )
-    for group in ("Rules", "Threats", "DNS", "Network", "TLS", "Catalog", "Baseline", "Purpose"):
+    for group in ("Rules", "Threats", "DNS", "Network", "TLS", "Catalog", "Baseline", "Purpose", "Hygiene"):
         values = group_counts[group]
-        total = values["implemented"] + values["retired-duplicate"] + values["deferred"]
+        total = values["implemented"] + values["retired-duplicate"] + values["deferred"] + values["pending-wiring"]
         lines.append(
-            f"| {group} | {values['implemented']} | {values['retired-duplicate']} | {values['deferred']} | {total} |"
+            f"| {group} | {values['implemented']} | {values['retired-duplicate']} | {values['deferred']} | {values['pending-wiring']} | {total} |"
         )
 
     lines.extend(
         [
             "",
-            "The Protocol and Hygiene groups intentionally have zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. Protocol and Hygiene are not silently counted as either implemented or deferred playbook coverage, and their Settings checkboxes remain honest no-ops until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.",
+            "The Protocol group intentionally has zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. The Hygiene group now contains the six DT25 batch-3 cards as pending wiring; they are not counted as implemented or deferred-with-missing-facts until DT28b evaluators ship. Protocol is not silently counted as either implemented or deferred playbook coverage, and its Settings checkbox remains an honest no-op until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.",
             "",
             "## Retired duplicate cards",
             "",
@@ -508,6 +540,22 @@ def generate() -> str:
             lines.append(
                 f"| {row['id']} | {markdown_cell(row['title'])} | {row['replacement']} |"
             )
+
+    lines.extend(
+        [
+            "",
+            "## Batch-3 cards pending evaluator wiring",
+            "",
+            "These 19 owner-approved DT25 cards are embedded and byte-locked, but their evaluators are intentionally not registered until DT26b, DT27b, and DT28b. They are neither implemented coverage nor deferred because of missing facts.",
+            "",
+            "| Card | Title | Wiring row |",
+            "|---|---|---|",
+        ]
+    )
+    for row in rows:
+        if row["status"] == "pending-wiring":
+            wiring = "DT26b" if row["id"].startswith("PB-Y") else "DT27b" if row["id"].startswith(("PB-K", "PB-N")) else "DT28b"
+            lines.append(f"| {row['id']} | {markdown_cell(row['title'])} | {wiring} |")
 
     lines.extend(
         [
@@ -529,11 +577,11 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the truthful inventory is 150 implemented, 2 retired, and 8 deferred.",
+            "These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the implemented/deferred inventory remains 150 implemented, 2 retired, and 8 deferred, with 19 batch-3 cards pending wiring after DT25.",
             "",
             "## Runtime coverage data boundary",
             "",
-            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest network-history rows, oldest daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
+            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 179 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest network-history rows, oldest daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
             "",
             "Normal-behaviour baseline bounds used by the same local store are:",
             "",

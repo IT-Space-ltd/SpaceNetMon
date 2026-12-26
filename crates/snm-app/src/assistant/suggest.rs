@@ -367,6 +367,12 @@ fn is_restrictive_action(id: &str) -> bool {
 }
 
 fn uses_blocked_consequence(id: &str) -> bool {
+    if matches!(
+        id,
+        "edit_assistant_group" | "edit_sensitivity" | "mute_application"
+    ) {
+        return false;
+    }
     is_restrictive_action(id)
         || matches!(
             id,
@@ -607,6 +613,27 @@ mod tests {
         let plan = suggested_next_steps(&cards, &inputs, SubjectKind::Rule, &[&empty]);
         assert_eq!(ids(&plan), vec!["disable", "keep_watching", "mute_app"]);
         assert_eq!(plan.options[0].action, AssistantSuggestionAction::Adjust(0));
+    }
+
+    #[test]
+    fn assistant_settings_actions_use_allowed_consequence_because_they_do_not_block() {
+        let actions = [
+            "mute_application",
+            "edit_sensitivity",
+            "edit_assistant_group",
+        ];
+        let cards = vec![card(&actions, &[])];
+        let inputs = vec![adjusts(0, 0, &actions)];
+        let empty = FactMap::new();
+        let plan = suggested_next_steps(&cards, &inputs, SubjectKind::App, &[&empty]);
+        for action in actions {
+            let option = plan
+                .options
+                .iter()
+                .find(|option| option.id == action)
+                .expect("assistant settings action rendered");
+            assert_eq!(option.consequence, "allowed consequence");
+        }
     }
 
     #[test]

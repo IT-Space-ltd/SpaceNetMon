@@ -178,7 +178,9 @@ impl AssistantFindingGroup {
             b'P' => Some(Self::Protocol),
             b'B' => Some(Self::Baseline),
             b'U' => Some(Self::Purpose),
-            b'S' => Some(Self::Hygiene),
+            b'Y' => Some(Self::Dns),
+            b'K' => Some(Self::Network),
+            b'H' | b'S' => Some(Self::Hygiene),
             _ => None,
         }
     }
@@ -343,6 +345,9 @@ mod tests {
             ("PB-B03", AssistantFindingGroup::Baseline),
             ("PB-U01", AssistantFindingGroup::Purpose),
             ("PB-S01", AssistantFindingGroup::Hygiene),
+            ("PB-Y01", AssistantFindingGroup::Dns),
+            ("PB-K01", AssistantFindingGroup::Network),
+            ("PB-H01", AssistantFindingGroup::Hygiene),
         ];
         for (id, group) in cases {
             assert_eq!(AssistantFindingGroup::for_playbook_id(id), Some(group));

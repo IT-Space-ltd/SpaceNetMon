@@ -123,7 +123,7 @@ pub(crate) fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Suggested next step",
-                    "The ordered suggestions are click-only choices built from the card's adjust actions plus Keep watching and Mute. Each row shows the matching allowed or blocked consequence. Adjust choices only open existing editors; Keep watching stores a local dismiss-once row, while Mute for this app stores a separate normalized application mute key after your click; Mute this item remains exact-item dismissal. Protected system or security-sensitive apps do not offer restrictive choices first, and a prior Scorecard decision for the same app and destination is disclosed under What we saw.",
+                    "The ordered suggestions are click-only choices built from the card's adjust actions plus Keep watching and Mute. Each row shows the matching allowed or blocked consequence. Adjust choices only open existing editors or settings surfaces; Assistant-settings application mutes also require the separate Confirm mute step. Keep watching stores a local dismiss-once row, while Mute for this app stores a separate normalized application mute key after your click; Mute this item remains exact-item dismissal. Protected system or security-sensitive apps do not offer restrictive choices first, and a prior Scorecard decision for the same app and destination is disclosed under What we saw.",
                 ),
                 detail_row(
                     "What it does not do",
@@ -145,7 +145,7 @@ pub(crate) fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_section("Adjust safely"),
                 detail_row(
                     "Existing editors",
-                    "Adjust buttons navigate to the existing editor with deterministic playbook/fact prefill only. The Assistant never saves or applies the change itself. Use the editor's normal preview, Save, Apply, or safe-apply confirmation; immediate-apply pages are labelled honestly rather than pretending to have a draft.",
+                    "Adjust buttons navigate to the existing editor or settings surface with deterministic playbook/fact prefill only. The Assistant never saves or applies the change itself. Use the editor's normal preview, Save, Apply, or safe-apply confirmation; Assistant-settings actions only focus the control, and an application mute writes only after the separate Confirm mute step.",
                 ),
                 detail_row(
                     "Local-only boundary",
@@ -153,7 +153,7 @@ pub(crate) fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Coverage and deferred cards",
-                    "The machine-checked inventory contains 160 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, and 8 original cards still deferred because current facts cannot prove their conditions honestly. docs/assistant-coverage-report.md lists exact implemented/retired/deferred kinds and input hashes; docs/assistant-fact-report.md explains the original fact gaps and duplicate retirements. The Catalog group has five implemented owner-approved cards, the Baseline group has PB-B03/PB-B04, and the Purpose group has PB-U01/PB-U02/PB-U03. Protocol and Hygiene groups remain no-op filters because their deterministic evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred. Baseline findings require learning enabled plus the seven-day and 200-connection maturity gate; executable-change evidence uses size/modification metadata only, never hashing. Missing evidence is reported as unavailable rather than treated as safe.",
+                    "The machine-checked inventory contains 179 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, 19 batch-3 cards pending evaluator wiring, and 8 original cards still deferred because current facts cannot prove their conditions honestly. docs/assistant-coverage-report.md lists exact implemented/retired/pending/deferred kinds and input hashes; docs/assistant-fact-report.md explains the original fact gaps and duplicate retirements. The Catalog group has five implemented owner-approved cards, the Baseline group has PB-B03/PB-B04, and the Purpose group has PB-U01/PB-U02/PB-U03. The 19 batch-3 cards are embedded for DT26b/DT27b/DT28b wiring but are not evaluator coverage yet. Protocol and Hygiene groups remain no-op filters because their deterministic evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred or pending wiring. Baseline findings require learning enabled plus the seven-day and 200-connection maturity gate; executable-change evidence uses size/modification metadata only, never hashing. Missing evidence is reported as unavailable rather than treated as safe.",
                 ),
                 detail_row(
                     "Budget evidence",

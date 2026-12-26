@@ -14,6 +14,7 @@ pub enum AssistantAdjustTarget {
     AdblockCustomBlockList,
     AdblockListSettings,
     AppDetails,
+    AssistantSettings,
     DnsBypassSettings,
     EncryptedDnsSettings,
     FirewallControlSettings,
@@ -38,6 +39,7 @@ impl AssistantAdjustTarget {
             "adblock_custom_block_list" => Some(Self::AdblockCustomBlockList),
             "adblock_list_settings" => Some(Self::AdblockListSettings),
             "app_details" => Some(Self::AppDetails),
+            "assistant_settings" => Some(Self::AssistantSettings),
             "dns_bypass_settings" => Some(Self::DnsBypassSettings),
             "encrypted_dns_settings" => Some(Self::EncryptedDnsSettings),
             "firewall_control_settings" => Some(Self::FirewallControlSettings),
@@ -63,6 +65,7 @@ impl AssistantAdjustTarget {
             Self::AdblockCustomBlockList => "adblock_custom_block_list",
             Self::AdblockListSettings => "adblock_list_settings",
             Self::AppDetails => "app_details",
+            Self::AssistantSettings => "assistant_settings",
             Self::DnsBypassSettings => "dns_bypass_settings",
             Self::EncryptedDnsSettings => "encrypted_dns_settings",
             Self::FirewallControlSettings => "firewall_control_settings",
@@ -89,6 +92,11 @@ pub enum AssistantAdjustError {
         target: &'static str,
         key: &'static str,
     },
+    InvalidFact {
+        target: &'static str,
+        key: &'static str,
+        value: String,
+    },
 }
 
 impl AssistantAdjustError {
@@ -99,6 +107,9 @@ impl AssistantAdjustError {
             }
             Self::MissingFact { target, key } => format!(
                 "Assistant target {target:?} is missing deterministic fact {key:?}; no editor was opened"
+            ),
+            Self::InvalidFact { target, key, value } => format!(
+                "Assistant target {target:?} has invalid deterministic fact {key:?} value {value:?}; no editor was opened"
             ),
         }
     }
@@ -156,6 +167,13 @@ pub enum DnsSettingsTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AssistantSettingsFocus {
+    Sensitivity,
+    FindingGroups,
+    MutedApplications,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AssistantAdjustPlan {
     FirewallRuleEditor(FirewallRulePrefill),
     FirewallRuleGroupAssignment,
@@ -187,6 +205,11 @@ pub enum AssistantAdjustPlan {
     },
     AppDetails {
         app: String,
+    },
+    AssistantSettings {
+        focus: AssistantSettingsFocus,
+        group: Option<String>,
+        mute_app: Option<String>,
     },
 }
 
@@ -221,6 +244,27 @@ fn has_any_action(actions: &[String], candidates: &[&str]) -> bool {
     actions
         .iter()
         .any(|action| candidates.contains(&action.as_str()))
+}
+
+/// Resolve which declared `assistant_settings` action a click means. Suggested
+/// next steps pass their exact action id; the generic Adjust button has no
+/// action id and deliberately prefers the first declared non-mutating action so
+/// opening it cannot stage an application mute the user did not choose.
+pub fn assistant_settings_click_actions(
+    declared_actions: &[String],
+    selected_action: Option<&str>,
+) -> Option<Vec<String>> {
+    if let Some(action) = selected_action {
+        return declared_actions
+            .iter()
+            .any(|candidate| candidate == action)
+            .then(|| vec![action.to_string()]);
+    }
+    declared_actions
+        .iter()
+        .find(|action| action.as_str() != "mute_application")
+        .or_else(|| declared_actions.first())
+        .map(|action| vec![action.clone()])
 }
 
 /// Convert the registry target plus deterministic fact-derived key/value data
@@ -387,6 +431,53 @@ pub fn plan_adjustment(
             let app = required(values, "app", target)?.trim().to_string();
             Ok(AssistantAdjustPlan::AppDetails { app })
         }
+        AssistantAdjustTarget::AssistantSettings => {
+            let edit_sensitivity = has_action(actions, "edit_sensitivity");
+            let edit_group = has_action(actions, "edit_assistant_group");
+            let mute = has_action(actions, "mute_application");
+            let group = if edit_group {
+                let group = required(values, "group", target)?.trim().to_string();
+                if !matches!(
+                    group.as_str(),
+                    "Rules"
+                        | "Threats"
+                        | "DNS"
+                        | "Network"
+                        | "TLS"
+                        | "Catalog"
+                        | "Protocol"
+                        | "Baseline"
+                        | "Purpose"
+                        | "Hygiene"
+                ) {
+                    return Err(AssistantAdjustError::InvalidFact {
+                        target: target.name(),
+                        key: "group",
+                        value: group,
+                    });
+                }
+                Some(group)
+            } else {
+                None
+            };
+            let mute_app = if mute {
+                Some(required(values, "app", target)?.trim().to_string())
+            } else {
+                None
+            };
+            let focus = if edit_sensitivity {
+                AssistantSettingsFocus::Sensitivity
+            } else if edit_group {
+                AssistantSettingsFocus::FindingGroups
+            } else {
+                AssistantSettingsFocus::MutedApplications
+            };
+            Ok(AssistantAdjustPlan::AssistantSettings {
+                focus,
+                group,
+                mute_app,
+            })
+        }
     }
 }
 
@@ -505,6 +596,7 @@ mod tests {
             ("list_id", "1"),
             ("list_name", "Example list"),
             ("item_key", "app:host"),
+            ("group", "Network"),
         ]);
         for target in KNOWN_ADJUST_TARGETS {
             assert!(
@@ -539,6 +631,7 @@ mod tests {
             ("list_name", "Example list"),
             ("resolver", "192.0.2.53"),
             ("item_key", "app:host"),
+            ("group", "Network"),
         ]);
         let actions = [
             "create_device_rule".to_string(),
@@ -550,6 +643,7 @@ mod tests {
             ("adblock_custom_block_list", "personal-list"),
             ("adblock_list_settings", "adblock-list"),
             ("app_details", "app"),
+            ("assistant_settings", "assistant-settings"),
             ("dns_bypass_settings", "dns"),
             ("encrypted_dns_settings", "dns"),
             ("firewall_control_settings", "firewall-control"),
@@ -575,6 +669,10 @@ mod tests {
                         AssistantAdjustPlan::AdblockListSettings { .. }
                     )
                     | ("app", AssistantAdjustPlan::AppDetails { .. })
+                    | (
+                        "assistant-settings",
+                        AssistantAdjustPlan::AssistantSettings { .. }
+                    )
                     | ("dns", AssistantAdjustPlan::DnsSettings { .. })
                     | (
                         "firewall-control",
@@ -768,5 +866,108 @@ mod tests {
                 item_key: "app:host".into()
             }
         );
+    }
+    #[test]
+    fn assistant_settings_actions_plan_focus_without_applying_changes() {
+        let values = values(&[("app", "Example App"), ("group", "Network")]);
+        let AssistantAdjustPlan::AssistantSettings {
+            focus,
+            group,
+            mute_app,
+        } = plan_adjustment(
+            "assistant_settings",
+            &values,
+            &["edit_sensitivity".to_string()],
+        )
+        .expect("assistant sensitivity plan")
+        else {
+            panic!("wrong plan")
+        };
+        assert_eq!(focus, AssistantSettingsFocus::Sensitivity);
+        assert_eq!(group, None);
+        assert_eq!(mute_app, None);
+
+        let AssistantAdjustPlan::AssistantSettings {
+            focus,
+            group,
+            mute_app,
+        } = plan_adjustment(
+            "assistant_settings",
+            &values,
+            &["mute_application".to_string()],
+        )
+        .expect("assistant mute plan")
+        else {
+            panic!("wrong plan")
+        };
+        assert_eq!(focus, AssistantSettingsFocus::MutedApplications);
+        assert_eq!(group, None);
+        assert_eq!(mute_app.as_deref(), Some("Example App"));
+
+        let AssistantAdjustPlan::AssistantSettings { focus, group, .. } = plan_adjustment(
+            "assistant_settings",
+            &values,
+            &["edit_assistant_group".to_string()],
+        )
+        .expect("assistant group plan") else {
+            panic!("wrong plan")
+        };
+        assert_eq!(focus, AssistantSettingsFocus::FindingGroups);
+        assert_eq!(group.as_deref(), Some("Network"));
+    }
+
+    #[test]
+    fn assistant_settings_click_action_selection_never_stages_unchosen_mute() {
+        let declared = vec![
+            "mute_application".to_string(),
+            "edit_sensitivity".to_string(),
+        ];
+        assert_eq!(
+            assistant_settings_click_actions(&declared, Some("mute_application")),
+            Some(vec!["mute_application".to_string()])
+        );
+        assert_eq!(
+            assistant_settings_click_actions(&declared, Some("edit_sensitivity")),
+            Some(vec!["edit_sensitivity".to_string()])
+        );
+        assert_eq!(
+            assistant_settings_click_actions(&declared, None),
+            Some(vec!["edit_sensitivity".to_string()])
+        );
+        assert_eq!(
+            assistant_settings_click_actions(&declared, Some("delete")),
+            None
+        );
+
+        let mute_only = vec!["mute_application".to_string()];
+        assert_eq!(
+            assistant_settings_click_actions(&mute_only, None),
+            Some(vec!["mute_application".to_string()])
+        );
+    }
+
+    #[test]
+    fn assistant_settings_rejects_missing_or_invalid_deterministic_prefill() {
+        let error = plan_adjustment(
+            "assistant_settings",
+            &AssistantPrefill::new(),
+            &["mute_application".to_string()],
+        )
+        .expect_err("mute without an application fact must be unavailable");
+        assert!(matches!(
+            error,
+            AssistantAdjustError::MissingFact { key: "app", .. }
+        ));
+
+        let error = plan_adjustment(
+            "assistant_settings",
+            &values(&[("group", "Everything")]),
+            &["edit_assistant_group".to_string()],
+        )
+        .expect_err("unknown assistant group must be unavailable");
+        assert!(matches!(
+            error,
+            AssistantAdjustError::InvalidFact { key: "group", .. }
+        ));
     }
 }

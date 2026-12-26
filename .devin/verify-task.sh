@@ -343,26 +343,26 @@ if [ "$ID" = "PF15" ]; then
 fi
 
 if [ "$ID" = "DT02" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step ./.devin/check-static.sh || exit 1
     run_step ./.devin/check-security.sh || exit 1
 fi
 
 if [ "$ID" = "DT03" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step ./.devin/check-dt03-assistant-cleanup.sh || exit 1
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt03-gui" || exit 1
 fi
 
 if [ "$ID" = "DT04" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 fi
 
 if [ "$ID" = "DT05" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     echo
     echo "==> DT05 embedded glossary matches the owner-approved table bytes"
@@ -382,12 +382,12 @@ if [ "$ID" = "DT05" ]; then
 fi
 
 if [ "$ID" = "DT06" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 fi
 
 if [ "$ID" = "DT07" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step cargo test -p snm-app --lib assistant::suggest::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::mute::tests -- --test-threads=1 || exit 1
@@ -521,7 +521,7 @@ fi
 
 if [ "$ID" = "DT15" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 
     echo
@@ -554,7 +554,7 @@ fi
 if [ "$ID" = "DT16" ]; then
     run_step ./.devin/check-dt16-baseline-purpose.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 
     echo
@@ -593,13 +593,13 @@ if [ "$ID" = "DT18" ]; then
     run_step cargo test -p snm-app --lib assistant::rules_policy::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt18-gui" || exit 1
 fi
 
 if [ "$ID" = "DT19" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::status_history::tests -- --test-threads=1 || exit 1
@@ -620,7 +620,7 @@ fi
 
 if [ "$ID" = "DT20" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::network_history::tests -- --test-threads=1 || exit 1
@@ -647,7 +647,7 @@ fi
 
 if [ "$ID" = "DT21" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::rolling_windows::tests -- --test-threads=1 || exit 1
@@ -671,7 +671,7 @@ fi
 
 if [ "$ID" = "DT22" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::daily_counters::tests -- --test-threads=1 || exit 1
@@ -694,7 +694,7 @@ fi
 
 if [ "$ID" = "DT23" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::program_files::tests -- --test-threads=1 || exit 1
@@ -717,7 +717,7 @@ fi
 
 if [ "$ID" = "DT24" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::playbooks::tests::retired_duplicate_cards_remain_embedded_but_are_not_evaluatable -- --test-threads=1 || exit 1
@@ -731,11 +731,34 @@ if [ "$ID" = "DT24" ]; then
 fi
 
 
+if [ "$ID" = "DT25" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt25-batch3.py ./.devin/check-dt25-batch3-budget.py ./.devin/check-assistant-closeout.py ./.devin/check-assistant-final.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step python3 ./.devin/check-dt25-batch3.py || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::embedded_playbooks_load_exactly_once -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::lint_accepts_assistant_settings_target_and_rejects_unknown_actions -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_actions_plan_focus_without_applying_changes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_click_action_selection_never_stages_unchosen_mute -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests::playbook_id_group_mapping_covers_every_group -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_rejects_missing_or_invalid_deterministic_prefill -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::suggest::tests::assistant_settings_actions_use_allowed_consequence_because_they_do_not_block -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::batch3_assistant_settings_actions_render_with_deterministic_prefill -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::batch3_app_mute_key_filters_findings_in_review_filter -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::assistant_settings_mute_adjust_requires_pending_confirmation_in_ui_wiring -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt25-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt25-batch3-budget" || exit 1
+    run_step python3 .devin/check-dt25-batch3-budget.py "$ROOT/.devin/verification/dt25-batch3-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "DT26a" ]; then
     run_step ./.devin/check-dt26a-dns-detectors.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
-    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::dns_detectors::tests -- --test-threads=1 || exit 1
     run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt26a-budget" || exit 1
@@ -745,8 +768,8 @@ fi
 if [ "$ID" = "DT27a" ]; then
     run_step ./.devin/check-dt27a-network-device-detectors.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
-    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::network_device_detectors::tests -- --test-threads=1 || exit 1
     run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt27a-budget" || exit 1
@@ -756,8 +779,8 @@ fi
 if [ "$ID" = "DT28a" ]; then
     run_step ./.devin/check-dt28a-app-health-detectors.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
-    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::app_health_detectors::tests -- --test-threads=1 || exit 1
     run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt28a-budget" || exit 1
@@ -767,8 +790,8 @@ fi
 if [ "$ID" = "DT29" ]; then
     run_step ./.devin/check-dt29-protection-checklist.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
-    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step cargo test -p snm-app --lib assistant::protection_checklist::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --bin spacenetmon tests::dt29_protection_checklist_golden_slint_property_values -- --exact --test-threads=1 || exit 1
@@ -911,8 +934,8 @@ if [ "$ID" = "SX08" ]; then
     run_step cargo test -p snm-app --lib scorecard::history::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::export::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::assistant_links::tests -- --test-threads=1 || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
-    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
     run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx08-gui" || exit 1
     run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/sx08-budget" || exit 1
@@ -1000,12 +1023,12 @@ if [ "$ID" = "CB07" ]; then
 fi
 
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
 fi
 
 if [ "$ID" = "AI16" ]; then
     run_step ./.devin/check-assistant-closeout.sh || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
     run_step cargo test -p snm-app --lib assistant::store::tests::size_eviction_reaches_app_mutes_only_after_every_earlier_category -- --test-threads=1 || exit 1
     run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/ai16-budget" || exit 1
@@ -1034,7 +1057,7 @@ if [ "$ID" = "HF102" ]; then
     run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant:: -- --test-threads=1 || exit 1
-    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/hf102-gui" || exit 1
 fi
 

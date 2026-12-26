@@ -1481,6 +1481,10 @@ slint::slint! {
         in-out property <int> assistant_sensitivity_index: 1;
         in-out property <[bool]> assistant_group_enabled: [];
         in-out property <[AssistantMutedRow]> assistant_muted_rows: [];
+        in-out property <bool> assistant_pending_mute_visible: false;
+        in-out property <string> assistant_pending_mute_display: "";
+        in-out property <string> assistant_pending_mute_detail: "";
+        in-out property <int> assistant_settings_focus: 0;
         in-out property <string> assistant_settings_status_text: "";
         in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
         in-out property <bool> assistant_restore_dismissed_enabled: false;
@@ -2134,6 +2138,8 @@ slint::slint! {
         callback assistant_sensitivity_selected(int);
         callback assistant_group_toggled(int, bool);
         callback assistant_unmute_requested(string);
+        callback assistant_confirm_pending_mute();
+        callback assistant_cancel_pending_mute();
         callback assistant_clear_learned();
         callback assistant_restore_dismissed();
         callback assistant_reset_data();
@@ -2154,6 +2160,14 @@ slint::slint! {
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
+        }
+
+        public function focus_assistant_sensitivity_control() {
+            root.assistant_settings_focus = 1;
+        }
+
+        public function focus_assistant_group_controls() {
+            root.assistant_settings_focus = 2;
         }
 
         key_scope := FocusScope {
@@ -4818,7 +4832,7 @@ slint::slint! {
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Adjust buttons open existing editors with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, or safe-apply confirmation.";
+                                                        text: "Adjust buttons open existing editors or settings surfaces with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, safe-apply confirmation, or the separate Confirm mute step.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4838,7 +4852,14 @@ slint::slint! {
                                                         AppComboBox {
                                                             width: 130px;
                                                             model: ["Low", "Normal", "High"];
+                                                            border-width: root.assistant_settings_focus == 1 ? 2px : 1px;
+                                                            border-color: root.assistant_settings_focus == 1 ? ItSpaceTheme.accent : ItSpaceTheme.control-border;
                                                             current-index <=> root.assistant_sensitivity_index;
+                                                            init => {
+                                                                if root.assistant_settings_focus == 1 {
+                                                                    self.focus();
+                                                                }
+                                                            }
                                                             selected(_) => { root.assistant_sensitivity_selected(self.current-index); }
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
@@ -4849,7 +4870,7 @@ slint::slint! {
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
-                                                    Text { text: "Finding groups"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 8px;
                                                         VerticalLayout {
@@ -4872,7 +4893,7 @@ slint::slint! {
                                                         }
                                                     }
                                                     Text {
-                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, and Purpose are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred.";
+                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, and Purpose are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4936,6 +4957,45 @@ slint::slint! {
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
+                                                    }
+                                                    if root.assistant_pending_mute_visible: Rectangle {
+                                                        height: 82px;
+                                                        border-radius: 7px;
+                                                        border-width: 2px;
+                                                        border-color: ItSpaceTheme.accent;
+                                                        background: ItSpaceTheme.accent.transparentize(0.92);
+                                                        VerticalLayout {
+                                                            padding: 7px;
+                                                            spacing: 5px;
+                                                            Text {
+                                                                text: "Confirm application mute: " + root.assistant_pending_mute_display;
+                                                                color: ItSpaceTheme.foreground;
+                                                                font-size: 11.5px;
+                                                                font-weight: 700;
+                                                                overflow: elide;
+                                                            }
+                                                            Text {
+                                                                text: root.assistant_pending_mute_detail;
+                                                                color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                                font-size: 10.5px;
+                                                                wrap: word-wrap;
+                                                            }
+                                                            HorizontalLayout {
+                                                                spacing: 7px;
+                                                                AppButton {
+                                                                    text: "Confirm mute";
+                                                                    prominent: true;
+                                                                    compact: true;
+                                                                    clicked => { root.assistant_confirm_pending_mute(); }
+                                                                }
+                                                                AppButton {
+                                                                    text: "Cancel";
+                                                                    compact: true;
+                                                                    clicked => { root.assistant_cancel_pending_mute(); }
+                                                                }
+                                                                Rectangle { horizontal-stretch: 1; }
+                                                            }
+                                                        }
                                                     }
                                                     if root.assistant_muted_rows.length == 0: Text {
                                                         text: "No applications are muted.";

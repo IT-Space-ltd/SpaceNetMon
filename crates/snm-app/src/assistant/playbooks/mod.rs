@@ -220,8 +220,11 @@ pub const STARTING_PLAYBOOK_IDS: &[&str] = &[
 pub const ORIGINAL_PLAYBOOK_COUNT: usize = 150;
 pub const CATALOG_PLAYBOOK_COUNT: usize = 5;
 pub const BASELINE_PURPOSE_PLAYBOOK_COUNT: usize = 5;
-pub const EMBEDDED_PLAYBOOK_COUNT: usize =
-    ORIGINAL_PLAYBOOK_COUNT + CATALOG_PLAYBOOK_COUNT + BASELINE_PURPOSE_PLAYBOOK_COUNT;
+pub const BATCH3_PLAYBOOK_COUNT: usize = 19;
+pub const EMBEDDED_PLAYBOOK_COUNT: usize = ORIGINAL_PLAYBOOK_COUNT
+    + CATALOG_PLAYBOOK_COUNT
+    + BASELINE_PURPOSE_PLAYBOOK_COUNT
+    + BATCH3_PLAYBOOK_COUNT;
 
 /// Owner-approved duplicate retirements. The retired card remains embedded so
 /// the approved playbook and golden-render bytes stay stable, but it is not an
@@ -257,7 +260,9 @@ pub const EMBEDDED_PLAYBOOK_IDS: &[&str] = &[
     "PB-N12", "PB-N13", "PB-N14", "PB-N15", "PB-N16", "PB-N17", "PB-N18", "PB-N19", "PB-N20",
     "PB-N21", "PB-N22", "PB-N23", "PB-N24", "PB-N25", "PB-L04", "PB-L05", "PB-L06", "PB-L07",
     "PB-L08", "PB-L09", "PB-L10", "PB-L11", "PB-L12", "PB-L13", "PB-C01", "PB-C03", "PB-C04",
-    "PB-C05", "PB-C06", "PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03",
+    "PB-C05", "PB-C06", "PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03", "PB-Y01", "PB-Y02",
+    "PB-Y03", "PB-Y04", "PB-Y05", "PB-Y06", "PB-K01", "PB-K02", "PB-K03", "PB-K04", "PB-N26",
+    "PB-N27", "PB-N28", "PB-H01", "PB-H02", "PB-H03", "PB-H04", "PB-H05", "PB-H06",
 ];
 
 pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
@@ -265,6 +270,7 @@ pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
     "adblock_custom_block_list",
     "adblock_list_settings",
     "app_details",
+    "assistant_settings",
     "dns_bypass_settings",
     "encrypted_dns_settings",
     "firewall_control_settings",
@@ -285,6 +291,32 @@ pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
 const EMBEDDED_CARDS_JSON: &str = include_str!("cards.json");
 const EMBEDDED_CATALOG_CARDS_JSON: &str = include_str!("catalog-cards.json");
 const EMBEDDED_BASELINE_PURPOSE_CARDS_JSON: &str = include_str!("baseline-purpose-cards.json");
+const EMBEDDED_BATCH3_CARDS_JSON: &str = include_str!("batch3-cards.json");
+
+pub fn is_batch3_playbook_id(id: &str) -> bool {
+    matches!(
+        id,
+        "PB-Y01"
+            | "PB-Y02"
+            | "PB-Y03"
+            | "PB-Y04"
+            | "PB-Y05"
+            | "PB-Y06"
+            | "PB-K01"
+            | "PB-K02"
+            | "PB-K03"
+            | "PB-K04"
+            | "PB-N26"
+            | "PB-N27"
+            | "PB-N28"
+            | "PB-H01"
+            | "PB-H02"
+            | "PB-H03"
+            | "PB-H04"
+            | "PB-H05"
+            | "PB-H06"
+    )
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -449,6 +481,13 @@ impl PlaybookCard {
     }
 
     pub fn consequence_labels(&self) -> Option<ConsequenceLabels> {
+        if is_batch3_playbook_id(&self.id) {
+            return Some(ConsequenceLabels {
+                if_allowed: "If you allow it",
+                if_blocked: "If you block it",
+                if_ignored: "If you ignore this",
+            });
+        }
         self.group().map(PlaybookGroup::consequence_labels)
     }
 }
@@ -651,22 +690,26 @@ fn load_embedded_playbooks() -> Result<PlaybookSet, PlaybookLoadError> {
     let original = load_playbook_cards_json(EMBEDDED_CARDS_JSON)?;
     let catalog = load_playbook_cards_json(EMBEDDED_CATALOG_CARDS_JSON)?;
     let baseline_purpose = load_playbook_cards_json(EMBEDDED_BASELINE_PURPOSE_CARDS_JSON)?;
+    let batch3 = load_playbook_cards_json(EMBEDDED_BATCH3_CARDS_JSON)?;
     if original.len() != ORIGINAL_PLAYBOOK_COUNT
         || catalog.len() != CATALOG_PLAYBOOK_COUNT
         || baseline_purpose.len() != BASELINE_PURPOSE_PLAYBOOK_COUNT
+        || batch3.len() != BATCH3_PLAYBOOK_COUNT
     {
         return Err(PlaybookLoadError {
             issues: vec![PlaybookValidationIssue::document(format!(
-                "embedded playbook source count mismatch: original {}, catalog {}, baseline/purpose {}",
+                "embedded playbook source count mismatch: original {}, catalog {}, baseline/purpose {}, batch3 {}",
                 original.len(),
                 catalog.len(),
-                baseline_purpose.len()
+                baseline_purpose.len(),
+                batch3.len()
             ))],
         });
     }
     let mut cards = original.cards;
     cards.extend(catalog.cards);
     cards.extend(baseline_purpose.cards);
+    cards.extend(batch3.cards);
     let set = PlaybookSet::new(cards);
     let actual: BTreeSet<&str> = set.iter().map(|card| card.id.as_str()).collect();
     let expected: BTreeSet<&str> = EMBEDDED_PLAYBOOK_IDS.iter().copied().collect();
@@ -1349,6 +1392,148 @@ fn validate_vars(issues: &mut Vec<PlaybookValidationIssue>, index: usize, card: 
     }
 }
 
+fn allowed_adjust_actions(target: &str) -> Option<&'static [&'static str]> {
+    match target {
+        "adblock_allow_list" => Some(&[
+            "add_allow_entry",
+            "edit_allow_entry",
+            "review_conflict",
+            "review_or_allow",
+        ]),
+        "adblock_custom_block_list" => Some(&["add_block_entry", "edit_entry"]),
+        "adblock_list_settings" => Some(&[
+            "edit_address",
+            "edit_list",
+            "edit_updates",
+            "enable_list",
+            "review_attribution",
+            "review_blocked_domains",
+            "review_complete_lists",
+            "review_filtering_balance",
+            "review_list_bounds",
+            "update_now",
+            "update_or_disable",
+        ]),
+        "app_details" => Some(&["inspect_connections"]),
+        "assistant_settings" => Some(&[
+            "edit_assistant_group",
+            "edit_sensitivity",
+            "mute_application",
+        ]),
+        "dns_bypass_settings" => Some(&[
+            "edit_doh_option",
+            "enable_dns_bypass_protection",
+            "review_activation",
+        ]),
+        "encrypted_dns_settings" => Some(&[
+            "enable_encrypted_dns",
+            "review_activation",
+            "review_error",
+            "review_failures",
+        ]),
+        "firewall_control_settings" => Some(&[
+            "edit_failure_mode",
+            "edit_forwarding_policy",
+            "enable_firewall",
+            "review_forwarding_capacity",
+            "review_forwarding_evidence",
+            "review_history_capacity",
+            "review_status",
+            "review_threat_hit",
+            "review_threat_hits",
+            "review_threat_sources",
+            "review_threat_status",
+            "review_warning",
+        ]),
+        "firewall_default_policy_settings" => Some(&["edit_default_policy"]),
+        "firewall_rule_editor" => Some(&[
+            "compare",
+            "create_block_rule",
+            "create_inbound_block_rule",
+            "delete",
+            "disable",
+            "edit_interface",
+            "edit_path",
+            "edit_ports",
+            "edit_rule",
+            "edit_scope",
+            "edit_source",
+            "focus_note",
+            "focus_ports",
+            "review_evidence",
+            "review_group",
+            "show_priority_controls",
+        ]),
+        "firewall_rule_group_assignment" => Some(&[
+            "assign_groups",
+            "focus_note",
+            "review_group",
+            "review_rule_list",
+        ]),
+        "firewall_rule_list_expired" => Some(&["review_expired_rules"]),
+        "firewall_service_status_settings" => Some(&["open_service_status", "review_error"]),
+        "forwarded_device_rule_editor" => Some(&[
+            "compare",
+            "create_device_rule",
+            "delete",
+            "disable",
+            "edit_identity",
+            "edit_scope",
+            "focus_note",
+            "quarantine_device",
+        ]),
+        "network_device_details" => Some(&[
+            "compare_devices",
+            "create_device_rule",
+            "edit_kind",
+            "edit_label",
+            "name_device",
+            "restrict_device",
+            "review_addresses",
+            "review_identity",
+            "review_service",
+            "review_services",
+        ]),
+        "network_graph_highlight_devices" => Some(&[
+            "highlight_devices",
+            "review_gateways",
+            "review_inventory_capacity",
+            "review_topology",
+        ]),
+        "resolver_settings" => Some(&[
+            "choose_resolver",
+            "edit_query_logging",
+            "edit_upstreams",
+            "resume_filtering",
+            "review_error",
+            "review_log_capacity",
+            "review_resolver_status",
+            "review_upstream_errors",
+        ]),
+        "scorecard_details" => Some(&[
+            "open_details",
+            "open_rule_editor",
+            "review_complete_list",
+            "review_missing_checks",
+            "review_scorecard",
+        ]),
+        "tls_inspection_exclusions" => Some(&["add_exclusion"]),
+        "tls_inspection_settings" => Some(&[
+            "edit_scope_ports",
+            "open_certificate_status",
+            "recreate_ca",
+            "renew_ca",
+            "review_availability",
+            "review_error",
+            "review_flow_bounds",
+            "review_proxy_status",
+            "review_scope_capacity",
+            "review_scope_overlap",
+        ]),
+        _ => None,
+    }
+}
+
 fn validate_adjust(issues: &mut Vec<PlaybookValidationIssue>, index: usize, card: &PlaybookCard) {
     for (adjust_index, adjust) in card.adjust.iter().enumerate() {
         if adjust.target.trim().is_empty() {
@@ -1389,6 +1574,21 @@ fn validate_adjust(issues: &mut Vec<PlaybookValidationIssue>, index: usize, card
             &adjust.prefill_keys,
         );
         validate_key_list(issues, index, card, adjust_index, "action", &adjust.actions);
+        if let Some(allowed_actions) = allowed_adjust_actions(&adjust.target) {
+            for action in &adjust.actions {
+                if !allowed_actions.contains(&action.as_str()) {
+                    issues.push(PlaybookValidationIssue::card(
+                        index,
+                        Some(card.id.clone()),
+                        format!(
+                            "unknown action {action} for adjust target {} in entry {}",
+                            adjust.target,
+                            adjust_index + 1
+                        ),
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -2069,7 +2269,7 @@ mod tests {
     fn embedded_playbooks_load_exactly_once() {
         let set = embedded_playbooks().expect("embedded playbooks lint clean");
         assert_eq!(set.len(), EMBEDDED_PLAYBOOK_COUNT);
-        assert_eq!(set.len(), 160);
+        assert_eq!(set.len(), 179);
         let ids: Vec<&str> = set.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
         for id in &EMBEDDED_PLAYBOOK_IDS[..ORIGINAL_PLAYBOOK_COUNT] {
@@ -2098,6 +2298,23 @@ mod tests {
             assert_eq!(card.schema_version, 2);
             assert_eq!(card.group(), Some(group));
             assert!(card.false_positive.is_some());
+        }
+        for id in [
+            "PB-Y01", "PB-Y02", "PB-Y03", "PB-Y04", "PB-Y05", "PB-Y06", "PB-K01", "PB-K02",
+            "PB-K03", "PB-K04", "PB-N26", "PB-N27", "PB-N28", "PB-H01", "PB-H02", "PB-H03",
+            "PB-H04", "PB-H05", "PB-H06",
+        ] {
+            let card = set.get(id).expect("embedded batch3 card");
+            assert_eq!(card.schema_version, 2);
+            assert!(card.false_positive.is_some());
+            assert_eq!(
+                card.consequence_labels().expect("batch3 labels"),
+                ConsequenceLabels {
+                    if_allowed: "If you allow it",
+                    if_blocked: "If you block it",
+                    if_ignored: "If you ignore this",
+                }
+            );
         }
         assert!(set.iter().all(|card| card.consequence_labels().is_some()));
     }
@@ -2396,6 +2613,44 @@ mod tests {
             messages
                 .iter()
                 .any(|message| message.contains("duplicate id"))
+        );
+    }
+
+    #[test]
+    fn lint_accepts_assistant_settings_target_and_rejects_unknown_actions() {
+        for action in [
+            "edit_sensitivity",
+            "edit_assistant_group",
+            "mute_application",
+        ] {
+            let mut card = valid_card("PB-T99");
+            card["adjust"][0]["target"] = json!("assistant_settings");
+            card["adjust"][0]["actions"] = json!([action]);
+            assert!(
+                load_playbook_cards_json(
+                    &serde_json::to_string(&json!({
+                        "schema_version": 1,
+                        "cards": [card]
+                    }))
+                    .expect("document serializes")
+                )
+                .is_ok(),
+                "assistant_settings action {action} must lint clean"
+            );
+        }
+
+        let mut unknown_action = valid_card("PB-T99");
+        unknown_action["adjust"][0]["target"] = json!("assistant_settings");
+        unknown_action["adjust"][0]["actions"] = json!(["inspect_connections"]);
+        let messages = lint_messages(json!({
+            "schema_version": 1,
+            "cards": [unknown_action]
+        }));
+        assert!(
+            messages.iter().any(|message| message.contains(
+                "unknown action inspect_connections for adjust target assistant_settings"
+            )),
+            "unexpected lint messages: {messages:?}"
         );
     }
 
@@ -2778,6 +3033,17 @@ mod tests {
         assert_eq!(
             stable_output_for_set(&set),
             include_str!("baseline-purpose-golden-renders.txt")
+        );
+    }
+
+    #[test]
+    fn batch3_cards_render_stable_output_in_separate_golden_file() {
+        let set = load_playbook_cards_json(EMBEDDED_BATCH3_CARDS_JSON)
+            .expect("batch3 embedded playbooks");
+        assert_eq!(set.len(), BATCH3_PLAYBOOK_COUNT);
+        assert_eq!(
+            stable_output_for_set(&set),
+            include_str!("batch3-golden-renders.txt")
         );
     }
 

@@ -15,7 +15,7 @@
 - Test: `cargo test --workspace`
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
-- Lint embedded assistant playbooks: `cargo run -p snm-app --bin playbook-lint` (implementation agents still defer this app-linked target to external verification)
+- Lint embedded assistant playbooks: `cargo run -p snm-app --bin playbook-lint --no-default-features`; the utility exercises only the Slint-independent library, and omitting the flag needlessly compiles the giant generated UI crate through the default `ui` feature (implementation agents still defer this app-linked target to external verification)
 - Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
 - Owner freeze 2026-12-26: do NOT create any release until everything is done, including the MAC series requirements — no version tags, no GitHub releases, no `release.yml` workflow-dispatch runs, no release artifact publication. `cargo build --release` for local verification is fine; publication is not. The owner alone decides when the release freeze lifts.

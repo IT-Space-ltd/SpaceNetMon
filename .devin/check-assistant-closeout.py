@@ -152,9 +152,23 @@ baseline_purpose_cards = json.loads(
 baseline_purpose_ids = [card["id"] for card in baseline_purpose_cards]
 if baseline_purpose_ids != ["PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03"]:
     error(f"baseline/purpose playbook inventory mismatch: {baseline_purpose_ids}")
-all_ids = ids + catalog_ids + baseline_purpose_ids
-if len(all_ids) != 160 or len(set(all_ids)) != 160:
-    error("combined embedded playbook inventory is not exactly 160 unique cards")
+batch3_cards = json.loads(
+    (ROOT / "crates/snm-app/src/assistant/playbooks/batch3-cards.json").read_text(
+        encoding="utf-8"
+    )
+)["cards"]
+batch3_ids = [card["id"] for card in batch3_cards]
+expected_batch3_ids = [
+    "PB-Y01", "PB-Y02", "PB-Y03", "PB-Y04", "PB-Y05", "PB-Y06",
+    "PB-K01", "PB-K02", "PB-K03", "PB-K04",
+    "PB-N26", "PB-N27", "PB-N28",
+    "PB-H01", "PB-H02", "PB-H03", "PB-H04", "PB-H05", "PB-H06",
+]
+if batch3_ids != expected_batch3_ids:
+    error(f"batch3 playbook inventory mismatch: {batch3_ids}")
+all_ids = ids + catalog_ids + baseline_purpose_ids + batch3_ids
+if len(all_ids) != 179 or len(set(all_ids)) != 179:
+    error("combined embedded playbook inventory is not exactly 179 unique cards")
 
 # 7. AI16 documentation, evidence, harness, and verification wiring remain
 # present. These checks intentionally validate committed aggregate evidence and
@@ -188,7 +202,7 @@ for relative, needle_text in [
     ("README.md", "docs/assistant-coverage-report.md"),
     ("README.md", "docs/assistant-budgets.md"),
     ("README.md", "docs/assistant-dependencies.md"),
-    ("REQUIREMENTS.md", "exactly 160 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, 2 retired duplicates, and the 8 original cards still deferred"),
+    ("REQUIREMENTS.md", "exactly 179 embedded owner-approved cards, 150 implemented deterministic evaluator kinds, 2 retired duplicates, 19 batch-3 cards pending evaluator wiring, and the 8 original cards still deferred"),
     ("docs/assistant.md", "docs/assistant-coverage-report.md"),
     ("docs/assistant.md", "docs/assistant-budgets.md"),
     ("HANDOVER.md", "AI16 is complete and externally verified"),
@@ -199,7 +213,7 @@ for relative, needle_text in [
 
 help_source = (ROOT / "crates/snm-app/src/help_format.rs").read_text(encoding="utf-8")
 for needle_text in [
-    "160 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, and 8 original cards still deferred",
+    "179 embedded owner-approved cards: 150 implemented deterministic kinds, 2 retired duplicates, 19 batch-3 cards pending evaluator wiring, and 8 original cards still deferred",
     "docs/assistant-budgets.md records exact numbers",
 ]:
     if needle_text not in help_source:
