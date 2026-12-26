@@ -1622,6 +1622,7 @@ mod tests {
             })
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "release-build performance acceptance check"]
     fn compiled_index_release_performance_300k_domains() {
