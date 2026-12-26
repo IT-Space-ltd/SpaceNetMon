@@ -148,13 +148,26 @@ Rules for the agent working this file:
 | DT26a | DNS behaviour pure detectors with unit tests (no card ids, no embedding) | done | 2 | Done. External verification PASS 2026-12-26T05:21:23+01:00. Implemented pure Slint-independent DNS detector helpers plus focused in-module tests: entropy, ASCII case-insensitive edit distance, exact-or-dot suffix matching, inclusive windowed long/type/failing/random counts, blocked ratios, and deterministic look-alike matching. No evaluator registration, card/playbook/golden change, coverage-count change, runtime wiring, DB/daemon/IPC/network access, thread, timer, or user-visible behavior change. Verification: fmt PASS; workspace check PASS 4.99s; workspace tests aggregate 1281 passed/0 failed/14 ignored/96 filtered across 23 targets; release PASS 6m07s; DT26a row gate/closeout/coverage/playbook lint 160 cards+44 terms/playbook byte-lock PASS; focused dns_detectors tests 14/14 PASS; Linux Xvfb budget PASS with paused open-minus-closed -0.000001 CPU point/-1.298 scheduler events/s, logical assistant content 277428 bytes, physical SQLite 2145816 bytes, binary sha256 7f33e6aa7e249250b260609472e3bcea9a95dbb89c90d8dd96dabd28b40bda4c; cgroup peak 4096 MiB. Finalize visually reviewed the populated screenshot, recorded final budget evidence, updated docs/HANDOVER/WORKLOG only, and did not rerun heavyweight verification. Caveats: pure helpers have no production caller and sensitivity/trigger wiring awaits later approved-wording work; Linux compile/unit/Xvfb evidence only with no Windows/macOS/FreeBSD runtime claim; production query rows expose only blocked/forwarded, are capped at 500 rows, and process attribution is best-effort Linux /proc evidence; static/leak/CPU/security/quality gates remain dedicated rows. |
 | DT27a | Network/device pure detectors with unit tests (no card ids, no embedding) | done | 2 | Done. External verification PASS 2026-12-26T06:57:15+01:00. Implemented pure Slint-independent network/device detector helpers with plain borrowed inputs for explicit-unknown long-open assessment, parallel tuple counts, first-seen-country classification, no-recorded-name distinct counts, newly-open-port diff, forwarding-rule old-address shape diff, and unseen-device duration assessment; inclusive exact thresholds, deterministic ordering, numeric IP canonicalization, and skew/overflow-safe elapsed calculations. Added 22 focused tests covering exact boundaries, empty/missing/insufficient inputs, duplicates/canonicalization, IP-change/added-port/silent-device fixtures. Registered/re-exported the module only; no evaluator wiring, cards, playbooks, golden renders, thresholds, coverage-count change, database/daemon/IPC/network/thread/timer change, or user-visible runtime behavior. Verification: fmt PASS; workspace check PASS 5.29s; workspace tests aggregate 1303 passed/0 failed/14 ignored/96 filtered across 23 targets; release PASS 6m08s; row gate/closeout/coverage freshness/playbook lint 160 cards+44 terms/playbook byte-lock PASS; focused network_device_detectors tests 22/22 PASS; Linux Xvfb budget PASS with paused open-minus-closed -0.050 CPU point/-1.548 scheduler events/s, logical assistant content 277361 bytes, physical SQLite 2137576 bytes, binary sha256 5852fbea976cdaf379cb971668905907917f60a43e871e3c13cbb17e1c3095a4; cgroup peak 4096 MiB. Finalize visually reviewed the populated screenshot, recorded final budget evidence in docs/assistant-budgets.md/HANDOVER/WORKLOG, reran only the read-only row gate/coverage freshness/shell+Python syntax/git diff checks, and did not rerun heavyweight verification. Caveats: pure helpers have no production caller and sensitivity/trigger wiring awaits later approved-wording work; Linux compile/unit/Xvfb evidence only with no Windows/macOS/FreeBSD runtime claim; live connections lack socket-start timestamps so future long-open wiring must pass explicit unavailable evidence; DNS-cache freshness and forwarded-rule platform semantics remain wiring-time inputs; static/leak/CPU/security/quality gates remain dedicated rows. |
 | DT28a | App-health pure detectors with unit tests (no card ids, no embedding) | done | 2 | Done. External verification PASS 2026-12-26T07:29:14+01:00. Implemented pure Slint-independent app-health detector helpers with caller-supplied inputs for capture working/unavailable/dropping classification, strict missing/file-age older-than classification, inclusive version/build-age threshold classification, exact integer storage-ratio boundaries, missing/fresh/stale/pass/fail integrity-record classification, and strict low-free-space classification. Added 15 focused tests covering exact boundaries, missing inputs, unavailable capture counters, positive drops, future/extreme timestamps, overflow-resistant ratio arithmetic, injected integrity failures, and stale-record boundaries. Registered/re-exported the module only; no evaluator wiring, cards, playbooks, golden renders, thresholds, coverage-count change, database/daemon/IPC/network/filesystem/thread/timer change, or user-visible runtime behavior. Verification: fmt PASS; workspace check PASS 7.24s; workspace tests aggregate 1318 passed/0 failed/14 ignored/96 filtered across 23 targets; release PASS 7m31s; row gate/closeout/coverage freshness/playbook lint 160 cards+44 terms/playbook byte-lock PASS; focused app-health detector tests 15/15 PASS; Linux Xvfb budget PASS with paused open-minus-closed +0.100 CPU point/-0.052 scheduler events/s, logical assistant content 277829 bytes, physical SQLite 2191136 bytes, binary sha256 29a6bc71a2c80d1d4b1e9916d20671f95d5b7b86e1c3d0e0c27167dbed4aac16; cgroup peak 4049 MiB. Finalize visually reviewed the populated screenshot, recorded final budget evidence in docs/assistant-budgets.md/HANDOVER/WORKLOG, reran only the read-only row gate/coverage freshness/shell+Python syntax/git diff checks, and did not rerun heavyweight verification. Caveats: pure helpers have no production caller and sensitivity/trigger wiring awaits later approved-wording work; Linux compile/unit/Xvfb evidence only with no Windows/macOS/FreeBSD runtime claim; future wiring must supply typed capture availability, exact GeoIP/catalog timestamp metadata, real integrity records, and an approved free-space facility or return unavailable rather than inferring facts; static/leak/CPU/security/quality gates remain dedicated rows. |
-| DT25 | Batch three assistant card wording | pending | 0 | final frozen wording recorded sha256 2dcd8d57; embed exactly per owner rules |
+| DT25 | Batch three assistant card wording | in_progress | 1 | final frozen wording recorded sha256 2dcd8d57; embed exactly per owner rules |
 | DT26b | Wire DNS behaviour detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
 | DT27b | Wire network/device detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
 | DT28b | Wire app-health detectors to approved batch three cards | blocked | 0 | blocked until DT25 owner-approved Batch 3 card wording exists |
 | DT29 | Assistant protection checklist section | pending | 0 |  |
 | SX08 | Scorecard context lines and score explanations | pending | 0 |  |
 | FW08 | Service uninstall option in Settings UI on Linux, macOS and Windows | pending | 0 |  |
+| MAC00 | macOS CI job compiling and testing macOS-only code on every push | pending | 0 |  |
+| MAC01 | Daemon install location and root ownership hardening | pending | 0 |  |
+| MAC02 | Capture helper token handshake | pending | 0 |  |
+| MAC03 | Platform-aware blocking text and adjust actions | pending | 0 |  |
+| MAC03b | macOS firewall editor disabled-control strings | pending | 0 |  |
+| MAC04 | pf anchor self-check and enforcement status | pending | 0 |  |
+| MAC05 | QoS classes on macOS background threads | blocked-manual | 0 | blocked-manual until PF15 real-MacBook numbers return |
+| MAC06 | macOS socket listing cost investigation | blocked-manual | 0 | blocked-manual until PF15 real-MacBook numbers return |
+| MAC07 | macOS identity subprocess cache | pending | 0 |  |
+| MAC08 | Unsigned-build instructions and signing cleanup | pending | 0 |  |
+| MAC09 | Daemon log volume measurement and possible cap | blocked-manual | 0 | blocked-manual needs a real Mac; measure after PF15 and WM02 runs |
+| MAC10 | Info.plist metadata and version consistency | pending | 0 |  |
+| MAC11 | Capture buffer size and live-capture checks | blocked-manual | 0 | blocked-manual needs a real Mac for drop-counter comparison |
 
 ## Task details
 
@@ -2246,3 +2259,102 @@ Requirements:
 - No daemon/IPC protocol change: the CLI subcommand already exists and needs nothing new. If implementation reveals missing pieces (e.g. install-state detection), prefer the smallest additive approach and document it.
 
 Tests/verification: compile-level for all three platforms (cfg-gated runners must typecheck on linux/macOS/windows targets — at minimum `cargo check` per target where the toolchain allows; cross-checks already exist in CI). GUI smoke evidence through external verification on Linux: dialog opens, cancel path clean, confirm path with pkexec either completes or surfaces the error text. Update help/docs where the install flow is documented. Platform runtime validation remains part of the WM02 manual kit — note in the commit that real macOS/Windows uninstall validation is covered there, not in this row.
+
+### MAC00
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC00 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC01
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC01 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC02
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC02 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC03
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC03 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+Row-specific completion note: this row has an owner-review gate inside it. Generate the flagged-card list with the lint rule (if_blocked contains {app}, or any step contains "block" case-insensitive), commit it as macos-flagged-cards.txt, then set this row blocked-manual with notes naming the file and stop — the owner reviews the list by eye. When the owner approves, the row resumes and finishes (renderer Platform input, macos-golden-renders.txt, adjust-action filtering, coverage column). Linux goldens must stay byte-identical throughout.
+
+### MAC03b
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC03b — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+Row-specific note: the owner strings this row waited for are now approved and frozen in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` — the row is fully implementable. Wire the four fw.macos.* strings to the program picker, prompt action, until-app-exits lifetime and SHA-256 pin field exactly as specified there; disable those controls on macOS and show the one-line reason next to each. Keep Hungarian empty. Tests: editor state rendered for macOS, plus Linux and Windows showing no change.
+
+### MAC04
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC04 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+Row-specific note: the enforcement status strings are approved and frozen in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` (daemon.enforcement.*, six keys). Use anchor_missing_gave_up once the 3 repairs in an hour are used up. Add a test per state using the fixture texts. The earlier fallback about reusing existing strings is void — the strings exist now.
+
+### MAC05
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC05 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC06
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC06 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC07
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC07 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC08
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC08 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+Row-specific note: the README section text is approved and frozen in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` — embed it under the macOS install heading exactly as written there (including its markdown). Add a test or gate that the section is present in README.md with matching heading. The release.yml changes (no --deep, codesign --verify --strict --verbose=2 failing the job, ad-hoc signing kept) go ahead as written in the series spec. No Developer ID or notarization steps anywhere.
+
+### MAC09
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC09 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC10
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC10 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
+
+### MAC11
+
+
+Source: `.devin/task-inputs/macos/01-MAC00-MAC11-SERIES.md` row MAC11 — the complete owner spec there is authoritative and verbatim; read it before coding. Approved frozen strings (where the row involves user-visible text) are in `.devin/task-inputs/macos/02-MAC-STRINGS-APPROVAL.md` and must be copied exactly; if anything looks wrong, stop and report, change nothing.
+
+MAC series global rules (binding on every MAC row): write every new check as a platform-independent function with injected inputs (uid, path, command output text) unit-tested on Linux, called from #[cfg(target_os = "macos")] code — never put logic that can only be tested on a Mac in a cfg block. No approved card text changes (the only allowed text change is MAC03's, exactly as written). No new daemon IPC commands, no new threads, no new polling timers — use the existing 30-second maintenance tick in server.rs. If a fact or API is missing, mark the row blocked-manual with the missing item named; do not guess. Pass all existing gates, run heavy commands through run-capped.sh, update docs/ and add a verify block to verify-task.sh per row.
