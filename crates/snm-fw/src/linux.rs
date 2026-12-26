@@ -4270,13 +4270,20 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
                             end: 10_000 + (index as u16 % 128) + 3,
                         },
                     ],
-                    protocol: Some(if index % 2 == 0 { "tcp" } else { "udp" }.into()),
-                    priority: if index % 7 == 0 {
+                    protocol: Some(
+                        if index.is_multiple_of(2) {
+                            "tcp"
+                        } else {
+                            "udp"
+                        }
+                        .into(),
+                    ),
+                    priority: if index.is_multiple_of(7) {
                         RulePriority::High
                     } else {
                         RulePriority::Normal
                     },
-                    group: if index % 7 == 0 {
+                    group: if index.is_multiple_of(7) {
                         "Essentials".into()
                     } else {
                         "User rules".into()

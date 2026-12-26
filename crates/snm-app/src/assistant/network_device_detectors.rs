@@ -20,7 +20,7 @@ fn ascii_case_insensitive_equal(left: &str, right: &str) -> bool {
         && left
             .bytes()
             .zip(right.bytes())
-            .all(|(left, right)| left.to_ascii_lowercase() == right.to_ascii_lowercase())
+            .all(|(left, right)| left.eq_ignore_ascii_case(&right))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

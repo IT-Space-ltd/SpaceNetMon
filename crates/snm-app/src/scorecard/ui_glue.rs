@@ -1418,7 +1418,7 @@ fn capture_traffic_24h_for_items(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cutoff_unix = now_unix.saturating_sub(24 * 60 * 60);
     let boundary_minute = cutoff_unix / 60;
-    let boundary_aligned = cutoff_unix % 60 == 0;
+    let boundary_aligned = cutoff_unix.is_multiple_of(60);
     let mut totals = HashMap::new();
     for (item_key, keys) in item_connection_keys {
         if keys.is_empty() || !keys.iter().all(|key| capture.conn_bytes.contains_key(key)) {
@@ -1499,10 +1499,7 @@ fn live_connection_leaves_this_computer(conn: &Connection) -> bool {
     if remote.is_loopback() {
         return false;
     }
-    if normalized_ip_for_same_host_compare(&conn.local_ip).is_some_and(|local| local == remote) {
-        return false;
-    }
-    true
+    !normalized_ip_for_same_host_compare(&conn.local_ip).is_some_and(|local| local == remote)
 }
 
 fn newer_request_replaces_coalesced(current_warmup_only: bool, newer_warmup_only: bool) -> bool {

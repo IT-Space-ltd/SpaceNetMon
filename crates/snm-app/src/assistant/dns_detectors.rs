@@ -78,7 +78,7 @@ fn ascii_bytes_equal(left: &[u8], right: &[u8]) -> bool {
         && left
             .iter()
             .zip(right)
-            .all(|(left, right)| left.to_ascii_lowercase() == right.to_ascii_lowercase())
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
 }
 
 pub fn dns_name_matches_exact_or_dot_boundary(host: &str, suffix: &str) -> bool {
@@ -160,7 +160,7 @@ fn ascii_case_insensitive_distance_is_exactly_one(left: &str, right: &str) -> bo
     if left.len() == right.len() {
         let mut differences = 0_usize;
         for (left, right) in left.iter().zip(right) {
-            if left.to_ascii_lowercase() != right.to_ascii_lowercase() {
+            if !left.eq_ignore_ascii_case(right) {
                 differences += 1;
                 if differences > 1 {
                     return false;
@@ -181,8 +181,7 @@ fn ascii_case_insensitive_distance_is_exactly_one(left: &str, right: &str) -> bo
     let mut longer_index = 0_usize;
     let mut skipped = false;
     while shorter_index < shorter.len() {
-        if shorter[shorter_index].to_ascii_lowercase() == longer[longer_index].to_ascii_lowercase()
-        {
+        if shorter[shorter_index].eq_ignore_ascii_case(&longer[longer_index]) {
             shorter_index += 1;
             longer_index += 1;
             continue;

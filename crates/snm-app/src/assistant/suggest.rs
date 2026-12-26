@@ -150,14 +150,10 @@ fn context_matches_finding_app(finding: &Finding, context: &SuggestionItemContex
             return true;
         }
     }
-    if !context.app_key.is_empty()
+    !context.app_key.is_empty()
         && fact_text(&finding.facts, "app").is_some_and(|app| {
             crate::identify::normalize_exe_name(app).as_str() == context.app_key.as_str()
         })
-    {
-        return true;
-    }
-    false
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

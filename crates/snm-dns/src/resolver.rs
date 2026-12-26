@@ -3153,7 +3153,7 @@ mod tests {
         let runtime = FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules));
         let queries = (0..50_000u32)
             .map(|i| {
-                if i % 2 == 0 {
+                if i.is_multiple_of(2) {
                     format!("www.d{}.example{}.com", i % 20_000, i % 20_000)
                 } else {
                     format!("www.unknown{}.example", i)
@@ -3226,7 +3226,7 @@ mod tests {
             if cache.record_batch(batch) {
                 changed_batches += 1;
             }
-            if round % 32 == 0 {
+            if round.is_multiple_of(32) {
                 revision_checksum = revision_checksum.wrapping_add(cache.revision());
             }
         }

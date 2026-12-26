@@ -482,7 +482,7 @@ fn flush_locked(
         prune_status_history_transaction(&transaction, now_ms)?;
         transaction.commit()
     })?;
-    state.rows.extend(state.pending.drain(..));
+    state.rows.append(&mut state.pending);
     prune_memory_snapshot(state, now_ms);
     state.last_flush_ms = Some(now_ms);
     Ok(written)

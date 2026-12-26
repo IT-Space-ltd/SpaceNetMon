@@ -678,7 +678,7 @@ fn load_existing_port_last_seen(
 ) -> rusqlite::Result<HashMap<(String, NetworkHistoryProtoKey, u16), i64>> {
     let mut port_keys = Vec::new();
     for (app_key, app) in &pending.apps {
-        for ((proto, port), _) in &app.ports {
+        for (proto, port) in app.ports.keys() {
             port_keys.push((app_key.clone(), *proto, *port));
         }
     }

@@ -467,7 +467,7 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
             // Alternate two outer rings. Adjacent destination cards therefore
             // receive radial separation even when fifteen entries share the
             // widest deterministic sector around their selected application.
-            let radius = if index_in_parent % 2 == 0 {
+            let radius = if index_in_parent.is_multiple_of(2) {
                 316.0
             } else {
                 388.0

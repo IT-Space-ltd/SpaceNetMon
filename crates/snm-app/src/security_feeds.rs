@@ -315,9 +315,11 @@ pub(crate) fn process_connection_alert(
                     now_unix().saturating_mul(1000),
                     &conn.exe,
                     &conn.app,
-                    &conn.remote_ip,
-                    "ip",
-                    network_source,
+                    assistant::daily_counters::ThreatHitMetadata {
+                        target: &conn.remote_ip,
+                        kind: "ip",
+                        list_name: network_source,
+                    },
                     learn_enabled,
                 );
         }

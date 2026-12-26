@@ -271,14 +271,9 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
         };
         remainder = &remainder[found + part.len()..];
     }
-    if let Some(last) = parts.last()
-        && !last.is_empty()
-        && !pattern.ends_with('*')
-        && !value.ends_with(last)
-    {
-        return false;
-    }
-    true
+    parts
+        .last()
+        .is_none_or(|last| last.is_empty() || pattern.ends_with('*') || value.ends_with(last))
 }
 
 fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalizationConfig) {
@@ -1708,6 +1703,21 @@ pub fn fmt_rate(bytes_per_sec: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{interface_is_selected, normalize_process_fields};
+
+    #[test]
+    fn wildcard_match_preserves_anchor_and_order_semantics() {
+        assert!(super::wildcard_match("*", "anything"));
+        assert!(super::wildcard_match("browser", "Browser"));
+        assert!(!super::wildcard_match("browser", "web-browser"));
+        assert!(!super::wildcard_match("browser", "browser-helper"));
+        assert!(super::wildcard_match("foo*bar", "fooxbar"));
+        assert!(!super::wildcard_match("foo*bar", "xfooxbar"));
+        assert!(!super::wildcard_match("foo*bar", "fooxbarz"));
+        assert!(super::wildcard_match("*bar", "xbar"));
+        assert!(super::wildcard_match("foo*", "foox"));
+        assert!(super::wildcard_match("a*b*c", "axxbyyc"));
+        assert!(!super::wildcard_match("a*b*c", "axxcyb"));
+    }
 
     #[test]
     fn interface_selection_supports_all_none_and_multiple() {

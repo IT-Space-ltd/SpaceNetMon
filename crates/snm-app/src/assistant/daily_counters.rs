@@ -194,6 +194,23 @@ struct PendingThreatKey {
     target: ThreatTargetText,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ThreatHitMetadata<'a> {
+    pub target: &'a str,
+    pub kind: &'a str,
+    pub list_name: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ThreatHitCount<'a> {
+    unix_ms: i64,
+    outbound: bool,
+    subject: &'a str,
+    metadata: ThreatHitMetadata<'a>,
+    count: u64,
+    learning_enabled: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct QueryCursor {
     full_log: bool,
@@ -372,16 +389,18 @@ impl AssistantDailyCounterIngestor {
         list_name: &str,
         learning_enabled: bool,
     ) {
-        self.observe_threat_hit_count(
+        self.observe_threat_hit_count(ThreatHitCount {
             unix_ms,
-            true,
-            app_key,
-            target,
-            kind,
-            list_name,
-            1,
+            outbound: true,
+            subject: app_key,
+            metadata: ThreatHitMetadata {
+                target,
+                kind,
+                list_name,
+            },
+            count: 1,
             learning_enabled,
-        );
+        });
     }
 
     pub fn observe_outbound_connection_threat_hit(
@@ -389,40 +408,26 @@ impl AssistantDailyCounterIngestor {
         unix_ms: i64,
         exe: &str,
         app: &str,
-        target: &str,
-        kind: &str,
-        list_name: &str,
+        metadata: ThreatHitMetadata<'_>,
         learning_enabled: bool,
     ) {
         let app_key = app_key_text(exe, app);
-        self.observe_threat_hit_count(
+        self.observe_threat_hit_count(ThreatHitCount {
             unix_ms,
-            true,
-            app_key.as_str(),
-            target,
-            kind,
-            list_name,
-            1,
+            outbound: true,
+            subject: app_key.as_str(),
+            metadata,
+            count: 1,
             learning_enabled,
-        );
+        });
     }
 
-    fn observe_threat_hit_count(
-        &mut self,
-        unix_ms: i64,
-        outbound: bool,
-        subject: &str,
-        target: &str,
-        kind: &str,
-        list_name: &str,
-        count: u64,
-        learning_enabled: bool,
-    ) {
-        if !learning_enabled {
+    fn observe_threat_hit_count(&mut self, hit: ThreatHitCount<'_>) {
+        if !hit.learning_enabled {
             self.discard_pending();
             return;
         }
-        let kind = kind.trim();
+        let kind = hit.metadata.kind.trim();
         let table_kind = if kind.eq_ignore_ascii_case("domain") {
             "domain"
         } else if kind.eq_ignore_ascii_case("ip")
@@ -434,17 +439,17 @@ impl AssistantDailyCounterIngestor {
             return;
         };
         let key = PendingThreatKey {
-            day: utc_day_key(unix_ms),
-            outbound,
+            day: utc_day_key(hit.unix_ms),
+            outbound: hit.outbound,
             kind: fixed(table_kind, true),
-            list_name: fixed(list_name, false),
-            subject: fixed(subject, true),
-            target: fixed(target, true),
+            list_name: fixed(hit.metadata.list_name, false),
+            subject: fixed(hit.subject, true),
+            target: fixed(hit.metadata.target, true),
         };
         if key.kind.is_empty()
             || key.list_name.is_empty()
             || key.target.is_empty()
-            || (outbound && key.subject.is_empty())
+            || (hit.outbound && key.subject.is_empty())
         {
             return;
         }
@@ -454,10 +459,10 @@ impl AssistantDailyCounterIngestor {
             return;
         }
         let row = self.pending_threats.entry(key).or_insert(0);
-        *row = row.saturating_add(count);
+        *row = row.saturating_add(hit.count);
         self.first_observation_ms = Some(
             self.first_observation_ms
-                .map_or(unix_ms, |first| first.min(unix_ms)),
+                .map_or(hit.unix_ms, |first| first.min(hit.unix_ms)),
         );
     }
 
@@ -556,11 +561,7 @@ impl AssistantDailyCounterIngestor {
             let Some(first_source) = info.sources.first() else {
                 return;
             };
-            if info
-                .sources
-                .iter()
-                .any(|source| &**source != &**first_source)
-            {
+            if info.sources.iter().any(|source| **source != **first_source) {
                 // Kernel attribution exposes only kind/value. If synchronized
                 // feeds contain the same indicator under different list names,
                 // choosing one would invent exact list evidence.
@@ -573,16 +574,18 @@ impl AssistantDailyCounterIngestor {
             }
         }
         if let Some(list_name) = selected_source {
-            self.observe_threat_hit_count(
-                row.time_unix_ms.min(i64::MAX as u64) as i64,
-                false,
-                "",
-                &row.source,
-                "ip",
-                list_name,
+            self.observe_threat_hit_count(ThreatHitCount {
+                unix_ms: row.time_unix_ms.min(i64::MAX as u64) as i64,
+                outbound: false,
+                subject: "",
+                metadata: ThreatHitMetadata {
+                    target: &row.source,
+                    kind: "ip",
+                    list_name,
+                },
                 count,
-                true,
-            );
+                learning_enabled: true,
+            });
         }
     }
 
@@ -962,16 +965,18 @@ mod tests {
                 true,
             );
         }
-        ingestor.observe_threat_hit_count(
-            now,
-            false,
-            "",
-            "198.51.100.20",
-            "ip",
-            "Threat List",
-            2,
-            true,
-        );
+        ingestor.observe_threat_hit_count(ThreatHitCount {
+            unix_ms: now,
+            outbound: false,
+            subject: "",
+            metadata: ThreatHitMetadata {
+                target: "198.51.100.20",
+                kind: "ip",
+                list_name: "Threat List",
+            },
+            count: 2,
+            learning_enabled: true,
+        });
         assert_eq!(ingestor.flush(&db, now).unwrap(), 2);
         db.with_connection(|conn| {
             let outbound = conn
@@ -1456,9 +1461,11 @@ mod tests {
             now,
             "/opt/browser/browser",
             "browser",
-            "192.0.2.10",
-            "ip",
-            "Threat List",
+            ThreatHitMetadata {
+                target: "192.0.2.10",
+                kind: "ip",
+                list_name: "Threat List",
+            },
             true,
         );
         super::super::network_history::tests::reset_test_allocation_count();
@@ -1468,9 +1475,11 @@ mod tests {
                 now,
                 "/opt/browser/browser",
                 "browser",
-                "192.0.2.10",
-                "ip",
-                "Threat List",
+                ThreatHitMetadata {
+                    target: "192.0.2.10",
+                    kind: "ip",
+                    list_name: "Threat List",
+                },
                 true,
             );
         }
