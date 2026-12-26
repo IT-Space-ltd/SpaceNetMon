@@ -1,12 +1,19 @@
-DT25 input: final approved wording (frozen)
+Embed the batch 3 wording below.
 
-Instructions for Devin:
+Rules:
 
-Build batch3-cards.json (schema v2, same structure as baseline-purpose-cards.json) and batch3-golden-renders.txt from this block, rendering with the same sample values the earlier golden files use.
-Copy every line exactly. You may change nothing except the JSON structure.
-For adjust, pick an existing valid target and actions from the adjust registry that fits the instruction. If none fits, mark that card blocked-manual and say why. Don't change the instruction text.
-Fields I left out (evidence and confidence_rule details): use evidence as listed, and set confidence_rule as identity strong for app, device and rule, and behaviour strong for counts and times, as in PB-B03.
-If the lint requires if_allowed and if_blocked on a card that lacks them, stop and ask me. Do not invent text.
+The wording is approved and frozen. Copy it exactly. Do not reword, reorder sentences, fix grammar or change punctuation. If you think something is wrong, stop and tell me, and change nothing.
+Scope is exactly 19 new cards: Y01 to Y06, K01 to K04, N26 to N28, H01 to H06. The 16 deferred cards keep their existing approved wording. Do not change the lint contract.
+Build batch3-cards.json (schema v2, same structure as baseline-purpose-cards.json) and batch3-golden-renders.txt. Render with the same sample values as the earlier golden files.
+Fields not given here:
+evidence: use the list given on each card.
+confidence_rule: identity strong for app, device and rule; behaviour strong for counts, times, ports, days and sizes (as in PB-B03).
+adjust: choose an existing valid target and actions from the adjust registry that fits the instruction. Do not change the instruction text. If none fits, mark that card blocked-manual, say which, and continue with the others.
+severity_hint: K03 is "informational". If the schema has no such level, embed it as low. Change nothing else.
+Always-show cards: H01, H05 and H06 ignore the Hygiene checkbox. Put that in the evaluator and its test. Do not put it in the card text.
+Y05 and K04 are shown only at High sensitivity. Put that in the evaluator and its test.
+If the lint rejects any text, stop and report the card id, the field and the rule that fired. Do not rephrase.
+After embedding: update the coverage report (new total 179 cards, 19 with evaluators pending DT26b/27b/28b), docs/assistant.md, and the card lint inventory. Run all gates. Then mark DT25 done and release DT26b, DT27b and DT28b.
 === PB-Y01 ===
 title: Unusually long DNS names
 severity_hint: medium
@@ -15,6 +22,8 @@ fires_when: One program looked up 20 or more different DNS names that are 60 cha
 not_when: The names belong to the program's known expected domains; the lookup cannot be tied to a program on this system; you muted the program.
 meaning: {app} looked up {count} different very long DNS names in the last {minutes} minutes.
 why: Some programs hide small pieces of data inside long names. Some cloud and analytics services also use long names for ordinary reasons, so this is a prompt to look, not a verdict.
+if_allowed_label: If you allow it
+if_allowed: {app} keeps using the network and the lookups continue under your existing rules.
 if_blocked_label: If you block it
 if_blocked: {app} loses all network access, including anything it needs to work normally.
 if_ignored_label: If you ignore this
@@ -34,6 +43,8 @@ fires_when: One program made 20 or more TXT, NULL or ANY lookups within 10 minut
 not_when: The lookups are for the program's known expected domains; the program is a mail program and the lookups are TXT; the lookup cannot be tied to a program on this system; you muted the program.
 meaning: {app} made {count} unusual kinds of DNS lookups (TXT, NULL or ANY) in the last {minutes} minutes.
 why: These lookups are normal for some mail and security tools. Programs that do not need them rarely make many in a short time.
+if_allowed_label: If you allow it
+if_allowed: {app} keeps using the network and the lookups continue under your existing rules.
 if_blocked_label: If you block it
 if_blocked: {app} loses network access until you allow it again.
 if_ignored_label: If you ignore this
@@ -53,6 +64,10 @@ fires_when: 30 or more different DNS names that do not exist were looked up with
 not_when: You turned off the DNS group.
 meaning: {scope} tried {count} different names that do not exist in the last {minutes} minutes.
 why: A burst of failing lookups happens when a program guesses names, when a setting points at a name that was removed, or when a network problem is under way. It is often a configuration problem, not an attack.
+if_allowed_label: If you allow it
+if_allowed: The lookups continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking the program that sends these lookups stops them. If they come from the computer as a whole, there is no single program to block.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes. If it is a misconfiguration, it will probably continue.
 evidence: scope,count,minutes
@@ -70,6 +85,8 @@ fires_when: One program looked up 10 or more different names whose main part is 
 not_when: The names belong to the program's known expected domains or to a known content network; the lookup cannot be tied to a program on this system; you muted the program.
 meaning: {app} looked up {count} different names that look randomly generated in the last {minutes} minutes.
 why: Some programs make random-looking names to find servers or to avoid being blocked. Some games, sync tools and content networks also create such names for ordinary reasons.
+if_allowed_label: If you allow it
+if_allowed: {app} keeps using the network and the lookups continue under your existing rules.
 if_blocked_label: If you block it
 if_blocked: {app} loses network access until you allow it again.
 if_ignored_label: If you ignore this
@@ -89,6 +106,8 @@ fires_when: A program looked up a name that is one letter different from a well-
 not_when: Sensitivity is Normal or Low; the name matches the service exactly or is one of its subdomains; you muted the program.
 meaning: {app} looked up {domain}, which is spelled very close to {similar_to}.
 why: Look-alike names are used to imitate well-known services, but a one-letter difference can also be an ordinary regional or spelling variant. The app cannot tell which this is.
+if_allowed_label: If you allow it
+if_allowed: {domain} stays reachable for {app} under your existing rules.
 if_blocked_label: If you block it
 if_blocked: The domain is blocked for every program on this computer.
 if_ignored_label: If you ignore this
@@ -108,6 +127,10 @@ fires_when: One program made 50 or more lookups and 80 percent or more of them w
 not_when: The lookup cannot be tied to a program on this system; you muted the program.
 meaning: {blocked} of the {total} lookups from {app} were blocked by your lists.
 why: This is common for programs that contain advertising or tracking. It can mean the program still works but is noisy, or that it keeps retrying something you have blocked.
+if_allowed_label: If you allow it
+if_allowed: {app} keeps asking and your lists keep blocking those names.
+if_blocked_label: If you block it
+if_blocked: Blocking {app} stops all of its network access, including lookups that your lists do not block.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes. Your lists keep blocking and the program keeps asking.
 evidence: app,blocked,total
@@ -125,6 +148,8 @@ fires_when: One connection has been open for 24 hours or more, from a program th
 not_when: The program is marked as always connected; the start time of the connection is not known; you muted the program.
 meaning: {app} has kept one connection to {destination} open for {duration}.
 why: Chat, sync and remote-access programs keep connections open for days on purpose. A program that normally connects briefly and now holds one open for this long is unusual.
+if_allowed_label: If you allow it
+if_allowed: The connection stays open under your existing rules.
 if_blocked_label: If you block it
 if_blocked: The connection closes, and {app} may reconnect or stop working.
 if_ignored_label: If you ignore this
@@ -144,6 +169,8 @@ fires_when: One program has 100 or more connections open at the same time to the
 not_when: You muted the program.
 meaning: {app} has {count} connections open to {destination} at the same time.
 why: Download tools and some game launchers do this on purpose. A program that opens this many to one place can also be uploading data or taking part in traffic you did not start.
+if_allowed_label: If you allow it
+if_allowed: The connections stay open under your existing rules.
 if_blocked_label: If you block it
 if_blocked: All of these connections stop, and {app} may not work until you allow it again.
 if_ignored_label: If you ignore this
@@ -163,6 +190,10 @@ fires_when: This computer connected to a country it has not connected to before,
 not_when: The app has less than 7 days of history; learning is off; you turned off the Network group.
 meaning: This computer connected to {country} for the first time. The connection came from {app}.
 why: This is a note, not a warning. Content networks and updates often use servers in other countries.
+if_allowed_label: If you allow it
+if_allowed: The connection to {country} continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking {app} stops its connection to {country} and all of its other connections.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes. You will not be asked again about {country}.
 evidence: app,country
@@ -179,6 +210,10 @@ fires_when: One program connected to 5 or more addresses for which no name looku
 not_when: Sensitivity is Normal or Low; you muted the program.
 meaning: {app} connected to {count} addresses for which no name lookup was recorded.
 why: Programs usually look up a name first. A missing name can mean the program used a fixed address, or that the lookup went through something this app does not see, so this is weak evidence.
+if_allowed_label: If you allow it
+if_allowed: The connections to these addresses continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking {app} stops all of its network access, including the connections to these addresses.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes.
 evidence: app,count
@@ -196,6 +231,10 @@ fires_when: A device that was seen before now has a port open that was not open 
 not_when: The device has no earlier port record; you turned off the Network group.
 meaning: {device} now has port {port} open ({service}). It was not open before.
 why: A new open service can come from an update or from you turning something on. It can also be a service you did not expect, which gives others on your network a way to reach the device.
+if_allowed_label: If you allow it
+if_allowed: The service stays open and reachable on your network.
+if_blocked_label: If you block it
+if_blocked: A rule can limit traffic between this computer and {device} on port {port}. It does not close the service on {device} itself.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes. The service stays open and reachable on your network.
 evidence: device,port,service
@@ -213,6 +252,10 @@ fires_when: A device changed its address and an existing rule for that device st
 not_when: No rule uses the old address; you turned off the Rules group.
 meaning: {device} moved from {old_ip} to {new_ip}, but the rule "{rule}" still uses {old_ip}.
 why: The rule no longer applies to {device}. Another device that receives {old_ip} may now be treated by this rule instead.
+if_allowed_label: If you allow it
+if_allowed: The rule "{rule}" stays as it is and keeps using {old_ip}.
+if_blocked_label: If you block it
+if_blocked: Disabling the rule "{rule}" stops it applying at {old_ip}. Traffic then follows your other rules.
 if_ignored_label: If you ignore this
 if_ignored: The rule stays as it is and may apply to the wrong device.
 evidence: device,old_ip,new_ip,rule
@@ -230,6 +273,10 @@ fires_when: A device in your list has not been seen for 30 days or more.
 not_when: You turned off the Network group.
 meaning: {device} has not been seen for {days} days, but it is still in your list.
 why: Devices you removed or replaced stay in the list until you remove them. A device that reappears later would look like a familiar one.
+if_allowed_label: If you allow it
+if_allowed: The device stays in your list. If it appears again, it is shown as a familiar device.
+if_blocked_label: If you block it
+if_blocked: Removing {device} from your list means it is shown as a new device if it appears again.
 if_ignored_label: If you ignore this
 if_ignored: Nothing changes. The device stays in your list.
 evidence: device,days
@@ -246,6 +293,10 @@ fires_when: Packet capture is not available, or the capture reports dropped pack
 not_when: The capture works and reports no drops.
 meaning: The app cannot see all network traffic. {problem}
 why: The Scorecard, the Network graph and the Assistant only know what the app can see. Missing traffic means missing findings, and the results you see may be incomplete.
+if_allowed_label: If you allow it
+if_allowed: The app keeps running with the traffic it can see.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about the app's own capture, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: Results stay incomplete until the problem is fixed.
 evidence: problem
@@ -262,6 +313,10 @@ fires_when: The location database is missing, or its file is older than 180 days
 not_when: You turned off the Hygiene group.
 meaning: The location database {state}.
 why: Countries and networks shown for connections come from this database. With old data the country can be wrong.
+if_allowed_label: If you allow it
+if_allowed: The app keeps using the location data it has.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about the app's own data, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: Countries shown can be wrong or empty.
 evidence: state
@@ -278,6 +333,10 @@ fires_when: The list of known applications was built 180 days ago or earlier.
 not_when: You turned off the Hygiene group.
 meaning: The list of known applications is {age_days} days old.
 why: The list is how the app tells known programs from unknown ones. New programs released since then show up as unidentified.
+if_allowed_label: If you allow it
+if_allowed: The app keeps using the list it has.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about the app's own data, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: More programs appear as unidentified.
 evidence: age_days
@@ -293,6 +352,10 @@ fires_when: The Assistant's local data uses 90 percent or more of its limit.
 not_when: You turned off the Hygiene group.
 meaning: The Assistant's local data uses {used} of its {limit} limit.
 why: When the limit is reached, the oldest records are removed first. Older history, including what counts as normal for your programs, becomes shorter.
+if_allowed_label: If you allow it
+if_allowed: The app keeps storing history up to the limit, then removes the oldest records.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about the app's own data, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: Old records are removed automatically. Nothing else changes.
 evidence: used,limit
@@ -309,6 +372,10 @@ fires_when: The weekly check of the app's database reported an error. Always sho
 not_when: The last check passed.
 meaning: The check of the app's database on {checked_at} reported a problem.
 why: A damaged database can lose history and settings, or give wrong results.
+if_allowed_label: If you allow it
+if_allowed: The app keeps running with the database as it is.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about the app's own database, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: The problem can get worse, and history can be lost.
 evidence: checked_at
@@ -324,6 +391,10 @@ fires_when: Less than 500 MB is free on the drive that holds the app's data. Alw
 not_when: 500 MB or more is free.
 meaning: Only {free} is free on the drive that holds the app's data.
 why: With very little space the app cannot save history or settings, and the database can be damaged.
+if_allowed_label: If you allow it
+if_allowed: The app keeps running and saves data as long as space allows.
+if_blocked_label: If you block it
+if_blocked: Nothing is blocked. This card is about free space on your drive, not about a program or a connection.
 if_ignored_label: If you ignore this
 if_ignored: The app may stop saving data.
 evidence: free
