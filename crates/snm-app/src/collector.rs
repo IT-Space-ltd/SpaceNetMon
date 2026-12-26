@@ -310,6 +310,7 @@ struct SocketTableRow {
     listen: bool,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 const SOCKET_OWNER_REVALIDATE_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Stable ownership identity for one kernel socket. TCP state is deliberately
@@ -318,6 +319,7 @@ const SOCKET_OWNER_REVALIDATE_INTERVAL: Duration = Duration::from_secs(10);
 /// local/remote tuple identify the kernel object; Linux owner associations are
 /// still revalidated periodically because file descriptors can be inherited or
 /// passed between processes without changing that tuple.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SocketOwnershipKey {
     inode: u32,
@@ -328,12 +330,14 @@ struct SocketOwnershipKey {
     remote_port: u16,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 #[derive(Default)]
 struct SocketOwnershipCache {
     entries: HashMap<SocketOwnershipKey, Vec<u32>>,
     validated_at: Option<Instant>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 impl SocketOwnershipCache {
     fn scan_needed(&self, keys: &[SocketOwnershipKey], now: Instant) -> bool {
         // Inode zero is not a process file-descriptor socket (for example a
@@ -360,6 +364,7 @@ struct SocketOwnerStats {
     cache_hits: usize,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn socket_ownership_key(row: &SocketTableRow) -> SocketOwnershipKey {
     SocketOwnershipKey {
         inode: row.inode,
@@ -677,11 +682,7 @@ fn socket_table_rows(
     ),
     not(any(target_os = "linux", target_os = "android"))
 ))]
-fn socket_table_rows(
-    cache: &mut SocketOwnershipCache,
-    show_listen: bool,
-) -> (Vec<SocketTableRow>, SocketOwnerStats) {
-    let _ = cache;
+fn socket_table_rows(show_listen: bool) -> (Vec<SocketTableRow>, SocketOwnerStats) {
     let mut rows = get_sockets_info(
         AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
         ProtocolFlags::TCP | ProtocolFlags::UDP,
@@ -701,11 +702,7 @@ fn socket_table_rows(
     target_os = "macos",
     target_os = "windows"
 )))]
-fn socket_table_rows(
-    cache: &mut SocketOwnershipCache,
-    show_listen: bool,
-) -> (Vec<SocketTableRow>, SocketOwnerStats) {
-    let _ = cache;
+fn socket_table_rows(show_listen: bool) -> (Vec<SocketTableRow>, SocketOwnerStats) {
     let _ = show_listen;
     (Vec::new(), SocketOwnerStats::default())
 }
@@ -791,6 +788,7 @@ pub struct Collector {
     process_config: ProcessNormalizationConfig,
     process_config_generation: u64,
     last_process_config_refresh: Instant,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     socket_owners: SocketOwnershipCache,
     #[cfg(any(target_os = "linux", target_os = "android"))]
     socket_owner_start_times: HashMap<u32, u64>,
@@ -849,6 +847,7 @@ impl Collector {
             process_config,
             process_config_generation: 0,
             last_process_config_refresh: Instant::now(),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             socket_owners: SocketOwnershipCache::default(),
             #[cfg(any(target_os = "linux", target_os = "android"))]
             socket_owner_start_times: HashMap::new(),
@@ -1027,7 +1026,10 @@ impl Collector {
         crate::profile::add_micros(&mut profile.process_config_us, process_config_started);
         let mut rows = HashMap::new();
         let socket_enum_started = crate::profile::start(profiling);
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let (mut sockets, owner_stats) = socket_table_rows(&mut self.socket_owners, show_listen);
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let (sockets, owner_stats) = socket_table_rows(show_listen);
         crate::profile::add_micros(&mut profile.socket_enum_us, socket_enum_started);
         profile.input_sockets = sockets.len();
         profile.owner_scan_us = owner_stats.scan_us;
