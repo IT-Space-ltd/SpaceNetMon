@@ -400,6 +400,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "The privileged spacenetmond service compiles enabled lists and answers DNS locally. Filtering decisions stay on this machine; list downloads contain only blocklist data, never your query log.",
                 ),
                 detail_row(
+                    "Protection service removal",
+                    "Settings → Adblock lists enables Uninstall service only while an operating-system service installation is detected; otherwise it remains disabled with explanatory text. The confirmed uninstall stops and removes the service, removes service-owned DNS, firewall and TLS state plus the copied daemon binary, and leaves the application, local database, settings and history. Protection features stop working until the service is installed again. Recovery or removal warnings are shown rather than hidden.",
+                ),
+                detail_row(
                     "Test domain",
                     "Use the test field to check whether a domain is blocked, allowed by a personal exception, or passed through. The result names the matching list or pattern when known.",
                 ),
@@ -488,7 +492,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Backend and isolation"),
                 detail_row(
                     "Daemon required",
-                    "Firewall changes are applied by the privileged spacenetmond service. Install it from the protection-service prompt; the GUI itself does not modify kernel firewall state.",
+                    "Firewall changes are applied by the privileged spacenetmond service. Install it from the protection-service prompt; the GUI itself does not modify kernel firewall state. When the service installation is detected, Settings → Adblock lists can uninstall it after confirmation; uninstall stops protection but leaves the application and its local data.",
                 ),
                 detail_row(
                     "Linux nftables",

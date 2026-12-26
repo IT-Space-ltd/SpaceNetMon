@@ -28,6 +28,7 @@ pub mod oui;
 pub mod profile;
 pub mod scorecard;
 pub mod security;
+pub mod service_install;
 pub mod services;
 pub mod userdb;
 

@@ -307,7 +307,7 @@ Create the evidence/work directory first from elevated PowerShell: `New-Item -It
 
 **Expected:** one UAC prompt; service installed and started; no DNS/firewall network configuration is changed merely by installation; authorized user status returns JSON; unauthorized non-admin user cannot issue daemon commands; policy state is ACL-hardened.
 
-**Static-review watch item:** the Windows GUI installer launches the daemon through `Start-Process -Verb RunAs -Wait` but does not independently prove the child exit status. Therefore a “service installation finished” GUI notice is not evidence. `sc.exe query` and IPC `status` are mandatory. If the GUI reports success while the service is absent, file a defect specifically about the false-positive installer result.
+**Static-review note:** the Windows GUI service runner captures the elevated child exit status and redirected service output before reporting a result. Because `Start-Process -Verb RunAs` cannot directly redirect a target process's output streams, the UAC-visible elevated process is a PowerShell wrapper that immediately invokes the exact daemon binary with `install` or `uninstall` and redirects its output; this is deliberate, not a bypass of UAC. That GUI notice is still not independent evidence: `sc.exe query` and IPC `status` remain mandatory. If the GUI reports success while the service is absent, file a defect specifically about the false-positive installer result.
 
 ### W-03 — Service stop/start and boot persistence
 
@@ -635,10 +635,15 @@ Use the newest validation build plus the nearest previous release/build supplied
    - Prefer a snapshot revert to the post-upgrade configured state, then repeat the same binary replacement in reverse with the older daemon/GUI. Record both directions; do not test downgrade by mixing an old GUI with a new daemon or vice versa.
    - Correct behavior is either successful documented migration/compatibility or an explicit incompatibility/fail-closed error. A crash loop, silent enforcement loss, stranded DNS, or undeletable firewall state is a defect. If the maintainer did not supply a meaningful previous build, mark downgrade `inconclusive/no-comparator` rather than skipping silently.
 3. Reboot with protection enabled: after reboot, service auto-starts, resolver/firewall state is restored coherently, and no duplicate WFP objects appear. Then disable protection and verify cleanup.
-4. Uninstall while protection is enabled. Run the uninstall command from elevated PowerShell; service control and `%ProgramFiles%` removal are privileged operations:
+4. Uninstall while protection is enabled. Use the desktop GUI path first: open **Settings → Adblock lists**, verify that **Uninstall service** is enabled only because the service installation is detected, read the confirmation, confirm it, and approve UAC. A missing or disabled control while `sc.exe query SpaceNetMonDaemon` succeeds is a defect; on a machine without the service the control may remain visible only in disabled form with explanatory text, and an enabled control is a defect. Record the GUI result notice and screenshot as `W-11-uninstall-gui.*`. The GUI runner invokes the same daemon uninstall implementation; do not replace independent state evidence with that notice. As a CLI comparison or recovery fallback, the equivalent elevated command is:
 
    ```powershell
-   & "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe" uninstall | Tee-Object W-11-uninstall.txt
+   & "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe" uninstall | Tee-Object W-11-uninstall-cli.txt
+   ```
+
+   Whether the GUI or CLI path was used, capture the independent post-uninstall state. Static-review watch item: the daemon uninstall implementation may be executing the same `%ProgramFiles%\SpaceNetMon\spacenetmond.exe` image it is expected to remove; a leftover binary or removal warning is therefore a defect requiring investigation, not evidence that cleanup can be ignored.
+
+   ```powershell
    sc.exe query SpaceNetMonDaemon
    Test-Path "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe"
    netsh wfp show state file=C:\snm-validation\W-11-wfp-after-uninstall.xml
@@ -974,11 +979,16 @@ For every negative test capture exact GUI error text and verify no partial rule 
      Wait for the daemon process to exit before copying; `bootout` does not give the tester permission to ignore a still-running text image. Use the matching newer GUI after replacement. Expected: service starts; state is migrated or explicitly rejected; protection is correctly reapplied or visibly/recoverably failed; no silent inactive-but-“enabled” state; no duplicate pf anchors or `/etc/pf.conf` blocks. Capture as `M-11-upgrade-after.*`.
    - Prefer a snapshot revert and repeat in reverse for downgrade with the matching older GUI/daemon. Correct incompatibility behavior is explicit/fail-closed, never silent enforcement loss. If no meaningful previous build exists, mark downgrade `inconclusive/no-comparator`.
 2. Reboot with protection enabled. Expected: launchd starts the daemon, DNS/firewall state is coherently restored, no duplicate pf anchors or stale main-config blocks appear, and shutdown/disable cleanup remains possible.
-3. Uninstall while protection is enabled:
+3. Uninstall while protection is enabled. Use the desktop GUI path first: open **Settings → Adblock lists**, verify that **Uninstall service** is enabled only while the launchd service installation is detected, read the confirmation, confirm it, and approve the macOS administrator prompt. Record the GUI result notice and screenshot as `M-11-uninstall-gui.*`. A missing or disabled control while the plist is installed is a defect; when it is absent the control may remain visible only in disabled form with explanatory text, and an enabled control is a defect. The GUI invokes the same daemon uninstall implementation; independent launchd/plist/DNS/pf evidence remains mandatory. As a CLI comparison or recovery fallback, the equivalent privileged command begins:
 
    ```sh
-   sudo /usr/local/libexec/spacenetmond uninstall | tee M-11-uninstall.txt
-   sudo launchctl print system/com.spacenetmon.daemon 2>&1 | tee -a M-11-uninstall.txt || true
+   sudo /usr/local/libexec/spacenetmond uninstall | tee M-11-uninstall-cli.txt
+   ```
+
+   Whether the GUI or CLI path was used, capture the independent post-uninstall state:
+
+   ```sh
+   sudo launchctl print system/com.spacenetmon.daemon 2>&1 | tee M-11-uninstall.txt || true
    ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 | tee -a M-11-uninstall.txt || true
    sudo pfctl -s info | tee M-11-pf-after-uninstall.txt
    sudo pfctl -a spacenetmon -s rules 2>&1 | tee -a M-11-pf-after-uninstall.txt || true
@@ -1000,7 +1010,7 @@ This matrix is the high-level acceptance oracle. Detailed command evidence remai
 | Area | Windows 11 expected result | macOS expected result |
 |---|---|---|
 | Service install | UAC install, `%ProgramFiles%\SpaceNetMon\spacenetmond.exe`, `SpaceNetMonDaemon` auto/running, no network change | administrator prompt, `/usr/local/libexec/spacenetmond`, launchd plist bootstrap/run-at-load, no network change |
-| Service uninstall | service stopped/deleted, binary removed, DNS/firewall artifacts recovered | daemon booted out, plist/binary removed, DNS/pf artifacts recovered |
+| Service uninstall | Settings UI confirms and elevates the existing uninstall path; service stopped/deleted, binary removed, DNS/firewall artifacts recovered | Settings UI confirms and elevates the existing uninstall path; daemon booted out, plist/binary removed, DNS/pf artifacts recovered |
 | IPC authorization | installing user/admin/system authorized; unrelated non-admin denied fail-closed | installing user, root, and macOS `admin`-group members authorized; unrelated non-admin denied fail-closed |
 | Backend evidence | SpaceNetMon WFP provider/sublayer and exact filters in `netsh wfp show state` | `spacenetmon` pf anchor, owned anchor file, marked `/etc/pf.conf` block, deterministic labels |
 | Basic traffic rules | exact outbound/inbound block rules observably enforce and reverse | exact outbound/inbound block rules observably enforce and reverse |

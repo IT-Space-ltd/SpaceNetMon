@@ -777,6 +777,65 @@ if [ "$ID" = "DT29" ]; then
     run_step python3 .devin/check-dt29-budget.py "$ROOT/.devin/verification/dt29-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "FW08" ]; then
+    run_step bash -n ./.devin/gui-smoke-fw08-service-uninstall.sh || exit 1
+    run_step cargo test -p snm-app --lib service_install::tests -- --test-threads=1 || exit 1
+
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-pc-windows-gnu'; then
+        FW08_MINGW_CC=${SNM_MINGW_CC:-}
+        if [ -z "$FW08_MINGW_CC" ]; then
+            if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+                FW08_MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+            elif [ -x /tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix ]; then
+                FW08_MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+            fi
+        fi
+        FW08_MINGW_AR=${SNM_MINGW_AR:-}
+        if [ -n "$FW08_MINGW_CC" ] && [ -x "$FW08_MINGW_CC" ] && [ -z "$FW08_MINGW_AR" ]; then
+            fw08_mingw_dir=$(dirname -- "$FW08_MINGW_CC")
+            if [ -x "$fw08_mingw_dir/x86_64-w64-mingw32-ar" ]; then
+                FW08_MINGW_AR="$fw08_mingw_dir/x86_64-w64-mingw32-ar"
+            elif command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
+                FW08_MINGW_AR=$(command -v x86_64-w64-mingw32-ar)
+            fi
+        fi
+        if [ -n "$FW08_MINGW_CC" ] && [ -x "$FW08_MINGW_CC" ]; then
+            fw08_windows_env=(env "CC_x86_64_pc_windows_gnu=$FW08_MINGW_CC")
+            if [ -n "$FW08_MINGW_AR" ] && [ -x "$FW08_MINGW_AR" ]; then
+                fw08_windows_env+=("AR_x86_64_pc_windows_gnu=$FW08_MINGW_AR")
+            fi
+            run_step "${fw08_windows_env[@]}" cargo check -p snm-app --no-default-features --target x86_64-pc-windows-gnu || exit 1
+        else
+            echo "FW08 explicit compile-evidence skip: x86_64-pc-windows-gnu Rust target is installed, but no usable MinGW C compiler was found"
+        fi
+    else
+        echo "FW08 explicit compile-evidence skip: x86_64-pc-windows-gnu Rust target is not installed"
+    fi
+
+    FW08_MACOS_CC=${SNM_MACOS_CC:-}
+    if [ -z "$FW08_MACOS_CC" ]; then
+        for fw08_candidate in x86_64-apple-darwin-cc x86_64-apple-darwin-clang; do
+            if command -v "$fw08_candidate" >/dev/null 2>&1; then
+                FW08_MACOS_CC=$(command -v "$fw08_candidate")
+                break
+            fi
+        done
+    fi
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-apple-darwin'; then
+        if [ -n "$FW08_MACOS_CC" ] && [ -x "$FW08_MACOS_CC" ]; then
+            run_step env "CC_x86_64_apple_darwin=$FW08_MACOS_CC" cargo check -p snm-app --no-default-features --target x86_64-apple-darwin || exit 1
+        else
+            echo "FW08 explicit compile-evidence skip: x86_64-apple-darwin Rust target is installed, but no usable Darwin cross C compiler/SDK driver was found"
+        fi
+    else
+        echo "FW08 explicit compile-evidence skip: x86_64-apple-darwin Rust target is not installed"
+    fi
+
+    run_step ./.devin/gui-smoke-fw08-service-uninstall.sh "$ROOT/.devin/verification/fw08-gui" || exit 1
+    run_step test -s "$ROOT/.devin/verification/fw08-gui/evidence.txt" || exit 1
+    run_step grep -q 'confirm outcome:' "$ROOT/.devin/verification/fw08-gui/evidence.txt" || exit 1
+fi
+
 if [ "$ID" = "SX01" ]; then
     run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1

@@ -89,6 +89,16 @@ slint::slint! {
         flag-y: int,
     }
 
+    export struct ProtectionServiceText {
+        action_uninstall: string,
+        action_uninstalling: string,
+        dialog_title: string,
+        dialog_summary: string,
+        dialog_effects: string,
+        dialog_retention: string,
+        cancel: string,
+    }
+
     export struct CountryRow {
         key: string,
         icon: image,
@@ -1529,8 +1539,14 @@ slint::slint! {
         in-out property <bool> adblock_running: false;
         in-out property <bool> adblock_paused: false;
         in-out property <bool> adblock_daemon_available: false;
+        in-out property <bool> daemon_service_install_state_known: false;
+        in-out property <bool> daemon_service_installed: false;
         in-out property <bool> adblock_install_open: false;
         in-out property <bool> adblock_installing: false;
+        in-out property <bool> adblock_uninstall_open: false;
+        in-out property <bool> adblock_uninstalling: false;
+        in-out property <ProtectionServiceText> protection_service_text;
+        in-out property <string> protection_service_state_hint_text: "";
         in-out property <int> adblock_pause_index: 0;
         in-out property <string> adblock_status_text: "Daemon not connected";
         in-out property <string> adblock_queries_text: "0";
@@ -1915,6 +1931,7 @@ slint::slint! {
         callback update_blacklists_now();
         callback adblock_refresh();
         callback adblock_install_confirmed();
+        callback adblock_uninstall_confirmed();
         callback adblock_toggled(bool);
         callback adblock_test_requested();
         callback adblock_save_personal(bool);
@@ -3640,8 +3657,9 @@ slint::slint! {
                                         if !root.adblock_daemon_available: ToolbarButton {
                                             text: root.adblock_installing ? "Installing…" : "Install service";
                                             prominent: true;
+                                            enabled: !root.adblock_installing && !root.adblock_uninstalling;
                                             clicked => {
-                                                if !root.adblock_installing {
+                                                if !root.adblock_installing && !root.adblock_uninstalling {
                                                     root.adblock_install_open = true;
                                                 }
                                             }
@@ -3884,6 +3902,7 @@ slint::slint! {
                         section <=> root.firewall_section;
                         service_available: root.adblock_daemon_available;
                         service_installing: root.adblock_installing;
+                        service_uninstalling: root.adblock_uninstalling;
                         error_text: root.firewall_error_text;
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
@@ -5122,7 +5141,7 @@ slint::slint! {
                                         if root.settings_category_safe == 3: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 158px;
+                                                height: 180px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -5138,11 +5157,18 @@ slint::slint! {
                                                         if !root.adblock_daemon_available: ToolbarButton {
                                                             text: root.adblock_installing ? "Installing…" : "Install service";
                                                             prominent: true;
+                                                            enabled: !root.adblock_installing && !root.adblock_uninstalling;
                                                             clicked => {
-                                                                if !root.adblock_installing {
+                                                                if !root.adblock_installing && !root.adblock_uninstalling {
                                                                     root.adblock_install_open = true;
                                                                 }
                                                             }
+                                                        }
+                                                        ToolbarButton {
+                                                            text: root.adblock_uninstalling ? root.protection_service_text.action_uninstalling : root.protection_service_text.action_uninstall;
+                                                            destructive: true;
+                                                            enabled: root.daemon_service_install_state_known && root.daemon_service_installed && !root.adblock_uninstalling && !root.adblock_installing;
+                                                            clicked => { root.adblock_uninstall_open = true; }
                                                         }
                                                         ToolbarButton { text: "Refresh defaults"; clicked => { root.adblock_download_defaults(); } }
                                                         ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
@@ -5154,6 +5180,13 @@ slint::slint! {
                                                         }
                                                         ToolbarButton { text: "Add URL"; clicked => { root.adblock_import_url(); } }
                                                         ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
+                                                    }
+                                                    Text {
+                                                        height: 15px;
+                                                        text: root.protection_service_state_hint_text;
+                                                        color: ItSpaceTheme.foreground.transparentize(0.34);
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
                                                     }
                                                     Text {
                                                         height: 15px;
@@ -6257,7 +6290,7 @@ slint::slint! {
             }
         }
 
-        if root.adblock_install_open: Rectangle {
+        if root.adblock_install_open || root.adblock_uninstall_open: Rectangle {
             x: 0px;
             y: 0px;
             width: root.width;
@@ -6268,32 +6301,32 @@ slint::slint! {
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2;
                 width: 620px;
-                height: 392px;
+                height: root.adblock_uninstall_open ? 420px : 392px;
                 background: ItSpaceTheme.surface-opaque;
-                border-color: ItSpaceTheme.accent.transparentize(0.45);
+                border-color: root.adblock_uninstall_open ? ItSpaceTheme.danger.transparentize(0.35) : ItSpaceTheme.accent.transparentize(0.45);
                 VerticalLayout {
                     padding: 18px;
                     spacing: 11px;
                     Text {
-                        text: "Install the protection service?";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_title : "Install the protection service?";
                         color: ItSpaceTheme.foreground;
                         font-size: 19px;
                         font-weight: 800;
                     }
                     Text {
-                        text: "Firewall enforcement, DNS adblock, encrypted DNS and TLS inspection are applied by the small privileged spacenetmond service. The service is required before these protection features can be configured or enforced.";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_summary : "Firewall enforcement, DNS adblock, encrypted DNS and TLS inspection are applied by the small privileged spacenetmond service. The service is required before these protection features can be configured or enforced.";
                         color: ItSpaceTheme.foreground.transparentize(0.12);
                         font-size: 13px;
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_effects : "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
                         color: ItSpaceTheme.foreground.transparentize(0.18);
                         font-size: 12.5px;
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_retention : "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
                         color: ItSpaceTheme.warning-text;
                         font-size: 12.5px;
                         wrap: word-wrap;
@@ -6304,14 +6337,23 @@ slint::slint! {
                         spacing: 9px;
                         Rectangle { horizontal-stretch: 1; }
                         ToolbarButton {
-                            text: "Cancel";
-                            clicked => { root.adblock_install_open = false; }
+                            text: root.adblock_uninstall_open ? root.protection_service_text.cancel : "Cancel";
+                            clicked => {
+                                root.adblock_install_open = false;
+                                root.adblock_uninstall_open = false;
+                            }
                         }
                         ToolbarButton {
-                            text: root.adblock_installing ? "Installing…" : "Install service";
-                            prominent: true;
+                            text: root.adblock_uninstall_open ? (root.adblock_uninstalling ? root.protection_service_text.action_uninstalling : root.protection_service_text.action_uninstall) : (root.adblock_installing ? "Installing…" : "Install service");
+                            prominent: !root.adblock_uninstall_open;
+                            destructive: root.adblock_uninstall_open;
+                            enabled: root.adblock_uninstall_open ? !root.adblock_uninstalling : (!root.adblock_installing && !root.adblock_uninstalling);
                             clicked => {
-                                if !root.adblock_installing {
+                                if root.adblock_uninstall_open {
+                                    if !root.adblock_uninstalling {
+                                        root.adblock_uninstall_confirmed();
+                                    }
+                                } else if !root.adblock_installing && !root.adblock_uninstalling {
                                     root.adblock_install_confirmed();
                                 }
                             }

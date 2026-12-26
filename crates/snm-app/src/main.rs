@@ -32,6 +32,7 @@ use notifications_reports::*;
 use rendering::*;
 use scorecard_panel::*;
 use security_feeds::*;
+use snm_app::service_install::text as service_text;
 use snm_app::{
     ChangeSignal, ControlState, adblock_client, app_metadata, assistant, attention, capture,
     catalog, catalog_report, chart, collector, db, firewall_client, flags, flow, geo, icons,
@@ -61,8 +62,9 @@ use snm_app_ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
     AssistantProtectionChecklistRow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow,
     FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphListRow,
-    NetworkGraphNodeRow, NetworkRow, ScoreMarkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
-    SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    NetworkGraphNodeRow, NetworkRow, ProtectionServiceText, ScoreMarkRow, ScoreRow,
+    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
+    TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -663,6 +665,8 @@ const SUGGESTED_ADBLOCK_FEEDS: &[SuggestedAdblockFeed] = &[
 
 enum AdblockUiMessage {
     Status(Result<Box<snm_core::AdblockStatus>, String>),
+    ServiceInstallState(bool),
+    ServiceActionNotice(String),
     Test(Result<snm_core::DomainTestResult, String>),
     EncryptedTest(String),
     PersonalImported(bool, String),
@@ -1189,6 +1193,33 @@ impl AppState {
 
 const ASSISTANT_MUTED_LIST_MAX_ROWS: usize = 200;
 
+fn protection_service_state_hint(install_state_known: bool, installed: bool) -> &'static str {
+    service_text::ui_text(if !install_state_known {
+        service_text::STATE_HINT_CHECKING_KEY
+    } else if installed {
+        service_text::STATE_HINT_INSTALLED_KEY
+    } else {
+        service_text::STATE_HINT_NOT_INSTALLED_KEY
+    })
+}
+
+fn set_initial_protection_service_text(app: &AppWindow) {
+    use snm_app::service_install::text::{
+        ACTION_UNINSTALL_KEY, ACTION_UNINSTALLING_KEY, DIALOG_CANCEL_KEY, DIALOG_EFFECTS_KEY,
+        DIALOG_RETENTION_KEY, DIALOG_SUMMARY_KEY, DIALOG_TITLE_KEY,
+    };
+    app.set_protection_service_text(ProtectionServiceText {
+        action_uninstall: service_text::ui_text(ACTION_UNINSTALL_KEY).into(),
+        action_uninstalling: service_text::ui_text(ACTION_UNINSTALLING_KEY).into(),
+        dialog_title: service_text::ui_text(DIALOG_TITLE_KEY).into(),
+        dialog_summary: service_text::ui_text(DIALOG_SUMMARY_KEY).into(),
+        dialog_effects: service_text::ui_text(DIALOG_EFFECTS_KEY).into(),
+        dialog_retention: service_text::ui_text(DIALOG_RETENTION_KEY).into(),
+        cancel: service_text::ui_text(DIALOG_CANCEL_KEY).into(),
+    });
+    app.set_protection_service_state_hint_text(protection_service_state_hint(false, false).into());
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let _ = assistant::status_history::process_uptime_ms();
     snm_app::http::install_rustls_ring_provider();
@@ -1403,6 +1434,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let app = AppWindow::new()?;
+    set_initial_protection_service_text(&app);
     let render_benchmark = snm_app::benchmark::enabled();
     let render_profile = snm_app::profile::phase_enabled();
     if render_benchmark || render_profile {
@@ -6601,8 +6633,48 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Ok(output) => format!("Protection service installed: {output}"),
                     Err(e) => format!("Could not install protection service: {e}"),
                 };
+                let installed = snm_app::service_install::daemon_service_installed();
                 ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
-                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::ServiceInstallState(installed));
+                let _ = tx.send(AdblockUiMessage::ServiceActionNotice(message));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
+            });
+        }
+    });
+
+    app.on_adblock_uninstall_confirmed({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                if !app.get_daemon_service_installed() {
+                    return;
+                }
+            }
+            if ADBLOCK_INSTALL_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_adblock_uninstall_open(false);
+                app.set_adblock_uninstalling(true);
+                app.set_adblock_notice_text(
+                    service_text::ui_text(service_text::NOTICE_PENDING_KEY).into(),
+                );
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = uninstall_daemon_service();
+                let installed = snm_app::service_install::daemon_service_installed();
+                let message =
+                    snm_app::service_install::uninstall_result_message(&result, installed);
+                ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
+                let _ = tx.send(AdblockUiMessage::ServiceInstallState(installed));
+                let _ = tx.send(AdblockUiMessage::ServiceActionNotice(message));
                 let _ = tx.send(AdblockUiMessage::Status(
                     adblock_client::status().map(Box::new),
                 ));
@@ -8753,6 +8825,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             for message in adblock_messages {
                 match message {
+                    AdblockUiMessage::ServiceInstallState(installed) => {
+                        app.set_daemon_service_install_state_known(true);
+                        app.set_daemon_service_installed(installed);
+                        app.set_protection_service_state_hint_text(
+                            protection_service_state_hint(true, installed).into(),
+                        );
+                    }
+                    AdblockUiMessage::ServiceActionNotice(message) => {
+                        db.log_event("adblock", &message);
+                        app.set_adblock_notice_text(message.clone().into());
+                        app.set_adblock_installing(false);
+                        app.set_adblock_uninstalling(false);
+                        app.set_status_text(message.into());
+                    }
                     AdblockUiMessage::Status(Ok(status)) => {
                         adblock_daemon_outage_notified = false;
                         let load_personal = !adblock_personal_loaded;

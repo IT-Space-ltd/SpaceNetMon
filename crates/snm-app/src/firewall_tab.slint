@@ -296,6 +296,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <int> section: 0;
     in-out property <bool> service_available: false;
     in-out property <bool> service_installing: false;
+    in-out property <bool> service_uninstalling: false;
     in-out property <bool> disable_all_confirm: false;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
@@ -391,7 +392,7 @@ export component FirewallTab inherits Rectangle {
                 if !root.service_available: FirewallActionButton {
                     width: 140px;
                     text: root.service_installing ? "Installing…" : "Install service";
-                    enabled: !root.service_installing;
+                    enabled: !root.service_installing && !root.service_uninstalling;
                     clicked => { root.install_service(); }
                 }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }

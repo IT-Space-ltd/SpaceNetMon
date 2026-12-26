@@ -2,6 +2,8 @@ use crate::*;
 
 pub(crate) fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
     spawn_named("snm-adblock-ui", move || {
+        let mut published_service_install_state = None;
+        let mut last_daemon_available = None;
         loop {
             let mut status = adblock_client::status();
             // The two permissively licensed defaults ship compressed with the
@@ -14,6 +16,19 @@ pub(crate) fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockU
             {
                 status = adblock_client::status();
             }
+            let daemon_available = status.is_ok();
+            if snm_app::service_install::should_probe_service_install_state(
+                published_service_install_state,
+                last_daemon_available,
+                daemon_available,
+            ) {
+                let installed = snm_app::service_install::daemon_service_installed();
+                if published_service_install_state != Some(installed) {
+                    let _ = tx.send(AdblockUiMessage::ServiceInstallState(installed));
+                    published_service_install_state = Some(installed);
+                }
+            }
+            last_daemon_available = Some(daemon_available);
             let _ = tx.send(AdblockUiMessage::Status(status.map(Box::new)));
             std::thread::sleep(Duration::from_secs(5));
         }

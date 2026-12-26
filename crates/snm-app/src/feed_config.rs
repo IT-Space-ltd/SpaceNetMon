@@ -165,80 +165,28 @@ pub(crate) fn daemon_binary_path() -> Result<std::path::PathBuf, String> {
         })
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    let output = std::process::Command::new("pkexec")
-        .arg(daemon)
-        .arg("install")
-        .output()
-        .map_err(|e| format!("cannot start the system authorization prompt (pkexec): {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
+    snm_app::service_install::run_elevated_daemon_service_operation(
+        daemon,
+        snm_app::service_install::DaemonServiceOperation::Install,
+    )
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    fn shell_single_quote(value: &str) -> String {
-        format!("'{}'", value.replace('\'', "'\\''"))
-    }
-    fn applescript_escape(value: &str) -> String {
-        value.replace('\\', "\\\\").replace('"', "\\\"")
-    }
-    let command = format!("{} install", shell_single_quote(&daemon.to_string_lossy()));
-    let script = format!(
-        "do shell script \"{}\" with administrator privileges",
-        applescript_escape(&command)
-    );
-    let output = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-        .map_err(|e| format!("cannot start the macOS administrator prompt: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-#[cfg(windows)]
-pub(crate) fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    let path = daemon.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Start-Process -FilePath '{}' -ArgumentList 'install' -Verb RunAs -Wait",
-        path
-    );
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| format!("cannot start the Windows UAC prompt: {e}"))?;
-    if output.status.success() {
-        Ok("service installation finished".into())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(crate) fn run_daemon_installer(_daemon: &std::path::Path) -> Result<String, String> {
-    Err("service installation is not supported on this platform".into())
+pub(crate) fn run_daemon_uninstaller(daemon: &std::path::Path) -> Result<String, String> {
+    snm_app::service_install::run_elevated_daemon_service_operation(
+        daemon,
+        snm_app::service_install::DaemonServiceOperation::Uninstall,
+    )
 }
 
 pub(crate) fn install_daemon_service() -> Result<String, String> {
     let daemon = daemon_binary_path()?;
     run_daemon_installer(&daemon)
+}
+
+pub(crate) fn uninstall_daemon_service() -> Result<String, String> {
+    let daemon = daemon_binary_path()?;
+    run_daemon_uninstaller(&daemon)
 }
 
 pub(crate) fn encrypted_dns_custom_text(config: &EncryptedDnsConfig) -> String {
