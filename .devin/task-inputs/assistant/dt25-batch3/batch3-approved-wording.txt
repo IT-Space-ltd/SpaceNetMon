@@ -294,7 +294,7 @@ not_when: The capture works and reports no drops.
 meaning: The app cannot see all network traffic. {problem}
 why: The Scorecard, the Network graph and the Assistant only know what the app can see. Missing traffic means missing findings, and the results you see may be incomplete.
 if_allowed_label: If you allow it
-if_allowed: The app keeps running with the traffic it can see.
+if_allowed: The app keeps running with whatever traffic data it has.
 if_blocked_label: If you block it
 if_blocked: Nothing is blocked. This card is about the app's own capture, not about a program or a connection.
 if_ignored_label: If you ignore this
