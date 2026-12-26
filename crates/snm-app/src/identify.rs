@@ -573,10 +573,10 @@ fn collect_signing_identity(identity: &mut ItemIdentity) {
                 if let Some(value) = line.strip_prefix("TeamIdentifier=") {
                     identity.publisher = value.trim().into();
                 }
-                if let Some(value) = line.strip_prefix("Authority=") {
-                    if value.contains("Apple") {
-                        identity.publisher = "Apple".into();
-                    }
+                if let Some(value) = line.strip_prefix("Authority=")
+                    && value.contains("Apple")
+                {
+                    identity.publisher = "Apple".into();
                 }
             }
         }

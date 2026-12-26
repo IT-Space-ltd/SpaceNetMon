@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn rollup_handles_one_thousand_rows_deterministically() {
-        let inputs = (0..1000)
+        let inputs = (0_usize..1000)
             .map(|index| {
                 let app = if index.is_multiple_of(2) {
                     "even"

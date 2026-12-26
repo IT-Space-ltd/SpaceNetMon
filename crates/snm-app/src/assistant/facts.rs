@@ -4013,7 +4013,7 @@ mod tests {
             entity_value(&snapshot, "network_app", app_key, "ports_seen"),
             Some(&FactValue::IntegerList(vec![443]))
         );
-        let port_identity = format!("{app_key}\0tcp\0443");
+        let port_identity = format!("{app_key}\0tcp\u{0}443");
         assert_eq!(
             entity_value(&snapshot, "network_app_port", &port_identity, "count"),
             Some(&FactValue::Integer(1))
@@ -4091,7 +4091,7 @@ mod tests {
             entity_value(&snapshot, "daily_dns_domain", "Example.COM", "listed_7d"),
             Some(&FactValue::Integer(7))
         );
-        let threat_identity = "out\0ip\0Threat List\0browser\0192.0.2.10";
+        let threat_identity = "out\0ip\0Threat List\0browser\u{0}192.0.2.10";
         assert_eq!(
             entity_value(&snapshot, "daily_threat", threat_identity, "count_24h"),
             Some(&FactValue::Integer(2))

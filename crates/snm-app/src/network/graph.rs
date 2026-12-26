@@ -771,7 +771,7 @@ mod tests {
             cluster: "physical:enp1s0".into(),
             ..Default::default()
         });
-        for index in 0..80 {
+        for index in 0_usize..80 {
             devices.push(device(
                 &format!("mac:aa:bb:cc:00:01:{index:02x}"),
                 if index.is_multiple_of(2) {

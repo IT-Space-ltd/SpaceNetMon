@@ -2122,7 +2122,7 @@ mod tests {
             return;
         }
         let mut timings = Vec::new();
-        for index in 0..120 {
+        for index in 0_usize..120 {
             let start = std::time::Instant::now();
             if index.is_multiple_of(2) {
                 assert!(catalog.lookup_domain("www.netflix.com").is_some());
