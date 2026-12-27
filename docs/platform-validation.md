@@ -666,7 +666,9 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
 1. Record artifact identity using section 3 into `M-01-system.txt`.
    - Before the first launch, follow the README's exact unsigned-build approval path rather than disabling Gatekeeper. Record whether the Open Anyway or older right-click/Open path was required, plus the `spctl -a -vv` result, in `M-01-gatekeeper.txt`.
-2. Record initial service/DNS/pf state:
+   - Inspect the installed bundle with `plutil -p "Space Net Monitor.app/Contents/Info.plist"` and save the output as `M-01-info-plist.txt`. Expected metadata: `LSApplicationCategoryType` is exactly `public.app-category.utilities`; `NSHumanReadableCopyright` is exactly `Copyright (c) 2026 It-Space`, copied unchanged from the repository LICENSE copyright line; `CFBundleShortVersionString` and `CFBundleVersion` are present, semantic, and equal. The Windows NSIS fallback `VERSION` and `crates/snm-app/Cargo.toml` are source-side consistency inputs checked by the release workflow and MAC10 gate rather than something to inspect inside the DMG.
+2. Hide the main window to the tray while the application remains running, then record whether the Dock icon remains in `M-01-dock.txt`. Static source/bundle review expects that it does remain: the bundle has no `LSUIElement` key, neither first-party code nor the locked Slint/winit initialization path sets an accessory/prohibited activation policy, and bundled winit applications otherwise leave activation policy to the bundle metadata, so this remains a regular running macOS application rather than an accessory agent. This is not runtime evidence by itself; write down the actual observed result. Owner question from MAC10: Should this regular Dock presence remain the intended macOS behavior, or should a future owner-approved row choose accessory/no-Dock behavior? MAC10 deliberately did not change the behavior.
+3. Record initial service/DNS/pf state:
 
    ```sh
    launchctl print system/com.spacenetmon.daemon 2>&1 || true
@@ -682,8 +684,8 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
    Save all output as `M-01-before.txt`.
 
-3. Record whether pf was initially enabled and whether `/var/db/spacenetmon-pf-enabled-by-us` already exists. This determines correct restoration later.
-4. Verify controlled endpoint baseline with `nc` and save it.
+4. Record whether pf was initially enabled and whether `/var/db/spacenetmon-pf-enabled-by-us` already exists. This determines correct restoration later.
+5. Verify controlled endpoint baseline with `nc` and save it.
 
 **Expected:** no SpaceNetMon launch daemon/binary/anchor on a clean system; controlled endpoint reachable.
 

@@ -45,6 +45,8 @@ Download `spacenetmon-1.0.2-freebsd-x86_64.zip`, extract it, and run its `./inst
 
 The release workflow runs on a semantic version tag such as `v1.0.2` (`git tag v1.0.2 && git push origin v1.0.2`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
 
+The 2.0.0 development sources carry version 2.0.0 in the workspace package metadata and packaging inputs. Release preparation fails if any workspace crate version differs from the requested release version. The macOS bundle metadata must also keep both `CFBundleShortVersionString` and `CFBundleVersion` in step, and the Windows NSIS fallback `VERSION` must match them; the read-only MAC10 packaging gate separately compares the owner-named `Info.plist`, `crates/snm-app/Cargo.toml`, and NSIS sources so the 2.0.0 update is atomic across them. The bundle declares `LSApplicationCategoryType` as `public.app-category.utilities` and uses the repository `LICENSE` copyright line unchanged.
+
 ## Version 1.0 feature overview
 
 - Live TCP/UDP socket monitoring on Linux, with a cross-platform collector abstraction for macOS and Windows

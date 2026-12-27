@@ -10,19 +10,19 @@ The closure is intentionally shared with the rest of the local desktop applicati
 
 | Input | SHA-256 |
 |---|---|
-| `Cargo.lock` | `6f412ce0fa90818b9d92777618d5cca043e2205b3bcd041ebecc1386f7fc8706` |
-| workspace `Cargo.toml` | `0cdf0813c2ed1ca2f85fcb8f6c2b7c63900beca57de41b43cf7d3b40b2f2c838` |
-| `crates/snm-app/Cargo.toml` | `04cbf9378afe3ba721362734c2c667a15385985d405447d09402ea7698fb8854` |
+| `Cargo.lock` | `bafdb1c00e9f7cacc8ee97af806e06f6ae7729b41e8a884492878a9cff1b925e` |
+| workspace `Cargo.toml` | `e3e6d0b5e821b754a6381bb8eeb83d44a528f583cf442dc4b343ebff43ca5d97` |
+| `crates/snm-app/Cargo.toml` | `e8e7582867a7e2ab974c3423d7d54782717f84ad76fec4fdcc55eba614fb771d` |
 
 ## Target closure summary
 
 | Target | Triple | Normal dependency packages (including workspace root) | Direct `snm-app` dependencies |
 |---|---|---:|---:|
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | 483 | 35 |
-| Windows x86_64 | `x86_64-pc-windows-msvc` | 378 | 35 |
-| macOS Intel | `x86_64-apple-darwin` | 397 | 36 |
-| macOS Apple Silicon | `aarch64-apple-darwin` | 397 | 36 |
-| FreeBSD x86_64 | `x86_64-unknown-freebsd` | 463 | 34 |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | 483 | 37 |
+| Windows x86_64 | `x86_64-pc-windows-msvc` | 378 | 37 |
+| macOS Intel | `x86_64-apple-darwin` | 397 | 38 |
+| macOS Apple Silicon | `aarch64-apple-darwin` | 397 | 38 |
+| FreeBSD x86_64 | `x86_64-unknown-freebsd` | 463 | 36 |
 
 Platform-specific entries are resolved from Cargo target cfg expressions. Counts are exact for the stated target triples and feature state in the current lockfile; they are not claims that the application was runtime-tested on every listed platform.
 
@@ -47,6 +47,7 @@ Platform-specific entries are resolved from Cargo target cfg expressions. Counts
 | `flate2` | yes | yes | yes | yes | yes |
 | `flume` | yes | yes | yes | yes | yes |
 | `fst` | yes | yes | yes | yes | yes |
+| `getrandom` | yes | yes | yes | yes | yes |
 | `idna` | yes | yes | yes | yes | yes |
 | `ipnet` | yes | yes | yes | yes | yes |
 | `ksni` | yes | — | — | — | — |
@@ -70,6 +71,7 @@ Platform-specific entries are resolved from Cargo target cfg expressions. Counts
 | `socket2` | yes | yes | yes | yes | yes |
 | `sysinfo` | yes | yes | yes | yes | yes |
 | `systemicons` | — | yes | yes | yes | — |
+| `tempfile` | yes | yes | yes | yes | yes |
 | `time` | yes | yes | yes | yes | yes |
 | `tray-icon` | — | yes | yes | yes | yes |
 | `ureq` | yes | yes | yes | yes | yes |
@@ -468,11 +470,11 @@ Target columns use L = Linux x86_64, W = Windows x86_64, mac-x64 = macOS Intel, 
 | `smithay-clipboard` | `0.7.3` | `MIT` | permissive | crates.io | L, F |
 | `smol_str` | `0.2.2` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `smol_str` | `0.3.7` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
-| `snm-app` | `1.0.2` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-app-ui` | `1.0.2` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-core` | `1.0.2` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-fw` | `1.0.2` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-ipc` | `1.0.2` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-app` | `2.0.0` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-app-ui` | `2.0.0` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-core` | `2.0.0` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-fw` | `2.0.0` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-ipc` | `2.0.0` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
 | `socket-pktinfo` | `0.4.3` | `MIT` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `socket2` | `0.6.7` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `softbuffer` | `0.4.8` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
