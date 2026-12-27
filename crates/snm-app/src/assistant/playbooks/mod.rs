@@ -2295,7 +2295,7 @@ mod tests {
     }
 
     fn single_linted_card(card: serde_json::Value) -> PlaybookCard {
-        let document = json!({ "cards": [card] });
+        let document = json!({ "schema_version": 1, "cards": [card] });
         load_playbook_cards_json(&serde_json::to_string(&document).expect("document serializes"))
             .expect("test card lints clean")
             .iter()
