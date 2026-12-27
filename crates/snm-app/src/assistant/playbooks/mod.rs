@@ -673,6 +673,35 @@ pub fn embedded_playbooks() -> Result<&'static PlaybookSet, PlaybookLoadError> {
     }
 }
 
+pub const MACOS_IF_BLOCKED_APP_REASON: &str = "if_blocked_contains_app_placeholder";
+pub const MACOS_STEP_BLOCK_REASON: &str = "step_contains_block_case_insensitive";
+
+pub fn macos_blocking_note_reasons(card: &PlaybookCard) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if card.if_blocked.contains("{app}") {
+        reasons.push(MACOS_IF_BLOCKED_APP_REASON);
+    }
+    if card
+        .steps
+        .iter()
+        .any(|step| step.to_lowercase().contains("block"))
+    {
+        reasons.push(MACOS_STEP_BLOCK_REASON);
+    }
+    reasons
+}
+
+pub fn macos_flagged_cards_report(cards: &PlaybookSet) -> String {
+    let mut output = String::new();
+    for card in cards.iter() {
+        let reasons = macos_blocking_note_reasons(card);
+        if !reasons.is_empty() {
+            let _ = writeln!(output, "{}\t{}", card.id, reasons.join(","));
+        }
+    }
+    output
+}
+
 pub fn is_known_adjust_target(target: &str) -> bool {
     KNOWN_ADJUST_TARGETS.contains(&target)
 }
@@ -2263,6 +2292,45 @@ mod tests {
             .iter()
             .map(|issue| issue.message.clone())
             .collect()
+    }
+
+    fn single_linted_card(card: serde_json::Value) -> PlaybookCard {
+        let document = json!({ "cards": [card] });
+        load_playbook_cards_json(&serde_json::to_string(&document).expect("document serializes"))
+            .expect("test card lints clean")
+            .iter()
+            .next()
+            .cloned()
+            .expect("test card is present")
+    }
+
+    #[test]
+    fn macos_blocking_note_reasons_follow_exact_flag_contract() {
+        let mut both = valid_card("PB-T99");
+        both["vars"] = json!(["name", "app"]);
+        both["if_blocked"] = json!("If you block it, {app} loses network access.");
+        both["steps"] = json!(["Review the item.", "BLOCK the destination if needed."]);
+        let both = single_linted_card(both);
+        assert_eq!(
+            macos_blocking_note_reasons(&both),
+            vec![MACOS_IF_BLOCKED_APP_REASON, MACOS_STEP_BLOCK_REASON]
+        );
+
+        let mut neither = valid_card("PB-T98");
+        neither["if_blocked"] = json!("Changing it removes the test state.");
+        neither["steps"] = json!(["Review the item."]);
+        let neither = single_linted_card(neither);
+        assert!(macos_blocking_note_reasons(&neither).is_empty());
+    }
+
+    #[test]
+    fn macos_flagged_cards_file_matches_regenerated_lint_output() {
+        let set = embedded_playbooks().expect("embedded playbooks lint clean");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../macos-flagged-cards.txt");
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} does not read: {error}", path.display()));
+        assert_eq!(macos_flagged_cards_report(set), committed);
     }
 
     #[test]
