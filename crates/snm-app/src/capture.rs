@@ -28,6 +28,10 @@ const CAPTURE_DRAIN_PACKETS_PER_DEVICE: usize = 1024;
 const CAPTURE_PROCESS_BATCH_PACKETS: usize = 64;
 const CAPTURE_CONTROL_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 const CAPTURE_FALLBACK_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
+#[allow(dead_code)]
+const CAPTURE_HELPER_PROTOCOL_VERSION: u8 = 2;
+const CAPTURE_HELPER_TOKEN_BYTES: usize = 32;
+const CAPTURE_HELPER_TOKEN_TIMEOUT: Duration = Duration::from_secs(2);
 
 type PcapT = c_void;
 type OpenLive = unsafe extern "C" fn(*const c_char, c_int, c_int, c_int, *mut c_char) -> *mut PcapT;
@@ -1067,6 +1071,102 @@ fn decode_helper_devices(encoded: &str) -> Result<Vec<String>, String> {
     }
 }
 
+fn encode_helper_token(token: &[u8; CAPTURE_HELPER_TOKEN_BYTES]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(CAPTURE_HELPER_TOKEN_BYTES * 2);
+    for byte in token {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn decode_helper_token(encoded: &str) -> Result<[u8; CAPTURE_HELPER_TOKEN_BYTES], String> {
+    if encoded.len() != CAPTURE_HELPER_TOKEN_BYTES * 2
+        || !encoded
+            .as_bytes()
+            .iter()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("invalid privileged-helper token encoding".into());
+    }
+    let mut token = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    for (index, pair) in encoded.as_bytes().chunks(2).enumerate() {
+        let high = (pair[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper token encoding".to_string())?;
+        let low = (pair[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper token encoding".to_string())?;
+        token[index] = ((high << 4) | low) as u8;
+    }
+    Ok(token)
+}
+
+fn create_helper_token_file()
+-> Result<(tempfile::TempPath, [u8; CAPTURE_HELPER_TOKEN_BYTES]), String> {
+    let mut token = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    getrandom::fill(&mut token)
+        .map_err(|error| format!("could not generate the privileged-helper token: {error}"))?;
+    let encoded = encode_helper_token(&token);
+    let mut file = tempfile::NamedTempFile::new()
+        .map_err(|error| format!("could not create the privileged-helper token file: {error}"))?;
+    file.write_all(encoded.as_bytes())
+        .map_err(|error| format!("could not write the privileged-helper token file: {error}"))?;
+    file.flush()
+        .map_err(|error| format!("could not flush the privileged-helper token file: {error}"))?;
+    Ok((file.into_temp_path(), token))
+}
+
+fn read_helper_token_file(path: &str) -> Result<[u8; CAPTURE_HELPER_TOKEN_BYTES], String> {
+    let encoded = std::fs::read_to_string(path).map_err(|error| {
+        format!("privileged capture helper could not read the token file: {error}")
+    })?;
+    decode_helper_token(&encoded)
+}
+
+fn helper_token_matches(
+    actual: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+    expected: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+) -> bool {
+    let mut difference = 0u8;
+    for (actual_byte, expected_byte) in actual.iter().copied().zip(expected.iter().copied()) {
+        difference |= actual_byte ^ expected_byte;
+    }
+    difference == 0
+}
+
+fn verify_helper_token(
+    stream: &mut impl Read,
+    expected: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+) -> bool {
+    let mut actual = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    if stream.read_exact(&mut actual).is_err() {
+        return false;
+    }
+    helper_token_matches(&actual, expected)
+}
+
+fn restore_accepted_capture_helper_blocking(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)
+}
+
+fn prepare_accepted_capture_helper(
+    stream: TcpStream,
+    restore_blocking: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+    install_read_timeout: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+) -> std::io::Result<TcpStream> {
+    restore_blocking(&stream)?;
+    install_read_timeout(&stream)?;
+    Ok(stream)
+}
+
+fn prepare_accepted_capture_helper_for_handshake(stream: TcpStream) -> std::io::Result<TcpStream> {
+    prepare_accepted_capture_helper(stream, restore_accepted_capture_helper_blocking, |stream| {
+        stream.set_read_timeout(Some(CAPTURE_HELPER_TOKEN_TIMEOUT))
+    })
+}
+
 fn write_helper_frame(stream: &mut TcpStream, datalink: u32, packet: &[u8]) -> std::io::Result<()> {
     let len = packet.len() as u32;
     stream.write_all(&datalink.to_le_bytes())?;
@@ -1079,8 +1179,20 @@ fn write_helper_frame(stream: &mut TcpStream, datalink: u32, packet: &[u8]) -> s
 /// system's privilege-elevation mechanism. It intentionally does not open the
 /// user database or GUI; it only captures packets and forwards framed bytes to
 /// the unprivileged monitor over loopback.
-pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String> {
+pub fn run_capture_helper(
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> Result<(), String> {
     let devices = decode_helper_devices(encoded_devices)?;
+    let token = read_helper_token_file(token_file)?;
+    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)).map_err(|error| {
+        format!("privileged capture helper could not connect to the monitor: {error}")
+    })?;
+    stream
+        .write_all(&token)
+        .map_err(|error| format!("privileged capture helper could not send its token: {error}"))?;
+    stream.set_nodelay(true).ok();
     let library = PcapLibrary::load()?;
     let mut handles = Vec::new();
     let mut errors = Vec::new();
@@ -1097,10 +1209,6 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
             errors.join("; ")
         ));
     }
-    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)).map_err(|error| {
-        format!("privileged capture helper could not connect to the monitor: {error}")
-    })?;
-    stream.set_nodelay(true).ok();
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
@@ -1150,17 +1258,58 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", test))]
+fn macos_helper_shell_command(
+    exe_text: &str,
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> String {
+    format!(
+        "{} --capture-helper {} {} {}",
+        shell_quote(exe_text),
+        port,
+        encoded_devices,
+        shell_quote(token_file)
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn powershell_quote(value: &str) -> String {
     value.replace('\'', "''")
 }
 
-fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Child>, String> {
+#[cfg(any(target_os = "windows", test))]
+fn powershell_process_argument_quote(value: &str) -> String {
+    format!("\"{}\"", powershell_quote(value))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_helper_script(
+    exe_text: &str,
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> String {
+    format!(
+        "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--capture-helper','{}','{}','{}'",
+        powershell_quote(exe_text),
+        port,
+        encoded_devices,
+        powershell_process_argument_quote(token_file)
+    )
+}
+
+fn spawn_privileged_helper(
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> Result<Option<Child>, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("could not locate the running executable: {error}"))?;
     let exe_text = exe.to_string_lossy().to_string();
@@ -1172,6 +1321,7 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
             .arg("--capture-helper")
             .arg(port.to_string())
             .arg(encoded_devices)
+            .arg(token_file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1186,12 +1336,7 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
 
     #[cfg(target_os = "windows")]
     {
-        let script = format!(
-            "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--capture-helper','{}','{}'",
-            powershell_quote(&exe_text),
-            port,
-            encoded_devices
-        );
+        let script = windows_helper_script(&exe_text, port, encoded_devices, token_file);
         let mut child = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .stdin(Stdio::null())
@@ -1211,12 +1356,8 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
 
     #[cfg(target_os = "macos")]
     {
-        let shell_command = format!(
-            "{} --capture-helper {} {}",
-            shell_quote(&exe_text),
-            port,
-            encoded_devices
-        );
+        let shell_command =
+            macos_helper_shell_command(&exe_text, port, encoded_devices, token_file);
         let escaped = shell_command.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!(
             "do shell script \"{}\" with administrator privileges",
@@ -1280,7 +1421,10 @@ fn run_privileged_capture(
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
     let encoded = encode_helper_devices(devices);
-    let mut child = spawn_privileged_helper(port, &encoded)?;
+    let (token_path, expected_token) = create_helper_token_file()?;
+    let token_file = token_path.to_string_lossy().to_string();
+    let mut token_path = Some(token_path);
+    let mut child = spawn_privileged_helper(port, &encoded, &token_file)?;
     set_status(
         &state,
         "Waiting for the operating-system capture-permission prompt…",
@@ -1290,7 +1434,32 @@ fn run_privileged_capture(
     let started = Instant::now();
     let stream = loop {
         match listener.accept() {
-            Ok((stream, _)) => break stream,
+            Ok((stream, _)) => {
+                let Ok(mut stream) = prepare_accepted_capture_helper_for_handshake(stream) else {
+                    continue;
+                };
+                if verify_helper_token(&mut stream, &expected_token) {
+                    if let Some(path) = token_path.take()
+                        && let Err(error) = path.close()
+                    {
+                        if let Some(child_process) = child.as_mut() {
+                            let _ = child_process.kill();
+                        }
+                        return Err(format!(
+                            "could not delete the privileged-helper token file at {token_file}: {error}"
+                        ));
+                    }
+                    if let Err(error) = stream.set_read_timeout(None) {
+                        if let Some(child_process) = child.as_mut() {
+                            let _ = child_process.kill();
+                        }
+                        return Err(format!(
+                            "could not clear the privileged-helper read timeout: {error}"
+                        ));
+                    }
+                    break stream;
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if let Some(child_process) = child.as_mut()
                     && let Some(status) = child_process.try_wait().ok().flatten()
@@ -2504,6 +2673,239 @@ mod tests {
                 .all(|byte| byte.is_ascii_hexdigit())
         );
         assert_eq!(decode_helper_devices(&encoded).expect("decodes"), devices);
+    }
+
+    #[test]
+    fn helper_token_file_contains_64_hex_chars_and_decodes_to_the_random_token() {
+        let (path, token) = create_helper_token_file().expect("token file");
+        let file_path = path.to_path_buf();
+        let text = std::fs::read_to_string(&file_path).expect("token file text");
+        assert_eq!(text.len(), CAPTURE_HELPER_TOKEN_BYTES * 2);
+        assert!(text.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(decode_helper_token(&text).expect("token decodes"), token);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file_path)
+                .expect("token file metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn helper_token_decoding_rejects_wrong_length_and_non_hex_text() {
+        assert!(decode_helper_token("abcd").is_err());
+        assert!(decode_helper_token(&"zz".repeat(CAPTURE_HELPER_TOKEN_BYTES)).is_err());
+    }
+
+    #[test]
+    fn verify_helper_token_accepts_the_correct_token() {
+        let expected = [7u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut stream = std::io::Cursor::new(expected.to_vec());
+        assert!(verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_a_wrong_token() {
+        let expected = [7u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut actual = expected;
+        actual[CAPTURE_HELPER_TOKEN_BYTES - 1] ^= 1;
+        let mut stream = std::io::Cursor::new(actual.to_vec());
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_short_and_empty_streams() {
+        let expected = [9u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut short = std::io::Cursor::new(vec![9u8; CAPTURE_HELPER_TOKEN_BYTES - 1]);
+        assert!(!verify_helper_token(&mut short, &expected));
+        let mut empty = std::io::Cursor::new(Vec::<u8>::new());
+        assert!(!verify_helper_token(&mut empty, &expected));
+    }
+
+    struct PartialThenTimeout {
+        bytes: Vec<u8>,
+        offset: usize,
+    }
+
+    impl std::io::Read for PartialThenTimeout {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            if self.offset >= self.bytes.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "mock helper token timeout",
+                ));
+            }
+            if output.is_empty() {
+                return Ok(0);
+            }
+            output[0] = self.bytes[self.offset];
+            self.offset += 1;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_a_slow_stream_that_times_out() {
+        let expected = [11u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut stream = PartialThenTimeout {
+            bytes: expected[..8].to_vec(),
+            offset: 0,
+        };
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    fn loopback_tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let client = TcpStream::connect(endpoint).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        (client, accepted)
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_restores_blocking_before_timeout() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let calls = std::cell::RefCell::new(Vec::new());
+        prepare_accepted_capture_helper(
+            accepted,
+            |_| {
+                calls.borrow_mut().push("restore");
+                Ok(())
+            },
+            |_| {
+                calls.borrow_mut().push("timeout");
+                Ok(())
+            },
+        )
+        .expect("successful preparation keeps the accepted helper stream");
+        assert_eq!(calls.borrow().as_slice(), &["restore", "timeout"]);
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_is_fail_closed_on_restore_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let timeout_called = std::cell::Cell::new(false);
+        let error = prepare_accepted_capture_helper(
+            accepted,
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected restoration failure",
+                ))
+            },
+            |_| {
+                timeout_called.set(true);
+                Ok(())
+            },
+        )
+        .expect_err("restoration failure must reject the accepted helper stream before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            !timeout_called.get(),
+            "the read timeout must not be installed when blocking-mode restoration fails"
+        );
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_is_fail_closed_on_timeout_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let error = prepare_accepted_capture_helper(
+            accepted,
+            |_| Ok(()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "injected timeout failure",
+                ))
+            },
+        )
+        .expect_err("timeout failure must reject the accepted helper stream before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_socket_nonblocking(stream: &TcpStream) -> bool {
+        use std::os::fd::AsRawFd;
+
+        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags, -1, "fcntl(F_GETFL) failed for test socket");
+        flags & libc::O_NONBLOCK != 0
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restore_accepted_capture_helper_blocking_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(linux_socket_nonblocking(&accepted));
+        restore_accepted_capture_helper_blocking(&accepted).unwrap();
+        assert!(
+            !linux_socket_nonblocking(&accepted),
+            "accepted capture-helper streams must be returned to blocking mode"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn handshake_preparation_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(linux_socket_nonblocking(&accepted));
+        let accepted = prepare_accepted_capture_helper_for_handshake(accepted)
+            .expect("production handshake preparation accepts a restorable socket");
+        assert!(
+            !linux_socket_nonblocking(&accepted),
+            "production handshake preparation must return the accepted stream to blocking mode"
+        );
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_the_old_frame_header_first_protocol() {
+        let expected = [0xa5u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut old_protocol = Vec::new();
+        old_protocol.extend_from_slice(&1u32.to_le_bytes());
+        old_protocol.extend_from_slice(&24u32.to_le_bytes());
+        old_protocol.extend_from_slice(&[0u8; 24]);
+        assert_eq!(old_protocol.len(), CAPTURE_HELPER_TOKEN_BYTES);
+        let mut stream = std::io::Cursor::new(old_protocol);
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn capture_helper_protocol_version_was_bumped_for_the_token_handshake() {
+        assert_eq!(CAPTURE_HELPER_PROTOCOL_VERSION, 2);
+    }
+
+    #[test]
+    fn macos_helper_command_quotes_a_token_path_with_space_and_apostrophe() {
+        let command = macos_helper_shell_command(
+            "/Applications/Space Net Monitor.app/Contents/MacOS/spacenetmon",
+            4242,
+            "deadbeef",
+            "/tmp/capture helper/it's token",
+        );
+        assert_eq!(
+            command,
+            "'/Applications/Space Net Monitor.app/Contents/MacOS/spacenetmon' --capture-helper 4242 deadbeef '/tmp/capture helper/it'\\''s token'"
+        );
+    }
+
+    #[test]
+    fn windows_helper_script_quotes_a_token_path_with_space_and_apostrophe() {
+        let script = windows_helper_script(
+            "C:\\Program Files\\SpaceNetMon\\spacenetmon.exe",
+            4242,
+            "deadbeef",
+            "C:\\Users\\me\\AppData\\Local\\Temp\\capture helper\\it's token",
+        );
+        assert_eq!(
+            script,
+            "Start-Process -Verb RunAs -FilePath 'C:\\Program Files\\SpaceNetMon\\spacenetmon.exe' -ArgumentList '--capture-helper','4242','deadbeef','\"C:\\Users\\me\\AppData\\Local\\Temp\\capture helper\\it''s token\"'"
+        );
     }
 
     #[test]

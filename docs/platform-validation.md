@@ -13,6 +13,7 @@ Validate these areas on each platform:
 - DNS ownership, restoration, encrypted DNS, captive-portal behavior, adblock interactions, and the explicitly unenforced DNS-bypass platform boundary;
 - numeric threat-intelligence firewall enforcement and hit attribution;
 - TLS inspection boundaries: explicit CONNECT proxy availability where implemented, but transparent/forwarded-device/QUIC features stored-unenforced on Windows/macOS;
+- packet-capture helper authentication and real elevated capture startup, including successful token-handshake cleanup and rejection of frame-header-first local clients; see `docs/capture-helper.md` for the protocol and its same-user security boundary;
 - tray icon/menu/quick-panel behavior, update-lists behavior, and desktop notifications;
 - upgrade, downgrade, reboot, crash, and uninstall recovery.
 

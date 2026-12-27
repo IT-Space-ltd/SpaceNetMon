@@ -1248,11 +1248,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         print_icon_report();
         return Ok(());
     }
-    if args.len() == 4 && args[1] == "--capture-helper" {
+    if args.len() == 5 && args[1] == "--capture-helper" {
         let port = args[2]
             .parse::<u16>()
             .map_err(|_| "invalid capture-helper port")?;
-        crate::capture::run_capture_helper(port, &args[3])?;
+        crate::capture::run_capture_helper(port, &args[3], &args[4])?;
         return Ok(());
     }
     notifier::initialize_platform_notifications();
