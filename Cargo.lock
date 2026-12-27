@@ -5218,6 +5218,7 @@ dependencies = [
  "widestring",
  "windows-service",
  "windows-sys 0.101.0",
+ "x509-parser",
 ]
 
 [[package]]

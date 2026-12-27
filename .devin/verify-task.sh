@@ -874,6 +874,16 @@ if [ "$ID" = "MAC00-fix01" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC00-fix02" ]; then
+    run_step cargo test -p snm-daemon tls::tests::generated_ca -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_tls_handshake_and_platform_validation_complete -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::tls12_upstream_valid_certificate_still_validates -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_platform_validation_rejects_wrong_hostname_certificate -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_platform_validation_rejects_expired_certificate -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::tls12_downgrade_does_not_bypass_hostname_validation -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "FW08" ]; then
     run_step bash -n ./.devin/gui-smoke-fw08-service-uninstall.sh || exit 1
     run_step cargo test -p snm-app --lib service_install::tests -- --test-threads=1 || exit 1
