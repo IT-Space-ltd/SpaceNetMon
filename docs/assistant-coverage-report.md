@@ -16,16 +16,17 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `f8eefce47dc051c3c27b093024e27555d6cf2b8acf7ea2ba404d9ee865c0db7b` |
 | `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
 | `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
+| `crates/snm-app/src/assistant/app_health.rs` | app-health evaluator wired by DT28b | `a67fd5494b0f2aa59ad1ac2f534ed3b7ea911ca770e44149454994c1c3ea4af1` |
 | `crates/snm-app/src/assistant/playbooks/mod.rs` | embedded inventory and retired-duplicate evaluation guard | `62642706f3d136b87f7c75ce7d7aea69fe0ad1f91676729fa78e226f6b1c159d` |
 | `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `7af1f505b1e6cecdedd2a68b79b707f5e6b36a643d2e184a4b0b82e9482bc636` |
 | `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `570fb590a3ef45463e137464e9cf496775a702893fd07b07d050e58d3145a8eb` |
-| `crates/snm-app/src/assistant/status_history.rs` | Store A status-history bound | `6dd82471e51f98a6dcdf91a2b4c1823774e0e64e47628fa4bf49fe3fc7196c2c` |
+| `crates/snm-app/src/assistant/status_history.rs` | Store A status-history bound | `d452af772241b8a718484a54c2a34dd2eb4e871f0fb693b37a1a0fcc58e0fcfc` |
 | `crates/snm-app/src/assistant/network_history.rs` | Store B network-history bound | `4fef92c835cf0fd29e54f5e38168cf6a1f4b58ccf3a6d88a398ed30b9c84b95e` |
 | `crates/snm-app/src/assistant/daily_counters.rs` | Store C daily-counter bounds | `c33347667aa538f4ced072758d5328bf94b6441c0b237e37f8b2a70f32aac9ef` |
 | `crates/snm-app/src/assistant/rolling_windows.rs` | in-memory rolling-window bounds | `9fec6a1aad9052bd2d4882069bafe41705da404c832aba6a54f5407f6b9db95b` |
 | `crates/snm-app/src/assistant/dns_detectors.rs` | pure DNS analysis helpers wired by the DT26b evaluator | `0fb8aa5a385eaa316389b0ad6311aca14c914030bd02155889c1f74093563a99` |
 | `crates/snm-app/src/assistant/network_device_detectors.rs` | pure network/device analysis helpers wired by the DT27b evaluator | `cb506dbbcfcc03da085d2e3d3fd16d881f1477a4f0cffadeee939946b100e272` |
-| `crates/snm-app/src/assistant/app_health_detectors.rs` | pure app-health analysis helpers with no evaluator wiring | `da6805820dba3766fc04c713068eb1a69d92eb21e12a488194ed0069b530f865` |
+| `crates/snm-app/src/assistant/app_health_detectors.rs` | pure app-health analysis helpers wired by the DT28b evaluator | `da6805820dba3766fc04c713068eb1a69d92eb21e12a488194ed0069b530f865` |
 | `crates/snm-app/src/assistant/protection_checklist.rs` | read-only protection-checklist projection with no evaluator wiring | `76da800f47a2890d1074bd09048810ba510a7e1d1a76f8c42f319486e094cba7` |
 
 ## Coverage summary
@@ -33,15 +34,15 @@ This closeout report is generated only from repository source data. It is a cove
 | Result | Count |
 |---|---:|
 | Embedded owner-approved cards | 179 |
-| Implemented deterministic evaluator kinds | 163 |
+| Implemented deterministic evaluator kinds | 169 |
 | Retired duplicate cards not evaluated | 2 |
 | Deferred cards with exact missing facts | 8 |
-| Batch-3 cards pending evaluator wiring | 6 |
-| Implemented-card coverage of the embedded inventory | 91.1% |
+| Batch-3 cards pending evaluator wiring | 0 |
+| Implemented-card coverage of the embedded inventory | 94.4% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Retired-duplicate means the owner retired the embedded card as a duplicate of an implemented batch-2 card; its approved bytes remain embedded, but the central playbook-reference guard refuses it as a finding kind, so normal evaluator construction cannot emit it. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
-The pure DNS helper source listed in the input digests is a wired DT26b dependency, while DNS card coverage is still determined only by the production evaluator source. The pure network/device helper source is likewise a wired DT27b dependency, while Network/Rules card coverage is still determined only by the production evaluator source. The pure app-health helper source remains reproducibility evidence only: no evaluator wiring uses it yet, so it contributes no finding kind, runtime fact, coverage row, SQLite row, or embedded card. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.
+The pure DNS helper source listed in the input digests is a wired DT26b dependency, while DNS card coverage is still determined only by the production evaluator source. The pure network/device helper source is likewise a wired DT27b dependency, while Network/Rules card coverage is still determined only by the production evaluator source. The pure app-health helper source is likewise a wired DT28b dependency, while Hygiene card coverage is still determined only by the production evaluator source. The protection-checklist projection is also not evaluator coverage even though the panel uses it: it only reclassifies already received firewall/adblock/TLS status into six read-only display rows and creates no fact, finding kind, coverage row, SQLite row, or embedded card.
 
 | Finding group | Implemented | Retired duplicates | Deferred | Pending wiring | Total |
 |---|---:|---:|---:|---:|---:|
@@ -53,9 +54,9 @@ The pure DNS helper source listed in the input digests is a wired DT26b dependen
 | Catalog | 5 | 0 | 0 | 0 | 5 |
 | Baseline | 2 | 0 | 0 | 0 | 2 |
 | Purpose | 3 | 0 | 0 | 0 | 3 |
-| Hygiene | 0 | 0 | 0 | 6 | 6 |
+| Hygiene | 6 | 0 | 0 | 0 | 6 |
 
-The Protocol group intentionally has zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. The Hygiene group contains the six DT25 batch-3 cards as pending wiring; they are not counted as implemented or deferred-with-missing-facts until DT28b evaluators ship. Protocol is not silently counted as either implemented or deferred playbook coverage, and its Settings checkbox remains an honest no-op until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.
+The Protocol group intentionally has zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. The Hygiene group contains the six DT25 batch-3 cards wired by DT28b. Protocol is not silently counted as either implemented or deferred playbook coverage, and its Settings checkbox remains an honest no-op until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.
 
 ## Retired duplicate cards
 
@@ -68,16 +69,10 @@ The owner canonical decision is retirement from the original card to the impleme
 
 ## Batch-3 cards pending evaluator wiring
 
-These owner-approved DT25 cards are embedded and byte-locked. PB-Y01 through PB-Y06 are wired by DT26b, and PB-K01 through PB-K04 plus PB-N26 through PB-N28 are wired by DT27b; those cards therefore appear as implemented rows rather than in this pending table. The remaining PB-H evaluators are intentionally not registered until DT28b. Pending rows are neither implemented coverage nor deferred because of missing facts.
+These owner-approved DT25 cards are embedded and byte-locked. PB-Y01 through PB-Y06 are wired by DT26b, PB-K01 through PB-K04 plus PB-N26 through PB-N28 are wired by DT27b, and PB-H01 through PB-H06 are wired by DT28b. No batch-3 card remains pending; any future pending row would be neither implemented coverage nor deferred because of missing facts.
 
 | Card | Title | Wiring row |
 |---|---|---|
-| PB-H01 | Traffic capture has a problem | DT28b |
-| PB-H02 | Location data is missing or old | DT28b |
-| PB-H03 | Application list is old | DT28b |
-| PB-H04 | Local data is nearly full | DT28b |
-| PB-H05 | Database check failed | DT28b |
-| PB-H06 | Low disk space | DT28b |
 
 ## Deferred cards and exact missing facts
 
@@ -92,7 +87,7 @@ These owner-approved DT25 cards are embedded and byte-locked. PB-Y01 through PB-
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the pre-DT26b implemented/deferred inventory was 150 implemented, 2 retired, and 8 deferred. DT26b added PB-Y01 through PB-Y06, and DT27b adds PB-K01 through PB-K04 plus PB-N26 through PB-N28, leaving the six PB-H batch-3 cards pending wiring.
+These are the 8 remaining original deferred cards inventoried in `docs/assistant-fact-report.md`; that report additionally explains possible future homes, owner decisions, and the two retired duplicates. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-R07/PB-R08/PB-R09/PB-D02 are implemented through DT19 Store A status history. PB-T05/PB-T06 are implemented through DT20 Store B network history. PB-T07 is implemented through the DT21 bounded in-memory rolling destination window. PB-D03, PB-T01, PB-T02, and PB-T10 are implemented through DT22 Store C exact UTC-day counters; PB-T04 remains deferred because no unthrottled per-attempt blocked-event origin is available to the app without forbidden daemon/IPC changes. PB-T09 is implemented through DT23 schema-verified cleartext port metadata plus existing local classification; PB-T12 is implemented through DT23 SX02 UTC-day history and exact feedback timestamps; PB-R14 is implemented through DT23 bounded review-worker filesystem metadata. PB-R16 remains deferred because the owner-required verified high-risk port list does not exist in rules_policy.rs. PB-T08 and PB-T11 are neither implemented nor deferred after DT24: they are retired duplicates of PB-T16 and PB-T23 respectively. The pre-DT24 owner forecast of 152 implemented, 2 retired, and 6 deferred is therefore not the verified source reality; exact evidence leaves PB-T04 and PB-R16 deferred, so the pre-DT26b implemented/deferred inventory was 150 implemented, 2 retired, and 8 deferred. DT26b added PB-Y01 through PB-Y06, DT27b added PB-K01 through PB-K04 plus PB-N26 through PB-N28, and DT28b added PB-H01 through PB-H06, leaving no batch-3 cards pending wiring.
 
 ## Runtime coverage data boundary
 
@@ -295,12 +290,12 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-N26 | Network | batch 3 | New open service on a known device | implemented | — |
 | PB-N27 | Rules | batch 3 | Rule points to an old address | implemented | — |
 | PB-N28 | Network | batch 3 | Device not seen for a long time | implemented | — |
-| PB-H01 | Hygiene | batch 3 | Traffic capture has a problem | pending-wiring | — |
-| PB-H02 | Hygiene | batch 3 | Location data is missing or old | pending-wiring | — |
-| PB-H03 | Hygiene | batch 3 | Application list is old | pending-wiring | — |
-| PB-H04 | Hygiene | batch 3 | Local data is nearly full | pending-wiring | — |
-| PB-H05 | Hygiene | batch 3 | Database check failed | pending-wiring | — |
-| PB-H06 | Hygiene | batch 3 | Low disk space | pending-wiring | — |
+| PB-H01 | Hygiene | batch 3 | Traffic capture has a problem | implemented | — |
+| PB-H02 | Hygiene | batch 3 | Location data is missing or old | implemented | — |
+| PB-H03 | Hygiene | batch 3 | Application list is old | implemented | — |
+| PB-H04 | Hygiene | batch 3 | Local data is nearly full | implemented | — |
+| PB-H05 | Hygiene | batch 3 | Database check failed | implemented | — |
+| PB-H06 | Hygiene | batch 3 | Low disk space | implemented | — |
 
 ## Interpretation limits
 

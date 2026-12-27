@@ -225,6 +225,13 @@ impl StatusHistorySnapshot {
         rows
     }
 
+    pub fn latest_integrity_check(&self, subject: &str) -> Option<&StatusHistoryRow> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|row| row.source == StatusHistorySource::IntegrityCheck && row.subject == subject)
+    }
+
     pub fn list_update_state(&self, list_id: u32) -> Option<ListUpdateHistoryState> {
         let subject = list_id.to_string();
         let rows = self
@@ -496,6 +503,36 @@ pub fn flush_status_history(db: &Db, now_ms: i64) -> rusqlite::Result<usize> {
 pub fn flush_status_history_now(db: &Db, now_ms: i64) -> rusqlite::Result<usize> {
     let mut state = memory(db).lock();
     flush_locked(db, &mut state, now_ms, true)
+}
+
+/// Records one completed integrity-check run. Unlike continuous protection
+/// states, a weekly observation must advance its timestamp even when the same
+/// pass/fail state repeats; otherwise the cadence would immediately look due
+/// again. The caller controls the cadence and flushes this bounded row in the
+/// same review-worker transaction path.
+pub fn record_integrity_check_result(
+    db: &Db,
+    now_ms: i64,
+    result: super::app_health_detectors::IntegrityCheckResult,
+) -> rusqlite::Result<bool> {
+    let mut state = memory(db).lock();
+    ensure_loaded(db, &mut state)?;
+    let row = StatusHistoryRow {
+        ts_ms: now_ms,
+        source: StatusHistorySource::IntegrityCheck,
+        subject: "app".to_string(),
+        state: match result {
+            super::app_health_detectors::IntegrityCheckResult::Pass => StatusHistoryState::Ok,
+            super::app_health_detectors::IntegrityCheckResult::Fail => StatusHistoryState::Fail,
+        },
+        reason_code: StatusReasonCode::QuickCheck,
+        detail_int: None,
+    };
+    if !valid_subject(&row.subject) {
+        return Ok(false);
+    }
+    state.pending.push(row);
+    Ok(true)
 }
 
 pub fn status_history_snapshot(db: &Db) -> rusqlite::Result<StatusHistorySnapshot> {

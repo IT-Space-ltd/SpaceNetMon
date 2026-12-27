@@ -1,4 +1,5 @@
 pub mod adjust;
+pub mod app_health;
 pub mod app_health_detectors;
 pub mod baseline;
 pub mod baseline_purpose;

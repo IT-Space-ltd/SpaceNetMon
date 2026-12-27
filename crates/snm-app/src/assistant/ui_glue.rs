@@ -1,3 +1,4 @@
+use super::app_health::{AppHealthEvalContext, evaluate_app_health};
 use super::baseline_purpose::{BaselinePurposeEvalContext, evaluate_baseline_purpose};
 use super::catalog::{CatalogEvalContext, evaluate_catalog};
 use super::evidence::{evidence_lines_for_card, present_evidence};
@@ -27,6 +28,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use snm_core::{AdblockStatus, DaemonStatus, FirewallDaemonStatus, TlsInspectionStatus};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -54,6 +56,24 @@ impl AssistantReviewTrigger {
             Self::Manual => "manual re-run",
         }
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AssistantAppHealthRequest {
+    /// Terminal capture availability and counter evidence copied from the
+    /// already-running capture worker state.
+    pub capture: super::facts::CaptureHealthEvidence,
+    /// GeoIP database path selected by the offline resolver, with the first
+    /// existing candidate as explicit not-missing evidence when a corrupt file
+    /// prevented loading. Metadata is read later on the review worker, never
+    /// through a new polling path.
+    pub geoip_database_path: Option<PathBuf>,
+    /// Active LAN scan evidence used only to suppress the weekly integrity
+    /// cadence while scan work is in progress.
+    pub scan_in_progress: bool,
+    /// Scorecard work is not a scan, but treating it as busy keeps quick_check
+    /// out of the only owner-visible busy scoring window.
+    pub scorecard_in_progress: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +112,11 @@ pub struct AssistantReviewRequest {
     /// Bounded offline catalog DNS/process metadata and the shared catalog
     /// domain-suffix comparison index. None means catalog evidence is unavailable.
     pub catalog_dns_metadata: Option<super::facts::CatalogDnsMetadataBatch>,
+    /// App-owned capture/database/data accounting evidence and busy-state
+    /// inputs for the existing worker's bounded weekly integrity cadence.
+    /// `None` means the caller could not establish this source; H-cards remain
+    /// unavailable and the integrity cadence does not guess idleness.
+    pub app_health: Option<AssistantAppHealthRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -420,13 +445,39 @@ fn run_review_with_uptime(
     if let Err(error) = super::status_history::flush_status_history(db, started_unix_ms) {
         errors.push(format!("could not flush assistant status history: {error}"));
     }
-    let status_history = match super::status_history::status_history_snapshot(db) {
+    let mut status_history = match super::status_history::status_history_snapshot(db) {
         Ok(snapshot) => Some(snapshot),
         Err(error) => {
             errors.push(format!("could not load assistant status history: {error}"));
             None
         }
     };
+    if let (Some(history), Some(app_health_request)) =
+        (status_history.as_ref(), request.app_health.as_ref())
+    {
+        let app_idle =
+            !app_health_request.scan_in_progress && !app_health_request.scorecard_in_progress;
+        match super::app_health::perform_due_integrity_check(
+            db,
+            matches!(request.trigger, AssistantReviewTrigger::Startup),
+            app_idle,
+            history,
+            started_unix_ms,
+        ) {
+            Ok(true) => match super::status_history::status_history_snapshot(db) {
+                Ok(snapshot) => status_history = Some(snapshot),
+                Err(error) => {
+                    errors.push(format!(
+                        "could not reload assistant status history after integrity check: {error}"
+                    ));
+                }
+            },
+            Ok(false) => {}
+            Err(error) => errors.push(format!(
+                "could not record assistant database integrity check: {error}"
+            )),
+        }
+    }
     let network_history =
         match super::network_history::network_history_snapshot_for_apps(db, &baseline_app_keys) {
             Ok(mut snapshot) => {
@@ -502,6 +553,27 @@ fn run_review_with_uptime(
         .firewall_status
         .as_ref()
         .map(|status| super::program_files::check_rule_program_paths(&status.rules));
+    let app_health_input = request.app_health.as_ref().map(|app_health_request| {
+        let assistant_used_bytes = match store::assistant_logical_size_bytes(db) {
+            Ok(bytes) => Some(bytes),
+            Err(error) => {
+                errors.push(format!(
+                    "could not calculate assistant logical data size: {error}"
+                ));
+                None
+            }
+        };
+        super::facts::AppHealthReviewInput {
+            capture: app_health_request.capture,
+            geoip_database_file: super::app_health::file_timestamp_evidence(
+                app_health_request.geoip_database_path.as_deref(),
+            ),
+            catalog_build: Some(crate::catalog::primary_catalog_build_date_evidence()),
+            assistant_used_bytes,
+            assistant_limit_bytes: Some(store::ASSISTANT_DATA_SIZE_LIMIT_BYTES),
+            data_dir_free_bytes: super::app_health::data_folder_free_bytes(),
+        }
+    });
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -524,6 +596,7 @@ fn run_review_with_uptime(
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
             ),
+            app_health: app_health_input.as_ref(),
         },
         collected_at,
     );
@@ -587,10 +660,18 @@ fn run_review_with_uptime(
             baseline_hours: baseline_hours.as_ref(),
         },
     );
+    let app_health = evaluate_app_health(
+        &snapshot,
+        AppHealthEvalContext {
+            prior_first_seen: Some(&prior_first_seen),
+            sensitivity,
+        },
+    );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
     findings.extend(catalog.findings);
     findings.extend(baseline_purpose.findings);
+    findings.extend(app_health.findings);
     // Finding-group checkboxes and the Low-sensitivity informational rule
     // filter evaluator emission only. Filtered kinds are not emitted at all:
     // they persist no first-seen state and record no coverage, exactly as if
@@ -762,6 +843,7 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::CatalogPurpose => Some("domain-purpose catalog"),
         FactSource::CatalogPortMetadata => Some("catalog port metadata"),
         FactSource::CatalogDnsMetadata => Some("catalog DNS metadata"),
+        FactSource::AppHealth => Some("app health status"),
         FactSource::TlsInspectionStatus
         | FactSource::DaemonStatus
         | FactSource::DaemonAudit
@@ -1514,6 +1596,7 @@ mod tests {
             rolling_windows: None,
             catalog_port_metadata: None,
             catalog_dns_metadata: None,
+            app_health: None,
         }
     }
 
@@ -1640,6 +1723,7 @@ mod tests {
             rolling_windows: None,
             catalog_port_metadata: None,
             catalog_dns_metadata: None,
+            app_health: None,
         }
     }
 
@@ -2219,6 +2303,10 @@ mod tests {
         assert_eq!(
             user_visible_source_label(FactSource::TlsInspectionStatus),
             None
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::AppHealth),
+            Some("app health status")
         );
     }
 
@@ -4303,6 +4391,159 @@ mod tests {
             store::finding_first_seen_map(&disabled_db)
                 .expect("first-seen state loads")
                 .is_empty()
+        );
+    }
+
+    fn dt28b_app_health_request(trigger: AssistantReviewTrigger) -> AssistantReviewRequest {
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        request.trigger = trigger;
+        request.app_health = Some(AssistantAppHealthRequest {
+            capture: super::super::facts::CaptureHealthEvidence {
+                capture_available: Some(true),
+                kernel_dropped_packets: Some(0),
+                interface_dropped_packets: Some(0),
+            },
+            geoip_database_path: None,
+            scan_in_progress: false,
+            scorecard_in_progress: false,
+        });
+        request
+    }
+
+    fn integrity_check_row_count(db: &Db) -> i64 {
+        db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM assistant_status_history
+                 WHERE source='integrity_check' AND subject='app'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .expect("integrity row count loads")
+    }
+
+    #[test]
+    fn dt28b_h01_h02_render_dismissal_and_hygiene_exceptions_are_honoured() {
+        let request = dt28b_app_health_request(AssistantReviewTrigger::Manual);
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-H02|"))
+            .expect("H02 missing-GeoIP finding renders");
+        assert_eq!(view.title, "Location data is missing or old");
+        assert_eq!(view.plain_words, "The location database is missing.");
+        assert_eq!(view.app_mute_key, None);
+        assert_eq!(view.adjusts.len(), 1);
+        assert_eq!(
+            view.adjusts[0].prefill.get("group").map(String::as_str),
+            Some("Hygiene")
+        );
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible H02 key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("H02 dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "H02 exact dismissal is honoured"
+        );
+
+        let hygiene_db = Db::open_in_memory().expect("hygiene database opens");
+        super::super::settings::set_finding_group_enabled(
+            &hygiene_db,
+            super::super::settings::AssistantFindingGroup::Hygiene,
+            false,
+        );
+        let grouped = run_review(&hygiene_db, &request);
+        assert!(
+            !grouped
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-H02|")),
+            "H02 remains controlled by the Hygiene group"
+        );
+
+        let mut capture_request = dt28b_app_health_request(AssistantReviewTrigger::Manual);
+        if let Some(app_health) = capture_request.app_health.as_mut() {
+            app_health.capture.capture_available = Some(false);
+        }
+        let always_db = Db::open_in_memory().expect("always-shown database opens");
+        super::super::settings::set_finding_group_enabled(
+            &always_db,
+            super::super::settings::AssistantFindingGroup::Hygiene,
+            false,
+        );
+        let always = run_review(&always_db, &capture_request);
+        let h01 = always
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-H01|"))
+            .expect("H01 is always shown even with Hygiene off");
+        assert_eq!(
+            h01.plain_words,
+            "The app cannot see all network traffic. Packet capture is not available."
+        );
+    }
+
+    #[test]
+    fn dt28b_review_worker_integrity_check_is_event_idle_and_weekly() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut request = dt28b_app_health_request(AssistantReviewTrigger::Startup);
+        let startup = run_review(&db, &request);
+        assert!(
+            startup.errors.is_empty(),
+            "startup review errors: {:?}",
+            startup.errors
+        );
+        assert_eq!(integrity_check_row_count(&db), 0, "startup never checks");
+
+        request.trigger = AssistantReviewTrigger::Manual;
+        let first = run_review(&db, &request);
+        assert!(
+            first.errors.is_empty(),
+            "manual review errors: {:?}",
+            first.errors
+        );
+        assert_eq!(integrity_check_row_count(&db), 1, "idle event checks once");
+        let second = run_review(&db, &request);
+        assert_eq!(
+            integrity_check_row_count(&db),
+            1,
+            "the fresh pass row suppresses another check"
+        );
+        assert!(
+            second.errors.is_empty(),
+            "second review errors: {:?}",
+            second.errors
+        );
+
+        let busy_db = Db::open_in_memory().expect("busy database opens");
+        let mut busy_request = dt28b_app_health_request(AssistantReviewTrigger::Manual);
+        if let Some(app_health) = busy_request.app_health.as_mut() {
+            app_health.scan_in_progress = true;
+        }
+        let busy = run_review(&busy_db, &busy_request);
+        assert_eq!(
+            integrity_check_row_count(&busy_db),
+            0,
+            "an active scan suppresses the check"
+        );
+        assert!(
+            busy.errors.is_empty(),
+            "busy review errors: {:?}",
+            busy.errors
         );
     }
 

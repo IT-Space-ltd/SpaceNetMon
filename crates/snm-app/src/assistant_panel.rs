@@ -206,6 +206,22 @@ pub(crate) fn assistant_review_request(
         scorecard_items.as_deref(),
     );
     let catalog_dns_metadata = catalog_dns_metadata_for_review(state, adblock_status.as_ref());
+    let capture = {
+        let capture = state
+            .capture_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assistant::facts::CaptureHealthEvidence {
+            capture_available: capture.capture_active,
+            kernel_dropped_packets: capture
+                .kernel_stats_available
+                .then_some(capture.kernel_dropped),
+            interface_dropped_packets: capture
+                .kernel_stats_available
+                .then_some(capture.kernel_interface_dropped),
+        }
+    };
+    let scan_in_progress = state.lan_discovery.status().running;
     assistant::ui_glue::AssistantReviewRequest {
         trigger,
         firewall_status,
@@ -232,6 +248,16 @@ pub(crate) fn assistant_review_request(
         )),
         catalog_port_metadata,
         catalog_dns_metadata,
+        app_health: Some(assistant::ui_glue::AssistantAppHealthRequest {
+            capture,
+            geoip_database_path: state
+                .geo
+                .country_database_path()
+                .map(std::path::Path::to_path_buf)
+                .or_else(crate::geo::default_country_database_path),
+            scan_in_progress,
+            scorecard_in_progress: state.scorecard_in_flight,
+        }),
     }
 }
 

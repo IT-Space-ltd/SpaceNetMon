@@ -3,11 +3,18 @@ use flate2::read::GzDecoder;
 use maxminddb::{Reader, geoip2, path};
 use std::io::{Read, Write};
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+const COUNTRY_DATABASE_NAMES: [&str; 3] = [
+    "dbip-country-lite.mmdb",
+    "GeoLite2-Country.mmdb",
+    "country.mmdb",
+];
 
 pub struct GeoResolver {
     country: Option<GeoReader>,
     asn: Option<GeoReader>,
+    country_path: Option<PathBuf>,
 }
 
 enum GeoReader {
@@ -65,24 +72,23 @@ impl GeoResolver {
         Self {
             country: None,
             asn: None,
+            country_path: None,
         }
     }
 
     pub fn load_default() -> Self {
         let dir = geo_dir();
+        let (country, country_path) = open_first(&dir, &COUNTRY_DATABASE_NAMES)
+            .map_or((None, None), |(reader, path)| (Some(reader), Some(path)));
+        let (asn, _) = open_first(
+            &dir,
+            &["dbip-asn-lite.mmdb", "GeoLite2-ASN.mmdb", "asn.mmdb"],
+        )
+        .map_or((None, None), |(reader, path)| (Some(reader), Some(path)));
         Self {
-            country: open_first(
-                &dir,
-                &[
-                    "dbip-country-lite.mmdb",
-                    "GeoLite2-Country.mmdb",
-                    "country.mmdb",
-                ],
-            ),
-            asn: open_first(
-                &dir,
-                &["dbip-asn-lite.mmdb", "GeoLite2-ASN.mmdb", "asn.mmdb"],
-            ),
+            country,
+            asn,
+            country_path,
         }
     }
 
@@ -96,6 +102,13 @@ impl GeoResolver {
 
     pub fn asn_available(&self) -> bool {
         self.asn.is_some()
+    }
+
+    /// Path of the country database selected by the existing loader. Review
+    /// code uses this only for metadata; lookups still use the already-open
+    /// resolver and no additional database scan is started.
+    pub fn country_database_path(&self) -> Option<&Path> {
+        self.country_path.as_deref()
     }
 
     /// Borrows the MMDB country code without allocating. This is used by the
@@ -148,11 +161,22 @@ fn open_reader(path: PathBuf) -> Option<GeoReader> {
     Reader::open_readfile(path).ok().map(GeoReader::Heap)
 }
 
-fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<GeoReader> {
+fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<(GeoReader, PathBuf)> {
     names
         .iter()
         .map(|name| dir.join(name))
-        .find_map(open_reader)
+        .find_map(|path| open_reader(path.clone()).map(|reader| (reader, path)))
+}
+
+/// First existing country-database candidate in the same priority order used
+/// by the loader. Review metadata uses this as an explicit not-missing fallback
+/// when a corrupt candidate prevented the resolver from opening a database.
+pub fn default_country_database_path() -> Option<PathBuf> {
+    let dir = geo_dir();
+    COUNTRY_DATABASE_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.exists())
 }
 
 pub fn geo_dir() -> PathBuf {

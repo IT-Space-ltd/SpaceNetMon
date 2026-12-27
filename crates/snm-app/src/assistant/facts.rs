@@ -1,4 +1,5 @@
 use super::{AssistantTypeError, validate_lower_key};
+use crate::catalog::CatalogBuildDateEvidence;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snm_core::{
@@ -99,6 +100,9 @@ pub enum FactSource {
     LiveConnections,
     /// Local reverse-DNS cache keys loaded read-only by the review worker.
     DnsCache,
+    /// App-owned capture/database/data accounting evidence collected on the
+    /// existing review worker without a new timer or thread.
+    AppHealth,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,6 +482,43 @@ pub struct CatalogDnsMetadataBatch {
     pub lookalike_services: Arc<super::dns_detectors::DnsLookAlikeServiceIndex>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptureHealthEvidence {
+    /// Explicit terminal capture availability. `None` means startup or a
+    /// permission prompt is still pending, so PB-H01 remains silent rather
+    /// than guessing failure from a transient state.
+    pub capture_available: Option<bool>,
+    /// Some only when the live capture API actually reported kernel stats.
+    pub kernel_dropped_packets: Option<u64>,
+    pub interface_dropped_packets: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimestampEvidence {
+    Missing,
+    Present { timestamp_unix_ms: i64 },
+    Unavailable,
+}
+
+impl Default for TimestampEvidence {
+    fn default() -> Self {
+        Self::Missing
+    }
+}
+
+/// Production evidence for the PB-H01..PB-H06 evaluator. The caller fills it
+/// before fact projection; the collector itself never opens capture handles,
+/// rebuilds catalogs, queries filesystems, or starts extra background work.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AppHealthReviewInput {
+    pub capture: CaptureHealthEvidence,
+    pub geoip_database_file: TimestampEvidence,
+    pub catalog_build: Option<CatalogBuildDateEvidence>,
+    pub assistant_used_bytes: Option<u64>,
+    pub assistant_limit_bytes: Option<u64>,
+    pub data_dir_free_bytes: Option<u64>,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FactCollectorInput<'a> {
     pub firewall_status: Option<&'a FirewallDaemonStatus>,
@@ -518,6 +559,8 @@ pub struct FactCollectorInput<'a> {
     pub dns_cache_ips: Option<&'a BTreeSet<String>>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
     pub app_uptime_ms: Option<u64>,
+    /// App-health production evidence gathered by the existing review request.
+    pub app_health: Option<&'a AppHealthReviewInput>,
 }
 
 impl FactCollectorInput<'_> {
@@ -539,6 +582,7 @@ impl FactCollectorInput<'_> {
             && self.scorecard_marks.is_none()
             && self.live_connections.is_none()
             && self.dns_cache_ips.is_none()
+            && self.app_health.is_none()
     }
 }
 
@@ -709,8 +753,134 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         unavailable_sources.push(FactSource::RollingWindows);
     }
 
+    if let Some(app_health) = input.app_health {
+        collect_app_health_facts(app_health, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::AppHealth);
+    }
+
     unavailable_sources.push(FactSource::DaemonAudit);
     FactSnapshot::new(collected_at, facts, unavailable_sources)
+}
+
+fn collect_app_health_facts(
+    input: &AppHealthReviewInput,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    if let Some(capture_available) = input.capture.capture_available {
+        push_singleton(
+            facts,
+            "app_health",
+            "capture_available",
+            boolean(capture_available),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+    if let Some(dropped_packets) = input.capture.kernel_dropped_packets {
+        push_singleton(
+            facts,
+            "app_health",
+            "kernel_dropped_packets",
+            integer(dropped_packets),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+    if let Some(dropped_packets) = input.capture.interface_dropped_packets {
+        push_singleton(
+            facts,
+            "app_health",
+            "interface_dropped_packets",
+            integer(dropped_packets),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+
+    let geoip_state = match input.geoip_database_file {
+        TimestampEvidence::Missing => "missing",
+        TimestampEvidence::Present { .. } => "present",
+        TimestampEvidence::Unavailable => "unavailable",
+    };
+    push_singleton(
+        facts,
+        "app_health",
+        "geoip_file_state",
+        text(geoip_state),
+        FactSource::AppHealth,
+        observed_at,
+    );
+    if let TimestampEvidence::Present { timestamp_unix_ms } = input.geoip_database_file {
+        push_singleton(
+            facts,
+            "app_health",
+            "geoip_file_timestamp",
+            FactValue::TimestampUnixMs(timestamp_unix_ms),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+
+    if let Some(catalog_build) = input.catalog_build {
+        let (state, timestamp_unix_ms) = match catalog_build {
+            CatalogBuildDateEvidence::Missing => ("missing", None),
+            CatalogBuildDateEvidence::Unavailable => ("unavailable", None),
+            CatalogBuildDateEvidence::Present { timestamp_unix_ms } => {
+                ("present", Some(timestamp_unix_ms))
+            }
+        };
+        push_singleton(
+            facts,
+            "app_health",
+            "catalog_build_state",
+            text(state),
+            FactSource::AppHealth,
+            observed_at,
+        );
+        if let Some(timestamp_unix_ms) = timestamp_unix_ms {
+            push_singleton(
+                facts,
+                "app_health",
+                "catalog_build_timestamp",
+                FactValue::TimestampUnixMs(timestamp_unix_ms),
+                FactSource::AppHealth,
+                observed_at,
+            );
+        }
+    }
+
+    if let Some(used_bytes) = input.assistant_used_bytes {
+        push_singleton(
+            facts,
+            "app_health",
+            "assistant_used_bytes",
+            integer(used_bytes),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+    if let Some(limit_bytes) = input.assistant_limit_bytes {
+        push_singleton(
+            facts,
+            "app_health",
+            "assistant_limit_bytes",
+            integer(limit_bytes),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
+    if let Some(free_bytes) = input.data_dir_free_bytes {
+        push_singleton(
+            facts,
+            "app_health",
+            "data_dir_free_bytes",
+            integer(free_bytes),
+            FactSource::AppHealth,
+            observed_at,
+        );
+    }
 }
 
 fn rule_action_text(action: RuleAction) -> &'static str {
@@ -2094,6 +2264,23 @@ fn collect_status_history_facts(
         }
     }
 
+    if let Some(row) = history.latest_integrity_check("app") {
+        push_exact_fact(
+            facts,
+            "status.integrity_check.state",
+            FactValue::Text(row.state.as_str().to_string()),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+        push_exact_fact(
+            facts,
+            "status.integrity_check.checked_at_ms",
+            FactValue::TimestampUnixMs(row.ts_ms),
+            FactSource::StatusHistory,
+            observed_at,
+        );
+    }
+
     push_exact_fact(
         facts,
         "status.app.startup_grace",
@@ -3463,6 +3650,7 @@ mod tests {
                 FactSource::ScorecardFeedback,
                 FactSource::LiveConnections,
                 FactSource::DnsCache,
+                FactSource::AppHealth,
             ]
         );
         const {

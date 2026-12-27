@@ -206,9 +206,11 @@ pub fn informational_hidden_at_low_sensitivity(kind: &str) -> bool {
 }
 
 /// Pure emission decision for one finding kind: the finding group must be
-/// enabled, and Low sensitivity hides the approved informational cards. This
-/// filters evaluator emission/display only; it never changes facts, severity
-/// ordering, enforcement, or card wording.
+/// enabled, and Low sensitivity hides the approved informational cards. The
+/// owner-approved PB-H01/PB-H05/PB-H06 cards explicitly say they are always
+/// shown whatever the Hygiene setting is, so they bypass only that group gate;
+/// sensitivity, dismissal, mute, enforcement, facts, ordering, and card wording
+/// are unchanged. This filters evaluator emission/display only.
 pub fn emission_allows_kind(
     sensitivity_value: AssistantSensitivity,
     group_enabled: impl Fn(AssistantFindingGroup) -> bool,
@@ -218,6 +220,9 @@ pub fn emission_allows_kind(
         && informational_hidden_at_low_sensitivity(kind)
     {
         return false;
+    }
+    if matches!(kind, "PB-H01" | "PB-H05" | "PB-H06") {
+        return true;
     }
     match AssistantFindingGroup::for_playbook_id(kind) {
         Some(group) => group_enabled(group),
@@ -399,6 +404,19 @@ mod tests {
             all_on,
             "PB-C03"
         ));
+        let hygiene_off = |group: AssistantFindingGroup| group != AssistantFindingGroup::Hygiene;
+        for always_shown in ["PB-H01", "PB-H05", "PB-H06"] {
+            assert!(
+                emission_allows_kind(AssistantSensitivity::Normal, hygiene_off, always_shown),
+                "{always_shown} bypasses only the Hygiene group gate"
+            );
+        }
+        for grouped in ["PB-H02", "PB-H03", "PB-H04"] {
+            assert!(
+                !emission_allows_kind(AssistantSensitivity::Normal, hygiene_off, grouped),
+                "{grouped} remains controlled by the Hygiene setting"
+            );
+        }
     }
 
     #[test]

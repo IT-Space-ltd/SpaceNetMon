@@ -330,7 +330,7 @@ repeat_text = ', '.join(
 ) or 'unavailable'
 print(
     'first populated panel visible {visible} ms/content {content} ms; repeat opens {repeat}; '
-    'manual review coverage-write {write} s/UI-result {ui} s; '
+    'manual review coverage-write {write} s/UI-result {ui} s from click including throttle queue; '
     'paused means closed {closed_cpu}% CPU/{closed_events} events/s versus open {open_cpu}% CPU/{open_events} events/s; '
     'logical assistant content {logical} bytes of {limit}; physical SQLite {physical} bytes; '
     'coverage {observations} observations across {kinds} kinds; binary {binary_size} bytes sha256 {binary_sha}'.format(

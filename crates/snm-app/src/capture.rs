@@ -548,6 +548,10 @@ struct TcpFlowState {
 
 pub struct CaptureState {
     pub status: String,
+    /// Explicit capture availability evidence for review wiring. `None` means
+    /// startup or an in-progress permission prompt has not produced a terminal
+    /// availability answer yet; it is never treated as a positive failure.
+    pub capture_active: Option<bool>,
     pub library_version: String,
     pub devices: Vec<String>,
     pub packets: u64,
@@ -576,6 +580,7 @@ impl Default for CaptureState {
     fn default() -> Self {
         Self {
             status: String::new(),
+            capture_active: None,
             library_version: String::new(),
             devices: Vec::new(),
             packets: 0,
@@ -624,8 +629,10 @@ fn capture_lru_entry<'a, V: Default>(cache: &'a mut LruCache<String, V>, key: &s
     cache.get_mut(key).expect("capture cache entry inserted")
 }
 
-fn set_status(state: &SharedCaptureState, status: impl Into<String>) {
-    lock_state(state).status = status.into();
+fn set_status(state: &SharedCaptureState, status: impl Into<String>, capture_active: Option<bool>) {
+    let mut guard = lock_state(state);
+    guard.status = status.into();
+    guard.capture_active = capture_active;
 }
 
 pub fn update_socket_map(state: &SharedCaptureState, rows: &HashMap<String, Connection>) {
@@ -842,6 +849,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 "Capture disabled in Settings — socket-table monitoring remains active",
+                Some(false),
             );
             control.wait_for_capture_change(revision, None);
             continue;
@@ -849,7 +857,11 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         let library = match PcapLibrary::load() {
             Ok(library) => library,
             Err(error) => {
-                set_status(&state, format!("Capture unavailable — {error}"));
+                set_status(
+                    &state,
+                    format!("Capture unavailable — {error}"),
+                    Some(false),
+                );
                 control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
                 continue;
             }
@@ -866,6 +878,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 "Capture disabled because no interfaces are selected",
+                Some(false),
             );
             control.wait_for_capture_change(revision, None);
             continue;
@@ -879,6 +892,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                     "Capture waiting — no capture device matches '{}'",
                     selection.replace('\n', ", ")
                 ),
+                Some(false),
             );
             control.wait_for_capture_change(revision, Some(Duration::from_secs(3)));
             continue;
@@ -909,6 +923,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                             format!(
                                 "Capture permission not granted — {error}. Turn capture off and on to try again."
                             ),
+                            Some(false),
                         );
                         control.wait_for_capture_change(revision, Some(Duration::from_secs(2)));
                         continue;
@@ -923,6 +938,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 format!("Capture permission unavailable — {detail}. {guidance}"),
+                Some(false),
             );
             control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
             continue;
@@ -937,6 +953,11 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 guard.devices.join(", "),
                 guard.wait_mode
             );
+            guard.capture_active = Some(true);
+            guard.kernel_stats_available = false;
+            guard.kernel_received = 0;
+            guard.kernel_dropped = 0;
+            guard.kernel_interface_dropped = 0;
         }
 
         while control
@@ -973,7 +994,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                         hit_fairness_bound |= outcome.hit_fairness_bound;
                     }
                     Err(error) => {
-                        set_status(&state, format!("Capture restarting — {error}"));
+                        set_status(&state, format!("Capture restarting — {error}"), None);
                         reopen = true;
                     }
                 }
@@ -1263,6 +1284,7 @@ fn run_privileged_capture(
     set_status(
         &state,
         "Waiting for the operating-system capture-permission prompt…",
+        None,
     );
 
     let started = Instant::now();
@@ -1311,6 +1333,7 @@ fn run_privileged_capture(
             "Capture active through the operating-system privileged helper on {}",
             devices.join(", ")
         ),
+        Some(true),
     );
 
     while control.capture_enabled.load(Ordering::Relaxed)

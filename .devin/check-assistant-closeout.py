@@ -202,7 +202,7 @@ for relative, needle_text in [
     ("README.md", "docs/assistant-coverage-report.md"),
     ("README.md", "docs/assistant-budgets.md"),
     ("README.md", "docs/assistant-dependencies.md"),
-    ("REQUIREMENTS.md", "exactly 179 embedded owner-approved cards, 163 implemented deterministic evaluator kinds, 2 retired duplicates, 6 batch-3 cards pending evaluator wiring, and the 8 original cards still deferred"),
+    ("REQUIREMENTS.md", "exactly 179 embedded owner-approved cards, 169 implemented deterministic evaluator kinds, 2 retired duplicates, no batch-3 cards pending evaluator wiring, and the 8 original cards still deferred"),
     ("docs/assistant.md", "docs/assistant-coverage-report.md"),
     ("docs/assistant.md", "docs/assistant-budgets.md"),
     ("HANDOVER.md", "AI16 is complete and externally verified"),
@@ -213,7 +213,7 @@ for relative, needle_text in [
 
 help_source = (ROOT / "crates/snm-app/src/help_format.rs").read_text(encoding="utf-8")
 for needle_text in [
-    "179 embedded owner-approved cards: 163 implemented deterministic kinds, 2 retired duplicates, 6 batch-3 cards pending evaluator wiring, and 8 original cards still deferred",
+    "179 embedded owner-approved cards: 169 implemented deterministic kinds, 2 retired duplicates, no batch-3 cards pending evaluator wiring, and 8 original cards still deferred",
     "docs/assistant-budgets.md records exact numbers",
 ]:
     if needle_text not in help_source:

@@ -83,6 +83,14 @@ pub const PARALLEL_CONNECTIONS_THRESHOLD: i64 = 100;
 pub const NO_RECORDED_NAME_DISTINCT_THRESHOLD: i64 = 5;
 pub const DEVICE_NOT_SEEN_THRESHOLD_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+pub const GEOIP_DATABASE_OLDER_THAN_MS: i64 = 180 * 24 * 60 * 60 * 1000;
+pub const CATALOG_BUILD_OLDER_THAN_MS: i64 = 180 * 24 * 60 * 60 * 1000;
+pub const ASSISTANT_DATA_NEAR_LIMIT_PERCENT: i64 = 90;
+/// Owner-visible 500 MB free-space floor. MB is decimal here, unlike the
+/// separate explicit 10 MiB Assistant logical-content bound.
+pub const LOW_DISK_SPACE_THRESHOLD_BYTES: i64 = 500_000_000;
+pub const INTEGRITY_CHECK_INTERVAL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
 pub const NETWORK_HISTORY_MIN_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const NEW_APP_FIRST_USE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 pub const APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -201,5 +209,14 @@ mod tests {
         assert_eq!(PARALLEL_CONNECTIONS_THRESHOLD, 100);
         assert_eq!(NO_RECORDED_NAME_DISTINCT_THRESHOLD, 5);
         assert_eq!(DEVICE_NOT_SEEN_THRESHOLD_MS, 30 * 24 * 60 * 60 * 1000);
+    }
+
+    #[test]
+    fn dt28b_app_health_defaults_are_centralized() {
+        assert_eq!(GEOIP_DATABASE_OLDER_THAN_MS, 180 * 24 * 60 * 60 * 1000);
+        assert_eq!(CATALOG_BUILD_OLDER_THAN_MS, 180 * 24 * 60 * 60 * 1000);
+        assert_eq!(ASSISTANT_DATA_NEAR_LIMIT_PERCENT, 90);
+        assert_eq!(LOW_DISK_SPACE_THRESHOLD_BYTES, 500_000_000);
+        assert_eq!(INTEGRITY_CHECK_INTERVAL_MS, 7 * 24 * 60 * 60 * 1000);
     }
 }

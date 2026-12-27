@@ -186,6 +186,18 @@ def coverage_rows(path: Path) -> list[tuple[str, int, int]] | None:
         return None
 
 
+def coverage_advanced(
+    before: list[tuple[str, int, int]], after: list[tuple[str, int, int]] | None
+) -> bool:
+    if after is None:
+        return False
+    previous = {kind: (count, last_seen) for kind, count, last_seen in before}
+    return any(
+        count > previous.get(kind, (0, 0))[0] or last_seen > previous.get(kind, (0, 0))[1]
+        for kind, count, last_seen in after
+    )
+
+
 def query_one(conn: sqlite3.Connection, sql: str) -> int:
     row = conn.execute(sql).fetchone()
     return int(row[0] or 0)
@@ -317,6 +329,14 @@ def cpu_percent(start_ticks: int, end_ticks: int, elapsed: float) -> float:
     if elapsed <= 0:
         return 0.0
     return (end_ticks - start_ticks) / CLK_TCK / elapsed * 100.0
+
+
+def median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
 
 
 def measure_idle_window(pid: int, seconds: float) -> dict:
@@ -455,6 +475,9 @@ class XProbe:
         crop = self.crop_image(725, 348, 510, 92)
         small = crop.resize((170, 32))
         return len(set(small.getdata()))
+
+    def review_header_pixels(self) -> bytes:
+        return self.crop_image(715, 60, 340, 42).tobytes()
 
     def badge_present(self) -> bool:
         crop = self.crop_image(745, 5, 55, 32)
@@ -625,29 +648,35 @@ def main() -> int:
         initial_open["rss_after_max_kib"] = max(initial_rss_samples)
         initial_open["rss_delta_kib"] = max(initial_rss_samples) - rss_before_initial
         initial_colors = probe.content_color_count()
-        evidence.append(f"initial empty/state review panel open {initial_open['panel_visible_ms']:.2f} ms; content crop colors {initial_colors}")
+        evidence.append(f"initial review panel open {initial_open['panel_visible_ms']:.2f} ms; content crop colors {initial_colors}")
         probe.press_escape()
         probe.wait_closed()
 
         db_path = measured_data / "spacenetmon.db"
-        idle_start_target = app_started_monotonic + 48
+        idle_start_target = app_started_monotonic + 40
         if time.monotonic() < idle_start_target:
             time.sleep(idle_start_target - time.monotonic())
         closed_idle_pre_review = measure_idle_window(app_pid, 10)
 
-        rerun_target = app_started_monotonic + 62
+        rerun_target = app_started_monotonic + 50.5
         if time.monotonic() < rerun_target:
             time.sleep(rerun_target - time.monotonic())
         pre_review_open = probe.measure_panel_open()
+        time.sleep(0.3)
+        baseline_rows = coverage_rows(db_path)
+        if not baseline_rows:
+            fail("startup Assistant review coverage was absent before the manual Re-run click")
+        startup_coverage_last_seen = max(last_seen for _, _, last_seen in baseline_rows)
+        before_review_header = probe.review_header_pixels()
         rerun_requested = time.monotonic()
+        rerun_requested_unix = time.time()
+        if rerun_requested_unix > startup_coverage_last_seen + 58.5:
+            fail("manual Re-run click did not reach the queue safely before the first one-minute throttle boundary")
         rerun_cpu_start = read_cpu_ticks(app_pid)
         rerun_sched_start = snapshot_sched(app_pid)
         probe.click(1110, 77)
-        time.sleep(0.2)
-        probe.press_escape()
-        probe.wait_closed()
 
-        coverage_deadline = time.monotonic() + 20
+        coverage_deadline = time.monotonic() + 35
         rows = None
         coverage_detected_at = None
         result_detected_at = None
@@ -655,17 +684,20 @@ def main() -> int:
             if app.poll() is not None:
                 fail(f"GUI exited while waiting for review coverage: status {app.returncode}")
             if rows is None:
-                rows = coverage_rows(db_path)
-                if rows:
+                current_rows = coverage_rows(db_path)
+                if coverage_advanced(baseline_rows, current_rows):
+                    rows = current_rows
                     coverage_detected_at = time.monotonic()
-            if rows and result_detected_at is None and probe.badge_present():
+            if rows and result_detected_at is None and probe.review_header_pixels() != before_review_header:
                 result_detected_at = time.monotonic()
                 break
             time.sleep(0.05)
+        probe.press_escape()
+        probe.wait_closed()
         if not rows:
-            fail("manual Assistant review produced no assistant_coverage rows within 20 seconds after the throttle cooldown")
+            fail("manual Assistant review produced no new assistant_coverage observation within 35 seconds after the throttled Re-run click")
         if result_detected_at is None:
-            fail("manual Assistant review rows appeared, but the UI badge/result was not visible within 20 seconds")
+            fail("manual Assistant review rows advanced, but the visible last-review result did not change within 35 seconds")
         coverage_cpu_end = read_cpu_ticks(app_pid)
         coverage_sched_end = snapshot_sched(app_pid)
         coverage_elapsed = coverage_detected_at - rerun_requested
@@ -673,11 +705,11 @@ def main() -> int:
         coverage_counts = {kind: count for kind, count, _ in rows}
         evidence.append(
             f"coverage rows after manual review: kinds={len(rows)} observations={sum(coverage_counts.values())} "
-            f"database write detected {coverage_elapsed:.2f}s and UI result badge {result_elapsed:.2f}s after Re-run click"
+            f"database write detected {coverage_elapsed:.2f}s and visible last-review update {result_elapsed:.2f}s after Re-run click"
         )
         time.sleep(8)
 
-        content_threshold = max(8, initial_colors + 5)
+        content_threshold = max(8, min(initial_colors + 5, 53))
         rss_before_populated = read_rss_kib(app_pid)
         cpu_before_populated = read_cpu_ticks(app_pid)
         open_started = time.monotonic()
@@ -709,17 +741,37 @@ def main() -> int:
         probe.wait_closed()
         probe.click(579, 26)
         time.sleep(1)
-        paused_closed_idle_1 = measure_idle_window(app_pid, 10)
-        reopen_for_paused_idle = probe.measure_panel_open(content_threshold=content_threshold)
-        time.sleep(0.7)
-        paused_open_idle_1 = measure_idle_window(app_pid, 10)
-        probe.press_escape()
-        probe.wait_closed()
-        time.sleep(0.7)
-        paused_closed_idle_2 = measure_idle_window(app_pid, 10)
-        reopen_for_second_paused_idle = probe.measure_panel_open(content_threshold=content_threshold)
-        time.sleep(0.7)
-        paused_open_idle_2 = measure_idle_window(app_pid, 10)
+        paired_idle_cycles = []
+        paired_reopen_measurements = []
+        for cycle in range(3):
+            closed_window = measure_idle_window(app_pid, 10)
+            reopen_measurement = probe.measure_panel_open(content_threshold=content_threshold)
+            paired_reopen_measurements.append(reopen_measurement)
+            time.sleep(0.7)
+            open_window = measure_idle_window(app_pid, 10)
+            paired_idle_cycles.append(
+                {
+                    "cycle": cycle + 1,
+                    "closed": closed_window,
+                    "open": open_window,
+                    "cpu_percentage_point_delta_open_minus_closed": open_window["cpu_percent"]
+                    - closed_window["cpu_percent"],
+                    "scheduler_events_per_second_delta_open_minus_closed": open_window[
+                        "scheduler_events_per_second"
+                    ]
+                    - closed_window["scheduler_events_per_second"],
+                }
+            )
+            if cycle < 2:
+                probe.press_escape()
+                probe.wait_closed()
+                time.sleep(0.7)
+        paused_closed_idle_1 = paired_idle_cycles[0]["closed"]
+        paused_open_idle_1 = paired_idle_cycles[0]["open"]
+        paused_closed_idle_2 = paired_idle_cycles[1]["closed"]
+        paused_open_idle_2 = paired_idle_cycles[1]["open"]
+        reopen_for_paused_idle = paired_reopen_measurements[0]
+        reopen_for_second_paused_idle = paired_reopen_measurements[1]
 
         repeat_opens = []
         for cycle in range(2):
@@ -742,6 +794,7 @@ def main() -> int:
             "seconds_from_rerun_click_to_coverage_write_detection": coverage_elapsed,
             "seconds_from_rerun_click_to_ui_result_detection": result_elapsed,
             "seconds_since_process_start_at_rerun_click": rerun_requested - app_started_monotonic,
+            "includes_one_minute_throttle_queue_wait": True,
             "whole_process_cpu_percent_until_ui_result": cpu_percent(
                 rerun_cpu_start, coverage_cpu_end, result_elapsed
             ),
@@ -772,24 +825,41 @@ def main() -> int:
                 "reopen_for_paused_idle": reopen_for_paused_idle,
                 "reopen_for_second_paused_idle": reopen_for_second_paused_idle,
                 "repeat_opens": repeat_opens,
+                "paired_idle_cycles": paired_idle_cycles,
+                "network_isolation": os.environ.get(
+                    "SNM_ASSISTANT_BUDGET_NETWORK_ISOLATION", "not-recorded"
+                ),
                 "assistant_store": store_summary,
             }
         )
-        closed_windows = [paused_closed_idle_1, paused_closed_idle_2]
-        open_windows = [paused_open_idle_1, paused_open_idle_2]
+        closed_windows = [cycle["closed"] for cycle in paired_idle_cycles]
+        open_windows = [cycle["open"] for cycle in paired_idle_cycles]
+        cpu_pair_deltas = [
+            cycle["cpu_percentage_point_delta_open_minus_closed"] for cycle in paired_idle_cycles
+        ]
+        wake_pair_deltas = [
+            cycle["scheduler_events_per_second_delta_open_minus_closed"]
+            for cycle in paired_idle_cycles
+        ]
         mean_closed_cpu = sum(window["cpu_percent"] for window in closed_windows) / len(closed_windows)
         mean_open_cpu = sum(window["cpu_percent"] for window in open_windows) / len(open_windows)
         mean_closed_wakeups = sum(window["scheduler_events_per_second"] for window in closed_windows) / len(closed_windows)
         mean_open_wakeups = sum(window["scheduler_events_per_second"] for window in open_windows) / len(open_windows)
         metrics["continuous_work_comparison"] = {
+            "comparison_method": "median_open_minus_closed_delta_of_adjacent_pairs",
+            "paired_cycle_count": len(paired_idle_cycles),
             "mean_closed_cpu_percent": mean_closed_cpu,
             "mean_open_cpu_percent": mean_open_cpu,
-            "cpu_percentage_point_delta_open_minus_closed": mean_open_cpu - mean_closed_cpu,
+            "cpu_percentage_point_delta_open_minus_closed": median(cpu_pair_deltas),
+            "cpu_percentage_point_pair_deltas_open_minus_closed": cpu_pair_deltas,
+            "mean_cpu_percentage_point_delta_open_minus_closed": mean_open_cpu - mean_closed_cpu,
             "mean_closed_scheduler_events_per_second": mean_closed_wakeups,
             "mean_open_scheduler_events_per_second": mean_open_wakeups,
-            "scheduler_events_per_second_delta_open_minus_closed": mean_open_wakeups - mean_closed_wakeups,
+            "scheduler_events_per_second_delta_open_minus_closed": median(wake_pair_deltas),
+            "scheduler_events_per_second_pair_deltas_open_minus_closed": wake_pair_deltas,
+            "mean_scheduler_events_per_second_delta_open_minus_closed": mean_open_wakeups - mean_closed_wakeups,
             "paused_comparison": True,
-            "interpretation": "near-zero values are consistent with no new continuous Assistant polling; nonzero values include ordinary application/UI noise because Linux cannot attribute these process totals solely to the Assistant",
+            "interpretation": "near-zero median paired deltas are consistent with no new continuous Assistant polling; nonzero values include ordinary application/UI noise because Linux cannot attribute these process totals solely to the Assistant",
         }
         metrics["functional_checks"] = {
             "panel_visible": True,

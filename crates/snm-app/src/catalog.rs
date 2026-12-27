@@ -1669,6 +1669,147 @@ pub fn imported_catalog_path() -> PathBuf {
         .join("imported-catalog.sqlite")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogBuildDateEvidence {
+    /// No primary catalog file or build/version date exists. Missing catalog
+    /// data is explicit evidence but is not itself the PB-H03 age trigger.
+    Missing,
+    Present {
+        timestamp_unix_ms: i64,
+    },
+    /// A file or metadata field exists but cannot be read or interpreted.
+    Unavailable,
+}
+
+fn parse_fixed_digits(value: &str, range: std::ops::Range<usize>) -> Option<i32> {
+    let part = value.get(range)?;
+    if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
+fn parse_catalog_date_or_timestamp_ms(value: &str) -> Option<i64> {
+    let value = value.trim();
+    let year = parse_fixed_digits(value, 0..4)?;
+    if value.as_bytes().get(4) != Some(&b'-') {
+        return None;
+    }
+    let month = parse_fixed_digits(value, 5..7)?;
+    if value.as_bytes().get(7) != Some(&b'-') {
+        return None;
+    }
+    let day = parse_fixed_digits(value, 8..10)?;
+    let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
+    let date = time::Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()?;
+    if value.len() == 10 {
+        return Some(
+            time::PrimitiveDateTime::new(date, time::Time::MIDNIGHT)
+                .assume_utc()
+                .unix_timestamp()
+                .saturating_mul(1000),
+        );
+    }
+    if value.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let hour = parse_fixed_digits(value, 11..13)?;
+    if value.as_bytes().get(13) != Some(&b':') {
+        return None;
+    }
+    let minute = parse_fixed_digits(value, 14..16)?;
+    if value.as_bytes().get(16) != Some(&b':') {
+        return None;
+    }
+    let second = parse_fixed_digits(value, 17..19)?;
+    let time_of_day = time::Time::from_hms(
+        u8::try_from(hour).ok()?,
+        u8::try_from(minute).ok()?,
+        u8::try_from(second).ok()?,
+    )
+    .ok()?;
+    let mut rest = &value[19..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits = fraction
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &fraction[digits..];
+    }
+    let offset_seconds = if rest == "Z" {
+        0
+    } else if rest.len() == 6 && matches!(rest.as_bytes()[0], b'+' | b'-') {
+        let sign = if rest.as_bytes()[0] == b'+' { 1 } else { -1 };
+        if rest.as_bytes()[3] != b':' {
+            return None;
+        }
+        let hours = parse_fixed_digits(rest, 1..3)?;
+        let minutes = parse_fixed_digits(rest, 4..6)?;
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        sign * (hours * 3600 + minutes * 60)
+    } else {
+        return None;
+    };
+    let local = time::PrimitiveDateTime::new(date, time_of_day)
+        .assume_utc()
+        .unix_timestamp();
+    Some(
+        local
+            .saturating_sub(i64::from(offset_seconds))
+            .saturating_mul(1000),
+    )
+}
+
+fn catalog_meta_value(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT value FROM meta WHERE key=?1",
+        rusqlite::params![key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+}
+
+/// Reads only the primary catalog's already-existing build/version metadata.
+/// The caller uses this on the review worker; no catalog rebuild, validation
+/// write, or new polling path is involved.
+pub fn primary_catalog_build_date_evidence() -> CatalogBuildDateEvidence {
+    let Some(path) = catalog_path("catalog.sqlite") else {
+        return CatalogBuildDateEvidence::Missing;
+    };
+    let Ok(conn) = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return CatalogBuildDateEvidence::Unavailable;
+    };
+    let build_date = match catalog_meta_value(&conn, "build_date") {
+        Ok(value) => value,
+        Err(_) => return CatalogBuildDateEvidence::Unavailable,
+    };
+    if let Some(value) = build_date.filter(|value| !value.trim().is_empty()) {
+        return parse_catalog_date_or_timestamp_ms(&value)
+            .map_or(CatalogBuildDateEvidence::Unavailable, |timestamp_unix_ms| {
+                CatalogBuildDateEvidence::Present { timestamp_unix_ms }
+            });
+    }
+    let catalog_version = match catalog_meta_value(&conn, "catalog_version") {
+        Ok(value) => value,
+        Err(_) => return CatalogBuildDateEvidence::Unavailable,
+    };
+    let Some(value) = catalog_version.filter(|value| !value.trim().is_empty()) else {
+        return CatalogBuildDateEvidence::Missing;
+    };
+    parse_catalog_date_or_timestamp_ms(&value)
+        .map_or(CatalogBuildDateEvidence::Unavailable, |timestamp_unix_ms| {
+            CatalogBuildDateEvidence::Present { timestamp_unix_ms }
+        })
+}
+
 pub fn validate_catalog_file(path: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(
         path,
@@ -1708,6 +1849,51 @@ pub fn import_catalog_file(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_build_date_parser_accepts_date_and_rfc3339_shapes() {
+        assert_eq!(
+            parse_catalog_date_or_timestamp_ms("2026-12-25"),
+            Some(
+                time::Date::from_calendar_date(2026, time::Month::December, 25)
+                    .expect("valid date")
+                    .midnight()
+                    .assume_utc()
+                    .unix_timestamp()
+                    * 1000
+            )
+        );
+        assert_eq!(
+            parse_catalog_date_or_timestamp_ms("2026-12-25T01:02:03.123456789Z"),
+            Some(
+                time::Date::from_calendar_date(2026, time::Month::December, 25)
+                    .expect("valid date")
+                    .with_hms(1, 2, 3)
+                    .expect("valid time")
+                    .assume_utc()
+                    .unix_timestamp()
+                    * 1000
+            )
+        );
+        assert_eq!(
+            parse_catalog_date_or_timestamp_ms("2026-12-25T03:02:03+02:00"),
+            parse_catalog_date_or_timestamp_ms("2026-12-25T01:02:03Z")
+        );
+        assert_eq!(
+            parse_catalog_date_or_timestamp_ms("2026-12-25T03:32:03+02:30"),
+            parse_catalog_date_or_timestamp_ms("2026-12-25T01:02:03Z")
+        );
+        for invalid in [
+            "",
+            "25/12/2026",
+            "2026-12-25T01:02:03",
+            "2026-02-31",
+            "2026-12-25T01:02:03+24:00",
+            "2026-12-25T01:02:03+02:60",
+        ] {
+            assert_eq!(parse_catalog_date_or_timestamp_ms(invalid), None);
+        }
+    }
 
     #[test]
     fn loading_catalog_is_explicitly_unavailable_until_validation_finishes() {
