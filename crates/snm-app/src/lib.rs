@@ -12,6 +12,7 @@ pub mod collector;
 mod control;
 pub mod db;
 pub mod firewall_client;
+pub mod firewall_editor;
 pub mod flags;
 pub mod flow;
 pub mod geo;

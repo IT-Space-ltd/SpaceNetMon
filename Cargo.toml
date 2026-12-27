@@ -20,13 +20,23 @@ netstat2 = { path = "vendor/netstat2" }
 [profile.dev.package.snm-app-ui]
 debug = 0
 incremental = false
+debug-assertions = false
+overflow-checks = false
+codegen-units = 256
 
 [profile.test]
 debug = 0
 
+[profile.test.package.snm-app]
+incremental = false
+codegen-units = 256
+
 [profile.test.package.snm-app-ui]
 debug = 0
 incremental = false
+debug-assertions = false
+overflow-checks = false
+codegen-units = 256
 
 [profile.release.package.snm-core]
 opt-level = 3

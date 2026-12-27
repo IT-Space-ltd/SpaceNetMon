@@ -174,8 +174,19 @@ pub(crate) fn prepare_firewall_rule_editor_for_connection(app: &AppWindow, conn:
     } else {
         conn.remote_port.to_string().into()
     });
-    app.set_firewall_rule_program(conn.exe.as_str().into());
-    app.set_firewall_rule_program_pinned(!conn.exe.is_empty());
+    let program_editor_enabled = app
+        .get_firewall_rule_editor_availability()
+        .program_unavailable
+        .is_empty();
+    app.set_firewall_rule_program(
+        if program_editor_enabled {
+            conn.exe.as_str()
+        } else {
+            ""
+        }
+        .into(),
+    );
+    app.set_firewall_rule_program_pinned(program_editor_enabled && !conn.exe.is_empty());
     app.set_firewall_rule_interface("".into());
     app.set_firewall_rule_interface_index(0);
     app.set_firewall_rule_group("User rules".into());

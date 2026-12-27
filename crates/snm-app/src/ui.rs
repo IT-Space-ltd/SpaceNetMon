@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleEditorAvailability, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ScorecardTab, ScoreRow, ScoreMarkRow } from "scorecard_tab.slint";
     import { AssistantReviewPanel, AssistantFindingRow, AssistantProtectionChecklistRow } from "assistant_review_panel.slint";
     import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow, NetworkGraphListRow } from "network_graph_tab.slint";
@@ -1661,6 +1661,7 @@ slint::slint! {
         in-out property <string> firewall_rule_ports: "";
         in-out property <string> firewall_rule_program: "";
         in-out property <bool> firewall_rule_program_pinned: true;
+        in-out property <FirewallRuleEditorAvailability> firewall_rule_editor_availability;
         in-out property <int> firewall_rule_user_index: 0;
         in-out property <string> firewall_rule_user_text: "";
         in-out property <string> firewall_rule_interface: "";
@@ -3991,6 +3992,7 @@ slint::slint! {
                         rule_ports <=> root.firewall_rule_ports;
                         rule_program <=> root.firewall_rule_program;
                         rule_program_pinned <=> root.firewall_rule_program_pinned;
+                        rule_editor_availability: root.firewall_rule_editor_availability;
                         rule_user_index <=> root.firewall_rule_user_index;
                         rule_user_text <=> root.firewall_rule_user_text;
                         rule_interface <=> root.firewall_rule_interface;

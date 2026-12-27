@@ -775,14 +775,14 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
 ### M-05 — Unsupported macOS firewall choices and lifetime behavior
 
-For every negative test capture exact GUI error text and verify no partial rule application.
+For negative tests that can still be submitted, capture exact GUI error text and verify no partial rule application. For editor controls disabled on macOS, capture the exact inline reason and verify the unsupported value cannot be selected or entered.
 
 1. **Ask outbound mode:** selecting Ask/confirming the wizard must not activate Ask. Expected precise rejection explaining that Ask needs packet holding/event integration unsupported by the macOS pf backend (the current source text is of that form). Silence, activation, or a vague generic failure is a defect.
-2. **Prompt rule action:** precise rejection; no no-op rule.
-3. **Program path scope:** enter any real executable path in the rule editor with no script. Expected precise rejection: pf cannot match application executable/script identity; use user/interface/destination/port scope. The rule must not silently become unscoped.
+2. **Prompt rule action:** the **Prompt** item in the rule-action dropdown must be visibly disabled with the exact inline reason `Not available on macOS: the firewall cannot pause a connection to ask you.` Selecting it must not change the editor action or create a no-op rule.
+3. **Program path scope:** the executable path field and **Browse** control must be visibly disabled with the exact inline reason `Not available on macOS: rules cannot match a single program.` A connection-derived editor prefill must remain destination-scoped. If a program-scoped rule is imported or supplied outside the editor, the backend must still reject it precisely rather than silently degrading to an unscoped pf rule.
 4. **Script scope probe:** import/enable the macOS JSON probe from section 4.3. Expected same precise pf identity rejection. It must not degrade to plain executable or unscoped enforcement.
-5. **SHA-256 pin scope:** add a real program path with **Pin SHA-256** checked (the GUI computes the syntactically valid pin). A valid rule cannot carry a pin without a program, so the first precise rejection may be the broader executable/script-identity error rather than the hash-specific branch; either way the pin must not be silently stripped and the rule must not become a plain unscoped pf rule. Capture the exact text.
-6. **Until app exits:** use a real executable path such as `/bin/zsh` so the generic “application pin required” form validation cannot mask the platform result. Expected edit-time rejection because only Linux implements the required per-process tracking.
+5. **SHA-256 pin scope:** **Pin SHA-256** must be visibly disabled with the exact inline reason `Not available on macOS: rules cannot check the contents of a program file.` If a pinned program-scoped rule is imported or supplied outside the editor, the pin must not be silently stripped and the rule must not become a plain unscoped pf rule. Capture the exact rejection text.
+6. **Until app exits:** the **Until app exits** item in the lifetime dropdown must be visibly disabled with the exact inline reason `Not available on macOS: the firewall cannot tell when a program closes.` Selecting it must not change the editor lifetime. If that lifetime is imported or supplied outside the editor, expected edit-time/apply rejection remains because only Linux implements the required per-process tracking.
 7. **Once lifetime:** intended design is support through pf per-label counters. Test it explicitly:
    - Add a narrow Block rule with lifetime **Once**.
    - Generate exactly one matching connection attempt, wait at least three seconds, and confirm through the GUI/pf anchor that the rule expired or was removed; then generate a second connection.
@@ -1019,13 +1019,13 @@ This matrix is the high-level acceptance oracle. Detailed command evidence remai
 | IPC authorization | installing user/admin/system authorized; unrelated non-admin denied fail-closed | installing user, root, and macOS `admin`-group members authorized; unrelated non-admin denied fail-closed |
 | Backend evidence | SpaceNetMon WFP provider/sublayer and exact filters in `netsh wfp show state` | `spacenetmon` pf anchor, owned anchor file, marked `/etc/pf.conf` block, deterministic labels |
 | Basic traffic rules | exact outbound/inbound block rules observably enforce and reverse | exact outbound/inbound block rules observably enforce and reverse |
-| Program scope | executable path scope enforceable through WFP ALE app identity; script scope rejected | all program/script/hash scope rejected explicitly |
-| Ask/Prompt | rejected; no packet-hold prompt fabricated | rejected; no packet-hold prompt fabricated |
+| Program scope | executable path scope enforceable through WFP ALE app identity; script scope rejected | editor controls disabled with exact inline reasons; imported/out-of-band program/script/hash scope still rejected explicitly |
+| Ask/Prompt | rejected; no packet-hold prompt fabricated | Prompt editor item disabled with exact inline reason; Ask/out-of-band prompt still rejected, no packet-hold prompt fabricated |
 | Inbound Reject | rejected explicitly | supported as `block return` with safe-apply |
 | Outbound Reject | implemented as connect-time WFP Block, honestly documented | implemented as `block return` |
 | Once lifetime | rejected unless full runtime hit expiry is implemented | intended pf-label-counter expiry; current source inconsistency makes this a mandatory watch item |
 | Timed lifetime | five-minute rule pruned promptly after deadline and connectivity restored | same |
-| Until app exits | rejected | rejected |
+| Until app exits | rejected | editor item disabled with exact inline reason; imported/out-of-band use rejected |
 | Until reboot | must expire after real reboot or be rejected if boot identity unavailable | same |
 | Safe-apply | restrictive change rolls back after ~30 s unless confirmed; crash recovery coherent | same |
 | `disable-all` | protection persisted off; DNS restored; WFP objects absent even while daemon runs; idempotent | protection persisted off; DNS restored; pf objects/anchor/main reference removed and pf enable ownership restored; idempotent |

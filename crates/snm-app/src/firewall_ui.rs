@@ -2,12 +2,18 @@ use crate::firewall_client;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use snm_app::{
-    ControlState, background_worker_priority, firewall_state_change_signal, spawn_named,
+    ControlState, background_worker_priority,
+    firewall_editor::{
+        FirewallRuleEditorControlState, current_firewall_rule_editor_platform,
+        firewall_rule_editor_control_state,
+    },
+    firewall_state_change_signal, spawn_named,
 };
 use snm_app_ui::{
     AppWindow, FirewallBlockedRow, FirewallDeviceRuleRow, FirewallExternalFirewallRow,
     FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
-    FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
+    FirewallListenRow, FirewallRuleEditorAvailability, FirewallRuleGroupRow, FirewallRuleRow,
+    FirewallServiceRow,
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -640,6 +646,21 @@ pub fn firewall_error_message_for_display(error: &str) -> String {
         return "The optional protection service is unavailable.\nSpace Net Monitor cannot show or change firewall, DNS filtering, or TLS-inspection protection right now. Your normal network access is not affected. If protection was already active, existing rules may still be active.\nChoose Install service, or start the service and then choose Refresh.".into();
     }
     error.to_string()
+}
+
+pub fn apply_firewall_rule_editor_control_state(
+    app: &AppWindow,
+    state: &FirewallRuleEditorControlState,
+) {
+    app.set_firewall_rule_editor_availability(FirewallRuleEditorAvailability {
+        program_unavailable: state.program_unavailable_reason.into(),
+        prompt_action_unavailable: state.prompt_action_unavailable_reason.into(),
+        until_exit_unavailable: state.until_exit_unavailable_reason.into(),
+        pin_unavailable: state.pin_unavailable_reason.into(),
+    });
+    if !state.pin_enabled && app.get_firewall_rule_edit_id().is_empty() {
+        app.set_firewall_rule_program_pinned(false);
+    }
 }
 
 pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
@@ -1552,7 +1573,11 @@ fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_destination("".into());
     app.set_firewall_rule_ports("".into());
     app.set_firewall_rule_program("".into());
-    app.set_firewall_rule_program_pinned(true);
+    app.set_firewall_rule_program_pinned(
+        app.get_firewall_rule_editor_availability()
+            .pin_unavailable
+            .is_empty(),
+    );
     app.set_firewall_rule_user_index(0);
     app.set_firewall_rule_user_text("".into());
     app.set_firewall_rule_interface("".into());
@@ -4660,6 +4685,10 @@ pub fn wire(
     db: Arc<crate::db::Db>,
     catalog_services: Rc<RefCell<Vec<crate::catalog::CatalogServiceEntry>>>,
 ) {
+    apply_firewall_rule_editor_control_state(
+        app,
+        &firewall_rule_editor_control_state(current_firewall_rule_editor_platform()),
+    );
     set_firewall_interface_choices(app, "");
     let entries = catalog_services.borrow();
     set_firewall_catalog_service_choices(app, entries.as_slice());

@@ -29,6 +29,10 @@ pub mod text {
         "service.uninstall.result.removed_with_warnings";
     pub const RESULT_FAILED_KEY: &str = "service.uninstall.result.failed";
     pub const DAEMON_INSTALL_PATH_INSECURE_KEY: &str = "daemon.install_path_insecure";
+    pub const FW_MACOS_PROGRAM_UNAVAILABLE_KEY: &str = "fw.macos.program_unavailable";
+    pub const FW_MACOS_PROMPT_UNAVAILABLE_KEY: &str = "fw.macos.prompt_unavailable";
+    pub const FW_MACOS_UNTIL_EXIT_UNAVAILABLE_KEY: &str = "fw.macos.until_exit_unavailable";
+    pub const FW_MACOS_PIN_UNAVAILABLE_KEY: &str = "fw.macos.pin_unavailable";
 
     static SERVICE_UI_STRINGS: &[(&str, &str)] = &[
         (
@@ -87,6 +91,22 @@ pub mod text {
         (
             DAEMON_INSTALL_PATH_INSECURE_KEY,
             "The firewall service is installed in a folder that other users can change.",
+        ),
+        (
+            FW_MACOS_PROGRAM_UNAVAILABLE_KEY,
+            "Not available on macOS: rules cannot match a single program.",
+        ),
+        (
+            FW_MACOS_PROMPT_UNAVAILABLE_KEY,
+            "Not available on macOS: the firewall cannot pause a connection to ask you.",
+        ),
+        (
+            FW_MACOS_UNTIL_EXIT_UNAVAILABLE_KEY,
+            "Not available on macOS: the firewall cannot tell when a program closes.",
+        ),
+        (
+            FW_MACOS_PIN_UNAVAILABLE_KEY,
+            "Not available on macOS: rules cannot check the contents of a program file.",
         ),
     ];
 
@@ -477,7 +497,7 @@ mod tests {
     #[test]
     fn keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy() {
         let keys = text::keys().collect::<Vec<_>>();
-        assert_eq!(keys.len(), 18);
+        assert_eq!(keys.len(), 22);
         assert_eq!(
             keys.iter()
                 .copied()
@@ -505,6 +525,22 @@ mod tests {
         assert_eq!(
             text::ui_text(text::DAEMON_INSTALL_PATH_INSECURE_KEY),
             "The firewall service is installed in a folder that other users can change."
+        );
+        assert_eq!(
+            text::ui_text(text::FW_MACOS_PROGRAM_UNAVAILABLE_KEY),
+            "Not available on macOS: rules cannot match a single program."
+        );
+        assert_eq!(
+            text::ui_text(text::FW_MACOS_PROMPT_UNAVAILABLE_KEY),
+            "Not available on macOS: the firewall cannot pause a connection to ask you."
+        );
+        assert_eq!(
+            text::ui_text(text::FW_MACOS_UNTIL_EXIT_UNAVAILABLE_KEY),
+            "Not available on macOS: the firewall cannot tell when a program closes."
+        );
+        assert_eq!(
+            text::ui_text(text::FW_MACOS_PIN_UNAVAILABLE_KEY),
+            "Not available on macOS: rules cannot check the contents of a program file."
         );
     }
 

@@ -467,7 +467,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Rules",
-                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, catalog-service expansion, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
+                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, catalog-service expansion, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. On macOS the program picker, Prompt action, Until-app-exits lifetime and SHA-256 pin are disabled in the editor with the precise platform reason because pf cannot enforce those forms. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
                 ),
                 detail_row(
                     "Inbound",

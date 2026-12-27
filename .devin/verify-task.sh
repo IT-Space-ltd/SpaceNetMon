@@ -882,6 +882,15 @@ if [ "$ID" = "MAC02" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC03b" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac03b-firewall-editor.py || exit 1
+    run_step python3 ./.devin/check-mac03b-firewall-editor.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib firewall_editor::tests::macos_firewall_rule_editor_state_disables_exact_owner_approved_controls -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib firewall_editor::tests::linux_and_windows_firewall_rule_editor_state_stays_enabled_without_reasons -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC00-fix01" ]; then
     run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
     run_step python3 ./.devin/check-mac00-fix01.py || exit 1
