@@ -153,6 +153,50 @@ if DOC.is_file():
     ):
         require(needle in doc, f"docs/macos-ci.md must document: {needle}")
 
+# Regression locks for the exact clippy parity failures observed in the first
+# post-MAC00 Linux/macOS CI runs. These are source-shape checks only; they do
+# not replace the real cross-platform clippy steps in GitHub Actions.
+app_health = ROOT / "crates" / "snm-app" / "src" / "assistant" / "app_health.rs"
+facts = ROOT / "crates" / "snm-app" / "src" / "assistant" / "facts.rs"
+evaluator = ROOT / "crates" / "snm-app" / "src" / "assistant" / "threats_dns_network_tls.rs"
+for path in (app_health, facts, evaluator):
+    require(path.is_file(), f"expected clippy regression source is missing: {path}")
+if app_health.is_file():
+    text = app_health.read_text(encoding="utf-8")
+    require(
+        "u64::try_from(stats.f_" not in text,
+        "app_health statvfs conversion must not repeat the Linux same-type u64 clippy failure",
+    )
+    require(
+        "fn statvfs_count_to_u64<T>" in text and "T: Into<u64>" in text,
+        "app_health statvfs conversion must stay portable through the generic integer helper",
+    )
+if facts.is_file():
+    text = facts.read_text(encoding="utf-8")
+    require(
+        "impl Default for TimestampEvidence" not in text,
+        "TimestampEvidence must use the derived Default implementation required by clippy",
+    )
+    require(
+        "#[default]" in text and "Missing," in text,
+        "TimestampEvidence::Missing must remain the derived default variant",
+    )
+if evaluator.is_file():
+    text = evaluator.read_text(encoding="utf-8")
+    require(
+        "named.iter().map(|ip| *ip)" not in text,
+        "PB-K04 reverse-DNS input iteration must use copied() rather than map_clone",
+    )
+    require(
+        "named.iter().copied()" in text,
+        "PB-K04 reverse-DNS input iteration regression lock is missing copied()",
+    )
+    require(
+        "struct DnsBehaviorEvalContext" in text
+        and "context: DnsBehaviorEvalContext<'_>" in text,
+        "PB-Y finding emission must keep the grouped context below the clippy argument limit",
+    )
+
 if failures:
     print("MAC00 CI static gate: FAIL")
     for failure in failures:
@@ -165,3 +209,4 @@ print("- macos-latest job check/clippy/selected tests/x86_64 target check")
 print("- shared Linux/macOS cache action and timeout")
 print("- SHA-256 checkout settings preserved")
 print("- HANDOVER.md and docs/macos-ci.md documentation present")
+print("- exact observed clippy regression source shapes locked")

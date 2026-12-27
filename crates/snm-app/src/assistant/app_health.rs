@@ -427,6 +427,13 @@ pub(crate) fn file_timestamp_evidence(path: Option<&Path>) -> TimestampEvidence 
 fn free_space_bytes_for_path(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
 
+    fn statvfs_count_to_u64<T>(value: T) -> u64
+    where
+        T: Into<u64>,
+    {
+        value.into()
+    }
+
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     let result = unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) };
@@ -434,13 +441,14 @@ fn free_space_bytes_for_path(path: &Path) -> Option<u64> {
         return None;
     }
     let stats = unsafe { stats.assume_init() };
-    let fragment_size = u64::try_from(stats.f_frsize)
-        .ok()
-        .filter(|size| *size > 0)
-        .or_else(|| u64::try_from(stats.f_bsize).ok())?;
-    u64::try_from(stats.f_bavail)
-        .ok()?
-        .checked_mul(fragment_size)
+    let fragment_size = statvfs_count_to_u64(stats.f_frsize);
+    let fragment_size = if fragment_size > 0 {
+        Some(fragment_size)
+    } else {
+        let block_size = statvfs_count_to_u64(stats.f_bsize);
+        (block_size > 0).then_some(block_size)
+    }?;
+    statvfs_count_to_u64(stats.f_bavail).checked_mul(fragment_size)
 }
 
 #[cfg(target_os = "windows")]

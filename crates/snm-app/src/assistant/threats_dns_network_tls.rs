@@ -4388,9 +4388,7 @@ fn evaluate_network_device_batch3(
             .into_values()
             .filter_map(|fields| text_field(&fields, "ip"))
             .collect::<Vec<_>>();
-        for count in
-            no_recorded_name_counts_reaching(entries, named.iter().map(|ip| *ip), threshold)
-        {
+        for count in no_recorded_name_counts_reaching(entries, named.iter().copied(), threshold) {
             let fallback = live_connections
                 .iter()
                 .find(|connection| connection.app_key == count.app_key)
@@ -4672,23 +4670,28 @@ fn evaluate_network_device_batch3(
     }
 }
 
+#[derive(Clone, Copy)]
+struct DnsBehaviorEvalContext<'a> {
+    catalog_apps: &'a BTreeMap<String, CollectedDnsCatalogApp>,
+    window_ms: u64,
+    collected_at: UnixMillis,
+}
+
 fn push_dns_behavior_app_finding(
     kind: &str,
     severity: Severity,
     app_key: &str,
     count: usize,
-    catalog_apps: &BTreeMap<String, CollectedDnsCatalogApp>,
-    window_ms: u64,
-    collected_at: UnixMillis,
+    context: DnsBehaviorEvalContext<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let mut facts = FactMap::new();
-    put_dns_app_facts(&mut facts, app_key, catalog_apps);
+    put_dns_app_facts(&mut facts, app_key, context.catalog_apps);
     put_fact(&mut facts, "count", FactValue::Integer(count as i64));
     put_fact(
         &mut facts,
         "minutes",
-        FactValue::Integer(dns_behavior_window_minutes(window_ms)),
+        FactValue::Integer(dns_behavior_window_minutes(context.window_ms)),
     );
     if let Some(finding) = make_finding(
         kind,
@@ -4696,7 +4699,7 @@ fn push_dns_behavior_app_finding(
         SubjectKind::App,
         app_key,
         facts,
-        collected_at,
+        context.collected_at,
     ) {
         findings.push(finding);
     }
@@ -4719,6 +4722,11 @@ fn evaluate_dns_behavior(
     // window length written into the cards.
     let window_ms = DNS_BEHAVIOR_WINDOW_MS.max(0) as u64;
     let expected_filtered = dns_catalog_filtered_observations(&observations, &catalog_apps, false);
+    let dns_context = DnsBehaviorEvalContext {
+        catalog_apps: &catalog_apps,
+        window_ms,
+        collected_at: snapshot.collected_at,
+    };
 
     let long_threshold = scaled_usize_threshold(DNS_LONG_NAME_DISTINCT_THRESHOLD, sensitivity);
     for summary in long_name_counts_by_app(
@@ -4736,9 +4744,7 @@ fn evaluate_dns_behavior(
                 Severity::Medium,
                 app_key,
                 summary.distinct_name_count(),
-                &catalog_apps,
-                window_ms,
-                snapshot.collected_at,
+                dns_context,
                 findings,
             );
         }
@@ -4761,9 +4767,7 @@ fn evaluate_dns_behavior(
                 Severity::Medium,
                 app_key,
                 summary.matching_queries,
-                &catalog_apps,
-                window_ms,
-                snapshot.collected_at,
+                dns_context,
                 findings,
             );
         }
@@ -4873,9 +4877,7 @@ fn evaluate_dns_behavior(
                 Severity::Medium,
                 app_key,
                 summary.distinct_name_count(),
-                &catalog_apps,
-                window_ms,
-                snapshot.collected_at,
+                dns_context,
                 findings,
             );
         }

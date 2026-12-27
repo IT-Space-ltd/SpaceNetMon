@@ -20,6 +20,12 @@ The x86_64 target step is a cross-target compile check from the runner architect
 
 If the job reaches the test step and macOS tests fail, record the exact failing test names and output. Under the MAC00 owner instruction those failures are inputs for follow-up MAC00-fix rows rather than evidence that the CI gate itself is unnecessary.
 
+## MAC00 clippy parity repair
+
+The first post-MAC00 Actions evidence did not reach the macOS test step because the workspace-wide clippy parity command exposed lint-only debt in newly wired Assistant code. The exact observed Linux failure set was three same-type `u64` conversions in the Unix `statvfs` free-space reader, a manually implemented `Default` that can be derived, one copyable-iterator closure, and one eight-argument internal finding helper; the preceding macOS run had already reported the latter two before cancellation/capacity interruptions.
+
+The repair is intentionally behavior-preserving: statvfs integer conversion goes through a small generic helper so 32-bit and 64-bit Unix integer widths remain portable without same-type conversion warnings, `TimestampEvidence::Missing` uses the derived enum default, reverse-DNS input iteration uses `copied()`, and the DNS finding helper receives a grouped evaluation context. No daemon IPC, thread, polling timer, network access, dependency, approved-card text, or firewall/TLS behavior changed. `.devin/check-mac00-ci.py` locks those exact regression shapes as a lightweight local check, but the GitHub Actions clippy steps remain the authoritative cross-platform evidence.
+
 ## MAC00-fix01 regression coverage
 
 The LAN explicit CONNECT proxy listener remains nonblocking so its accept loop can use the evented shutdown waiter, but accepted client sockets are explicitly restored to blocking mode before CONNECT parsing or tunnel handoff. This distinction matters on macOS/BSD, where accepted sockets can inherit the listener's nonblocking file-status flags; the blocking tunnel copy paths must not see spurious `WouldBlock` reads after a successful CONNECT response.

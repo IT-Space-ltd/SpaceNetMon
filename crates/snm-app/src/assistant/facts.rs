@@ -493,17 +493,14 @@ pub struct CaptureHealthEvidence {
     pub interface_dropped_packets: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimestampEvidence {
+    #[default]
     Missing,
-    Present { timestamp_unix_ms: i64 },
+    Present {
+        timestamp_unix_ms: i64,
+    },
     Unavailable,
-}
-
-impl Default for TimestampEvidence {
-    fn default() -> Self {
-        Self::Missing
-    }
 }
 
 /// Production evidence for the PB-H01..PB-H06 evaluator. The caller fills it
