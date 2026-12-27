@@ -59,6 +59,10 @@ pub struct DaemonStatus {
     pub dns: CapabilityStatus,
     pub firewall: CapabilityStatus,
     pub pid: u32,
+    /// macOS startup self-check result for the root-launched daemon binary.
+    /// It is additive and serde-defaulted so older/newer peers remain compatible.
+    #[serde(default)]
+    pub install_path_insecure: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -684,6 +688,11 @@ pub struct FirewallDaemonStatus {
     #[serde(default)]
     pub forwarded_device_rule_events: Vec<String>,
     pub last_error: String,
+    /// macOS startup self-check result for the root-launched daemon binary.
+    /// The daemon deliberately keeps running when this is true so protection
+    /// is not silently removed; the desktop warning text explains the risk.
+    #[serde(default)]
+    pub install_path_insecure: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
     /// Read-only host firewall rules outside the project-owned table. This is
@@ -4802,6 +4811,49 @@ mod tests {
             ..Default::default()
         };
         assert!(byte_oversized_domains.validate().is_err());
+    }
+
+    #[test]
+    fn install_path_insecure_status_fields_are_additive_and_serde_defaulted() {
+        let mut value = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("install_path_insecure");
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(value).unwrap();
+        assert!(!decoded.install_path_insecure);
+
+        let mut forward_compatible =
+            serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        forward_compatible["future_additive_field"] = serde_json::Value::Bool(true);
+        assert!(
+            serde_json::from_value::<crate::FirewallDaemonStatus>(forward_compatible).is_ok(),
+            "unknown additive status fields must remain ignorable"
+        );
+
+        let mut flagged = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        flagged["install_path_insecure"] = serde_json::Value::Bool(true);
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(flagged).unwrap();
+        assert!(decoded.install_path_insecure);
+
+        let mut daemon_status_without_field = serde_json::json!({
+            "protocol_version": crate::IPC_PROTOCOL_VERSION,
+            "daemon_version": "test",
+            "started_unix_ms": 1,
+            "uptime_seconds": 2,
+            "protection": "Enabled",
+            "dns": {"name": "dns", "state": "Enabled", "detail": ""},
+            "firewall": {"name": "firewall", "state": "Enabled", "detail": ""},
+            "pid": 123
+        });
+        let decoded: crate::DaemonStatus =
+            serde_json::from_value(daemon_status_without_field.clone()).unwrap();
+        assert!(!decoded.install_path_insecure);
+        daemon_status_without_field["install_path_insecure"] = serde_json::Value::Bool(true);
+        daemon_status_without_field["future_additive_field"] = serde_json::Value::Bool(true);
+        let decoded: crate::DaemonStatus =
+            serde_json::from_value(daemon_status_without_field).unwrap();
+        assert!(decoded.install_path_insecure);
     }
 
     #[test]

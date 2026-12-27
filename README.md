@@ -14,7 +14,7 @@ Download `NetMoninstall.exe` and run it. The NSIS installer installs the GUI and
 
 ### macOS
 
-Download `spacenetmon-1.0.2-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
+Download `spacenetmon-1.0.2-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. When installed, the privileged firewall helper is `/Library/PrivilegedHelperTools/com.spacenetmon.daemon`; the install path and its ancestors must be root-owned and not writable by other users, and installation migrates a legacy `/usr/local/libexec/spacenetmond` copy, warning rather than silently failing if old-file deletion is impossible. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
 
 ### Linux
 

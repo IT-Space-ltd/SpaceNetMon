@@ -865,6 +865,16 @@ if [ "$ID" = "MAC00" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC01" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac01-install-path.py || exit 1
+    run_step python3 ./.devin/check-mac01-install-path.py || exit 1
+    run_step cargo test -p snm-core tests::install_path_insecure_status_fields_are_additive_and_serde_defaulted -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon service::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon firewall_ui::tests::install_path_insecurity_uses_exact_keyed_warning_in_existing_diagnostic_area -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC00-fix01" ]; then
     run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
     run_step python3 ./.devin/check-mac00-fix01.py || exit 1

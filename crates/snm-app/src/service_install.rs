@@ -28,6 +28,7 @@ pub mod text {
     pub const RESULT_REMOVED_WITH_WARNINGS_KEY: &str =
         "service.uninstall.result.removed_with_warnings";
     pub const RESULT_FAILED_KEY: &str = "service.uninstall.result.failed";
+    pub const DAEMON_INSTALL_PATH_INSECURE_KEY: &str = "daemon.install_path_insecure";
 
     static SERVICE_UI_STRINGS: &[(&str, &str)] = &[
         (
@@ -82,6 +83,10 @@ pub mod text {
         (
             RESULT_FAILED_KEY,
             "Could not uninstall protection service: {detail}",
+        ),
+        (
+            DAEMON_INSTALL_PATH_INSECURE_KEY,
+            "The firewall service is installed in a folder that other users can change.",
         ),
     ];
 
@@ -472,7 +477,7 @@ mod tests {
     #[test]
     fn keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy() {
         let keys = text::keys().collect::<Vec<_>>();
-        assert_eq!(keys.len(), 17);
+        assert_eq!(keys.len(), 18);
         assert_eq!(
             keys.iter()
                 .copied()
@@ -496,6 +501,10 @@ mod tests {
         assert!(
             retention
                 .contains("Protection features stop working until the service is installed again")
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_INSTALL_PATH_INSECURE_KEY),
+            "The firewall service is installed in a folder that other users can change."
         );
     }
 

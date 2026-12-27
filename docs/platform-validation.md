@@ -38,7 +38,7 @@ Use disposable systems or VMs with snapshots. Do not run these destructive netwo
 3. An administrator account for service operations and a second non-authorized user account for the IPC negative test.
 4. A controlled LAN TCP endpoint. This can be another test machine running any TCP service. You need its IP address and port. It must be reachable before SpaceNetMon rules are installed.
 5. Internet access for encrypted-DNS and upstream list-update tests. If internet is unavailable, mark those rows `inconclusive/offline`, not failed or passed.
-6. Matching `spacenetmon` and `spacenetmond` binaries from the same commit/build. Place them side by side for development validation or set `SPACENETMON_DAEMON_BINARY` explicitly. The GUI searches beside the application (and nearby `../sbin`/`../libexec` package layouts); macOS additionally falls back to `/usr/local/libexec/spacenetmond`, while Windows does not search `%ProgramFiles%` when choosing the installer binary.
+6. Matching `spacenetmon` and `spacenetmond` binaries from the same commit/build. Place them side by side for development validation or set `SPACENETMON_DAEMON_BINARY` explicitly. The GUI searches beside the application (and nearby `../sbin`/`../libexec` package layouts); macOS additionally falls back to the installed `/Library/PrivilegedHelperTools/com.spacenetmon.daemon` helper, while Windows does not search `%ProgramFiles%` when choosing the installer binary.
 7. A packet/state-inspection shell:
    - Windows: elevated PowerShell;
    - macOS: an administrator shell using `sudo` only for service/pf/system-state commands.
@@ -151,7 +151,7 @@ Import it through the existing daemon CLI rather than adding a helper script:
 
 ```sh
 # macOS; run as the installing/authorized user while the daemon is running
-/usr/local/libexec/spacenetmond import-adblock-list 900001 "SNM validation list" CC0-1.0 - /tmp/snm-validation-adblock.txt
+/Library/PrivilegedHelperTools/com.spacenetmon.daemon import-adblock-list 900001 "SNM validation list" CC0-1.0 - /tmp/snm-validation-adblock.txt
 ```
 
 The `snm-blocked.test` name is deliberately non-public. Its block decision must come from the local list, not from network DNS.
@@ -668,7 +668,7 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
    ```sh
    launchctl print system/com.spacenetmon.daemon 2>&1 || true
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
    sudo pfctl -s info 2>&1 || true
    sudo pfctl -a spacenetmon -s rules 2>&1 || true
    networksetup -listallnetworkservices
@@ -692,18 +692,20 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 3. Independently verify:
 
    ```sh
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
+   ls -ld / /Library /Library/PrivilegedHelperTools
+   xattr -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon 2>&1 || true
    plutil -p /Library/LaunchDaemons/com.spacenetmon.daemon.plist
    sudo launchctl print system/com.spacenetmon.daemon
-   /usr/local/libexec/spacenetmond status
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
    ls -l /var/log/spacenetmond.out.log /var/log/spacenetmond.err.log 2>&1
    sudo tail -n 100 /var/log/spacenetmond.out.log /var/log/spacenetmond.err.log 2>&1
    ```
 
    Save as `M-02-install.txt`.
 
-4. Expected plist facts: label `com.spacenetmon.daemon`, `ProgramArguments` exactly `/usr/local/libexec/spacenetmond` plus argument `run`, `RunAtLoad=true`, `KeepAlive=true`, logs at `/var/log/spacenetmond.out.log` and `/var/log/spacenetmond.err.log`.
-5. GUI must report “Protection service: connected”.
+4. Expected plist facts: label `com.spacenetmon.daemon`, `ProgramArguments` exactly `/Library/PrivilegedHelperTools/com.spacenetmon.daemon` plus argument `run`, `RunAtLoad=true`, `KeepAlive=true`, logs at `/var/log/spacenetmond.out.log` and `/var/log/spacenetmond.err.log`. The helper and every ancestor (`/`, `/Library`, and `/Library/PrivilegedHelperTools`) must be root-owned with no group/other write bit; neither the helper nor an ancestor may be a symbolic link. The legacy `/usr/local/libexec/spacenetmond` copy should be absent after installation or upgrade migration; if deletion fails the installer must warn but may continue. `com.apple.quarantine` should be absent from the installed helper; `xattr -l` output is evidence for the WM02 quarantine check, and presence of the attribute must not by itself be treated as an install failure because removal is best-effort. If the path check cannot be satisfied, installation must refuse rather than install a root-executed binary in a user-writable location. If an already installed daemon later starts from an insecure path, it must keep protection running but log the warning and the GUI firewall diagnostic area must show exactly “The firewall service is installed in a folder that other users can change.”
+5. GUI must report “Protection service: connected”. The CLI daemon status JSON must include `install_path_insecure`; it must be `false` for the approved root-owned install path. A deliberately insecure-path negative installation/start probe, if performed in a disposable VM, must keep the daemon running, log the warning, report `true`, and produce the exact GUI diagnostic sentence.
 6. Verify policy-state hardening and save the output:
 
    ```sh
@@ -711,7 +713,7 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
    ```
 
    Expected: the directory is root-owned mode `700` and the policy database is root-owned mode `600`. Desktop users must not read it directly; access is mediated by the authenticated IPC service.
-7. Negative IPC test: from a second non-authorized non-admin user, run `/usr/local/libexec/spacenetmond status`; it must fail closed. Save exact output.
+7. Negative IPC test: from a second non-authorized non-admin user, run `/Library/PrivilegedHelperTools/com.spacenetmon.daemon status`; it must fail closed. Save exact output.
 
 **Expected:** one administrator prompt, launch daemon bootstrapped and running, no network/DNS/firewall change merely from installation; the original desktop user can use IPC; unrelated non-admin users cannot; policy state is root-only.
 
@@ -723,10 +725,10 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
    ```sh
    sudo launchctl bootout system/com.spacenetmon.daemon 2>&1 || true
-   /usr/local/libexec/spacenetmond status 2>&1 || true
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status 2>&1 || true
    sudo launchctl bootstrap system /Library/LaunchDaemons/com.spacenetmon.daemon.plist
    sudo launchctl print system/com.spacenetmon.daemon
-   /usr/local/libexec/spacenetmond status
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
    ```
 
    Save as `M-03-service-cycle.txt`.
@@ -797,12 +799,12 @@ For every negative test capture exact GUI error text and verify no partial rule 
 4. macOS Reject policy test: select inbound **Reject**. Because this is restrictive it must use safe-apply. Confirm it. The anchor must contain `block return in all from any to self`. Restore **Allow all** afterward.
 5. Crash recovery:
    - Select inbound **Block (drop)** and do not confirm.
-   - Record the daemon PID, then before expiry kill the daemon process with `sudo pkill -x spacenetmond`. Because launchd `KeepAlive` is true, document whether launchd restarts it automatically and record the replacement PID. If `bootout` is used instead as a controlled-stop variant, bootstrap the service again after capturing the stopped state; without a restarted daemon this crash-recovery subtest cannot exercise restart-time rollback and is inconclusive.
+   - Record the daemon PID, then before expiry kill the daemon process with `sudo kill <daemon-pid>`. Because launchd `KeepAlive` is true, document whether launchd restarts it automatically and record the replacement PID. If `bootout` is used instead as a controlled-stop variant, bootstrap the service again after capturing the stopped state; without a restarted daemon this crash-recovery subtest cannot exercise restart-time rollback and is inconclusive.
    - Expected after the original deadline: pending state rolls back or expires coherently, pf does not keep the unconfirmed restrictive ruleset, and the rollback count/reason is visible. Capture `sudo pfctl -a spacenetmon -s rules` before and after.
 6. Online `disable-all`: start with the firewall enabled, plus adblock/encrypted DNS/TLS if already configured, and at least one firewall rule active. If earlier cleanup removed every rule, first add one narrow `<TARGET_HOST>`/`<TARGET_PORT>` validation rule so artifact removal is meaningful:
 
    ```sh
-   /usr/local/libexec/spacenetmond disable-all | tee M-06d-disable-all.json
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon disable-all | tee M-06d-disable-all.json
    sudo pfctl -s info | tee M-06d-pf-info-after.txt
    sudo pfctl -a spacenetmon -s rules 2>&1 | tee -a M-06d-pf-info-after.txt
    grep -n 'spacenetmon-anchor' /etc/pf.conf 2>&1 | tee -a M-06d-pf-info-after.txt || true
@@ -813,7 +815,7 @@ For every negative test capture exact GUI error text and verify no partial rule 
    ```
 
    Expected: protection persisted off, DNS restored, resolver/TLS state disabled, anchor rules/tables/states flushed, anchor file removed, owned `/etc/pf.conf` block removed, and pf enabled state restored using the reference-token/marker semantics. If pf was enabled before SpaceNetMon, it must remain enabled but without SpaceNetMon rules; if SpaceNetMon acquired the only reference, cleanup must release it. Run the same command a second time and save it as `M-06d-disable-all-repeat.json`; it must be idempotent and must not recreate objects.
-7. Offline `disable-all`: bootout the daemon, run `sudo /usr/local/libexec/spacenetmond disable-all` (offline DNS/pf/state recovery is privileged), then bootstrap again. Expected explicit offline warning but persistent protection-off state and no recurring artifacts. Optionally repeat the offline command unprivileged as a robustness probe: it must not falsely report successful privileged cleanup.
+7. Offline `disable-all`: bootout the daemon, run `sudo /Library/PrivilegedHelperTools/com.spacenetmon.daemon disable-all` (offline DNS/pf/state recovery is privileged), then bootstrap again. Expected explicit offline warning but persistent protection-off state and no recurring artifacts. Optionally repeat the offline command unprivileged as a robustness probe: it must not falsely report successful privileged cleanup.
 
 ### M-07 — DNS ownership, adblock, and encrypted DNS
 
@@ -835,7 +837,7 @@ For every negative test capture exact GUI error text and verify no partial rule 
 4. Filtering:
 
    ```sh
-   /usr/local/libexec/spacenetmond adblock-test snm-blocked.test | tee M-07b-adblock-test.json
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon adblock-test snm-blocked.test | tee M-07b-adblock-test.json
    dig @127.0.0.1 snm-blocked.test +time=3 +tries=1 | tee M-07b-dig.txt
    ```
 
@@ -965,15 +967,17 @@ For every negative test capture exact GUI error text and verify no partial rule 
 1. Upgrade/downgrade:
    - Use the newest validation build plus the nearest previous macOS build supplied by the maintainer. Record signatures, notarization/Gatekeeper state (`spctl -a -vv`), hashes, service logs, state migration outcome, and recovery behavior for both.
    - Configure the older daemon with firewall, adblock/encrypted DNS, and one narrow validation rule. Capture IPC `status`, DNS state, pf anchor/rules/tables, versions, and hashes as `M-11-upgrade-before.*`.
-   - Replace the daemon in place and restart it:
+   - Replace the daemon in place and restart it. Record the running daemon PID from `sudo launchctl print system/com.spacenetmon.daemon` and substitute it for `<daemon-pid>` before bootout:
 
      ```sh
      sudo launchctl bootout system/com.spacenetmon.daemon 2>&1 || true
-     while pgrep -x spacenetmond >/dev/null 2>&1; do sleep 1; done
-     sudo cp ./spacenetmond-new /usr/local/libexec/spacenetmond
-     sudo chmod 755 /usr/local/libexec/spacenetmond
+     while sudo kill -0 <daemon-pid> >/dev/null 2>&1; do sleep 1; done
+     sudo cp ./spacenetmond-new /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo chown root:wheel /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo chmod 755 /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo xattr -d com.apple.quarantine /Library/PrivilegedHelperTools/com.spacenetmon.daemon 2>/dev/null || true
      sudo launchctl bootstrap system /Library/LaunchDaemons/com.spacenetmon.daemon.plist
-     /usr/local/libexec/spacenetmond status
+     /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
      ```
 
      Wait for the daemon process to exit before copying; `bootout` does not give the tester permission to ignore a still-running text image. Use the matching newer GUI after replacement. Expected: service starts; state is migrated or explicitly rejected; protection is correctly reapplied or visibly/recoverably failed; no silent inactive-but-“enabled” state; no duplicate pf anchors or `/etc/pf.conf` blocks. Capture as `M-11-upgrade-after.*`.
@@ -982,14 +986,14 @@ For every negative test capture exact GUI error text and verify no partial rule 
 3. Uninstall while protection is enabled. Use the desktop GUI path first: open **Settings → Adblock lists**, verify that **Uninstall service** is enabled only while the launchd service installation is detected, read the confirmation, confirm it, and approve the macOS administrator prompt. Record the GUI result notice and screenshot as `M-11-uninstall-gui.*`. A missing or disabled control while the plist is installed is a defect; when it is absent the control may remain visible only in disabled form with explanatory text, and an enabled control is a defect. The GUI invokes the same daemon uninstall implementation; independent launchd/plist/DNS/pf evidence remains mandatory. As a CLI comparison or recovery fallback, the equivalent privileged command begins:
 
    ```sh
-   sudo /usr/local/libexec/spacenetmond uninstall | tee M-11-uninstall-cli.txt
+   sudo /Library/PrivilegedHelperTools/com.spacenetmon.daemon uninstall | tee M-11-uninstall-cli.txt
    ```
 
    Whether the GUI or CLI path was used, capture the independent post-uninstall state:
 
    ```sh
    sudo launchctl print system/com.spacenetmon.daemon 2>&1 | tee M-11-uninstall.txt || true
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 | tee -a M-11-uninstall.txt || true
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 | tee -a M-11-uninstall.txt || true
    sudo pfctl -s info | tee M-11-pf-after-uninstall.txt
    sudo pfctl -a spacenetmon -s rules 2>&1 | tee -a M-11-pf-after-uninstall.txt || true
    grep -n 'spacenetmon-anchor' /etc/pf.conf 2>&1 | tee -a M-11-pf-after-uninstall.txt || true
@@ -1009,7 +1013,7 @@ This matrix is the high-level acceptance oracle. Detailed command evidence remai
 
 | Area | Windows 11 expected result | macOS expected result |
 |---|---|---|
-| Service install | UAC install, `%ProgramFiles%\SpaceNetMon\spacenetmond.exe`, `SpaceNetMonDaemon` auto/running, no network change | administrator prompt, `/usr/local/libexec/spacenetmond`, launchd plist bootstrap/run-at-load, no network change |
+| Service install | UAC install, `%ProgramFiles%\SpaceNetMon\spacenetmond.exe`, `SpaceNetMonDaemon` auto/running, no network change | administrator prompt, root-owned non-writable `/Library/PrivilegedHelperTools/com.spacenetmon.daemon`, launchd plist bootstrap/run-at-load, no network change |
 | Service uninstall | Settings UI confirms and elevates the existing uninstall path; service stopped/deleted, binary removed, DNS/firewall artifacts recovered | Settings UI confirms and elevates the existing uninstall path; daemon booted out, plist/binary removed, DNS/pf artifacts recovered |
 | IPC authorization | installing user/admin/system authorized; unrelated non-admin denied fail-closed | installing user, root, and macOS `admin`-group members authorized; unrelated non-admin denied fail-closed |
 | Backend evidence | SpaceNetMon WFP provider/sublayer and exact filters in `netsh wfp show state` | `spacenetmon` pf anchor, owned anchor file, marked `/etc/pf.conf` block, deterministic labels |

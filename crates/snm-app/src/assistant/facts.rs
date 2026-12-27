@@ -4065,6 +4065,7 @@ mod tests {
                 detail: "detail".into(),
             },
             pid: 1234,
+            install_path_insecure: false,
         };
         let mut tls_config = snm_core::TlsInspectionConfig::default();
         tls_config.scope.push(snm_core::TlsInspectionScopeEntry {

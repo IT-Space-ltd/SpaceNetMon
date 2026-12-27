@@ -2985,6 +2985,34 @@ fn clear_forwarded_device_rule_form(app: &AppWindow) {
     app.set_firewall_device_rule_preview("".into());
 }
 
+fn firewall_diagnostic_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    if !status.last_error.is_empty() {
+        return status.last_error.clone();
+    }
+    let install_path_warning = snm_app::service_install::text::ui_text(
+        snm_app::service_install::text::DAEMON_INSTALL_PATH_INSECURE_KEY,
+    );
+    let include_install_path_warning = status.install_path_insecure
+        && !status
+            .warnings
+            .iter()
+            .any(|warning| warning == install_path_warning);
+    let mut diagnostic = String::new();
+    let mut push_warning = |warning: &str| {
+        if !diagnostic.is_empty() {
+            diagnostic.push_str(" · ");
+        }
+        diagnostic.push_str(warning);
+    };
+    if include_install_path_warning {
+        push_warning(install_path_warning);
+    }
+    for warning in &status.warnings {
+        push_warning(warning);
+    }
+    diagnostic
+}
+
 pub fn apply_status(
     app: &AppWindow,
     status: &snm_core::FirewallDaemonStatus,
@@ -3178,12 +3206,7 @@ pub fn apply_status(
         _ => 4,
     });
     app.set_firewall_ruleset_text(rendered_ruleset_text(status).into());
-    let diagnostic = if status.last_error.is_empty() {
-        status.warnings.join(" · ")
-    } else {
-        status.last_error.clone()
-    };
-    app.set_firewall_error_text(diagnostic.into());
+    app.set_firewall_error_text(firewall_diagnostic_text(status).into());
     app.set_firewall_status_text(
         format!(
             "{} · {} rule(s) · {} inbound service(s)",
@@ -6575,6 +6598,38 @@ pub fn wire(
 mod tests {
     use super::*;
     use snm_app::security::ThreatIndicatorInfo;
+
+    #[test]
+    fn install_path_insecurity_uses_exact_keyed_warning_in_existing_diagnostic_area() {
+        let mut status = snm_core::FirewallDaemonStatus {
+            warnings: vec!["existing warning".into()],
+            ..Default::default()
+        };
+        assert_eq!(firewall_diagnostic_text(&status), "existing warning");
+
+        status.install_path_insecure = true;
+        assert_eq!(
+            firewall_diagnostic_text(&status),
+            "The firewall service is installed in a folder that other users can change. · existing warning"
+        );
+
+        status.warnings.clear();
+        assert_eq!(
+            firewall_diagnostic_text(&status),
+            "The firewall service is installed in a folder that other users can change."
+        );
+
+        status.warnings = vec![
+            "The firewall service is installed in a folder that other users can change.".into(),
+        ];
+        assert_eq!(
+            firewall_diagnostic_text(&status),
+            "The firewall service is installed in a folder that other users can change."
+        );
+
+        status.last_error = "last error wins".into();
+        assert_eq!(firewall_diagnostic_text(&status), "last error wins");
+    }
 
     /// CAT-08: built-in service groups expand to their catalog-covered
     /// domains at display time; non-catalog groups stay empty.

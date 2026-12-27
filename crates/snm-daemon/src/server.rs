@@ -377,6 +377,7 @@ fn wake_listener_for_shutdown() {
 fn firewall_status_with_lan(guard: &DaemonState) -> snm_core::FirewallDaemonStatus {
     let mut status = guard.firewall.status();
     status.lan_dns = guard.adblock.lan_dns_status();
+    status.install_path_insecure = guard.install_path_insecure;
     status
 }
 
@@ -978,6 +979,7 @@ fn status(state: &Arc<Mutex<DaemonState>>) -> Result<DaemonStatus, String> {
             detail: "firewall enforcement is not installed in Phase 1".into(),
         },
         pid: std::process::id(),
+        install_path_insecure: guard.install_path_insecure,
     })
 }
 

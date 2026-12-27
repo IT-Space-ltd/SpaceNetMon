@@ -156,7 +156,9 @@ pub(crate) fn daemon_binary_path() -> Result<std::path::PathBuf, String> {
     #[cfg(target_os = "linux")]
     candidates.push(std::path::PathBuf::from("/usr/local/sbin/spacenetmond"));
     #[cfg(target_os = "macos")]
-    candidates.push(std::path::PathBuf::from("/usr/local/libexec/spacenetmond"));
+    candidates.push(std::path::PathBuf::from(
+        "/Library/PrivilegedHelperTools/com.spacenetmon.daemon",
+    ));
     candidates
         .into_iter()
         .find(|path| path.is_file())

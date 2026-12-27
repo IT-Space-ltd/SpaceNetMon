@@ -3535,6 +3535,9 @@ impl FirewallManager {
                 .map(|mut pending| std::mem::take(&mut *pending))
                 .unwrap_or_default(),
             last_error: self.last_error.clone(),
+            // Filled by the IPC server, which owns process-start install-path
+            // evidence. Direct FirewallManager users see the secure default.
+            install_path_insecure: false,
             other_ruleset: self.other_ruleset.clone(),
             warnings: {
                 let mut warnings = firewall_coexistence_warnings();
