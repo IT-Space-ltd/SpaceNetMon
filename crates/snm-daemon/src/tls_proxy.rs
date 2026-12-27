@@ -919,6 +919,18 @@ fn wait_for_next_accept(
     }
 }
 
+fn restore_accepted_lan_client_blocking(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)
+}
+
+fn prepare_accepted_lan_client(
+    stream: TcpStream,
+    restore_blocking: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+) -> std::io::Result<TcpStream> {
+    restore_blocking(&stream)?;
+    Ok(stream)
+}
+
 fn lan_proxy_accept_loop(
     listener: TcpListener,
     acl: Arc<Vec<ipnet::IpNet>>,
@@ -942,6 +954,12 @@ fn lan_proxy_accept_loop(
                     drop(stream);
                     continue;
                 }
+                let stream =
+                    match prepare_accepted_lan_client(stream, restore_accepted_lan_client_blocking)
+                    {
+                        Ok(stream) => stream,
+                        Err(_) => continue,
+                    };
                 let runtime = runtime.clone();
                 thread::spawn(move || handle_client(stream, runtime, false, true));
             }
@@ -5756,6 +5774,55 @@ mod tests {
 
     fn stop_test_lan_accept_loop(mut listener: LanListenerHandle) {
         listener.stop();
+    }
+
+    fn loopback_tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let client = TcpStream::connect(endpoint).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        (client, accepted)
+    }
+
+    #[cfg(unix)]
+    fn unix_socket_nonblocking(stream: &TcpStream) -> bool {
+        use std::os::fd::AsRawFd;
+
+        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags, -1, "fcntl(F_GETFL) failed for test socket");
+        flags & libc::O_NONBLOCK != 0
+    }
+
+    #[test]
+    fn accepted_lan_client_preparation_is_fail_closed_on_restore_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        assert!(
+            prepare_accepted_lan_client(accepted, |_| Ok(())).is_ok(),
+            "successful blocking-mode restoration must keep the accepted client"
+        );
+
+        let (_client, accepted) = loopback_tcp_pair();
+        let error = prepare_accepted_lan_client(accepted, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected restoration failure",
+            ))
+        })
+        .expect_err("restoration failure must reject the accepted client before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_accepted_lan_client_blocking_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(unix_socket_nonblocking(&accepted));
+        restore_accepted_lan_client_blocking(&accepted).unwrap();
+        assert!(
+            !unix_socket_nonblocking(&accepted),
+            "accepted LAN clients must be returned to blocking mode"
+        );
     }
 
     #[test]

@@ -19,3 +19,9 @@ This CI job is compile/test evidence from a GitHub-hosted macOS runner. It is **
 The x86_64 target step is a cross-target compile check from the runner architecture. It is intended to catch architecture-specific macOS compile breakage before the universal release build, but it does not execute x86_64 binaries.
 
 If the job reaches the test step and macOS tests fail, record the exact failing test names and output. Under the MAC00 owner instruction those failures are inputs for follow-up MAC00-fix rows rather than evidence that the CI gate itself is unnecessary.
+
+## MAC00-fix01 regression coverage
+
+The LAN explicit CONNECT proxy listener remains nonblocking so its accept loop can use the evented shutdown waiter, but accepted client sockets are explicitly restored to blocking mode before CONNECT parsing or tunnel handoff. This distinction matters on macOS/BSD, where accepted sockets can inherit the listener's nonblocking file-status flags; the blocking tunnel copy paths must not see spurious `WouldBlock` reads after a successful CONNECT response.
+
+Focused unit coverage injects restoration success/failure into the fail-closed preparation boundary and, on Unix, clears an intentionally nonblocking accepted socket while inspecting the resulting file-status flags. Portable socket-mode introspection is unavailable on Windows, so that direct mode assertion is Unix-scoped. The authoritative end-to-end regression is the existing LAN CONNECT pipeline test executing in this GitHub-hosted macOS job.
