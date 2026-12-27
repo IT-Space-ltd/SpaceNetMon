@@ -95,6 +95,10 @@ pub enum FactSource {
     ProgramFileMetadata,
     /// Local Scorecard feedback decisions and scoped marks loaded by the caller.
     ScorecardFeedback,
+    /// Bounded live socket-table rows copied by the existing collector refresh.
+    LiveConnections,
+    /// Local reverse-DNS cache keys loaded read-only by the review worker.
+    DnsCache,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +180,35 @@ pub const MAX_COLLECTED_TLS_FLOWS: usize = 256;
 pub const MAX_COLLECTED_CATALOG_PORTS: usize = 128;
 pub const MAX_CATALOG_PORTS_PER_RULE: usize = 32;
 pub const MAX_COLLECTED_SCORECARD_ITEM_PORT_ROWS: usize = 2_048;
+/// Live connection evidence is projected only for review evaluation. The
+/// bound keeps worst-case fact memory bounded; truncation suppresses exact
+/// count evaluators instead of treating partial rows as complete.
+pub const MAX_COLLECTED_LIVE_CONNECTIONS: usize = 2_048;
+pub const MAX_COLLECTED_NETWORK_ACTIVE_CONNECTIONS: usize = 2_048;
+pub const MAX_COLLECTED_DEVICE_TRANSITIONS: usize = 500;
+pub const MAX_COLLECTED_DNS_CACHE_IPS: usize = 5_000;
+
+/// One deterministic live-connection review row. `exact_start_time_unix_ms`
+/// is optional because the current socket table does not expose kernel socket
+/// creation time; the UI wiring leaves it `None` rather than substituting the
+/// monitor's first-observation timestamp.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveConnectionReviewRow {
+    pub connection_key: String,
+    pub app_key: String,
+    pub app: String,
+    pub exe: String,
+    pub proto: String,
+    pub destination: String,
+    pub port: u16,
+    pub exact_start_time_unix_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveConnectionReviewBatch {
+    pub connections: Vec<LiveConnectionReviewRow>,
+    pub omitted_connection_count: usize,
+}
 
 /// The daemon has an audit table, but the current versioned IPC enum has no
 /// read-only audit command or audit wire type. Collectors therefore always
@@ -476,6 +509,13 @@ pub struct FactCollectorInput<'a> {
         Option<&'a HashMap<String, crate::scorecard::ScorecardFeedbackDecision>>,
     /// Scoped app/destination Scorecard marks preloaded by the review worker.
     pub scorecard_marks: Option<&'a [crate::scorecard::ScorecardMark]>,
+    /// Bounded deterministic live-connection rows copied from the current
+    /// socket table by the existing collector refresh. Exact kernel socket
+    /// start times remain unavailable on the current platforms.
+    pub live_connections: Option<&'a LiveConnectionReviewBatch>,
+    /// Presence keys from the local reverse-DNS cache preloaded read-only by
+    /// the caller. Values intentionally contain only addresses, not names.
+    pub dns_cache_ips: Option<&'a BTreeSet<String>>,
     /// Monotonic process uptime supplied by the caller so tests are deterministic.
     pub app_uptime_ms: Option<u64>,
 }
@@ -497,6 +537,8 @@ impl FactCollectorInput<'_> {
             && self.catalog_dns_metadata.is_none()
             && self.scorecard_feedback.is_none()
             && self.scorecard_marks.is_none()
+            && self.live_connections.is_none()
+            && self.dns_cache_ips.is_none()
     }
 }
 
@@ -641,6 +683,18 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
         collect_network_history_facts(history, collected_at, &mut facts);
     } else {
         unavailable_sources.push(FactSource::NetworkHistory);
+    }
+
+    if let Some(connections) = input.live_connections {
+        collect_live_connection_facts(connections, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::LiveConnections);
+    }
+
+    if let Some(ips) = input.dns_cache_ips {
+        collect_dns_cache_facts(ips, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::DnsCache);
     }
 
     if let Some(counters) = input.daily_counters {
@@ -1661,6 +1715,203 @@ fn collect_network_history_facts(
                 field,
                 value,
                 FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+    let active_rows = history.active_connections.len();
+    for row in history
+        .active_connections
+        .iter()
+        .take(MAX_COLLECTED_NETWORK_ACTIVE_CONNECTIONS)
+    {
+        for (field, value) in [
+            ("connection_key", text(row.connection_key.clone())),
+            (
+                "first_observed_ms",
+                FactValue::TimestampUnixMs(row.first_observed_ms),
+            ),
+            ("app_key", text(row.app_key.clone())),
+            ("exe_path", text(row.exe_path.clone())),
+            ("proto", text(row.proto.clone())),
+            ("remote_ip", text(row.remote_ip.clone())),
+            ("remote_port", signed_integer(i64::from(row.remote_port))),
+            ("country", text(row.country.clone())),
+        ] {
+            push_scoped(
+                facts,
+                "network_active_connection",
+                &row.connection_key,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+    push_singleton(
+        facts,
+        "network_active_connection",
+        "rows_truncated",
+        integer(active_rows.saturating_sub(MAX_COLLECTED_NETWORK_ACTIVE_CONNECTIONS) as u64),
+        FactSource::NetworkHistory,
+        observed_at,
+    );
+    let mut transitions = history.device_transitions.values().collect::<Vec<_>>();
+    transitions.sort_by(|left, right| left.mac.cmp(&right.mac));
+    let transition_rows = transitions.len();
+    for row in transitions
+        .into_iter()
+        .take(MAX_COLLECTED_DEVICE_TRANSITIONS)
+    {
+        for (field, value) in [
+            ("mac", text(row.mac.clone())),
+            ("previous_ip", text(row.previous_ip.clone())),
+            ("current_ip", text(row.current_ip.clone())),
+            (
+                "previous_ports",
+                FactValue::IntegerList(
+                    row.previous_ports
+                        .iter()
+                        .map(|port| i64::from(*port))
+                        .collect(),
+                ),
+            ),
+            (
+                "current_ports",
+                FactValue::IntegerList(
+                    row.current_ports
+                        .iter()
+                        .map(|port| i64::from(*port))
+                        .collect(),
+                ),
+            ),
+            ("observed_ms", FactValue::TimestampUnixMs(row.observed_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "network_device_transition",
+                &row.mac,
+                field,
+                value,
+                FactSource::NetworkHistory,
+                observed_at,
+            );
+        }
+    }
+    push_singleton(
+        facts,
+        "network_device_transition",
+        "rows_truncated",
+        integer(transition_rows.saturating_sub(MAX_COLLECTED_DEVICE_TRANSITIONS) as u64),
+        FactSource::NetworkHistory,
+        observed_at,
+    );
+}
+
+fn collect_live_connection_facts(
+    batch: &LiveConnectionReviewBatch,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    push_singleton(
+        facts,
+        "live_connection",
+        "row_count",
+        integer_usize(batch.connections.len()),
+        FactSource::LiveConnections,
+        observed_at,
+    );
+    push_singleton(
+        facts,
+        "live_connection",
+        "omitted_connection_count",
+        integer_usize(batch.omitted_connection_count),
+        FactSource::LiveConnections,
+        observed_at,
+    );
+    push_singleton(
+        facts,
+        "live_connection",
+        "rows_truncated",
+        integer_usize(
+            batch
+                .connections
+                .len()
+                .saturating_sub(MAX_COLLECTED_LIVE_CONNECTIONS),
+        ),
+        FactSource::LiveConnections,
+        observed_at,
+    );
+    for row in batch
+        .connections
+        .iter()
+        .take(MAX_COLLECTED_LIVE_CONNECTIONS)
+    {
+        for (field, value) in [
+            ("connection_key", text(row.connection_key.clone())),
+            ("app_key", text(row.app_key.clone())),
+            ("app", text(sanitize_fact_text(&row.app))),
+            ("exe", text(row.exe.clone())),
+            ("proto", text(row.proto.clone())),
+            ("destination", text(row.destination.clone())),
+            ("port", signed_integer(i64::from(row.port))),
+            (
+                "start_time_known",
+                boolean(row.exact_start_time_unix_ms.is_some()),
+            ),
+        ] {
+            push_scoped(
+                facts,
+                "live_connection",
+                &row.connection_key,
+                field,
+                value,
+                FactSource::LiveConnections,
+                observed_at,
+            );
+        }
+        if let Some(start_ms) = row.exact_start_time_unix_ms {
+            push_scoped(
+                facts,
+                "live_connection",
+                &row.connection_key,
+                "start_time_ms",
+                FactValue::TimestampUnixMs(start_ms),
+                FactSource::LiveConnections,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn collect_dns_cache_facts(ips: &BTreeSet<String>, observed_at: UnixMillis, facts: &mut Vec<Fact>) {
+    let retained = ips.len().min(MAX_COLLECTED_DNS_CACHE_IPS);
+    push_singleton(
+        facts,
+        "dns_cache",
+        "row_count",
+        integer_usize(retained),
+        FactSource::DnsCache,
+        observed_at,
+    );
+    push_singleton(
+        facts,
+        "dns_cache",
+        "rows_truncated",
+        integer_usize(ips.len().saturating_sub(retained)),
+        FactSource::DnsCache,
+        observed_at,
+    );
+    for ip in ips.iter().take(MAX_COLLECTED_DNS_CACHE_IPS) {
+        for (field, value) in [("ip", text(ip.clone())), ("present", boolean(true))] {
+            push_scoped(
+                facts,
+                "dns_cache_entry",
+                ip,
+                field,
+                value,
+                FactSource::DnsCache,
                 observed_at,
             );
         }
@@ -3210,6 +3461,8 @@ mod tests {
                 FactSource::CatalogPortMetadata,
                 FactSource::CatalogDnsMetadata,
                 FactSource::ScorecardFeedback,
+                FactSource::LiveConnections,
+                FactSource::DnsCache,
             ]
         );
         const {
@@ -4413,6 +4666,139 @@ mod tests {
             !snapshot
                 .unavailable_sources
                 .contains(&FactSource::DailyCounters)
+        );
+    }
+
+    #[test]
+    fn dt27b_live_dns_cache_and_network_runtime_facts_are_bounded_and_explicit() {
+        let live = LiveConnectionReviewBatch {
+            connections: vec![LiveConnectionReviewRow {
+                connection_key: "conn-a".into(),
+                app_key: "sample".into(),
+                app: "Sample App".into(),
+                exe: "/usr/bin/sample".into(),
+                proto: "tcp".into(),
+                destination: "192.0.2.10".into(),
+                port: 443,
+                exact_start_time_unix_ms: None,
+            }],
+            omitted_connection_count: 2,
+        };
+        let dns_cache = BTreeSet::from(["192.0.2.20".to_string()]);
+        let mut history = crate::assistant::network_history::NetworkHistorySnapshot::default();
+        history.active_connections.push(
+            crate::assistant::network_history::NetworkHistoryActiveConnection {
+                connection_key: "conn-a".into(),
+                first_observed_ms: 10_000,
+                app_key: "sample".into(),
+                exe_path: "/usr/bin/sample".into(),
+                proto: "tcp".into(),
+                remote_ip: "192.0.2.10".into(),
+                remote_port: 443,
+                country: "NL".into(),
+            },
+        );
+        history.device_transitions.insert(
+            "aa:bb:cc:00:00:01".into(),
+            crate::assistant::network_history::NetworkHistoryDeviceTransition {
+                mac: "aa:bb:cc:00:00:01".into(),
+                previous_ip: "192.168.1.20".into(),
+                current_ip: "192.168.1.30".into(),
+                previous_ports: vec![80],
+                current_ports: vec![80, 443],
+                observed_ms: 20_000,
+            },
+        );
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                network_history: Some(&history),
+                live_connections: Some(&live),
+                dns_cache_ips: Some(&dns_cache),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(30_000),
+        );
+        assert_eq!(
+            entity_value(&snapshot, "live_connection", "conn-a", "start_time_known"),
+            Some(&FactValue::Boolean(false))
+        );
+        assert_eq!(
+            singleton_value(&snapshot, "live_connection", "omitted_connection_count"),
+            Some(&FactValue::Integer(2))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "dns_cache_entry", "192.0.2.20", "present"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_active_connection",
+                "conn-a",
+                "first_observed_ms"
+            ),
+            Some(&FactValue::TimestampUnixMs(10_000))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_device_transition",
+                "aa:bb:cc:00:00:01",
+                "current_ip"
+            ),
+            Some(&FactValue::Text("192.168.1.30".into()))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::LiveConnections)
+        );
+        assert!(!snapshot.unavailable_sources.contains(&FactSource::DnsCache));
+
+        let over_dns = (0..=MAX_COLLECTED_DNS_CACHE_IPS)
+            .map(|index| format!("192.0.2.{index:04}"))
+            .collect::<BTreeSet<_>>();
+        let over_dns_snapshot = collect_facts(
+            FactCollectorInput {
+                dns_cache_ips: Some(&over_dns),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(30_000),
+        );
+        assert_eq!(
+            singleton_value(&over_dns_snapshot, "dns_cache", "row_count"),
+            Some(&FactValue::Integer(MAX_COLLECTED_DNS_CACHE_IPS as i64))
+        );
+        assert_eq!(
+            singleton_value(&over_dns_snapshot, "dns_cache", "rows_truncated"),
+            Some(&FactValue::Integer(1))
+        );
+
+        let over_live = LiveConnectionReviewBatch {
+            connections: (0..=MAX_COLLECTED_LIVE_CONNECTIONS)
+                .map(|index| LiveConnectionReviewRow {
+                    connection_key: format!("conn-{index}"),
+                    app_key: "sample".into(),
+                    app: "Sample".into(),
+                    exe: "/usr/bin/sample".into(),
+                    proto: "tcp".into(),
+                    destination: "192.0.2.10".into(),
+                    port: 443,
+                    exact_start_time_unix_ms: None,
+                })
+                .collect(),
+            omitted_connection_count: 0,
+        };
+        let over_live_snapshot = collect_facts(
+            FactCollectorInput {
+                live_connections: Some(&over_live),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(30_000),
+        );
+        assert_eq!(
+            singleton_value(&over_live_snapshot, "live_connection", "rows_truncated"),
+            Some(&FactValue::Integer(1))
         );
     }
 

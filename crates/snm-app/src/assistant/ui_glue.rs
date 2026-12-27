@@ -70,6 +70,18 @@ pub struct AssistantReviewRequest {
     /// table shape, so reviews receive the bounded snapshot with the other
     /// already-collected state.
     pub network_history_port_reuse_observations: super::network_history::NetworkHistoryPortReuseMap,
+    /// Runtime active-connection observations held by the existing Store B
+    /// ingestor. Their timestamps are first-monitor-observation evidence only
+    /// and are never used as exact socket creation times.
+    pub network_history_active_connections:
+        Vec<super::network_history::NetworkHistoryActiveConnection>,
+    /// Runtime device IP/port transitions captured before Store B current-state
+    /// overwrite. They are process-local, bounded, and not persisted schema.
+    pub network_history_device_transitions:
+        super::network_history::NetworkHistoryDeviceTransitionMap,
+    /// Bounded deterministic copy of current socket-table rows. Exact socket
+    /// start time is absent because the existing collector does not expose it.
+    pub live_connections: Option<super::facts::LiveConnectionReviewBatch>,
     /// Bounded in-memory rolling connection-window snapshot captured on the
     /// existing collector tick. No daemon IPC or database table is involved.
     pub rolling_windows: Option<super::rolling_windows::RollingWindowsSnapshot>,
@@ -420,6 +432,8 @@ fn run_review_with_uptime(
             Ok(mut snapshot) => {
                 snapshot.port_reuse_observations =
                     request.network_history_port_reuse_observations.clone();
+                snapshot.active_connections = request.network_history_active_connections.clone();
+                snapshot.device_transitions = request.network_history_device_transitions.clone();
                 Some(snapshot)
             }
             Err(error) => {
@@ -427,6 +441,24 @@ fn run_review_with_uptime(
                 None
             }
         };
+    let dns_cache_ips = match db.with_connection(|conn| -> rusqlite::Result<BTreeSet<String>> {
+        let mut statement = conn.prepare("SELECT ip FROM dns_cache ORDER BY ip LIMIT ?1")?;
+        let rows = statement.query_map(
+            rusqlite::params![super::facts::MAX_COLLECTED_DNS_CACHE_IPS as i64 + 1],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut ips = BTreeSet::new();
+        for row in rows {
+            ips.insert(row?);
+        }
+        Ok(ips)
+    }) {
+        Ok(ips) => Some(ips),
+        Err(error) => {
+            errors.push(format!("could not load local DNS cache keys: {error}"));
+            None
+        }
+    };
     let daily_counters = match super::daily_counters::daily_counter_snapshot(db, started_unix_ms) {
         Ok(snapshot) => Some(snapshot),
         Err(error) => {
@@ -487,6 +519,8 @@ fn run_review_with_uptime(
             catalog_dns_metadata: request.catalog_dns_metadata.as_ref(),
             scorecard_feedback: scorecard_feedback.as_ref(),
             scorecard_marks: scorecard_marks.as_deref(),
+            live_connections: request.live_connections.as_ref(),
+            dns_cache_ips: dns_cache_ips.as_ref(),
             app_uptime_ms: Some(
                 app_uptime_override_ms.unwrap_or_else(super::status_history::process_uptime_ms),
             ),
@@ -736,7 +770,9 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         | FactSource::DailyCounters
         | FactSource::RollingWindows
         | FactSource::ProgramFileMetadata
-        | FactSource::ScorecardFeedback => None,
+        | FactSource::ScorecardFeedback
+        | FactSource::LiveConnections
+        | FactSource::DnsCache => None,
     }
 }
 
@@ -1472,6 +1508,9 @@ mod tests {
             scorecard_items: None,
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
+            network_history_active_connections: Vec::new(),
+            network_history_device_transitions: Default::default(),
+            live_connections: None,
             rolling_windows: None,
             catalog_port_metadata: None,
             catalog_dns_metadata: None,
@@ -1595,6 +1634,9 @@ mod tests {
             scorecard_items: Some(vec![item]),
             network_inventory: None,
             network_history_port_reuse_observations: Default::default(),
+            network_history_active_connections: Vec::new(),
+            network_history_device_transitions: Default::default(),
+            live_connections: None,
             rolling_windows: None,
             catalog_port_metadata: None,
             catalog_dns_metadata: None,
@@ -2170,6 +2212,8 @@ mod tests {
             user_visible_source_label(FactSource::ScorecardFeedback),
             None
         );
+        assert_eq!(user_visible_source_label(FactSource::LiveConnections), None);
+        assert_eq!(user_visible_source_label(FactSource::DnsCache), None);
         assert_eq!(user_visible_source_label(FactSource::DaemonAudit), None);
         assert_eq!(user_visible_source_label(FactSource::DaemonStatus), None);
         assert_eq!(
@@ -3106,6 +3150,102 @@ mod tests {
                 .iter()
                 .any(|view| view.stable_key.starts_with("PB-Y01|")),
             "disabled DNS group suppresses Y01 before persistence"
+        );
+    }
+
+    fn dt27b_k02_review_request() -> AssistantReviewRequest {
+        let mut request = manual_firewall_review_request(quiet_firewall_status(Vec::new()));
+        request.live_connections = Some(super::super::facts::LiveConnectionReviewBatch {
+            connections: (0..100)
+                .map(|index| super::super::facts::LiveConnectionReviewRow {
+                    connection_key: format!("sample-conn-{index}"),
+                    app_key: "sample".into(),
+                    app: "sample".into(),
+                    exe: "/usr/bin/sample".into(),
+                    proto: "tcp".into(),
+                    destination: "192.0.2.10".into(),
+                    port: 443,
+                    exact_start_time_unix_ms: None,
+                })
+                .collect(),
+            omitted_connection_count: 0,
+        });
+        request
+    }
+
+    #[test]
+    fn dt27b_k02_review_render_dismissal_mute_and_group_are_honoured() {
+        let request = dt27b_k02_review_request();
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first = run_review(&db, &request);
+        let view = first
+            .findings
+            .iter()
+            .find(|view| view.stable_key.starts_with("PB-K02|"))
+            .expect("K02 is initially visible");
+        assert_eq!(
+            view.plain_words,
+            "sample has 100 connections open to 192.0.2.10 at the same time."
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("sample"));
+        assert_eq!(view.adjusts.len(), 1);
+        assert_eq!(view.adjusts[0].target, "assistant_settings");
+        assert_eq!(
+            view.adjusts[0].actions,
+            vec!["mute_application".to_string()]
+        );
+        let key = super::super::findings::StableKey::from_canonical(view.stable_key.clone())
+            .expect("visible finding key is canonical");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let second = run_review(&db, &request);
+        assert!(
+            !second
+                .findings
+                .iter()
+                .any(|view| view.stable_key == key.as_str()),
+            "K02 exact dismissal is honoured"
+        );
+
+        let muted_db = Db::open_in_memory().expect("in-memory database opens");
+        store::save_app_mute(
+            &muted_db,
+            &store::AssistantAppMute {
+                app_key: "sample".into(),
+                display: "sample".into(),
+                created: 1,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&muted_db, &request);
+        assert!(
+            !muted
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-K02|")),
+            "K02 app mute is honoured"
+        );
+
+        let network_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &network_db,
+            super::super::settings::AssistantFindingGroup::Network,
+            false,
+        );
+        let network_off = run_review(&network_db, &request);
+        assert!(
+            !network_off
+                .findings
+                .iter()
+                .any(|view| view.stable_key.starts_with("PB-K02|")),
+            "disabled Network group suppresses K02 before persistence"
         );
     }
 

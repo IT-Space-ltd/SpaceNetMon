@@ -9,6 +9,14 @@ use super::facts::{
 };
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
 use super::host_match::host_matches_exact_or_dot_boundary;
+use super::network_device_detectors::{
+    AppDestinationRecord, ConnectionStartTime, CountryFirstSeenRecord, DeviceLastSeenRecord,
+    FirstSeenCountryAssessment, ForwardingRuleAddressReferenceKind, ForwardingRuleAddressShape,
+    ForwardingRuleDirection, ForwardingRuleMatchBy, LongOpenConnectionAssessment,
+    OpenConnectionEndpoint, assess_first_seen_country_observation, assess_long_open_connection,
+    devices_unseen_for_at_least, forwarding_rules_referencing_old_device_address, newly_open_ports,
+    no_recorded_name_counts_reaching, parallel_connection_counts_reaching,
+};
 use super::playbooks::playbook_reference_for_finding;
 use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
@@ -17,21 +25,24 @@ use super::thresholds::{
     ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS,
     APP_PORT_FIRST_USE_WINDOW_MS, APP_PORT_HISTORY_MIN_AGE_MS, APP_PORT_INACTIVITY_WINDOW_MS,
     BLOCKED_QUERY_SHARE_MIN_PERCENT, BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
-    DAILY_COUNTER_7D_WINDOW_MS, DAILY_COUNTER_24H_WINDOW_MS, DISTINCT_BLOCKED_DOMAINS_THRESHOLD,
-    DNS_BEHAVIOR_WINDOW_MS, DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD,
-    DNS_LONG_NAME_DISTINCT_THRESHOLD, DNS_LONG_NAME_MIN_CHARS, DNS_LOOKALIKE_MIN_LABEL_CHARS,
-    DNS_MOSTLY_BLOCKED_MIN_LOOKUPS, DNS_MOSTLY_BLOCKED_MIN_PERCENT,
-    DNS_RANDOM_MAIN_LABEL_MIN_CHARS, DNS_RANDOM_MIN_ENTROPY_BITS_X100,
-    DNS_RANDOM_NAME_DISTINCT_THRESHOLD, DNS_UNUSUAL_QUERY_TYPE_THRESHOLD,
-    EXACT_HEAVILY_BLOCKED_DOMAIN_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
-    HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS,
-    INBOUND_LISTED_ATTEMPTS_THRESHOLD, LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD,
-    LISTED_DOMAIN_LOOKUP_THRESHOLD, LOW_DEVICE_KIND_CONFIDENCE, MANY_DESTINATIONS_THRESHOLD_HOSTS,
-    MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
-    NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS, NEW_DEVICE_INVENTORY_WINDOW_MS,
-    OUTBOUND_LISTED_CONNECTION_THRESHOLD, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
-    SCORE_WORSE_PREVIOUS_MIN_AGE_MS, SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS,
-    TLS_CA_RENEWAL_WARNING_DAYS, scale_direct, scale_inverse,
+    DAILY_COUNTER_7D_WINDOW_MS, DAILY_COUNTER_24H_WINDOW_MS, DEVICE_NOT_SEEN_THRESHOLD_MS,
+    DISTINCT_BLOCKED_DOMAINS_THRESHOLD, DNS_BEHAVIOR_WINDOW_MS,
+    DNS_FAILING_LOOKUP_DISTINCT_THRESHOLD, DNS_LONG_NAME_DISTINCT_THRESHOLD,
+    DNS_LONG_NAME_MIN_CHARS, DNS_LOOKALIKE_MIN_LABEL_CHARS, DNS_MOSTLY_BLOCKED_MIN_LOOKUPS,
+    DNS_MOSTLY_BLOCKED_MIN_PERCENT, DNS_RANDOM_MAIN_LABEL_MIN_CHARS,
+    DNS_RANDOM_MIN_ENTROPY_BITS_X100, DNS_RANDOM_NAME_DISTINCT_THRESHOLD,
+    DNS_UNUSUAL_QUERY_TYPE_THRESHOLD, EXACT_HEAVILY_BLOCKED_DOMAIN_THRESHOLD,
+    GATEWAY_KIND_MIN_CONFIDENCE, HEAVILY_BLOCKED_DOMAIN_THRESHOLD,
+    HEAVILY_BLOCKED_DOMAIN_WINDOW_MS, INBOUND_LISTED_ATTEMPTS_THRESHOLD,
+    LIST_UPDATE_CONSECUTIVE_FAILURES_THRESHOLD, LISTED_DOMAIN_LOOKUP_THRESHOLD,
+    LONG_OPEN_CONNECTION_THRESHOLD_MS, LOW_DEVICE_KIND_CONFIDENCE,
+    MANY_DESTINATIONS_THRESHOLD_HOSTS, MANY_DESTINATIONS_WINDOW_MS, MANY_MDNS_SERVICES_THRESHOLD,
+    MANY_OPEN_SERVICE_PORTS_THRESHOLD, NETWORK_HISTORY_MIN_AGE_MS, NEW_APP_FIRST_USE_WINDOW_MS,
+    NEW_DEVICE_INVENTORY_WINDOW_MS, NO_RECORDED_NAME_DISTINCT_THRESHOLD,
+    OUTBOUND_LISTED_CONNECTION_THRESHOLD, PARALLEL_CONNECTIONS_THRESHOLD,
+    REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS, SCORE_WORSE_PREVIOUS_MIN_AGE_MS,
+    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
+    scale_direct, scale_inverse,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleAction, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +154,7 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_score_worse(snapshot, context.sensitivity, &mut findings);
     evaluate_daily_counter_cards(snapshot, context.sensitivity, &mut findings);
     evaluate_dns_behavior(snapshot, context.sensitivity, &mut findings);
+    evaluate_network_device_batch3(snapshot, context.sensitivity, &mut findings);
     evaluate_batch2(snapshot, context.sensitivity, &mut findings);
 
     let mut unique = BTreeMap::new();
@@ -1019,10 +1031,13 @@ fn evaluate_many_open_services(
 
 #[derive(Clone, Debug)]
 struct CollectedForwardedRule {
+    id: String,
+    display: String,
     enabled: bool,
     device_mac: Option<String>,
     device_ips: Vec<String>,
     match_by: String,
+    direction: String,
     expiry: String,
 }
 
@@ -1030,14 +1045,21 @@ fn collected_forwarded_rules(snapshot: &FactSnapshot) -> Vec<CollectedForwardedR
     scoped_rows(snapshot, "forwarded_device_rule")
         .into_values()
         .filter_map(|fields| {
-            text_field(&fields, "id")?;
+            let id = text_field(&fields, "id")?.to_string();
             Some(CollectedForwardedRule {
+                display: text_field(&fields, "display")
+                    .unwrap_or_default()
+                    .to_string(),
                 enabled: bool_field(&fields, "enabled").unwrap_or(false),
                 device_mac: optional_text(text_field(&fields, "device_mac").unwrap_or_default())
                     .map(|value| crate::network::normalize_mac(&value)),
                 device_ips: text_list_field(&fields, "device_ips"),
                 match_by: text_field(&fields, "match_by").unwrap_or("ip").to_string(),
+                direction: text_field(&fields, "direction")
+                    .unwrap_or("from")
+                    .to_string(),
                 expiry: text_field(&fields, "expiry").unwrap_or("never").to_string(),
+                id,
             })
         })
         .collect()
@@ -3919,6 +3941,737 @@ fn put_dns_app_facts(
     }
 }
 
+#[derive(Clone, Debug)]
+struct CollectedLiveConnection {
+    connection_key: String,
+    app_key: String,
+    app: String,
+    destination: String,
+    port: u16,
+    start_time_ms: Option<i64>,
+}
+
+fn collected_live_connections(snapshot: &FactSnapshot) -> Vec<CollectedLiveConnection> {
+    scoped_rows(snapshot, "live_connection")
+        .into_values()
+        .filter_map(|fields| {
+            let connection_key = text_field(&fields, "connection_key")?.to_string();
+            if connection_key.is_empty() {
+                return None;
+            }
+            let start_time_ms = if bool_field(&fields, "start_time_known").unwrap_or(false) {
+                integer_field(&fields, "start_time_ms")
+            } else {
+                None
+            };
+            let port = integer_field(&fields, "port").and_then(|port| u16::try_from(port).ok())?;
+            Some(CollectedLiveConnection {
+                connection_key,
+                app_key: text_field(&fields, "app_key")
+                    .unwrap_or_default()
+                    .to_string(),
+                app: text_field(&fields, "app").unwrap_or_default().to_string(),
+                destination: text_field(&fields, "destination")
+                    .unwrap_or_default()
+                    .to_string(),
+                port,
+                start_time_ms,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct CollectedNetworkActiveConnection {
+    first_observed_ms: i64,
+    app_key: String,
+    remote_ip: String,
+    country: String,
+}
+
+fn collected_network_active_connections(
+    snapshot: &FactSnapshot,
+) -> Vec<CollectedNetworkActiveConnection> {
+    scoped_rows(snapshot, "network_active_connection")
+        .into_values()
+        .filter_map(|fields| {
+            let connection_key = text_field(&fields, "connection_key")?.to_string();
+            if connection_key.is_empty() {
+                return None;
+            }
+            integer_field(&fields, "remote_port").and_then(|port| u16::try_from(port).ok())?;
+            Some(CollectedNetworkActiveConnection {
+                first_observed_ms: integer_field(&fields, "first_observed_ms")?,
+                app_key: text_field(&fields, "app_key")
+                    .unwrap_or_default()
+                    .to_string(),
+                remote_ip: text_field(&fields, "remote_ip")
+                    .unwrap_or_default()
+                    .to_string(),
+                country: text_field(&fields, "country")
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct CollectedNetworkDeviceHistory {
+    mac: String,
+    last_ip: String,
+    last_seen_ms: i64,
+}
+
+fn collected_network_device_history(snapshot: &FactSnapshot) -> Vec<CollectedNetworkDeviceHistory> {
+    scoped_rows(snapshot, "network_device_history")
+        .into_values()
+        .filter_map(|fields| {
+            let mac = text_field(&fields, "mac")?.to_string();
+            if mac.is_empty() {
+                return None;
+            }
+            Some(CollectedNetworkDeviceHistory {
+                mac,
+                last_ip: text_field(&fields, "last_ip")
+                    .unwrap_or_default()
+                    .to_string(),
+                last_seen_ms: integer_field(&fields, "last_seen_ms")?,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+struct CollectedNetworkDeviceTransition {
+    mac: String,
+    previous_ip: String,
+    current_ip: String,
+    previous_ports: Vec<u16>,
+    current_ports: Vec<u16>,
+}
+
+fn collected_network_device_transitions(
+    snapshot: &FactSnapshot,
+) -> Vec<CollectedNetworkDeviceTransition> {
+    scoped_rows(snapshot, "network_device_transition")
+        .into_values()
+        .filter_map(|fields| {
+            let mac = text_field(&fields, "mac")?.to_string();
+            if mac.is_empty() {
+                return None;
+            }
+            let ports = |name: &str| {
+                integer_list_field(&fields, name)
+                    .into_iter()
+                    .filter_map(|port| u16::try_from(port).ok())
+                    .collect::<Vec<_>>()
+            };
+            Some(CollectedNetworkDeviceTransition {
+                mac,
+                previous_ip: text_field(&fields, "previous_ip")
+                    .unwrap_or_default()
+                    .to_string(),
+                current_ip: text_field(&fields, "current_ip")
+                    .unwrap_or_default()
+                    .to_string(),
+                previous_ports: ports("previous_ports"),
+                current_ports: ports("current_ports"),
+            })
+        })
+        .collect()
+}
+
+fn app_display_map(snapshot: &FactSnapshot) -> BTreeMap<String, String> {
+    let mut displays = BTreeMap::new();
+    for item in collected_scorecard_items(snapshot) {
+        if item.app_key.is_empty() || displays.contains_key(&item.app_key) {
+            continue;
+        }
+        let display = if item.app_display.is_empty() {
+            item.app_key.clone()
+        } else {
+            item.app_display.clone()
+        };
+        displays.insert(item.app_key, display);
+    }
+    displays
+}
+
+fn display_for_app(displays: &BTreeMap<String, String>, app_key: &str, fallback: &str) -> String {
+    displays
+        .get(app_key)
+        .filter(|display| !display.is_empty())
+        .cloned()
+        .or_else(|| (!fallback.is_empty()).then(|| fallback.to_string()))
+        .unwrap_or_else(|| app_key.to_string())
+}
+
+fn put_batch3_app_facts(
+    facts: &mut FactMap,
+    displays: &BTreeMap<String, String>,
+    app_key: &str,
+    fallback: &str,
+) {
+    put_fact(
+        facts,
+        "app",
+        FactValue::Text(display_for_app(displays, app_key, fallback)),
+    );
+    put_fact(facts, "app_key", FactValue::Text(app_key.to_string()));
+}
+
+fn device_identity_for_mac(
+    devices: &[CollectedNetworkDevice],
+    mac: &str,
+    fallback_address: &str,
+) -> (String, String) {
+    let normalized = crate::network::normalize_mac(mac);
+    if let Some(device) = devices.iter().find(|device| {
+        !normalized.is_empty() && crate::network::normalize_mac(&device.mac) == normalized
+    }) {
+        return (device.id.clone(), device.display_or_id());
+    }
+    let id = if normalized.is_empty() {
+        format!("device:{mac}")
+    } else {
+        format!("mac:{normalized}")
+    };
+    let display = if fallback_address.is_empty() {
+        mac.to_string()
+    } else {
+        format!("{mac} ({fallback_address})")
+    };
+    (id, display)
+}
+
+fn live_connection_counting_is_complete(snapshot: &FactSnapshot) -> bool {
+    singleton_integer(snapshot, "live_connection", "omitted_connection_count") == Some(0)
+        && singleton_integer(snapshot, "live_connection", "rows_truncated") == Some(0)
+}
+
+fn evaluate_network_device_batch3(
+    snapshot: &FactSnapshot,
+    sensitivity: AssistantSensitivity,
+    findings: &mut Vec<Finding>,
+) {
+    let live_connections = collected_live_connections(snapshot);
+    let displays = app_display_map(snapshot);
+    let scorecard_items = collected_scorecard_items(snapshot);
+
+    // PB-K01. The collector currently has no exact kernel socket creation
+    // timestamp, so production rows carry start_time_known=false and this
+    // evaluator remains unavailable rather than substituting first-monitor-
+    // observation evidence. The exact-time path is exercised by fixtures and
+    // stays ready for a platform collector that can prove creation time.
+    let long_open_threshold_ms =
+        scale_direct(LONG_OPEN_CONNECTION_THRESHOLD_MS, sensitivity).max(0) as u64;
+    let always_on_apps = scorecard_items
+        .iter()
+        .filter(|item| {
+            item.catalog_background_class
+                .eq_ignore_ascii_case("always-on")
+        })
+        .map(|item| item.app_key.clone())
+        .collect::<BTreeSet<_>>();
+    let scorecard_items_complete =
+        singleton_integer(snapshot, "scorecard", "item_rows_truncated") == Some(0);
+    for connection in &live_connections {
+        if !scorecard_items_complete {
+            break;
+        }
+        let start_time = connection
+            .start_time_ms
+            .map_or(ConnectionStartTime::Unknown, |unix_ms| {
+                ConnectionStartTime::Known { unix_ms }
+            });
+        let always_connected_exclusion = always_on_apps.contains(&connection.app_key);
+        let LongOpenConnectionAssessment::ReachesThreshold { elapsed_ms } =
+            assess_long_open_connection(
+                start_time,
+                snapshot.collected_at.0,
+                long_open_threshold_ms,
+                always_connected_exclusion,
+            )
+        else {
+            continue;
+        };
+        let mut facts = FactMap::new();
+        put_batch3_app_facts(&mut facts, &displays, &connection.app_key, &connection.app);
+        put_fact(
+            &mut facts,
+            "destination",
+            FactValue::Text(connection.destination.clone()),
+        );
+        put_fact(&mut facts, "duration", FactValue::DurationMs(elapsed_ms));
+        put_fact(
+            &mut facts,
+            "port",
+            FactValue::Integer(i64::from(connection.port)),
+        );
+        put_fact(
+            &mut facts,
+            "connection_key",
+            FactValue::Text(connection.connection_key.clone()),
+        );
+        put_fact(
+            &mut facts,
+            "exact_start_time_available",
+            FactValue::Boolean(true),
+        );
+        if let Some(finding) = make_finding(
+            "PB-K01",
+            Severity::Low,
+            SubjectKind::App,
+            format!("{}|{}", connection.app_key, connection.connection_key),
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+
+    // PB-K02. Exact grouped counts are suppressed when the bounded projection
+    // omitted rows; partial data must never be treated as a complete count.
+    if live_connection_counting_is_complete(snapshot) {
+        let threshold = scaled_usize_threshold(PARALLEL_CONNECTIONS_THRESHOLD, sensitivity);
+        let endpoints = live_connections
+            .iter()
+            .map(|connection| OpenConnectionEndpoint {
+                app_key: connection.app_key.as_str(),
+                destination: connection.destination.as_str(),
+                port: connection.port,
+            });
+        for count in parallel_connection_counts_reaching(endpoints, threshold) {
+            let fallback = live_connections
+                .iter()
+                .find(|connection| connection.app_key == count.app_key)
+                .map_or("", |connection| connection.app.as_str());
+            let mut facts = FactMap::new();
+            put_batch3_app_facts(&mut facts, &displays, count.app_key, fallback);
+            put_fact(
+                &mut facts,
+                "destination",
+                FactValue::Text(count.destination.to_string()),
+            );
+            put_fact(
+                &mut facts,
+                "count",
+                FactValue::Integer(count.count.min(i64::MAX as usize) as i64),
+            );
+            put_fact(
+                &mut facts,
+                "port",
+                FactValue::Integer(i64::from(count.port)),
+            );
+            if let Some(finding) = make_finding(
+                "PB-K02",
+                Severity::Medium,
+                SubjectKind::App,
+                format!("{}|{}|{}", count.app_key, count.destination, count.port),
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
+
+    // PB-K03. Store B may already contain the country when an earlier
+    // ingestion batch flushed before review. The detector extension accepts
+    // that row only when its first-seen timestamp exactly equals the active connection's first
+    // monitor observation, proving this active row is the first-connection
+    // evidence rather than relabelling an older country as new.
+    let active_connections = collected_network_active_connections(snapshot);
+    if !active_connections.is_empty() {
+        let history_since_ms = exact_integer(snapshot, "history_since_ms");
+        let history_age_ms = scale_direct(NETWORK_HISTORY_MIN_AGE_MS, sensitivity).max(0) as u64;
+        let country_rows = scoped_rows(snapshot, "network_country")
+            .into_values()
+            .filter_map(|fields| {
+                Some((
+                    text_field(&fields, "country")?.to_string(),
+                    integer_field(&fields, "first_seen_ms")?,
+                ))
+            })
+            .collect::<Vec<_>>();
+        let app_first_seen = scoped_rows(snapshot, "network_app")
+            .into_values()
+            .filter_map(|fields| {
+                Some((
+                    text_field(&fields, "app_key")?.to_string(),
+                    integer_field(&fields, "first_ever_seen_ms")?,
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut emitted = BTreeSet::new();
+        for connection in &active_connections {
+            if connection.country.is_empty()
+                || connection.app_key.is_empty()
+                || !emitted.insert((connection.app_key.clone(), connection.country.clone()))
+            {
+                continue;
+            }
+            let country_records =
+                country_rows
+                    .iter()
+                    .map(|(country, first_seen_ms)| CountryFirstSeenRecord {
+                        country: country.as_str(),
+                        first_seen_ms: *first_seen_ms,
+                    });
+            let assessment = assess_first_seen_country_observation(
+                country_records,
+                &connection.country,
+                connection.first_observed_ms,
+                history_since_ms,
+                snapshot.collected_at.0,
+                history_age_ms,
+            );
+            if assessment != FirstSeenCountryAssessment::NewCountry {
+                continue;
+            }
+            let Some(app_first_seen_ms) = app_first_seen.get(&connection.app_key).copied() else {
+                continue;
+            };
+            let app_age_ms = snapshot
+                .collected_at
+                .0
+                .saturating_sub(app_first_seen_ms)
+                .max(0) as u64;
+            if app_age_ms < history_age_ms {
+                continue;
+            }
+            let mut facts = FactMap::new();
+            put_batch3_app_facts(&mut facts, &displays, &connection.app_key, "");
+            put_fact(
+                &mut facts,
+                "country",
+                FactValue::Text(connection.country.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "destination",
+                FactValue::Text(connection.remote_ip.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "first_observed_ms",
+                FactValue::TimestampUnixMs(connection.first_observed_ms),
+            );
+            if let Some(finding) = make_finding(
+                "PB-K03",
+                Severity::Low,
+                SubjectKind::App,
+                format!("{}|{}", connection.app_key, connection.country),
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
+
+    // PB-K04 is intentionally High-sensitivity-only, matching the approved
+    // card and the Y05 weak-evidence pattern.
+    if sensitivity == AssistantSensitivity::High
+        && live_connection_counting_is_complete(snapshot)
+        && singleton_integer(snapshot, "dns_cache", "rows_truncated") == Some(0)
+    {
+        let threshold = scaled_usize_threshold(NO_RECORDED_NAME_DISTINCT_THRESHOLD, sensitivity);
+        let entries = live_connections
+            .iter()
+            .map(|connection| AppDestinationRecord {
+                app_key: connection.app_key.as_str(),
+                destination: connection.destination.as_str(),
+            });
+        let named = scoped_rows(snapshot, "dns_cache_entry")
+            .into_values()
+            .filter_map(|fields| text_field(&fields, "ip"))
+            .collect::<Vec<_>>();
+        for count in
+            no_recorded_name_counts_reaching(entries, named.iter().map(|ip| *ip), threshold)
+        {
+            let fallback = live_connections
+                .iter()
+                .find(|connection| connection.app_key == count.app_key)
+                .map_or("", |connection| connection.app.as_str());
+            let mut facts = FactMap::new();
+            put_batch3_app_facts(&mut facts, &displays, count.app_key, fallback);
+            put_fact(
+                &mut facts,
+                "count",
+                FactValue::Integer(count.count().min(i64::MAX as usize) as i64),
+            );
+            put_fact(
+                &mut facts,
+                "destinations",
+                FactValue::TextList(
+                    count
+                        .destinations
+                        .iter()
+                        .map(|destination| (*destination).to_string())
+                        .collect(),
+                ),
+            );
+            if let Some(finding) = make_finding(
+                "PB-K04",
+                Severity::Low,
+                SubjectKind::App,
+                count.app_key,
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
+
+    let devices = collected_network_devices(snapshot);
+    let transitions = collected_network_device_transitions(snapshot);
+
+    // PB-N26. Transitions are process-local evidence captured before Store B
+    // overwrite; they are never reconstructed by comparing an already-updated
+    // row with itself.
+    for transition in &transitions {
+        let added_ports = newly_open_ports(&transition.previous_ports, &transition.current_ports);
+        if added_ports.is_empty() {
+            continue;
+        }
+        let (device_id, device_display) =
+            device_identity_for_mac(&devices, &transition.mac, &transition.current_ip);
+        for port in added_ports {
+            let service = super::evidence::port_service_name(port, "tcp")
+                .unwrap_or("unknown")
+                .to_string();
+            let mut facts = FactMap::new();
+            put_fact(
+                &mut facts,
+                "device",
+                FactValue::Text(device_display.clone()),
+            );
+            put_fact(&mut facts, "device_id", FactValue::Text(device_id.clone()));
+            put_fact(
+                &mut facts,
+                "device_name",
+                FactValue::Text(device_display.clone()),
+            );
+            put_fact(&mut facts, "mac", FactValue::Text(transition.mac.clone()));
+            put_fact(
+                &mut facts,
+                "address",
+                FactValue::Text(transition.current_ip.clone()),
+            );
+            put_fact(&mut facts, "port", FactValue::Integer(i64::from(port)));
+            put_fact(&mut facts, "service", FactValue::Text(service));
+            put_fact(
+                &mut facts,
+                "previous_ports",
+                FactValue::IntegerList(
+                    transition
+                        .previous_ports
+                        .iter()
+                        .map(|port| i64::from(*port))
+                        .collect(),
+                ),
+            );
+            if let Some(finding) = make_finding(
+                "PB-N26",
+                Severity::Medium,
+                SubjectKind::Device,
+                format!("{device_id}|{port}"),
+                facts,
+                snapshot.collected_at,
+            ) {
+                findings.push(finding);
+            }
+        }
+    }
+
+    // PB-N27. The existing forwarded-device rule shape is verified through the
+    // typed match_by/direction fields before matching. mac-match rules keep an
+    // IP snapshot rather than matching that snapshot, so they are excluded
+    // instead of being misreported as stale address matches.
+    let rules = collected_forwarded_rules(snapshot);
+    for transition in &transitions {
+        if same_ip_text(&transition.previous_ip, &transition.current_ip) {
+            continue;
+        }
+        for rule in rules
+            .iter()
+            .filter(|rule| forwarded_rule_active(rule, snapshot.collected_at))
+        {
+            // A MAC-matched rule can retain old IP text as a creation-time
+            // snapshot, but it continues to match the device by MAC. Only an
+            // IP-matched rule can stop applying because the address changed.
+            if rule.match_by == "mac" {
+                continue;
+            }
+            let device_addresses = rule
+                .device_ips
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            let shape = ForwardingRuleAddressShape {
+                rule_id: rule.id.as_str(),
+                device_addresses: device_addresses.as_slice(),
+                match_by: match rule.match_by.as_str() {
+                    "mac" => ForwardingRuleMatchBy::Mac,
+                    _ => ForwardingRuleMatchBy::Ip,
+                },
+                direction: match rule.direction.as_str() {
+                    "to" => ForwardingRuleDirection::To,
+                    "both" => ForwardingRuleDirection::Both,
+                    _ => ForwardingRuleDirection::From,
+                },
+                enabled: rule.enabled,
+            };
+            for stale_rule in forwarding_rules_referencing_old_device_address(
+                &transition.previous_ip,
+                &transition.current_ip,
+                [shape],
+            ) {
+                let (device_id, device_display) =
+                    device_identity_for_mac(&devices, &transition.mac, &transition.current_ip);
+                let rule_display = if rule.display.is_empty() {
+                    rule.id.clone()
+                } else {
+                    rule.display.clone()
+                };
+                let mut facts = FactMap::new();
+                put_fact(
+                    &mut facts,
+                    "device",
+                    FactValue::Text(device_display.clone()),
+                );
+                put_fact(&mut facts, "device_id", FactValue::Text(device_id.clone()));
+                put_fact(&mut facts, "device_name", FactValue::Text(device_display));
+                put_fact(&mut facts, "mac", FactValue::Text(transition.mac.clone()));
+                put_fact(
+                    &mut facts,
+                    "old_ip",
+                    FactValue::Text(transition.previous_ip.clone()),
+                );
+                put_fact(
+                    &mut facts,
+                    "new_ip",
+                    FactValue::Text(transition.current_ip.clone()),
+                );
+                put_fact(
+                    &mut facts,
+                    "address",
+                    FactValue::Text(transition.current_ip.clone()),
+                );
+                put_fact(&mut facts, "rule", FactValue::Text(rule_display));
+                put_fact(&mut facts, "rule_id", FactValue::Text(rule.id.clone()));
+                put_fact(
+                    &mut facts,
+                    "rule_match_by",
+                    FactValue::Text(rule.match_by.clone()),
+                );
+                put_fact(
+                    &mut facts,
+                    "address_reference_kind",
+                    FactValue::Text(
+                        match stale_rule.reference_kind {
+                            ForwardingRuleAddressReferenceKind::IpMatch => "ip_match",
+                            ForwardingRuleAddressReferenceKind::MacSnapshotOnly => {
+                                "mac_snapshot_only"
+                            }
+                        }
+                        .to_string(),
+                    ),
+                );
+                put_fact(
+                    &mut facts,
+                    "also_references_new_address",
+                    FactValue::Boolean(stale_rule.also_references_new_address),
+                );
+                if let Some(finding) = make_finding(
+                    "PB-N27",
+                    Severity::Medium,
+                    SubjectKind::Device,
+                    format!("{device_id}|{}", rule.id),
+                    facts,
+                    snapshot.collected_at,
+                ) {
+                    findings.push(finding);
+                }
+            }
+        }
+    }
+
+    // PB-N28. Persisted device history can lag the currently visible inventory
+    // until the bounded Store B flush, so a currently inventoried MAC is
+    // explicit negative evidence and suppresses the stale-device finding.
+    let device_records = collected_network_device_history(snapshot);
+    let last_seen_records = device_records.iter().map(|device| DeviceLastSeenRecord {
+        device_key: device.mac.as_str(),
+        last_seen_ms: Some(device.last_seen_ms),
+    });
+    let unseen_threshold_ms = scale_direct(DEVICE_NOT_SEEN_THRESHOLD_MS, sensitivity).max(0) as u64;
+    let current_inventory_complete =
+        singleton_integer(snapshot, "network", "device_rows_truncated") == Some(0)
+            && singleton_integer(snapshot, "network", "device_count")
+                .is_some_and(|count| count < snm_core::MAX_NETWORK_INVENTORY_DEVICES as i64);
+    for unseen in devices_unseen_for_at_least(
+        last_seen_records,
+        snapshot.collected_at.0,
+        unseen_threshold_ms,
+    ) {
+        if !current_inventory_complete {
+            continue;
+        }
+        if devices.iter().any(|device| {
+            crate::network::normalize_mac(&device.mac)
+                == crate::network::normalize_mac(unseen.device_key)
+        }) {
+            continue;
+        }
+        let history = device_records
+            .iter()
+            .find(|device| device.mac == unseen.device_key);
+        let last_ip = history.map_or("", |device| device.last_ip.as_str());
+        let (device_id, device_display) =
+            device_identity_for_mac(&devices, unseen.device_key, last_ip);
+        let mut facts = FactMap::new();
+        put_fact(
+            &mut facts,
+            "device",
+            FactValue::Text(device_display.clone()),
+        );
+        put_fact(&mut facts, "device_id", FactValue::Text(device_id.clone()));
+        put_fact(&mut facts, "device_name", FactValue::Text(device_display));
+        put_fact(
+            &mut facts,
+            "mac",
+            FactValue::Text(unseen.device_key.to_string()),
+        );
+        put_fact(&mut facts, "address", FactValue::Text(last_ip.to_string()));
+        put_fact(
+            &mut facts,
+            "days",
+            FactValue::Integer(
+                (unseen.unseen_for_ms / (DAY_MS as u64)).min(i64::MAX as u64) as i64,
+            ),
+        );
+        put_fact(
+            &mut facts,
+            "last_seen_ms",
+            FactValue::TimestampUnixMs(unseen.last_seen_ms),
+        );
+        if let Some(finding) = make_finding(
+            "PB-N28",
+            Severity::Low,
+            SubjectKind::Device,
+            device_id,
+            facts,
+            snapshot.collected_at,
+        ) {
+            findings.push(finding);
+        }
+    }
+}
+
 fn push_dns_behavior_app_finding(
     kind: &str,
     severity: Severity,
@@ -4206,9 +4959,13 @@ fn evaluate_dns_behavior(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::facts::{FactCollectorInput, collect_facts};
+    use crate::assistant::facts::{
+        FactCollectorInput, LiveConnectionReviewBatch, LiveConnectionReviewRow, collect_facts,
+    };
     use crate::assistant::network_history::{
-        NetworkHistoryApp, NetworkHistoryPort, NetworkHistorySnapshot,
+        NetworkHistoryActiveConnection, NetworkHistoryApp, NetworkHistoryCountry,
+        NetworkHistoryDevice, NetworkHistoryDeviceTransition, NetworkHistoryPort,
+        NetworkHistorySnapshot,
     };
     use crate::assistant::rolling_windows::{RollingAppDestinationSummary, RollingWindowsSnapshot};
     use crate::assistant::status_history::{
@@ -4249,6 +5006,7 @@ mod tests {
         let key = FactKey::new(name).ok()?;
         match finding.facts.get(&key) {
             Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
+            Some(FactValue::DurationMs(value)) => Some((*value).min(i64::MAX as u64) as i64),
             _ => None,
         }
     }
@@ -8928,6 +9686,972 @@ mod tests {
             )
             .is_none(),
             "an active scoped looks-fine mark uses its exact stored creation timestamp"
+        );
+    }
+
+    fn dt27b_live_row(
+        key: &str,
+        app_key: &str,
+        destination: &str,
+        port: u16,
+        start_time_unix_ms: Option<i64>,
+    ) -> LiveConnectionReviewRow {
+        LiveConnectionReviewRow {
+            connection_key: key.into(),
+            app_key: app_key.into(),
+            app: "Risky App".into(),
+            exe: "/opt/risky".into(),
+            proto: "tcp".into(),
+            destination: destination.into(),
+            port,
+            exact_start_time_unix_ms: start_time_unix_ms,
+        }
+    }
+
+    fn dt27b_evaluate(
+        live: &LiveConnectionReviewBatch,
+        history: &NetworkHistorySnapshot,
+        dns_cache_ips: &BTreeSet<String>,
+        network_inventory: Option<&NetworkInventory>,
+        firewall_status: Option<&FirewallDaemonStatus>,
+        scorecard_items: Option<&[ScoredItem]>,
+        sensitivity: AssistantSensitivity,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status,
+                scorecard_items,
+                network_inventory,
+                network_history: Some(history),
+                live_connections: Some(live),
+                dns_cache_ips: Some(dns_cache_ips),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_threats_dns_network_tls(
+            &snapshot,
+            ThreatsDnsNetworkTlsContext {
+                sensitivity,
+                ..ThreatsDnsNetworkTlsContext::default()
+            },
+        )
+    }
+
+    fn dt27b_empty_eval_inputs() -> (
+        LiveConnectionReviewBatch,
+        NetworkHistorySnapshot,
+        BTreeSet<String>,
+    ) {
+        (
+            LiveConnectionReviewBatch::default(),
+            NetworkHistorySnapshot::default(),
+            BTreeSet::new(),
+        )
+    }
+
+    #[test]
+    fn dt27b_k01_exact_start_boundary_unknown_start_exclusion_and_sensitivity() {
+        let threshold = LONG_OPEN_CONNECTION_THRESHOLD_MS;
+        let live = LiveConnectionReviewBatch {
+            connections: vec![dt27b_live_row(
+                "conn-long",
+                "risky.app",
+                "192.0.2.10",
+                443,
+                Some(NOW - threshold),
+            )],
+            omitted_connection_count: 0,
+        };
+        let (_, history, dns) = dt27b_empty_eval_inputs();
+        let normal_items = [active_scorecard_item(443)];
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            None,
+            None,
+            Some(&normal_items),
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-K01").expect("exact 24-hour boundary fires");
+        assert_eq!(fact_text(card, "app"), Some("Risky App".into()));
+        assert_eq!(fact_text(card, "destination"), Some("192.0.2.10".into()));
+        assert_eq!(fact_integer(card, "duration"), Some(threshold));
+
+        let below = LiveConnectionReviewBatch {
+            connections: vec![dt27b_live_row(
+                "conn-short",
+                "risky.app",
+                "192.0.2.10",
+                443,
+                Some(NOW - threshold + 1),
+            )],
+            omitted_connection_count: 0,
+        };
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &below,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&normal_items),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K01"
+            )
+            .is_none(),
+            "one millisecond below the boundary does not fire"
+        );
+
+        let unknown = LiveConnectionReviewBatch {
+            connections: vec![dt27b_live_row(
+                "conn-unknown",
+                "risky.app",
+                "192.0.2.10",
+                443,
+                None,
+            )],
+            omitted_connection_count: 0,
+        };
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &unknown,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&normal_items),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K01"
+            )
+            .is_none(),
+            "unknown exact socket start time is unavailable rather than guessed"
+        );
+
+        let mut always_on = active_scorecard_item(443);
+        always_on.catalog_background_class = "always-on".into();
+        let items = [always_on];
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&items),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K01"
+            )
+            .is_none(),
+            "verified catalog always-on applications are excluded"
+        );
+
+        let truncated_items = vec![
+            active_scorecard_item(443);
+            crate::assistant::facts::MAX_COLLECTED_SCORECARD_ITEMS + 1
+        ];
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&truncated_items),
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K01"
+            )
+            .is_none(),
+            "truncated scorecard metadata cannot verify the always-on exclusion"
+        );
+
+        let half_elapsed = LiveConnectionReviewBatch {
+            connections: vec![dt27b_live_row(
+                "conn-half",
+                "risky.app",
+                "192.0.2.10",
+                443,
+                Some(NOW - threshold / 2),
+            )],
+            omitted_connection_count: 0,
+        };
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &half_elapsed,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&normal_items),
+                    AssistantSensitivity::High
+                ),
+                "PB-K01"
+            )
+            .is_some(),
+            "High halves the duration threshold"
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    Some(&normal_items),
+                    AssistantSensitivity::Low
+                ),
+                "PB-K01"
+            )
+            .is_none(),
+            "Low doubles the duration threshold"
+        );
+    }
+
+    #[test]
+    fn dt27b_k02_parallel_count_boundary_truncation_and_sensitivity() {
+        let rows = (0..100)
+            .map(|index| {
+                dt27b_live_row(
+                    &format!("conn-{index}"),
+                    "risky.app",
+                    "192.0.2.10",
+                    443,
+                    None,
+                )
+            })
+            .collect::<Vec<_>>();
+        let live = LiveConnectionReviewBatch {
+            connections: rows,
+            omitted_connection_count: 0,
+        };
+        let (_, history, dns) = dt27b_empty_eval_inputs();
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            None,
+            None,
+            None,
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-K02").expect("exact 100-connection boundary fires");
+        assert_eq!(fact_integer(card, "count"), Some(100));
+        assert_eq!(fact_text(card, "destination"), Some("192.0.2.10".into()));
+
+        let mut below = live.clone();
+        below.connections.pop();
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &below,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K02"
+            )
+            .is_none(),
+            "99 rows do not fire the Normal threshold"
+        );
+
+        let mut truncated = live.clone();
+        truncated.omitted_connection_count = 1;
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &truncated,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K02"
+            )
+            .is_none(),
+            "an incomplete connection-table projection cannot prove an exact count"
+        );
+
+        let rows_150 = (0..150)
+            .map(|index| {
+                dt27b_live_row(
+                    &format!("conn-low-{index}"),
+                    "risky.app",
+                    "192.0.2.10",
+                    443,
+                    None,
+                )
+            })
+            .collect::<Vec<_>>();
+        let live_150 = LiveConnectionReviewBatch {
+            connections: rows_150,
+            omitted_connection_count: 0,
+        };
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live_150,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Low
+                ),
+                "PB-K02"
+            )
+            .is_none(),
+            "Low doubles the count threshold"
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live_150,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-K02"
+            )
+            .is_some(),
+            "High halves the count threshold"
+        );
+    }
+
+    fn dt27b_country_fixture(
+        app_first_seen_ms: i64,
+        history_since_ms: i64,
+        country_first_seen_ms: i64,
+    ) -> NetworkHistorySnapshot {
+        let mut history = NetworkHistorySnapshot {
+            history_since_ms: Some(history_since_ms),
+            ..NetworkHistorySnapshot::default()
+        };
+        history.apps.insert(
+            "risky.app".into(),
+            NetworkHistoryApp {
+                app_key: "risky.app".into(),
+                first_seen_ms: app_first_seen_ms,
+                last_seen_ms: NOW,
+                days_seen: 8,
+                exe_mtime_ms: None,
+            },
+        );
+        history.countries.insert(
+            "NL".into(),
+            NetworkHistoryCountry {
+                country: "NL".into(),
+                first_seen_ms: country_first_seen_ms,
+                last_seen_ms: NOW,
+            },
+        );
+        history
+            .active_connections
+            .push(NetworkHistoryActiveConnection {
+                connection_key: "conn-nl".into(),
+                first_observed_ms: NOW - 1_000,
+                app_key: "risky.app".into(),
+                exe_path: "/opt/risky".into(),
+                proto: "tcp".into(),
+                remote_ip: "192.0.2.44".into(),
+                remote_port: 443,
+                country: "NL".into(),
+            });
+        history
+    }
+
+    #[test]
+    fn dt27b_k03_first_country_history_boundary_and_old_country_not_when() {
+        let (live, _, dns) = dt27b_empty_eval_inputs();
+        let first_observed = NOW - 1_000;
+        let history = dt27b_country_fixture(
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            first_observed,
+        );
+        let item = active_scorecard_item(443);
+        let items = [item];
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            None,
+            None,
+            Some(&items),
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-K03").expect("first observed country fires");
+        assert_eq!(fact_text(card, "country"), Some("NL".into()));
+        assert_eq!(fact_text(card, "app"), Some("Risky App".into()));
+
+        let already_seen = dt27b_country_fixture(
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            first_observed - 1,
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &already_seen,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K03"
+            )
+            .is_none(),
+            "an older country-history row proves the country is not new"
+        );
+
+        let young_store = dt27b_country_fixture(
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            NOW - NETWORK_HISTORY_MIN_AGE_MS + 1,
+            first_observed,
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &young_store,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K03"
+            )
+            .is_none(),
+            "one millisecond insufficient Store B history does not fire"
+        );
+
+        let young_app = dt27b_country_fixture(
+            NOW - NETWORK_HISTORY_MIN_AGE_MS + 1,
+            NOW - NETWORK_HISTORY_MIN_AGE_MS,
+            first_observed,
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &young_app,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-K03"
+            )
+            .is_none(),
+            "the approved card requires at least seven days of app history"
+        );
+    }
+
+    #[test]
+    fn dt27b_k04_high_only_dns_cache_absence_and_cache_hit_not_when() {
+        let rows = (0..5)
+            .map(|index| {
+                dt27b_live_row(
+                    &format!("conn-nameless-{index}"),
+                    "risky.app",
+                    &format!("192.0.2.{index}"),
+                    443,
+                    None,
+                )
+            })
+            .collect::<Vec<_>>();
+        let live = LiveConnectionReviewBatch {
+            connections: rows,
+            omitted_connection_count: 0,
+        };
+        let (_, history, dns) = dt27b_empty_eval_inputs();
+        for sensitivity in [AssistantSensitivity::Low, AssistantSensitivity::Normal] {
+            assert!(
+                finding(
+                    &dt27b_evaluate(&live, &history, &dns, None, None, None, sensitivity),
+                    "PB-K04"
+                )
+                .is_none(),
+                "K04 is High-sensitivity-only"
+            );
+        }
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            None,
+            None,
+            None,
+            AssistantSensitivity::High,
+        );
+        let card = finding(&evaluation, "PB-K04").expect("five cache-absent destinations fire");
+        assert_eq!(fact_integer(card, "count"), Some(5));
+
+        let mut two_rows = live.clone();
+        two_rows.connections.truncate(2);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &two_rows,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-K04"
+            )
+            .is_some(),
+            "High halves the centralized distinct-destination threshold"
+        );
+
+        let mut truncated_live = live.clone();
+        truncated_live.omitted_connection_count = 1;
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &truncated_live,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-K04"
+            )
+            .is_none(),
+            "an incomplete live-connection projection cannot prove distinct cache absence"
+        );
+
+        let truncated_dns = (0..=crate::assistant::facts::MAX_COLLECTED_DNS_CACHE_IPS)
+            .map(|index| format!("192.0.{}.{}", index / 256, index % 256))
+            .collect::<BTreeSet<_>>();
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &truncated_dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-K04"
+            )
+            .is_none(),
+            "a truncated DNS-cache projection cannot prove cache absence"
+        );
+
+        let mut mostly_named = BTreeSet::new();
+        for index in 1..5 {
+            mostly_named.insert(format!("192.0.2.{index}"));
+        }
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &mostly_named,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-K04"
+            )
+            .is_none(),
+            "reverse-cache entries are positive recorded-name evidence"
+        );
+    }
+
+    fn dt27b_transition(
+        previous_ip: &str,
+        current_ip: &str,
+        previous_ports: &[u16],
+        current_ports: &[u16],
+    ) -> NetworkHistoryDeviceTransition {
+        NetworkHistoryDeviceTransition {
+            mac: "aa:bb:cc:00:00:01".into(),
+            previous_ip: previous_ip.into(),
+            current_ip: current_ip.into(),
+            previous_ports: previous_ports.to_vec(),
+            current_ports: current_ports.to_vec(),
+            observed_ms: NOW,
+        }
+    }
+
+    fn dt27b_history_with_transition(
+        transition: NetworkHistoryDeviceTransition,
+    ) -> NetworkHistorySnapshot {
+        let mut history = NetworkHistorySnapshot::default();
+        history
+            .device_transitions
+            .insert(transition.mac.clone(), transition);
+        history
+    }
+
+    #[test]
+    fn dt27b_n26_added_port_fires_and_unchanged_or_missing_transition_does_not() {
+        let (live, _, dns) = dt27b_empty_eval_inputs();
+        let history = dt27b_history_with_transition(dt27b_transition(
+            "192.168.1.20",
+            "192.168.1.20",
+            &[80],
+            &[80, 443],
+        ));
+        let mut device =
+            network_device("mac:aa:bb:cc:00:00:01", "aa:bb:cc:00:00:01", "192.168.1.20");
+        device.open_ports = vec![80, 443];
+        let inventory = inventory(vec![device]);
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            Some(&inventory),
+            None,
+            None,
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-N26").expect("newly open port fires");
+        assert_eq!(fact_integer(card, "port"), Some(443));
+        assert_eq!(fact_text(card, "service"), Some("https".into()));
+
+        let unchanged = dt27b_history_with_transition(dt27b_transition(
+            "192.168.1.20",
+            "192.168.1.20",
+            &[80, 443],
+            &[80, 443],
+        ));
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &unchanged,
+                    &dns,
+                    Some(&inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N26"
+            )
+            .is_none(),
+            "no added port means no N26 finding"
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &NetworkHistorySnapshot::default(),
+                    &dns,
+                    Some(&inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N26"
+            )
+            .is_none(),
+            "no earlier transition record is unavailable evidence, not a finding"
+        );
+    }
+
+    #[test]
+    fn dt27b_n27_device_ip_change_stale_rule_and_negative_fixtures() {
+        let (live, _, dns) = dt27b_empty_eval_inputs();
+        let history = dt27b_history_with_transition(dt27b_transition(
+            "192.168.1.20",
+            "192.168.1.30",
+            &[80],
+            &[80],
+        ));
+        let device = network_device("mac:aa:bb:cc:00:00:01", "aa:bb:cc:00:00:01", "192.168.1.30");
+        let inventory = inventory(vec![device]);
+        let stale_rule = ForwardedDeviceRule {
+            id: "forward-old".into(),
+            label: "Old console rule".into(),
+            device_ips: vec!["192.168.1.20".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Ip,
+            direction: snm_core::ForwardedDeviceRuleDirection::Both,
+            enabled: true,
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            ..ForwardedDeviceRule::default()
+        };
+        let status = forwarded_status(vec![stale_rule]);
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            Some(&inventory),
+            Some(&status),
+            None,
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-N27").expect("stale device-address rule fires");
+        assert_eq!(fact_text(card, "old_ip"), Some("192.168.1.20".into()));
+        assert_eq!(fact_text(card, "new_ip"), Some("192.168.1.30".into()));
+        assert_eq!(fact_text(card, "rule"), Some("Old console rule".into()));
+        assert_eq!(fact_text(card, "address"), Some("192.168.1.30".into()));
+
+        let no_rule_status = forwarded_status(Vec::new());
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&inventory),
+                    Some(&no_rule_status),
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N27"
+            )
+            .is_none(),
+            "no stale rule means no N27 finding"
+        );
+        let new_only_rule = ForwardedDeviceRule {
+            id: "forward-new".into(),
+            device_ips: vec!["192.168.1.30".into()],
+            enabled: true,
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            ..ForwardedDeviceRule::default()
+        };
+        let new_only_status = forwarded_status(vec![new_only_rule]);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&inventory),
+                    Some(&new_only_status),
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N27"
+            )
+            .is_none(),
+            "a rule naming only the new address does not fire"
+        );
+
+        let mac_snapshot_rule = ForwardedDeviceRule {
+            id: "forward-mac".into(),
+            device_mac: Some("aa:bb:cc:00:00:01".into()),
+            device_ips: vec!["192.168.1.20".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Mac,
+            enabled: true,
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            ..ForwardedDeviceRule::default()
+        };
+        let mac_status = forwarded_status(vec![mac_snapshot_rule]);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&inventory),
+                    Some(&mac_status),
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N27"
+            )
+            .is_none(),
+            "a MAC-matched rule still applies after the address change and does not fire"
+        );
+    }
+
+    #[test]
+    fn dt27b_n28_unseen_device_boundary_current_inventory_and_sensitivity() {
+        let (live, _, dns) = dt27b_empty_eval_inputs();
+        let empty_inventory = inventory(Vec::new());
+        let mut history = NetworkHistorySnapshot::default();
+        history.devices.insert(
+            "aa:bb:cc:00:00:01".into(),
+            NetworkHistoryDevice {
+                mac: "aa:bb:cc:00:00:01".into(),
+                first_ip: "192.168.1.20".into(),
+                last_ip: "192.168.1.20".into(),
+                last_ports: "80".into(),
+                first_seen_ms: NOW - 90 * DAY_MS,
+                last_seen_ms: NOW - DEVICE_NOT_SEEN_THRESHOLD_MS,
+            },
+        );
+        let evaluation = dt27b_evaluate(
+            &live,
+            &history,
+            &dns,
+            Some(&empty_inventory),
+            None,
+            None,
+            AssistantSensitivity::Normal,
+        );
+        let card = finding(&evaluation, "PB-N28").expect("exact 30-day boundary fires");
+        assert_eq!(fact_integer(card, "days"), Some(30));
+
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    None,
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "missing current inventory is unavailable evidence rather than proof of absence"
+        );
+
+        let truncated_devices = (0..=crate::assistant::facts::MAX_COLLECTED_NETWORK_DEVICES)
+            .map(|index| {
+                let id = format!("mac:aa:bb:cc:01:{:02x}:{:02x}", index / 256, index % 256);
+                network_device(&id, &id[4..], "192.168.1.30")
+            })
+            .collect::<Vec<_>>();
+        let truncated_inventory = inventory(truncated_devices);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&truncated_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "truncated current inventory cannot prove that the device is absent"
+        );
+
+        let capacity_devices = (0..snm_core::MAX_NETWORK_INVENTORY_DEVICES)
+            .map(|index| {
+                let id = format!("mac:aa:bb:cc:02:{:02x}:{:02x}", index / 256, index % 256);
+                network_device(&id, &id[4..], "192.168.1.40")
+            })
+            .collect::<Vec<_>>();
+        let capacity_inventory = inventory(capacity_devices);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&capacity_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "an inventory exactly at capacity may have omitted rows and cannot prove absence"
+        );
+
+        let mut too_recent = history.clone();
+        too_recent
+            .devices
+            .values_mut()
+            .for_each(|device| device.last_seen_ms += 1);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &too_recent,
+                    &dns,
+                    Some(&empty_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "one millisecond below thirty days does not fire"
+        );
+
+        let device = network_device("mac:aa:bb:cc:00:00:01", "aa:bb:cc:00:00:01", "192.168.1.20");
+        let current_inventory = inventory(vec![device]);
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&current_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Normal
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "current inventory is explicit evidence that the device is not silent"
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &history,
+                    &dns,
+                    Some(&empty_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::Low
+                ),
+                "PB-N28"
+            )
+            .is_none(),
+            "Low doubles the silent-device threshold"
+        );
+        assert!(
+            finding(
+                &dt27b_evaluate(
+                    &live,
+                    &too_recent,
+                    &dns,
+                    Some(&empty_inventory),
+                    None,
+                    None,
+                    AssistantSensitivity::High
+                ),
+                "PB-N28"
+            )
+            .is_some(),
+            "High halves the silent-device threshold"
         );
     }
 

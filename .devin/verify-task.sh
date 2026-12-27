@@ -794,6 +794,28 @@ if [ "$ID" = "DT27a" ]; then
     run_step python3 .devin/check-dt27a-budget.py "$ROOT/.devin/verification/dt27a-budget/assistant-budget.json" || exit 1
 fi
 
+if [ "$ID" = "DT27b" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt27b-budget.py ./.devin/check-assistant-closeout.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step bash -n ./.devin/check-dt27b-network-wiring.sh || exit 1
+    run_step ./.devin/check-dt27b-network-wiring.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_device_detectors::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::inventory_transition_capture_uses_stored_baseline_before_current_state_overwrite -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::active_connection_accessor_exposes_monitor_observation_not_socket_creation -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::new_connection_churn_allocation_shape_stays_bounded -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::settings::tests::playbook_id_group_mapping_covers_every_group -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::facts::tests::dt27b_live_dns_cache_and_network_runtime_facts_are_bounded_and_explicit -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib dt27b -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::ui_glue::tests::dt27b_k02_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt27b-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt27b-budget" || exit 1
+    run_step python3 .devin/check-dt27b-budget.py "$ROOT/.devin/verification/dt27b-budget/assistant-budget.json" || exit 1
+fi
+
 if [ "$ID" = "DT28a" ]; then
     run_step ./.devin/check-dt28a-app-health-detectors.sh || exit 1
     run_step ./.devin/check-assistant-closeout.sh || exit 1

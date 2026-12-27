@@ -167,6 +167,9 @@ impl AssistantFindingGroup {
     }
 
     pub fn for_playbook_id(id: &str) -> Option<Self> {
+        if id == "PB-N27" {
+            return Some(Self::Rules);
+        }
         let letter = id.strip_prefix("PB-")?.as_bytes().first().copied()?;
         match letter {
             b'R' => Some(Self::Rules),
@@ -339,6 +342,7 @@ mod tests {
             ("PB-T08", AssistantFindingGroup::Threats),
             ("PB-D23", AssistantFindingGroup::Dns),
             ("PB-N16", AssistantFindingGroup::Network),
+            ("PB-N27", AssistantFindingGroup::Rules),
             ("PB-L08", AssistantFindingGroup::Tls),
             ("PB-C04", AssistantFindingGroup::Catalog),
             ("PB-P02", AssistantFindingGroup::Protocol),

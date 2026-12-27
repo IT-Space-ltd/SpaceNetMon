@@ -78,6 +78,11 @@ pub const DNS_LOOKALIKE_MIN_LABEL_CHARS: usize = 8;
 pub const DNS_MOSTLY_BLOCKED_MIN_LOOKUPS: i64 = 50;
 pub const DNS_MOSTLY_BLOCKED_MIN_PERCENT: i64 = 80;
 
+pub const LONG_OPEN_CONNECTION_THRESHOLD_MS: i64 = 24 * 60 * 60 * 1000;
+pub const PARALLEL_CONNECTIONS_THRESHOLD: i64 = 100;
+pub const NO_RECORDED_NAME_DISTINCT_THRESHOLD: i64 = 5;
+pub const DEVICE_NOT_SEEN_THRESHOLD_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
 pub const NETWORK_HISTORY_MIN_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const NEW_APP_FIRST_USE_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 pub const APP_INSTALL_OR_UPDATE_SUPPRESSION_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -188,5 +193,13 @@ mod tests {
         assert_eq!(DNS_LOOKALIKE_MIN_LABEL_CHARS, 8);
         assert_eq!(DNS_MOSTLY_BLOCKED_MIN_LOOKUPS, 50);
         assert_eq!(DNS_MOSTLY_BLOCKED_MIN_PERCENT, 80);
+    }
+
+    #[test]
+    fn dt27b_network_device_defaults_are_centralized() {
+        assert_eq!(LONG_OPEN_CONNECTION_THRESHOLD_MS, 24 * 60 * 60 * 1000);
+        assert_eq!(PARALLEL_CONNECTIONS_THRESHOLD, 100);
+        assert_eq!(NO_RECORDED_NAME_DISTINCT_THRESHOLD, 5);
+        assert_eq!(DEVICE_NOT_SEEN_THRESHOLD_MS, 30 * 24 * 60 * 60 * 1000);
     }
 }

@@ -4893,7 +4893,7 @@ slint::slint! {
                                                         }
                                                     }
                                                     Text {
-                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, and Purpose are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
+                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, Purpose, and the wired DT27b Network/Rules batch cards are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;

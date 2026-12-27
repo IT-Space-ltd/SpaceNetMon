@@ -1,3 +1,4 @@
+use super::network_device_detectors::newly_open_ports;
 use super::settings::{AssistantSensitivity, learn_normal_enabled};
 use super::thresholds::{
     APP_PORT_FIRST_USE_WINDOW_MS, APP_PORT_INACTIVITY_WINDOW_MS, scale_direct, scale_inverse,
@@ -75,6 +76,37 @@ pub struct NetworkHistoryDevice {
     pub first_seen_ms: i64,
     pub last_seen_ms: i64,
 }
+
+/// Bounded process-local observation of one currently active attributed
+/// connection. `first_observed_ms` is monitor evidence only; it is not the
+/// kernel socket creation time and must never be relabelled as one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkHistoryActiveConnection {
+    pub connection_key: String,
+    pub first_observed_ms: i64,
+    pub app_key: String,
+    pub exe_path: String,
+    pub proto: String,
+    pub remote_ip: String,
+    pub remote_port: u16,
+    pub country: String,
+}
+
+/// Runtime device-address/port transition observed between the previously
+/// recorded Store B state and the current existing inventory refresh. The map
+/// is process-local so a restart never reconstructs a transition from the
+/// already-updated persisted state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkHistoryDeviceTransition {
+    pub mac: String,
+    pub previous_ip: String,
+    pub current_ip: String,
+    pub previous_ports: Vec<u16>,
+    pub current_ports: Vec<u16>,
+    pub observed_ms: i64,
+}
+
+pub type NetworkHistoryDeviceTransitionMap = BTreeMap<String, NetworkHistoryDeviceTransition>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FixedText<const N: usize> {
@@ -168,6 +200,18 @@ impl<const N: usize> FixedText<N> {
         }
     }
 
+    fn assign_preserve_case_limited(&mut self, value: &str) {
+        self.len = 0;
+        for ch in value.trim().chars() {
+            if ch.is_control() {
+                continue;
+            }
+            if !self.push_char(ch) {
+                break;
+            }
+        }
+    }
+
     fn as_slice(&self) -> &[u8] {
         &self.bytes[..self.len as usize]
     }
@@ -182,7 +226,14 @@ impl<const N: usize> FixedText<N> {
 }
 
 pub(crate) type NetworkHistoryProtoKey = FixedText<16>;
+pub(crate) type NetworkHistoryIpKey = FixedText<64>;
 pub type NetworkHistoryCountryKey = FixedText<8>;
+
+fn ip_key(value: &str) -> NetworkHistoryIpKey {
+    let mut key = NetworkHistoryIpKey::default();
+    key.assign_preserve_case_limited(value);
+    key
+}
 
 fn proto_key(value: &str) -> NetworkHistoryProtoKey {
     let mut key = NetworkHistoryProtoKey::default();
@@ -208,6 +259,14 @@ pub struct NetworkHistorySnapshot {
     pub countries: BTreeMap<String, NetworkHistoryCountry>,
     pub devices: BTreeMap<String, NetworkHistoryDevice>,
     pub port_reuse_observations: NetworkHistoryPortReuseMap,
+    /// Runtime active-connection observations copied by the caller. They are
+    /// not persisted rows and their timestamps are first-monitor-observation
+    /// evidence, never the kernel socket creation time.
+    pub active_connections: Vec<NetworkHistoryActiveConnection>,
+    /// Runtime device transitions detected against Store B before its current
+    /// state was updated. They are intentionally process-local and bounded by
+    /// the device-history cap.
+    pub device_transitions: NetworkHistoryDeviceTransitionMap,
 }
 
 impl NetworkHistorySnapshot {
@@ -291,6 +350,8 @@ struct ActiveConnectionIngest {
     app_key: String,
     exe_path: String,
     proto: NetworkHistoryProtoKey,
+    remote_ip: NetworkHistoryIpKey,
+    remote_port: u16,
     country: NetworkHistoryCountryKey,
 }
 
@@ -299,6 +360,7 @@ pub struct AssistantNetworkHistoryIngestor {
     generation: u64,
     pending: PendingNetworkHistory,
     port_reuse_observations: NetworkHistoryPortReuseMap,
+    device_transitions: NetworkHistoryDeviceTransitionMap,
     last_flush_ms: Option<i64>,
 }
 
@@ -315,6 +377,7 @@ impl AssistantNetworkHistoryIngestor {
             generation: 0,
             pending: PendingNetworkHistory::default(),
             port_reuse_observations: NetworkHistoryPortReuseMap::new(),
+            device_transitions: NetworkHistoryDeviceTransitionMap::new(),
             last_flush_ms: None,
         }
     }
@@ -323,6 +386,7 @@ impl AssistantNetworkHistoryIngestor {
         self.pending = PendingNetworkHistory::default();
         self.active_connections.clear();
         self.port_reuse_observations.clear();
+        self.device_transitions.clear();
     }
 
     pub fn pending_empty(&self) -> bool {
@@ -331,6 +395,29 @@ impl AssistantNetworkHistoryIngestor {
 
     pub fn port_reuse_observations(&self) -> &NetworkHistoryPortReuseMap {
         &self.port_reuse_observations
+    }
+
+    pub fn device_transitions(&self) -> &NetworkHistoryDeviceTransitionMap {
+        &self.device_transitions
+    }
+
+    pub fn active_connections(&self) -> Vec<NetworkHistoryActiveConnection> {
+        let mut rows = self
+            .active_connections
+            .iter()
+            .map(|(connection_key, row)| NetworkHistoryActiveConnection {
+                connection_key: connection_key.clone(),
+                first_observed_ms: row.first_seen_ms,
+                app_key: row.app_key.clone(),
+                exe_path: row.exe_path.clone(),
+                proto: row.proto.as_str().to_string(),
+                remote_ip: row.remote_ip.as_str().to_string(),
+                remote_port: row.remote_port,
+                country: row.country.as_str().to_string(),
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| left.connection_key.cmp(&right.connection_key));
+        rows
     }
 }
 
@@ -568,6 +655,8 @@ pub fn observe_connections<FirstSeen, CountryLookup>(
             app_key,
             exe_path: sanitize_limited(&conn.exe, 1024),
             proto: proto_key(&conn.proto),
+            remote_ip: ip_key(&conn.remote_ip),
+            remote_port: conn.remote_port,
             country,
         };
         active_connections.insert(conn.key.clone(), active);
@@ -582,6 +671,88 @@ pub fn observe_connections<FirstSeen, CountryLookup>(
         }
     }
     active_connections.retain(|_, active| active.generation == generation);
+}
+
+fn parse_compact_ports(value: &str) -> Vec<u16> {
+    let mut ports = value
+        .split(',')
+        .filter_map(|port| port.parse::<u16>().ok())
+        .collect::<Vec<_>>();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+fn same_device_address_text(left: &str, right: &str) -> bool {
+    match (
+        left.trim().parse::<std::net::IpAddr>(),
+        right.trim().parse::<std::net::IpAddr>(),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left.trim() == right.trim(),
+    }
+}
+
+fn load_device_transition_baselines(db: &Db) -> BTreeMap<String, (String, Vec<u16>)> {
+    let result: rusqlite::Result<BTreeMap<String, (String, Vec<u16>)>> =
+        db.with_connection(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT mac,last_ip,last_ports FROM assistant_device_history ORDER BY mac LIMIT ?1",
+            )?;
+            let rows = statement.query_map(params![NETWORK_HISTORY_MAX_DEVICES as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut baselines = BTreeMap::new();
+            for row in rows {
+                let (mac, ip, ports) = row?;
+                baselines.insert(mac, (ip, parse_compact_ports(&ports)));
+            }
+            Ok(baselines)
+        });
+    result.unwrap_or_default()
+}
+
+fn observe_device_transition(
+    ingestor: &mut AssistantNetworkHistoryIngestor,
+    prior_state: Option<(String, Vec<u16>)>,
+    mac: &str,
+    ip: &str,
+    current_ports: &[u16],
+    now_ms: i64,
+) {
+    let mut clear_transition = false;
+    if let Some(transition) = ingestor.device_transitions.get_mut(mac) {
+        transition.current_ip = ip.to_string();
+        transition.current_ports = current_ports.to_vec();
+        transition.observed_ms = now_ms;
+        clear_transition =
+            same_device_address_text(&transition.previous_ip, &transition.current_ip)
+                && newly_open_ports(&transition.previous_ports, &transition.current_ports)
+                    .is_empty();
+    } else if let Some((previous_ip, previous_ports)) = prior_state {
+        let ip_changed = !same_device_address_text(&previous_ip, ip);
+        let added_ports = newly_open_ports(&previous_ports, current_ports);
+        if ip_changed || !added_ports.is_empty() {
+            ingestor.device_transitions.insert(
+                mac.to_string(),
+                NetworkHistoryDeviceTransition {
+                    mac: mac.to_string(),
+                    previous_ip,
+                    current_ip: ip.to_string(),
+                    previous_ports,
+                    current_ports: current_ports.to_vec(),
+                    observed_ms: now_ms,
+                },
+            );
+        }
+    }
+    if clear_transition {
+        ingestor.device_transitions.remove(mac);
+    }
 }
 
 pub fn observe_network_inventory(
@@ -599,6 +770,7 @@ pub fn observe_network_inventory(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
+    let stored_baselines = load_device_transition_baselines(db);
     for device in &inventory.devices {
         if !observed.contains(device.id.as_str()) {
             continue;
@@ -615,7 +787,18 @@ pub fn observe_network_inventory(
         let ip = first_ip(device);
         let first_seen_ms = device.first_seen.max(0).saturating_mul(1000);
         let last_seen_ms = now_ms.max(device.last_seen.max(0).saturating_mul(1000));
-        let ports = compact_ports(&device.open_ports);
+        let mut current_ports = device.open_ports.clone();
+        current_ports.sort_unstable();
+        current_ports.dedup();
+        current_ports.truncate(64);
+        let ports = compact_ports(&current_ports);
+        let prior_state = ingestor
+            .pending
+            .devices
+            .get(&mac)
+            .map(|row| (row.last_ip.clone(), parse_compact_ports(&row.last_ports)))
+            .or_else(|| stored_baselines.get(&mac).cloned());
+        observe_device_transition(ingestor, prior_state, &mac, &ip, &current_ports, now_ms);
         let row = ingestor
             .pending
             .devices
@@ -1499,6 +1682,73 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn inventory_transition_capture_uses_stored_baseline_before_current_state_overwrite() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut ingestor = AssistantNetworkHistoryIngestor::new();
+        let device = || NetworkDevice {
+            id: "device-1".into(),
+            ipv4_addresses: vec!["192.168.1.20".into()],
+            mac: "aa:bb:cc:00:11:22".into(),
+            open_ports: vec![80],
+            first_seen: BASE_MS / 1000 - 20,
+            last_seen: BASE_MS / 1000,
+            online: true,
+            ..NetworkDevice::default()
+        };
+        let first_inventory = NetworkInventory {
+            devices: vec![device()],
+            gateways: Vec::new(),
+            observed_ids: vec!["device-1".into()],
+        };
+        observe_network_inventory(&mut ingestor, &db, &first_inventory, BASE_MS);
+        assert!(
+            ingestor.device_transitions().is_empty(),
+            "the first inventory observation has no earlier port or address record"
+        );
+        flush_now(&mut ingestor, &db, BASE_MS).expect("first device flush succeeds");
+
+        let mut changed = device();
+        changed.ipv4_addresses = vec!["192.168.1.30".into()];
+        changed.open_ports = vec![80, 443];
+        let second_inventory = NetworkInventory {
+            devices: vec![changed],
+            gateways: Vec::new(),
+            observed_ids: vec!["device-1".into()],
+        };
+        observe_network_inventory(&mut ingestor, &db, &second_inventory, BASE_MS + 1_000);
+        let transition = ingestor
+            .device_transitions()
+            .get("aa:bb:cc:00:11:22")
+            .expect("IP and port transition is captured before overwrite");
+        assert_eq!(transition.previous_ip, "192.168.1.20");
+        assert_eq!(transition.current_ip, "192.168.1.30");
+        assert_eq!(transition.previous_ports, vec![80]);
+        assert_eq!(transition.current_ports, vec![80, 443]);
+    }
+
+    #[test]
+    fn active_connection_accessor_exposes_monitor_observation_not_socket_creation() {
+        let mut ingestor = AssistantNetworkHistoryIngestor::new();
+        let conn = connection("c-live", "/opt/live.app", "203.0.113.10", 443);
+        observe_connections(
+            &mut ingestor,
+            std::slice::from_ref(&conn),
+            true,
+            |_| Some((BASE_MS - 5_000) / 1000),
+            |_, country| *country = country_key("nl"),
+            BASE_MS,
+        );
+        let rows = ingestor.active_connections();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].connection_key, "c-live");
+        assert_eq!(rows[0].first_observed_ms, BASE_MS - 5_000);
+        assert_eq!(rows[0].app_key, "live.app");
+        assert_eq!(rows[0].remote_ip, "203.0.113.10");
+        assert_eq!(rows[0].remote_port, 443);
+        assert_eq!(rows[0].country, "NL");
+    }
+
+    #[test]
     fn file_backed_network_history_survives_database_reopen() {
         let directory =
             std::env::temp_dir().join(format!("spacenetmon-dt20-restart-{}", std::process::id()));
@@ -1979,6 +2229,48 @@ pub(crate) mod tests {
             test_allocation_count(),
             0,
             "re-observing an already-ingested socket must not allocate"
+        );
+    }
+
+    #[test]
+    fn new_connection_churn_allocation_shape_stays_bounded() {
+        let mut ingestor = AssistantNetworkHistoryIngestor::new();
+        let churn_connections = (0..64)
+            .map(|index| {
+                connection(
+                    &format!("debug-churn-{index}"),
+                    "/opt/hot.app",
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        observe_connections(
+            &mut ingestor,
+            &churn_connections,
+            true,
+            |_| Some(BASE_MS / 1000),
+            |_, country| *country = country_key("US"),
+            BASE_MS,
+        );
+        let rounds = 20_usize;
+        reset_test_allocation_count();
+        for round in 0..rounds {
+            ingestor.active_connections.clear();
+            observe_connections(
+                &mut ingestor,
+                &churn_connections,
+                true,
+                |_| Some(BASE_MS / 1000),
+                |_, country| *country = country_key("US"),
+                BASE_MS + round as i64,
+            );
+        }
+        let events = rounds * churn_connections.len();
+        let allocations = test_allocation_count();
+        assert!(
+            allocations <= events.saturating_mul(4),
+            "new-connection churn allocated {allocations} times for {events} events"
         );
     }
 

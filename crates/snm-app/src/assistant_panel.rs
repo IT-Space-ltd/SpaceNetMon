@@ -152,6 +152,37 @@ fn catalog_dns_metadata_for_review(
     })
 }
 
+fn live_connection_review_batch(state: &AppState) -> assistant::facts::LiveConnectionReviewBatch {
+    let mut rows = state
+        .rows
+        .values()
+        .filter(|conn| {
+            !conn.key.is_empty()
+                && conn.remote_port != 0
+                && !conn.state.eq_ignore_ascii_case("LISTEN")
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.key.cmp(&right.key));
+    let total = rows.len();
+    rows.truncate(assistant::facts::MAX_COLLECTED_LIVE_CONNECTIONS);
+    assistant::facts::LiveConnectionReviewBatch {
+        omitted_connection_count: total.saturating_sub(rows.len()),
+        connections: rows
+            .into_iter()
+            .map(|conn| assistant::facts::LiveConnectionReviewRow {
+                connection_key: conn.key.clone(),
+                app_key: crate::scorecard::app_key(conn),
+                app: conn.app.clone(),
+                exe: conn.exe.clone(),
+                proto: conn.proto.trim().to_ascii_lowercase(),
+                destination: conn.remote_ip.clone(),
+                port: conn.remote_port,
+                exact_start_time_unix_ms: None,
+            })
+            .collect(),
+    }
+}
+
 pub(crate) fn assistant_review_request(
     state: &AppState,
     trigger: assistant::ui_glue::AssistantReviewTrigger,
@@ -187,6 +218,14 @@ pub(crate) fn assistant_review_request(
             .assistant_network_history_ingest
             .port_reuse_observations()
             .clone(),
+        network_history_active_connections: state
+            .assistant_network_history_ingest
+            .active_connections(),
+        network_history_device_transitions: state
+            .assistant_network_history_ingest
+            .device_transitions()
+            .clone(),
+        live_connections: Some(live_connection_review_batch(state)),
         rolling_windows: Some(state.assistant_rolling_windows.snapshot(
             crate::now_unix().saturating_mul(1000),
             assistant::thresholds::MANY_DESTINATIONS_WINDOW_MS,

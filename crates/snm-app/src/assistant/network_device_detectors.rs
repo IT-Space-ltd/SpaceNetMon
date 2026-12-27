@@ -214,6 +214,40 @@ where
     }
 }
 
+/// Assesses a currently observed country connection. Store B is flushed before
+/// review, so the first observation may already be present as a history row.
+/// Such a row is still first-connection evidence only when its first-seen
+/// timestamp is exactly the first-monitor-observation timestamp of the active
+/// connection being assessed; an older row proves the country is not new.
+pub fn assess_first_seen_country_observation<'a, I>(
+    history: I,
+    candidate_country: &str,
+    candidate_first_observed_ms: i64,
+    history_since_ms: Option<i64>,
+    now_ms: i64,
+    min_history_age_ms: u64,
+) -> FirstSeenCountryAssessment
+where
+    I: IntoIterator<Item = CountryFirstSeenRecord<'a>>,
+{
+    match assess_first_seen_country(
+        history,
+        candidate_country,
+        history_since_ms,
+        now_ms,
+        min_history_age_ms,
+    ) {
+        FirstSeenCountryAssessment::AlreadySeen { first_seen_ms }
+            if first_seen_ms == candidate_first_observed_ms
+                && history_since_ms
+                    .is_some_and(|since| elapsed_since_ms(now_ms, since) >= min_history_age_ms) =>
+        {
+            FirstSeenCountryAssessment::NewCountry
+        }
+        assessment => assessment,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppDestinationRecord<'a> {
     pub app_key: &'a str,
@@ -562,6 +596,34 @@ mod tests {
             ),
             LongOpenConnectionAssessment::ReachesThreshold {
                 elapsed_ms: u64::MAX,
+            }
+        );
+    }
+
+    #[test]
+    fn first_country_observation_accepts_only_the_row_created_by_this_connection() {
+        let history = [country("NL", 10_000)];
+        assert_eq!(
+            assess_first_seen_country_observation(history, "nl", 10_000, Some(0), 20_000, 5_000,),
+            FirstSeenCountryAssessment::NewCountry
+        );
+        assert_eq!(
+            assess_first_seen_country_observation(history, "nl", 11_000, Some(0), 20_000, 5_000,),
+            FirstSeenCountryAssessment::AlreadySeen {
+                first_seen_ms: 10_000
+            }
+        );
+        assert_eq!(
+            assess_first_seen_country_observation(
+                history,
+                "nl",
+                10_000,
+                Some(18_000),
+                20_000,
+                5_000,
+            ),
+            FirstSeenCountryAssessment::AlreadySeen {
+                first_seen_ms: 10_000
             }
         );
     }
