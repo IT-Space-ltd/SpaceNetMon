@@ -1052,6 +1052,9 @@ fn handle_assistant_adjust_request_with_action(
                         message.push_str(&format!("; compare it with {other} before saving"));
                     }
                     Ok(message)
+                } else if prefill.is_empty_draft() {
+                    app.invoke_firewall_clear_rule_form();
+                    Ok("Firewall rule editor opened with no prefill".to_string())
                 } else {
                     prefill_new_firewall_rule_form(app, &prefill);
                     Ok("Firewall rule editor opened with a deterministic draft".to_string())

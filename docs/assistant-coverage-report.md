@@ -12,12 +12,14 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/playbooks/catalog-cards.json` | catalog embedded playbook cards | `be8070ad3ff4f177e81ff3f075db5e8bb4ce38b9e80cce8f51f479a195f8135e` |
 | `crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json` | baseline/purpose embedded playbook cards | `892fd4e141153e4d227e7d93ebe7e666a976fb6e9ae6a634ce54f2c6262e3fd3` |
 | `crates/snm-app/src/assistant/playbooks/batch3-cards.json` | batch3 embedded playbook cards | `64d68fe3e4484252bc5b8ddb14b1645b987d92793c2697e6baef36c4f45dbaaf` |
+| `macos-flagged-cards.txt` | owner-reviewed macOS no-program-rule note cards | `cac22c7073ebb8ca5b16bcc474adaf0a70ac6eaf070560c7c564060b4cc72d10` |
+| `macos-reviewed-not-flagged.txt` | reviewed heuristic matches not macOS-note flagged | `48b90f441b96b35a701b82cb10c565471ef5617d6bcc8c4032ae4399b7084a9d` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `48d4a56d5326dbb9ddfedd2664c530b5d60e8a73405c9cfd2c17f17ba0e6b05f` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `f8eefce47dc051c3c27b093024e27555d6cf2b8acf7ea2ba404d9ee865c0db7b` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `8479164f364290b70a9472338b0defb2977fcfa824a517851ce110eb3e9a9d20` |
 | `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
 | `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
-| `crates/snm-app/src/assistant/app_health.rs` | app-health evaluator wired by DT28b | `a67fd5494b0f2aa59ad1ac2f534ed3b7ea911ca770e44149454994c1c3ea4af1` |
-| `crates/snm-app/src/assistant/playbooks/mod.rs` | embedded inventory and retired-duplicate evaluation guard | `62642706f3d136b87f7c75ce7d7aea69fe0ad1f91676729fa78e226f6b1c159d` |
+| `crates/snm-app/src/assistant/app_health.rs` | app-health evaluator wired by DT28b | `adccc12981d7efab88dfa712dc2d3dc5a128b310569c0fc6d0d6db477b38a3a2` |
+| `crates/snm-app/src/assistant/playbooks/mod.rs` | embedded inventory and retired-duplicate evaluation guard | `bd7a43e09123c891689c5b39dd0e4fb573f304d94d0b2aebd739bfffc5c6a216` |
 | `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `7af1f505b1e6cecdedd2a68b79b707f5e6b36a643d2e184a4b0b82e9482bc636` |
 | `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `570fb590a3ef45463e137464e9cf496775a702893fd07b07d050e58d3145a8eb` |
 | `crates/snm-app/src/assistant/status_history.rs` | Store A status-history bound | `d452af772241b8a718484a54c2a34dd2eb4e871f0fb693b37a1a0fcc58e0fcfc` |
@@ -113,189 +115,191 @@ Normal-behaviour baseline bounds used by the same local store are:
 
 Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Store B records local application network-use, country, port, and inventory-device history only while Learn normal behaviour is on, uses the same at-most-60-second transaction boundary, never reads executable contents for its metadata-only mtime field, and is emptied by clear/reset paths. Store C records exact UTC-day DNS/query and threat-hit counters only while Learn normal behaviour is on, uses the same transaction boundary, and is emptied by clear/reset paths. Coverage, baseline, status-history, network-history, and daily-counter rows are not telemetry.
 
+The **macOS note shown** column is `yes` only for the 17 owner-flagged cards whose macOS rendering appends the exact sentence `On this computer, rules cannot target a single program, so blocking applies to the destination instead.`; `no` means Linux, Windows, and macOS rendering do not append that sentence for the card.
+
 ## Complete card inventory
 
-| Card | Group | Series | Title | Status | Missing facts or retirement pointer |
-|---|---|---|---|---|---|
-| PB-R01 | Rules | original 44 | Unused rule | implemented | — |
-| PB-R02 | Rules | original 44 | Duplicate rule | implemented | — |
-| PB-R03 | Rules | original 44 | Shadowed rule | implemented | — |
-| PB-R04 | Rules | original 44 | Allow-any rule | implemented | — |
-| PB-R05 | Rules | original 44 | Inbound service open to all interfaces | implemented | — |
-| PB-R06 | Rules | original 44 | Default policy is allow | implemented | — |
-| PB-R07 | Rules | original 44 | Firewall is off | implemented | — |
-| PB-R08 | Rules | original 44 | Firewall service is not running | implemented | — |
-| PB-R09 | Rules | original 44 | Temporary rules expired | implemented | — |
-| PB-R10 | Rules | original 44 | Priority conflict | implemented | — |
-| PB-R11 | Rules | original 44 | Rule without a note | implemented | — |
-| PB-R12 | Rules | original 44 | Rule not in a group | implemented | — |
-| PB-R13 | Rules | original 44 | Very broad port range | implemented | — |
-| PB-R14 | Rules | original 44 | Rule for an app that is gone | implemented | — |
-| PB-R15 | Rules | original 44 | Forwarded device without rules | implemented | — |
-| PB-R16 | Rules | original 44 | High-risk service open | deferred | verified high-risk port list for opened-service evaluation |
-| PB-T01 | Threats | original 44 | Connection to a listed bad address | implemented | — |
-| PB-T02 | Threats | original 44 | Lookup of a listed bad domain | implemented | — |
-| PB-T03 | Threats | original 44 | Low scorecard result | implemented | — |
-| PB-T04 | Threats | original 44 | Repeated blocked attempts | deferred | unthrottled per-attempt blocked-event origin before daemon aggregation<br>cross-platform process attribution for each blocked attempt |
-| PB-T05 | Threats | original 44 | New app connecting out | implemented | — |
-| PB-T06 | Threats | original 44 | Unusual port | implemented | — |
-| PB-T07 | Threats | original 44 | Many destinations in a short time | implemented | — |
-| PB-T08 | Threats | original 44 | Known app talking to a new destination | retired-duplicate | retired duplicate of PB-T16 |
-| PB-T09 | Threats | original 44 | Unencrypted connection | implemented | — |
-| PB-T10 | Threats | original 44 | Inbound attempts from a listed address | implemented | — |
-| PB-T11 | Threats | original 44 | Program listening on all interfaces | retired-duplicate | retired duplicate of PB-T23 |
-| PB-T12 | Threats | original 44 | Score got worse | implemented | — |
-| PB-D01 | DNS | original 44 | Block list is out of date | implemented | — |
-| PB-D02 | DNS | original 44 | List update failed | implemented | — |
-| PB-D03 | DNS | original 44 | Heavy blocking of one domain | implemented | — |
-| PB-D04 | DNS | original 44 | DNS bypass is active | deferred | positive process-attributed DNS-bypass evidence<br>exact resolver used by the bypassing lookup<br>whether bypass protection redirected that lookup |
-| PB-D05 | DNS | original 44 | Encrypted DNS is off | deferred | verified fact that system DNS uses the app resolver<br>plaintext-versus-encrypted state of the resolver actually in use<br>user dismissal or network-required-DNS context |
-| PB-D06 | DNS | original 44 | Allow list is too broad | implemented | — |
-| PB-D07 | DNS | original 44 | Custom list has problems | implemented | — |
-| PB-D08 | DNS | original 44 | Resolver not reachable | deferred | per-resolver failure start time and duration<br>proof of no answers for five minutes<br>independent evidence that other network traffic works or the computer is offline |
-| PB-N01 | Network | original 44 | New device on the network | implemented | — |
-| PB-N02 | Network | original 44 | Device with many open services | implemented | — |
-| PB-N03 | Network | original 44 | Unmanaged forwarded device | implemented | — |
-| PB-N04 | Network | original 44 | Two devices share an address | implemented | — |
-| PB-N05 | Network | original 44 | Device with unknown vendor | implemented | — |
-| PB-L01 | TLS | original 44 | Inspection is on without a trusted certificate | deferred | system trust-store installation/trust state of the local CA<br>inspection-enabled-since timestamp |
-| PB-L02 | TLS | original 44 | Sensitive site is being inspected | deferred | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
-| PB-L03 | TLS | original 44 | Certificate errors | deferred | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
-| PB-R17 | Rules | batch 2 | Firewall enabled but inactive | implemented | — |
-| PB-R18 | Rules | batch 2 | Firewall status warning | implemented | — |
-| PB-R19 | Rules | batch 2 | Firewall reports an error | implemented | — |
-| PB-R20 | Rules | batch 2 | Daemon-down firewall failure allows traffic | implemented | — |
-| PB-R21 | Rules | batch 2 | Threat blocking enabled but inactive | implemented | — |
-| PB-R22 | Rules | batch 2 | Threat blocking has no indicators | implemented | — |
-| PB-R23 | Rules | batch 2 | DNS bypass protection is not active | implemented | — |
-| PB-R24 | Rules | batch 2 | Public encrypted-DNS fallback is allowed | implemented | — |
-| PB-R25 | Rules | batch 2 | Forwarded traffic is accepted by default | implemented | — |
-| PB-R26 | Rules | batch 2 | Forwarded traffic evidence unavailable | implemented | — |
-| PB-R27 | Rules | batch 2 | Forwarded-device evidence is full | implemented | — |
-| PB-R28 | Rules | batch 2 | Very large firewall rule list | implemented | — |
-| PB-R29 | Rules | batch 2 | Disabled rule with past traffic | implemented | — |
-| PB-R30 | Rules | batch 2 | Inbound allow without a note | implemented | — |
-| PB-R31 | Rules | batch 2 | Program allow lacks executable pin | implemented | — |
-| PB-R32 | Rules | batch 2 | Script allow lacks script pin | implemented | — |
-| PB-R33 | Rules | batch 2 | Very broad prompt rule | implemented | — |
-| PB-R34 | Rules | batch 2 | Very broad reject rule | implemented | — |
-| PB-R35 | Rules | batch 2 | Inbound allow opens many ports | implemented | — |
-| PB-R36 | Rules | batch 2 | Inbound allow uses every protocol | implemented | — |
-| PB-R37 | Rules | batch 2 | Outbound allow applies to every user | implemented | — |
-| PB-R38 | Rules | batch 2 | Very long temporary rule | implemented | — |
-| PB-R39 | Rules | batch 2 | Inbound allow lasts until reboot | implemented | — |
-| PB-R40 | Rules | batch 2 | Old once rule still waiting | implemented | — |
-| PB-R41 | Rules | batch 2 | Enabled rule inside a disabled group | implemented | — |
-| PB-R42 | Rules | batch 2 | Empty custom rule group | implemented | — |
-| PB-R43 | Rules | batch 2 | Busy rule group has no note | implemented | — |
-| PB-R44 | Rules | batch 2 | Forwarded-device allow has no traffic limit | implemented | — |
-| PB-R45 | Rules | batch 2 | Forwarded-device allow covers both directions | implemented | — |
-| PB-R46 | Rules | batch 2 | Forwarded-device rule lacks a note | implemented | — |
-| PB-R47 | Rules | batch 2 | Unused forwarded-device rule | implemented | — |
-| PB-R48 | Rules | batch 2 | Forwarded device rule uses only an address | implemented | — |
-| PB-R49 | Rules | batch 2 | Forwarded rule uses a private randomized MAC | implemented | — |
-| PB-R50 | Rules | batch 2 | Duplicate forwarded-device rule | implemented | — |
-| PB-T13 | Threats | batch 2 | Listed by a blocklist | implemented | — |
-| PB-T14 | Threats | batch 2 | Port linked to malware | implemented | — |
-| PB-T15 | Threats | batch 2 | Application not identified | implemented | — |
-| PB-T16 | Threats | batch 2 | New destination for application | implemented | — |
-| PB-T17 | Threats | batch 2 | New network owner for application | implemented | — |
-| PB-T18 | Threats | batch 2 | New country for application | implemented | — |
-| PB-T19 | Threats | batch 2 | Unusual port for application | implemented | — |
-| PB-T20 | Threats | batch 2 | Large upload | implemented | — |
-| PB-T21 | Threats | batch 2 | Regular beaconing | implemented | — |
-| PB-T22 | Threats | batch 2 | Unencrypted admin or file protocol | implemented | — |
-| PB-T23 | Threats | batch 2 | Listening on every interface | implemented | — |
-| PB-T24 | Threats | batch 2 | Runs from temporary or download folder | implemented | — |
-| PB-T25 | Threats | batch 2 | You marked this suspicious | implemented | — |
-| PB-T26 | Threats | batch 2 | Unusual compared with local baseline | implemented | — |
-| PB-T27 | Threats | batch 2 | Scorecard checks are incomplete | implemented | — |
-| PB-T28 | Threats | batch 2 | Scorecard inventory is truncated | implemented | — |
-| PB-T29 | Threats | batch 2 | Blocked-connection history is full | implemented | — |
-| PB-T30 | Threats | batch 2 | Blocked connection lacks process identity | implemented | — |
-| PB-T31 | Threats | batch 2 | Threat-hit evidence is truncated | implemented | — |
-| PB-T32 | Threats | batch 2 | Threat indicator hit observed | implemented | — |
-| PB-D09 | DNS | batch 2 | Filtering resolver is not running | implemented | — |
-| PB-D10 | DNS | batch 2 | DNS filtering reports an error | implemented | — |
-| PB-D11 | DNS | batch 2 | Encrypted DNS is enabled but inactive | implemented | — |
-| PB-D12 | DNS | batch 2 | Encrypted DNS reports an error | implemented | — |
-| PB-D13 | DNS | batch 2 | Encrypted DNS failures recorded | implemented | — |
-| PB-D14 | DNS | batch 2 | DNS upstream errors recorded | implemented | — |
-| PB-D15 | DNS | batch 2 | No DNS upstream is configured | implemented | — |
-| PB-D16 | DNS | batch 2 | DNS query logging is reduced | implemented | — |
-| PB-D17 | DNS | batch 2 | DNS query log is full | implemented | — |
-| PB-D18 | DNS | batch 2 | DNS filtering is paused | implemented | — |
-| PB-D19 | DNS | batch 2 | No DNS filtering list is enabled | implemented | — |
-| PB-D20 | DNS | batch 2 | Enabled DNS list has no rules | implemented | — |
-| PB-D21 | DNS | batch 2 | DNS list evidence is truncated | implemented | — |
-| PB-D22 | DNS | batch 2 | Personal DNS list evidence is truncated | implemented | — |
-| PB-D23 | DNS | batch 2 | Domain is heavily blocked in retained DNS log | implemented | — |
-| PB-D24 | DNS | batch 2 | Domain has conflicting DNS outcomes | implemented | — |
-| PB-D25 | DNS | batch 2 | Blocked DNS query lacks app attribution | implemented | — |
-| PB-D26 | DNS | batch 2 | Blocked DNS query has ambiguous apps | implemented | — |
-| PB-D27 | DNS | batch 2 | Domain retries a block within one hour | implemented | — |
-| PB-D28 | DNS | batch 2 | Many distinct domains are blocked | implemented | — |
-| PB-D29 | DNS | batch 2 | Large share of retained DNS queries is blocked | implemented | — |
-| PB-D30 | DNS | batch 2 | Very broad personal block entry | implemented | — |
-| PB-N06 | Network | batch 2 | Gateway vendor is unknown | implemented | — |
-| PB-N07 | Network | batch 2 | Gateway type is uncertain | implemented | — |
-| PB-N08 | Network | batch 2 | Multiple gateways are visible | implemented | — |
-| PB-N09 | Network | batch 2 | No gateway is visible | implemented | — |
-| PB-N10 | Network | batch 2 | Online device lacks MAC evidence | implemented | — |
-| PB-N11 | Network | batch 2 | Device has no name evidence | implemented | — |
-| PB-N12 | Network | batch 2 | Unknown device is unlabeled | implemented | — |
-| PB-N13 | Network | batch 2 | Device type confidence is low | implemented | — |
-| PB-N14 | Network | batch 2 | Two devices share a hostname | implemented | — |
-| PB-N15 | Network | batch 2 | SSH service was seen open | implemented | — |
-| PB-N16 | Network | batch 2 | Unencrypted web interface was seen open | implemented | — |
-| PB-N17 | Network | batch 2 | Encrypted web interface was seen open | implemented | — |
-| PB-N18 | Network | batch 2 | Windows file sharing was seen open | implemented | — |
-| PB-N19 | Network | batch 2 | Apple file sharing was seen open | implemented | — |
-| PB-N20 | Network | batch 2 | Printer service was seen open | implemented | — |
-| PB-N21 | Network | batch 2 | Raw printer port was seen open | implemented | — |
-| PB-N22 | Network | batch 2 | Camera streaming port was seen open | implemented | — |
-| PB-N23 | Network | batch 2 | Device advertises many network services | implemented | — |
-| PB-N24 | Network | batch 2 | Network inventory is at capacity | implemented | — |
-| PB-N25 | Network | batch 2 | Device uses multiple local IPv4 addresses | implemented | — |
-| PB-L04 | TLS | batch 2 | TLS inspection is unavailable | implemented | — |
-| PB-L05 | TLS | batch 2 | TLS proxy is not running | implemented | — |
-| PB-L06 | TLS | batch 2 | TLS local certificate is missing | implemented | — |
-| PB-L07 | TLS | batch 2 | TLS local certificate is expired | implemented | — |
-| PB-L08 | TLS | batch 2 | TLS local certificate expires soon | implemented | — |
-| PB-L09 | TLS | batch 2 | TLS inspection reports an error | implemented | — |
-| PB-L10 | TLS | batch 2 | TLS inspect scope covers every port | implemented | — |
-| PB-L11 | TLS | batch 2 | Pass-through overlaps inspected domain | implemented | — |
-| PB-L12 | TLS | batch 2 | TLS scope list is at capacity | implemented | — |
-| PB-L13 | TLS | batch 2 | TLS flow evidence is truncated | implemented | — |
-| PB-C01 | Catalog | catalog batch | Known app, destination not on its expected list | implemented | — |
-| PB-C03 | Catalog | catalog batch | Name matches a known program, but not its usual folder | implemented | — |
-| PB-C04 | Catalog | catalog batch | A tool used by administrators and attackers is connecting | implemented | — |
-| PB-C05 | Catalog | catalog batch | A remote access program is connected | implemented | — |
-| PB-C06 | Catalog | catalog batch | Security program connecting outside its expected list | implemented | — |
-| PB-B03 | Baseline | baseline/purpose batch | Interactive app active at an unusual hour | implemented | — |
-| PB-B04 | Baseline | baseline/purpose batch | Program file changed since it last connected | implemented | — |
-| PB-U01 | Purpose | baseline/purpose batch | Update service | implemented | — |
-| PB-U02 | Purpose | baseline/purpose batch | Telemetry or crash-report service | implemented | — |
-| PB-U03 | Purpose | baseline/purpose batch | Time, certificate-check or sign-in service | implemented | — |
-| PB-Y01 | DNS | batch 3 | Unusually long DNS names | implemented | — |
-| PB-Y02 | DNS | batch 3 | Unusual kinds of DNS lookups | implemented | — |
-| PB-Y03 | DNS | batch 3 | Many lookups that failed | implemented | — |
-| PB-Y04 | DNS | batch 3 | Random-looking DNS names | implemented | — |
-| PB-Y05 | DNS | batch 3 | Name similar to a known service | implemented | — |
-| PB-Y06 | DNS | batch 3 | Application mostly blocked | implemented | — |
-| PB-K01 | Network | batch 3 | Connection open for a very long time | implemented | — |
-| PB-K02 | Network | batch 3 | Many parallel connections | implemented | — |
-| PB-K03 | Network | batch 3 | First connection to a new country | implemented | — |
-| PB-K04 | Network | batch 3 | Destination with no recorded name | implemented | — |
-| PB-N26 | Network | batch 3 | New open service on a known device | implemented | — |
-| PB-N27 | Rules | batch 3 | Rule points to an old address | implemented | — |
-| PB-N28 | Network | batch 3 | Device not seen for a long time | implemented | — |
-| PB-H01 | Hygiene | batch 3 | Traffic capture has a problem | implemented | — |
-| PB-H02 | Hygiene | batch 3 | Location data is missing or old | implemented | — |
-| PB-H03 | Hygiene | batch 3 | Application list is old | implemented | — |
-| PB-H04 | Hygiene | batch 3 | Local data is nearly full | implemented | — |
-| PB-H05 | Hygiene | batch 3 | Database check failed | implemented | — |
-| PB-H06 | Hygiene | batch 3 | Low disk space | implemented | — |
+| Card | Group | Series | Title | Status | macOS note shown | Missing facts or retirement pointer |
+|---|---|---|---|---|---|---|
+| PB-R01 | Rules | original 44 | Unused rule | implemented | no | — |
+| PB-R02 | Rules | original 44 | Duplicate rule | implemented | no | — |
+| PB-R03 | Rules | original 44 | Shadowed rule | implemented | no | — |
+| PB-R04 | Rules | original 44 | Allow-any rule | implemented | no | — |
+| PB-R05 | Rules | original 44 | Inbound service open to all interfaces | implemented | no | — |
+| PB-R06 | Rules | original 44 | Default policy is allow | implemented | no | — |
+| PB-R07 | Rules | original 44 | Firewall is off | implemented | no | — |
+| PB-R08 | Rules | original 44 | Firewall service is not running | implemented | no | — |
+| PB-R09 | Rules | original 44 | Temporary rules expired | implemented | no | — |
+| PB-R10 | Rules | original 44 | Priority conflict | implemented | no | — |
+| PB-R11 | Rules | original 44 | Rule without a note | implemented | no | — |
+| PB-R12 | Rules | original 44 | Rule not in a group | implemented | no | — |
+| PB-R13 | Rules | original 44 | Very broad port range | implemented | no | — |
+| PB-R14 | Rules | original 44 | Rule for an app that is gone | implemented | no | — |
+| PB-R15 | Rules | original 44 | Forwarded device without rules | implemented | no | — |
+| PB-R16 | Rules | original 44 | High-risk service open | deferred | no | verified high-risk port list for opened-service evaluation |
+| PB-T01 | Threats | original 44 | Connection to a listed bad address | implemented | yes | — |
+| PB-T02 | Threats | original 44 | Lookup of a listed bad domain | implemented | no | — |
+| PB-T03 | Threats | original 44 | Low scorecard result | implemented | no | — |
+| PB-T04 | Threats | original 44 | Repeated blocked attempts | deferred | no | unthrottled per-attempt blocked-event origin before daemon aggregation<br>cross-platform process attribution for each blocked attempt |
+| PB-T05 | Threats | original 44 | New app connecting out | implemented | no | — |
+| PB-T06 | Threats | original 44 | Unusual port | implemented | yes | — |
+| PB-T07 | Threats | original 44 | Many destinations in a short time | implemented | yes | — |
+| PB-T08 | Threats | original 44 | Known app talking to a new destination | retired-duplicate | no | retired duplicate of PB-T16 |
+| PB-T09 | Threats | original 44 | Unencrypted connection | implemented | yes | — |
+| PB-T10 | Threats | original 44 | Inbound attempts from a listed address | implemented | no | — |
+| PB-T11 | Threats | original 44 | Program listening on all interfaces | retired-duplicate | no | retired duplicate of PB-T23 |
+| PB-T12 | Threats | original 44 | Score got worse | implemented | no | — |
+| PB-D01 | DNS | original 44 | Block list is out of date | implemented | no | — |
+| PB-D02 | DNS | original 44 | List update failed | implemented | no | — |
+| PB-D03 | DNS | original 44 | Heavy blocking of one domain | implemented | no | — |
+| PB-D04 | DNS | original 44 | DNS bypass is active | deferred | no | positive process-attributed DNS-bypass evidence<br>exact resolver used by the bypassing lookup<br>whether bypass protection redirected that lookup |
+| PB-D05 | DNS | original 44 | Encrypted DNS is off | deferred | no | verified fact that system DNS uses the app resolver<br>plaintext-versus-encrypted state of the resolver actually in use<br>user dismissal or network-required-DNS context |
+| PB-D06 | DNS | original 44 | Allow list is too broad | implemented | no | — |
+| PB-D07 | DNS | original 44 | Custom list has problems | implemented | no | — |
+| PB-D08 | DNS | original 44 | Resolver not reachable | deferred | no | per-resolver failure start time and duration<br>proof of no answers for five minutes<br>independent evidence that other network traffic works or the computer is offline |
+| PB-N01 | Network | original 44 | New device on the network | implemented | no | — |
+| PB-N02 | Network | original 44 | Device with many open services | implemented | no | — |
+| PB-N03 | Network | original 44 | Unmanaged forwarded device | implemented | no | — |
+| PB-N04 | Network | original 44 | Two devices share an address | implemented | no | — |
+| PB-N05 | Network | original 44 | Device with unknown vendor | implemented | no | — |
+| PB-L01 | TLS | original 44 | Inspection is on without a trusted certificate | deferred | no | system trust-store installation/trust state of the local CA<br>inspection-enabled-since timestamp |
+| PB-L02 | TLS | original 44 | Sensitive site is being inspected | deferred | no | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
+| PB-L03 | TLS | original 44 | Certificate errors | deferred | no | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
+| PB-R17 | Rules | batch 2 | Firewall enabled but inactive | implemented | no | — |
+| PB-R18 | Rules | batch 2 | Firewall status warning | implemented | no | — |
+| PB-R19 | Rules | batch 2 | Firewall reports an error | implemented | no | — |
+| PB-R20 | Rules | batch 2 | Daemon-down firewall failure allows traffic | implemented | no | — |
+| PB-R21 | Rules | batch 2 | Threat blocking enabled but inactive | implemented | no | — |
+| PB-R22 | Rules | batch 2 | Threat blocking has no indicators | implemented | no | — |
+| PB-R23 | Rules | batch 2 | DNS bypass protection is not active | implemented | no | — |
+| PB-R24 | Rules | batch 2 | Public encrypted-DNS fallback is allowed | implemented | no | — |
+| PB-R25 | Rules | batch 2 | Forwarded traffic is accepted by default | implemented | no | — |
+| PB-R26 | Rules | batch 2 | Forwarded traffic evidence unavailable | implemented | no | — |
+| PB-R27 | Rules | batch 2 | Forwarded-device evidence is full | implemented | no | — |
+| PB-R28 | Rules | batch 2 | Very large firewall rule list | implemented | no | — |
+| PB-R29 | Rules | batch 2 | Disabled rule with past traffic | implemented | no | — |
+| PB-R30 | Rules | batch 2 | Inbound allow without a note | implemented | no | — |
+| PB-R31 | Rules | batch 2 | Program allow lacks executable pin | implemented | no | — |
+| PB-R32 | Rules | batch 2 | Script allow lacks script pin | implemented | no | — |
+| PB-R33 | Rules | batch 2 | Very broad prompt rule | implemented | no | — |
+| PB-R34 | Rules | batch 2 | Very broad reject rule | implemented | no | — |
+| PB-R35 | Rules | batch 2 | Inbound allow opens many ports | implemented | no | — |
+| PB-R36 | Rules | batch 2 | Inbound allow uses every protocol | implemented | no | — |
+| PB-R37 | Rules | batch 2 | Outbound allow applies to every user | implemented | no | — |
+| PB-R38 | Rules | batch 2 | Very long temporary rule | implemented | no | — |
+| PB-R39 | Rules | batch 2 | Inbound allow lasts until reboot | implemented | no | — |
+| PB-R40 | Rules | batch 2 | Old once rule still waiting | implemented | no | — |
+| PB-R41 | Rules | batch 2 | Enabled rule inside a disabled group | implemented | no | — |
+| PB-R42 | Rules | batch 2 | Empty custom rule group | implemented | no | — |
+| PB-R43 | Rules | batch 2 | Busy rule group has no note | implemented | no | — |
+| PB-R44 | Rules | batch 2 | Forwarded-device allow has no traffic limit | implemented | no | — |
+| PB-R45 | Rules | batch 2 | Forwarded-device allow covers both directions | implemented | no | — |
+| PB-R46 | Rules | batch 2 | Forwarded-device rule lacks a note | implemented | no | — |
+| PB-R47 | Rules | batch 2 | Unused forwarded-device rule | implemented | no | — |
+| PB-R48 | Rules | batch 2 | Forwarded device rule uses only an address | implemented | no | — |
+| PB-R49 | Rules | batch 2 | Forwarded rule uses a private randomized MAC | implemented | no | — |
+| PB-R50 | Rules | batch 2 | Duplicate forwarded-device rule | implemented | no | — |
+| PB-T13 | Threats | batch 2 | Listed by a blocklist | implemented | no | — |
+| PB-T14 | Threats | batch 2 | Port linked to malware | implemented | no | — |
+| PB-T15 | Threats | batch 2 | Application not identified | implemented | no | — |
+| PB-T16 | Threats | batch 2 | New destination for application | implemented | no | — |
+| PB-T17 | Threats | batch 2 | New network owner for application | implemented | no | — |
+| PB-T18 | Threats | batch 2 | New country for application | implemented | no | — |
+| PB-T19 | Threats | batch 2 | Unusual port for application | implemented | no | — |
+| PB-T20 | Threats | batch 2 | Large upload | implemented | no | — |
+| PB-T21 | Threats | batch 2 | Regular beaconing | implemented | no | — |
+| PB-T22 | Threats | batch 2 | Unencrypted admin or file protocol | implemented | no | — |
+| PB-T23 | Threats | batch 2 | Listening on every interface | implemented | no | — |
+| PB-T24 | Threats | batch 2 | Runs from temporary or download folder | implemented | no | — |
+| PB-T25 | Threats | batch 2 | You marked this suspicious | implemented | no | — |
+| PB-T26 | Threats | batch 2 | Unusual compared with local baseline | implemented | no | — |
+| PB-T27 | Threats | batch 2 | Scorecard checks are incomplete | implemented | no | — |
+| PB-T28 | Threats | batch 2 | Scorecard inventory is truncated | implemented | no | — |
+| PB-T29 | Threats | batch 2 | Blocked-connection history is full | implemented | no | — |
+| PB-T30 | Threats | batch 2 | Blocked connection lacks process identity | implemented | no | — |
+| PB-T31 | Threats | batch 2 | Threat-hit evidence is truncated | implemented | no | — |
+| PB-T32 | Threats | batch 2 | Threat indicator hit observed | implemented | no | — |
+| PB-D09 | DNS | batch 2 | Filtering resolver is not running | implemented | no | — |
+| PB-D10 | DNS | batch 2 | DNS filtering reports an error | implemented | no | — |
+| PB-D11 | DNS | batch 2 | Encrypted DNS is enabled but inactive | implemented | no | — |
+| PB-D12 | DNS | batch 2 | Encrypted DNS reports an error | implemented | no | — |
+| PB-D13 | DNS | batch 2 | Encrypted DNS failures recorded | implemented | no | — |
+| PB-D14 | DNS | batch 2 | DNS upstream errors recorded | implemented | no | — |
+| PB-D15 | DNS | batch 2 | No DNS upstream is configured | implemented | no | — |
+| PB-D16 | DNS | batch 2 | DNS query logging is reduced | implemented | no | — |
+| PB-D17 | DNS | batch 2 | DNS query log is full | implemented | no | — |
+| PB-D18 | DNS | batch 2 | DNS filtering is paused | implemented | no | — |
+| PB-D19 | DNS | batch 2 | No DNS filtering list is enabled | implemented | no | — |
+| PB-D20 | DNS | batch 2 | Enabled DNS list has no rules | implemented | no | — |
+| PB-D21 | DNS | batch 2 | DNS list evidence is truncated | implemented | no | — |
+| PB-D22 | DNS | batch 2 | Personal DNS list evidence is truncated | implemented | no | — |
+| PB-D23 | DNS | batch 2 | Domain is heavily blocked in retained DNS log | implemented | no | — |
+| PB-D24 | DNS | batch 2 | Domain has conflicting DNS outcomes | implemented | no | — |
+| PB-D25 | DNS | batch 2 | Blocked DNS query lacks app attribution | implemented | no | — |
+| PB-D26 | DNS | batch 2 | Blocked DNS query has ambiguous apps | implemented | no | — |
+| PB-D27 | DNS | batch 2 | Domain retries a block within one hour | implemented | no | — |
+| PB-D28 | DNS | batch 2 | Many distinct domains are blocked | implemented | no | — |
+| PB-D29 | DNS | batch 2 | Large share of retained DNS queries is blocked | implemented | no | — |
+| PB-D30 | DNS | batch 2 | Very broad personal block entry | implemented | no | — |
+| PB-N06 | Network | batch 2 | Gateway vendor is unknown | implemented | no | — |
+| PB-N07 | Network | batch 2 | Gateway type is uncertain | implemented | no | — |
+| PB-N08 | Network | batch 2 | Multiple gateways are visible | implemented | no | — |
+| PB-N09 | Network | batch 2 | No gateway is visible | implemented | no | — |
+| PB-N10 | Network | batch 2 | Online device lacks MAC evidence | implemented | no | — |
+| PB-N11 | Network | batch 2 | Device has no name evidence | implemented | no | — |
+| PB-N12 | Network | batch 2 | Unknown device is unlabeled | implemented | no | — |
+| PB-N13 | Network | batch 2 | Device type confidence is low | implemented | no | — |
+| PB-N14 | Network | batch 2 | Two devices share a hostname | implemented | no | — |
+| PB-N15 | Network | batch 2 | SSH service was seen open | implemented | no | — |
+| PB-N16 | Network | batch 2 | Unencrypted web interface was seen open | implemented | no | — |
+| PB-N17 | Network | batch 2 | Encrypted web interface was seen open | implemented | no | — |
+| PB-N18 | Network | batch 2 | Windows file sharing was seen open | implemented | no | — |
+| PB-N19 | Network | batch 2 | Apple file sharing was seen open | implemented | no | — |
+| PB-N20 | Network | batch 2 | Printer service was seen open | implemented | no | — |
+| PB-N21 | Network | batch 2 | Raw printer port was seen open | implemented | no | — |
+| PB-N22 | Network | batch 2 | Camera streaming port was seen open | implemented | no | — |
+| PB-N23 | Network | batch 2 | Device advertises many network services | implemented | no | — |
+| PB-N24 | Network | batch 2 | Network inventory is at capacity | implemented | no | — |
+| PB-N25 | Network | batch 2 | Device uses multiple local IPv4 addresses | implemented | no | — |
+| PB-L04 | TLS | batch 2 | TLS inspection is unavailable | implemented | no | — |
+| PB-L05 | TLS | batch 2 | TLS proxy is not running | implemented | no | — |
+| PB-L06 | TLS | batch 2 | TLS local certificate is missing | implemented | no | — |
+| PB-L07 | TLS | batch 2 | TLS local certificate is expired | implemented | no | — |
+| PB-L08 | TLS | batch 2 | TLS local certificate expires soon | implemented | no | — |
+| PB-L09 | TLS | batch 2 | TLS inspection reports an error | implemented | no | — |
+| PB-L10 | TLS | batch 2 | TLS inspect scope covers every port | implemented | no | — |
+| PB-L11 | TLS | batch 2 | Pass-through overlaps inspected domain | implemented | no | — |
+| PB-L12 | TLS | batch 2 | TLS scope list is at capacity | implemented | no | — |
+| PB-L13 | TLS | batch 2 | TLS flow evidence is truncated | implemented | no | — |
+| PB-C01 | Catalog | catalog batch | Known app, destination not on its expected list | implemented | no | — |
+| PB-C03 | Catalog | catalog batch | Name matches a known program, but not its usual folder | implemented | yes | — |
+| PB-C04 | Catalog | catalog batch | A tool used by administrators and attackers is connecting | implemented | yes | — |
+| PB-C05 | Catalog | catalog batch | A remote access program is connected | implemented | yes | — |
+| PB-C06 | Catalog | catalog batch | Security program connecting outside its expected list | implemented | no | — |
+| PB-B03 | Baseline | baseline/purpose batch | Interactive app active at an unusual hour | implemented | yes | — |
+| PB-B04 | Baseline | baseline/purpose batch | Program file changed since it last connected | implemented | yes | — |
+| PB-U01 | Purpose | baseline/purpose batch | Update service | implemented | yes | — |
+| PB-U02 | Purpose | baseline/purpose batch | Telemetry or crash-report service | implemented | no | — |
+| PB-U03 | Purpose | baseline/purpose batch | Time, certificate-check or sign-in service | implemented | no | — |
+| PB-Y01 | DNS | batch 3 | Unusually long DNS names | implemented | yes | — |
+| PB-Y02 | DNS | batch 3 | Unusual kinds of DNS lookups | implemented | yes | — |
+| PB-Y03 | DNS | batch 3 | Many lookups that failed | implemented | yes | — |
+| PB-Y04 | DNS | batch 3 | Random-looking DNS names | implemented | yes | — |
+| PB-Y05 | DNS | batch 3 | Name similar to a known service | implemented | no | — |
+| PB-Y06 | DNS | batch 3 | Application mostly blocked | implemented | yes | — |
+| PB-K01 | Network | batch 3 | Connection open for a very long time | implemented | no | — |
+| PB-K02 | Network | batch 3 | Many parallel connections | implemented | no | — |
+| PB-K03 | Network | batch 3 | First connection to a new country | implemented | yes | — |
+| PB-K04 | Network | batch 3 | Destination with no recorded name | implemented | yes | — |
+| PB-N26 | Network | batch 3 | New open service on a known device | implemented | no | — |
+| PB-N27 | Rules | batch 3 | Rule points to an old address | implemented | no | — |
+| PB-N28 | Network | batch 3 | Device not seen for a long time | implemented | no | — |
+| PB-H01 | Hygiene | batch 3 | Traffic capture has a problem | implemented | no | — |
+| PB-H02 | Hygiene | batch 3 | Location data is missing or old | implemented | no | — |
+| PB-H03 | Hygiene | batch 3 | Application list is old | implemented | no | — |
+| PB-H04 | Hygiene | batch 3 | Local data is nearly full | implemented | no | — |
+| PB-H05 | Hygiene | batch 3 | Database check failed | implemented | no | — |
+| PB-H06 | Hygiene | batch 3 | Low disk space | implemented | no | — |
 
 ## Interpretation limits
 

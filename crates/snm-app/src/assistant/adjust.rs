@@ -133,6 +133,23 @@ pub struct FirewallRulePrefill {
     pub create_inbound_block_rule: bool,
 }
 
+impl FirewallRulePrefill {
+    pub fn is_empty_draft(&self) -> bool {
+        self.rule_id.is_none()
+            && self.other_rule_id.is_none()
+            && self.shadow_rule_id.is_none()
+            && self.destination.is_none()
+            && self.port.is_none()
+            && self.protocol.is_none()
+            && self.direction.is_none()
+            && self.action.is_none()
+            && self.app.is_none()
+            && self.interface.is_none()
+            && !self.create_block_rule
+            && !self.create_inbound_block_rule
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdblockPersonalListPrefill {
     pub allow_list: bool,
@@ -562,6 +579,27 @@ mod tests {
     #[test]
     fn every_playbook_target_has_a_typed_mapping() {
         assert!(all_known_targets_have_typed_mappings());
+    }
+
+    #[test]
+    fn empty_firewall_rule_prefill_is_detected_without_note_prefill() {
+        assert!(FirewallRulePrefill::default().is_empty_draft());
+        for prefill in [
+            FirewallRulePrefill {
+                destination: Some("example.com".to_string()),
+                ..FirewallRulePrefill::default()
+            },
+            FirewallRulePrefill {
+                app: Some("Example App".to_string()),
+                ..FirewallRulePrefill::default()
+            },
+            FirewallRulePrefill {
+                create_block_rule: true,
+                ..FirewallRulePrefill::default()
+            },
+        ] {
+            assert!(!prefill.is_empty_draft());
+        }
     }
 
     #[test]

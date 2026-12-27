@@ -40,6 +40,7 @@ pub mod text {
     pub const FW_MACOS_PROMPT_UNAVAILABLE_KEY: &str = "fw.macos.prompt_unavailable";
     pub const FW_MACOS_UNTIL_EXIT_UNAVAILABLE_KEY: &str = "fw.macos.until_exit_unavailable";
     pub const FW_MACOS_PIN_UNAVAILABLE_KEY: &str = "fw.macos.pin_unavailable";
+    pub const ASSISTANT_MACOS_NO_PROGRAM_RULES_KEY: &str = "assistant.macos.no_program_rules";
 
     static SERVICE_UI_STRINGS: &[(&str, &str)] = &[
         (
@@ -135,6 +136,10 @@ pub mod text {
         (
             FW_MACOS_PIN_UNAVAILABLE_KEY,
             "Not available on macOS: rules cannot check the contents of a program file.",
+        ),
+        (
+            ASSISTANT_MACOS_NO_PROGRAM_RULES_KEY,
+            "On this computer, rules cannot target a single program, so blocking applies to the destination instead.",
         ),
     ];
 
@@ -550,7 +555,7 @@ mod tests {
     #[test]
     fn keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy() {
         let keys = text::keys().collect::<Vec<_>>();
-        assert_eq!(keys.len(), 28);
+        assert_eq!(keys.len(), 29);
         assert_eq!(
             keys.iter()
                 .copied()
@@ -618,6 +623,10 @@ mod tests {
         assert_eq!(
             text::ui_text(text::FW_MACOS_PIN_UNAVAILABLE_KEY),
             "Not available on macOS: rules cannot check the contents of a program file."
+        );
+        assert_eq!(
+            text::ui_text(text::ASSISTANT_MACOS_NO_PROGRAM_RULES_KEY),
+            "On this computer, rules cannot target a single program, so blocking applies to the destination instead."
         );
     }
 

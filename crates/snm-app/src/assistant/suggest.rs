@@ -45,6 +45,7 @@ pub struct SuggestionAdjustInput {
     pub card_index: usize,
     pub adjust_index: usize,
     pub actions: Vec<String>,
+    pub program_rule_scoped: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -298,7 +299,15 @@ pub fn suggested_next_steps(
             };
             let app_wide = candidate.id == SUGGESTED_OPTION_MUTE_APP && app_identity_available;
             Some(AssistantSuggestionView {
-                label: suggestion_label(&candidate.id, app_identity_available),
+                label: suggestion_label(
+                    &candidate.id,
+                    app_identity_available,
+                    candidate.adjust_index.is_some_and(|adjust_index| {
+                        adjusts.iter().any(|input| {
+                            input.adjust_index == adjust_index && input.program_rule_scoped
+                        })
+                    }),
+                ),
                 consequence_label,
                 consequence,
                 consequence_styled,
@@ -395,7 +404,7 @@ fn uses_blocked_consequence(id: &str) -> bool {
         || id.starts_with("focus_")
 }
 
-fn suggestion_label(id: &str, app_identity_available: bool) -> String {
+fn suggestion_label(id: &str, app_identity_available: bool, program_rule_scoped: bool) -> String {
     match id {
         SUGGESTED_OPTION_KEEP_WATCHING => "Keep watching".to_string(),
         SUGGESTED_OPTION_MUTE_APP => {
@@ -406,7 +415,13 @@ fn suggestion_label(id: &str, app_identity_available: bool) -> String {
             }
         }
         "add_block_entry" => "Block domain".to_string(),
-        "create_block_rule" => "Block application".to_string(),
+        "create_block_rule" => {
+            if program_rule_scoped {
+                "Block application".to_string()
+            } else {
+                humanize_action_id(id)
+            }
+        }
         "create_inbound_block_rule" => "Block inbound traffic".to_string(),
         "delete" => "Delete".to_string(),
         "disable" => "Disable".to_string(),
@@ -562,6 +577,7 @@ mod tests {
             card_index,
             adjust_index,
             actions: actions.iter().map(|action| action.to_string()).collect(),
+            program_rule_scoped: true,
         }
     }
 
@@ -649,6 +665,22 @@ mod tests {
             ids(&plan),
             vec!["mute_app", "create_block_rule", "keep_watching"]
         );
+    }
+
+    #[test]
+    fn destination_scoped_block_rule_label_does_not_claim_application_scope() {
+        let cards = vec![card(&["create_block_rule"], &[])];
+        let mut input = adjusts(0, 0, &["create_block_rule"]);
+        input.program_rule_scoped = false;
+        let inputs = vec![input];
+        let empty = FactMap::new();
+        let plan = suggested_next_steps(&cards, &inputs, SubjectKind::App, &[&empty]);
+        let option = plan
+            .options
+            .iter()
+            .find(|option| option.id == "create_block_rule")
+            .expect("destination-scoped block suggestion renders");
+        assert_eq!(option.label, "Create block rule");
     }
 
     #[test]

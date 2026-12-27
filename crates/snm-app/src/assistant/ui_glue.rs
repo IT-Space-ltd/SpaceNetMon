@@ -9,7 +9,7 @@ use super::facts::{
 use super::findings::{Finding, Severity};
 use super::glossary::{markdown_escape_plain, merge_glossary_term_ids};
 use super::playbooks::{
-    PlaybookSet, RenderedPlaybookCard, embedded_playbooks, render_playbook_card,
+    PlaybookPlatform, PlaybookSet, RenderedPlaybookCard, embedded_playbooks, render_playbook_card,
 };
 use super::review::{
     MAX_PRESENTED_FINDINGS, finding_states_for_persistence, ordered_findings, presented_cases,
@@ -392,6 +392,20 @@ fn run_review_with_uptime(
     db: &Db,
     request: &AssistantReviewRequest,
     app_uptime_override_ms: Option<u64>,
+) -> AssistantReviewResult {
+    run_review_with_uptime_and_platform(
+        db,
+        request,
+        app_uptime_override_ms,
+        PlaybookPlatform::current(),
+    )
+}
+
+fn run_review_with_uptime_and_platform(
+    db: &Db,
+    request: &AssistantReviewRequest,
+    app_uptime_override_ms: Option<u64>,
+    platform: PlaybookPlatform,
 ) -> AssistantReviewResult {
     let started_unix_ms = now_unix_millis();
     let collected_at = UnixMillis(started_unix_ms);
@@ -794,6 +808,7 @@ fn run_review_with_uptime(
                     playbooks,
                     &feedback_by_key,
                     &mut errors,
+                    platform,
                 ));
             }
         }
@@ -935,6 +950,7 @@ fn render_case_view(
     playbooks: &PlaybookSet,
     feedback_by_key: &BTreeMap<super::findings::StableKey, store::FeedbackVote>,
     errors: &mut Vec<String>,
+    platform: PlaybookPlatform,
 ) -> AssistantFindingView {
     let Some(primary) = case.findings.first() else {
         return AssistantFindingView {
@@ -985,7 +1001,7 @@ fn render_case_view(
             ));
             continue;
         };
-        match render_playbook_card(card, &finding.facts) {
+        match render_playbook_card(card, &finding.facts, platform) {
             Ok(rendered_card) => rendered_pairs.push((finding, card, rendered_card)),
             Err(error) => errors.push(format!(
                 "could not render playbook {} for {}: {error}",
@@ -1045,6 +1061,8 @@ fn render_case_view(
                 card_index,
                 adjust_index,
                 actions: adjust.actions.clone(),
+                program_rule_scoped: adjust.target == "firewall_rule_editor"
+                    && adjust.prefill_keys.iter().any(|key| key == "app"),
             });
             adjusts.push(AssistantAdjustView {
                 label: adjust_label(&adjust.target).to_string(),
@@ -1519,6 +1537,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
         view
@@ -2053,6 +2072,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(
             errors.is_empty(),
@@ -2095,6 +2115,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(
             errors.is_empty(),
@@ -2143,9 +2164,80 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(protected_view.check_details_first);
         assert_ne!(protected_view.suggestions[0].id, "create_block_rule");
+    }
+
+    #[test]
+    fn macos_rendered_case_shows_note_and_destination_scoped_adjustment() {
+        let mut finding = finding_for_test("risky.app|bad.example");
+        finding.kind = super::super::findings::FindingKind::new("PB-T01").expect("valid kind");
+        finding.subject = super::super::findings::Subject::new(
+            super::super::findings::SubjectKind::App,
+            "risky.app|bad.example",
+        )
+        .expect("valid app subject");
+        finding.playbook_id = super::super::playbooks::PlaybookReference::new("PB-T01")
+            .expect("valid playbook reference");
+        for (key, value) in [
+            ("app", FactValue::Text("risky.app".into())),
+            ("ip", FactValue::Text("192.0.2.99".into())),
+            ("list_name", FactValue::Text("test list".into())),
+            ("count", FactValue::Integer(3)),
+        ] {
+            finding.facts.insert(
+                super::super::facts::FactKey::new(key).expect("valid key"),
+                value,
+            );
+        }
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let render = |platform| {
+            let mut errors = Vec::new();
+            let view = render_case_view(
+                &case,
+                embedded_playbooks().expect("embedded playbooks"),
+                &BTreeMap::new(),
+                &mut errors,
+                platform,
+            );
+            assert!(errors.is_empty(), "PB-T01 must render: {errors:?}");
+            view
+        };
+        let linux = render(PlaybookPlatform::Linux);
+        assert_eq!(
+            linux.adjusts[0].prefill.get("app").map(String::as_str),
+            Some("risky.app")
+        );
+        assert_eq!(
+            linux
+                .suggestions
+                .iter()
+                .find(|option| option.id == "create_block_rule")
+                .map(|option| option.label.as_str()),
+            Some("Block application")
+        );
+
+        let macos = render(PlaybookPlatform::Macos);
+        assert!(macos.if_blocked.contains(
+            "
+On this computer, rules cannot target a single program, so blocking applies to the destination instead."
+        ));
+        assert!(!macos.adjusts[0].prefill.contains_key("app"));
+        assert_eq!(
+            macos.adjusts[0].prefill.get("ip").map(String::as_str),
+            Some("192.0.2.99")
+        );
+        assert_eq!(macos.adjusts[0].actions, vec!["create_block_rule"]);
+        assert_eq!(
+            macos
+                .suggestions
+                .iter()
+                .find(|option| option.id == "create_block_rule")
+                .map(|option| option.label.as_str()),
+            Some("Create block rule")
+        );
     }
 
     #[test]
@@ -2177,6 +2269,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &no_feedback,
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert_eq!(
             view.finding_keys,
@@ -2194,6 +2287,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &unanimous,
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert_eq!(view.feedback_vote, Some(store::FeedbackVote::Up));
         assert!(!view.feedback_mixed);
@@ -2207,6 +2301,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &mixed,
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert_eq!(view.feedback_vote, None);
         assert!(view.feedback_mixed);
@@ -2345,6 +2440,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
         assert_eq!(view.title, "Unused rule");
@@ -2521,6 +2617,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
         let pairs = [
@@ -4569,6 +4666,7 @@ mod tests {
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
             &mut errors,
+            PlaybookPlatform::Linux,
         );
         assert_eq!(view.title, "PB-R01");
         assert!(view.plain_words.contains("could not be rendered"));

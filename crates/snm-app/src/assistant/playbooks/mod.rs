@@ -1,7 +1,10 @@
-use super::facts::FactMap;
+use super::facts::{FactMap, fact_value_text};
 use super::findings::{FindingKind, Severity};
-use super::glossary::{merge_glossary_term_ids, render_template_with_glossary};
+use super::glossary::{
+    markdown_escape_plain, merge_glossary_term_ids, render_template_with_glossary,
+};
 use super::{AssistantTypeError, validate_card_id, validate_lower_key};
+use crate::service_install::text::{ASSISTANT_MACOS_NO_PROGRAM_RULES_KEY, ui_text};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -292,6 +295,33 @@ const EMBEDDED_CARDS_JSON: &str = include_str!("cards.json");
 const EMBEDDED_CATALOG_CARDS_JSON: &str = include_str!("catalog-cards.json");
 const EMBEDDED_BASELINE_PURPOSE_CARDS_JSON: &str = include_str!("baseline-purpose-cards.json");
 const EMBEDDED_BATCH3_CARDS_JSON: &str = include_str!("batch3-cards.json");
+const MACOS_FLAGGED_CARDS_LIST: &str = include_str!("../../../../../macos-flagged-cards.txt");
+const MACOS_REVIEWED_NOT_FLAGGED_LIST: &str =
+    include_str!("../../../../../macos-reviewed-not-flagged.txt");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlaybookPlatform {
+    #[default]
+    Linux,
+    Macos,
+    Windows,
+    Other,
+}
+
+impl PlaybookPlatform {
+    pub fn current() -> Self {
+        match std::env::consts::OS {
+            "linux" => Self::Linux,
+            "macos" => Self::Macos,
+            "windows" => Self::Windows,
+            _ => Self::Other,
+        }
+    }
+
+    fn is_macos(self) -> bool {
+        self == Self::Macos
+    }
+}
 
 pub fn is_batch3_playbook_id(id: &str) -> bool {
     matches!(
@@ -673,33 +703,115 @@ pub fn embedded_playbooks() -> Result<&'static PlaybookSet, PlaybookLoadError> {
     }
 }
 
-pub const MACOS_IF_BLOCKED_APP_REASON: &str = "if_blocked_contains_app_placeholder";
-pub const MACOS_STEP_BLOCK_REASON: &str = "step_contains_block_case_insensitive";
-
-pub fn macos_blocking_note_reasons(card: &PlaybookCard) -> Vec<&'static str> {
-    let mut reasons = Vec::new();
-    if card.if_blocked.contains("{app}") {
-        reasons.push(MACOS_IF_BLOCKED_APP_REASON);
-    }
-    if card
-        .steps
-        .iter()
-        .any(|step| step.to_lowercase().contains("block"))
-    {
-        reasons.push(MACOS_STEP_BLOCK_REASON);
-    }
-    reasons
+pub fn macos_no_program_rules_note() -> &'static str {
+    ui_text(ASSISTANT_MACOS_NO_PROGRAM_RULES_KEY)
 }
 
-pub fn macos_flagged_cards_report(cards: &PlaybookSet) -> String {
-    let mut output = String::new();
-    for card in cards.iter() {
-        let reasons = macos_blocking_note_reasons(card);
-        if !reasons.is_empty() {
-            let _ = writeln!(output, "{}\t{}", card.id, reasons.join(","));
+fn committed_static_list_ids(input: &'static str) -> BTreeSet<&'static str> {
+    input
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+pub fn macos_no_program_rules_note_flagged(card_id: &str) -> bool {
+    static FLAGGED: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
+    FLAGGED
+        .get_or_init(|| committed_static_list_ids(MACOS_FLAGGED_CARDS_LIST))
+        .contains(card_id)
+}
+
+pub fn macos_committed_note_list_counts() -> (usize, usize) {
+    (
+        committed_static_list_ids(MACOS_FLAGGED_CARDS_LIST).len(),
+        committed_static_list_ids(MACOS_REVIEWED_NOT_FLAGGED_LIST).len(),
+    )
+}
+
+fn parse_committed_card_list(input: &str, label: &str) -> (BTreeSet<String>, Vec<String>) {
+    let mut ids = BTreeSet::new();
+    let mut errors = Vec::new();
+    for (index, line) in input.lines().enumerate() {
+        let line_number = index + 1;
+        if line.trim().is_empty() {
+            errors.push(format!("{label} line {line_number} is empty"));
+            continue;
+        }
+        if line != line.trim() {
+            errors.push(format!(
+                "{label} line {line_number} has surrounding whitespace"
+            ));
+        }
+        let id = line.trim();
+        if let Err(error) = validate_card_id(id, "macOS note list card id", 64) {
+            errors.push(format!(
+                "{label} line {line_number} has invalid card id {id:?}: {error}"
+            ));
+            continue;
+        }
+        if !ids.insert(id.to_string()) {
+            errors.push(format!("{label} contains duplicate card id {id}"));
         }
     }
-    output
+    (ids, errors)
+}
+
+fn matches_macos_note_review_text_rule(card: &PlaybookCard) -> bool {
+    card.if_blocked.contains("{app}")
+        || card
+            .steps
+            .iter()
+            .any(|step| step.to_lowercase().contains("block"))
+}
+
+fn macos_note_list_validation_errors_for(
+    cards: &PlaybookSet,
+    flagged_input: &str,
+    reviewed_input: &str,
+) -> Vec<String> {
+    let (flagged, mut errors) = parse_committed_card_list(flagged_input, "macos-flagged-cards.txt");
+    let (reviewed, reviewed_errors) =
+        parse_committed_card_list(reviewed_input, "macos-reviewed-not-flagged.txt");
+    errors.extend(reviewed_errors);
+
+    for id in flagged.intersection(&reviewed) {
+        errors.push(format!("card id {id} is in both macOS note review lists"));
+    }
+    for id in flagged.iter().chain(reviewed.iter()) {
+        if cards.get(id).is_none() {
+            errors.push(format!("macOS note review list id {id} does not exist"));
+        }
+    }
+    for &(retired, _) in RETIRED_DUPLICATE_PLAYBOOKS {
+        if flagged.contains(retired) {
+            errors.push(format!(
+                "retired card {retired} must not be in the macOS flagged list"
+            ));
+        }
+    }
+    for card in cards.iter() {
+        if matches_macos_note_review_text_rule(card)
+            && !flagged.contains(&card.id)
+            && !reviewed.contains(&card.id)
+        {
+            errors.push(format!(
+                "card {} matches the macOS review text rule but is in neither committed list",
+                card.id
+            ));
+        }
+    }
+    errors.sort();
+    errors.dedup();
+    errors
+}
+
+fn macos_note_list_validation_errors(cards: &PlaybookSet) -> Vec<String> {
+    macos_note_list_validation_errors_for(
+        cards,
+        MACOS_FLAGGED_CARDS_LIST,
+        MACOS_REVIEWED_NOT_FLAGGED_LIST,
+    )
 }
 
 pub fn is_known_adjust_target(target: &str) -> bool {
@@ -750,6 +862,15 @@ fn load_embedded_playbooks() -> Result<PlaybookSet, PlaybookLoadError> {
                 "embedded playbook inventory mismatch: missing {missing:?}, extra {extra:?}, count {}",
                 set.len()
             ))],
+        });
+    }
+    let macos_list_errors = macos_note_list_validation_errors(&set);
+    if !macos_list_errors.is_empty() {
+        return Err(PlaybookLoadError {
+            issues: macos_list_errors
+                .into_iter()
+                .map(PlaybookValidationIssue::document)
+                .collect(),
         });
     }
     Ok(set)
@@ -1921,9 +2042,58 @@ pub struct RenderedPlaybookCard {
     pub styled: RenderedCardStyledText,
 }
 
+fn fact_text_present(facts: &FactMap, key: &str) -> bool {
+    facts.iter().any(|(fact_key, value)| {
+        fact_key.as_str() == key && !fact_value_text(value).trim().is_empty()
+    })
+}
+
+fn carries_program_scope_into_firewall_rule_editor(adjust: &PlaybookAdjust) -> bool {
+    adjust.target == "firewall_rule_editor" && adjust.prefill_keys.iter().any(|key| key == "app")
+}
+
+fn platform_adjusted_playbook_adjust(
+    adjust: PlaybookAdjust,
+    facts: &FactMap,
+    platform: PlaybookPlatform,
+) -> PlaybookAdjust {
+    if !platform.is_macos() || !carries_program_scope_into_firewall_rule_editor(&adjust) {
+        return adjust;
+    }
+    let known_destination_key = if fact_text_present(facts, "destination") {
+        Some("destination")
+    } else if fact_text_present(facts, "ip") {
+        Some("ip")
+    } else {
+        None
+    };
+    let creates_rule_draft = adjust.actions.iter().any(|action| {
+        matches!(
+            action.as_str(),
+            "create_block_rule" | "create_inbound_block_rule"
+        )
+    });
+    let mut adjusted = adjust;
+    adjusted.prefill_keys.retain(|key| key != "app");
+    if let Some(key) = known_destination_key
+        && !adjusted
+            .prefill_keys
+            .iter()
+            .any(|candidate| candidate == key)
+    {
+        adjusted.prefill_keys.insert(0, key.to_string());
+    }
+    if creates_rule_draft && known_destination_key.is_none() {
+        adjusted.prefill_keys.clear();
+        adjusted.actions.clear();
+    }
+    adjusted
+}
+
 pub fn render_playbook_card(
     card: &PlaybookCard,
     facts: &FactMap,
+    platform: PlaybookPlatform,
 ) -> Result<RenderedPlaybookCard, PlaybookRenderError> {
     let Some(consequence_labels) = card.consequence_labels() else {
         return Err(PlaybookRenderError::UnknownCardGroup(card.id.clone()));
@@ -1984,11 +2154,17 @@ pub fn render_playbook_card(
         .adjust
         .iter()
         .zip(adjust_instructions_g.iter())
-        .map(|(adjust, instruction)| PlaybookAdjust {
-            target: adjust.target.clone(),
-            prefill_keys: adjust.prefill_keys.clone(),
-            actions: adjust.actions.clone(),
-            instruction: instruction.plain.clone(),
+        .map(|(adjust, instruction)| {
+            platform_adjusted_playbook_adjust(
+                PlaybookAdjust {
+                    target: adjust.target.clone(),
+                    prefill_keys: adjust.prefill_keys.clone(),
+                    actions: adjust.actions.clone(),
+                    instruction: instruction.plain.clone(),
+                },
+                facts,
+                platform,
+            )
         })
         .collect::<Vec<_>>();
     let false_positive = card
@@ -2014,11 +2190,20 @@ pub fn render_playbook_card(
     for instruction in &adjust_instructions_g {
         merge_glossary_term_ids(&mut styled_ids, &instruction.term_ids);
     }
+    let mut if_blocked_plain = if_blocked_g.plain;
+    let mut if_blocked_markdown = if_blocked_g.markdown;
+    if platform.is_macos() && macos_no_program_rules_note_flagged(&card.id) {
+        let note = macos_no_program_rules_note();
+        if_blocked_plain.push('\n');
+        if_blocked_plain.push_str(note);
+        if_blocked_markdown.push('\n');
+        if_blocked_markdown.push_str(&markdown_escape_plain(note));
+    }
     let styled = RenderedCardStyledText {
         meaning: meaning_g.markdown,
         why: why_g.markdown,
         if_allowed: if_allowed_g.markdown,
-        if_blocked: if_blocked_g.markdown,
+        if_blocked: if_blocked_markdown,
         if_ignored: if_ignored_g.markdown,
         steps: steps_g.iter().map(|step| step.markdown.clone()).collect(),
         adjust_instructions: adjust_instructions_g
@@ -2037,7 +2222,7 @@ pub fn render_playbook_card(
         why: why_g.plain,
         consequence_labels,
         if_allowed: if_allowed_g.plain,
-        if_blocked: if_blocked_g.plain,
+        if_blocked: if_blocked_plain,
         if_ignored: if_ignored_g.plain,
         steps: steps_g.iter().map(|step| step.plain.clone()).collect(),
         adjust,
@@ -2305,32 +2490,50 @@ mod tests {
     }
 
     #[test]
-    fn macos_blocking_note_reasons_follow_exact_flag_contract() {
-        let mut both = valid_card("PB-T99");
-        both["vars"] = json!(["name", "app"]);
-        both["if_blocked"] = json!("If you block it, {app} loses network access.");
-        both["steps"] = json!(["Review the item.", "BLOCK the destination if needed."]);
-        let both = single_linted_card(both);
+    fn committed_macos_note_lists_match_owner_review_decision() {
         assert_eq!(
-            macos_blocking_note_reasons(&both),
-            vec![MACOS_IF_BLOCKED_APP_REASON, MACOS_STEP_BLOCK_REASON]
+            MACOS_FLAGGED_CARDS_LIST,
+            concat!(
+                "PB-T01\n", "PB-T06\n", "PB-T07\n", "PB-T09\n", "PB-C03\n", "PB-C04\n", "PB-C05\n",
+                "PB-B03\n", "PB-B04\n", "PB-U01\n", "PB-Y01\n", "PB-Y02\n", "PB-Y03\n", "PB-Y04\n",
+                "PB-Y06\n", "PB-K03\n", "PB-K04\n",
+            )
         );
-
-        let mut neither = valid_card("PB-T98");
-        neither["if_blocked"] = json!("Changing it removes the test state.");
-        neither["steps"] = json!(["Review the item."]);
-        let neither = single_linted_card(neither);
-        assert!(macos_blocking_note_reasons(&neither).is_empty());
+        assert_eq!(
+            MACOS_REVIEWED_NOT_FLAGGED_LIST,
+            concat!(
+                "PB-R06\n", "PB-R15\n", "PB-T02\n", "PB-T04\n", "PB-T08\n", "PB-T10\n", "PB-T11\n",
+                "PB-D01\n", "PB-D03\n", "PB-R17\n", "PB-R24\n", "PB-R34\n", "PB-T29\n", "PB-T32\n",
+                "PB-D23\n", "PB-D24\n", "PB-D25\n", "PB-D27\n", "PB-D28\n", "PB-D29\n", "PB-D30\n",
+                "PB-L12\n", "PB-C01\n", "PB-C06\n", "PB-U02\n", "PB-Y05\n", "PB-K01\n", "PB-K02\n",
+            )
+        );
+        assert_eq!(macos_committed_note_list_counts(), (17, 28));
+        assert!(macos_no_program_rules_note_flagged("PB-Y03"));
+        assert!(!macos_no_program_rules_note_flagged("PB-Y05"));
+        let set = embedded_playbooks().expect("embedded playbooks lint clean");
+        assert!(macos_note_list_validation_errors(set).is_empty());
     }
 
     #[test]
-    fn macos_flagged_cards_file_matches_regenerated_lint_output() {
-        let set = embedded_playbooks().expect("embedded playbooks lint clean");
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../macos-flagged-cards.txt");
-        let committed = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("{} does not read: {error}", path.display()));
-        assert_eq!(macos_flagged_cards_report(set), committed);
+    fn macos_note_list_validation_reports_all_owner_invariants() {
+        let mut card = valid_card("PB-T99");
+        card["vars"] = json!(["name", "app"]);
+        card["if_blocked"] = json!("If you block it, {app} loses network access.");
+        let card = single_linted_card(card);
+        let set = PlaybookSet::new(vec![card]);
+        let errors = macos_note_list_validation_errors_for(&set, "PB-T98\nPB-T08\n", "PB-T98\n");
+        for expected in [
+            "macOS note review list id PB-T98 does not exist",
+            "card id PB-T98 is in both macOS note review lists",
+            "retired card PB-T08 must not be in the macOS flagged list",
+            "card PB-T99 matches the macOS review text rule but is in neither committed list",
+        ] {
+            assert!(
+                errors.iter().any(|error| error == expected),
+                "missing macOS list lint error {expected:?}: {errors:?}"
+            );
+        }
     }
 
     #[test]
@@ -2817,8 +3020,8 @@ mod tests {
             vec!["disable".to_owned(), "keep_watching".to_owned()]
         );
 
-        let rendered =
-            render_playbook_card(card, &sample_facts(card)).expect("render schema v2 card");
+        let rendered = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Linux)
+            .expect("render schema v2 card");
         assert_eq!(
             rendered.false_positive.as_deref(),
             Some("The item sample-name may be a planned test.")
@@ -3045,14 +3248,15 @@ mod tests {
     fn rendering_fills_typed_values_and_reports_missing_variables() {
         let set = embedded_playbooks().expect("embedded playbooks");
         let card = set.get("PB-R01").expect("PB-R01");
-        let rendered = render_playbook_card(card, &sample_facts(card)).expect("render PB-R01");
+        let rendered = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Linux)
+            .expect("render PB-R01");
         assert_eq!(
             rendered.meaning,
             "The rule sample-rule has not matched any traffic for 45 days."
         );
         let incomplete = FactMap::new();
         assert_eq!(
-            render_playbook_card(card, &incomplete),
+            render_playbook_card(card, &incomplete, PlaybookPlatform::Linux),
             Err(PlaybookRenderError::MissingVariables(vec![
                 "days".into(),
                 "rule_name".into()
@@ -3060,10 +3264,122 @@ mod tests {
         );
     }
 
-    fn stable_output_for_set(set: &PlaybookSet) -> String {
+    #[test]
+    fn macos_rendering_adds_the_exact_note_only_to_flagged_cards() {
+        let set = embedded_playbooks().expect("embedded playbooks");
+        let flagged = set.get("PB-T01").expect("PB-T01");
+        let macos = render_playbook_card(flagged, &sample_facts(flagged), PlaybookPlatform::Macos)
+            .expect("render PB-T01 for macOS");
+        assert_eq!(
+            macos.if_blocked,
+            concat!(
+                "The app cannot reach 192.0.2.10. If the app needs it for a normal function, that function may stop.\n",
+                "On this computer, rules cannot target a single program, so blocking applies to the destination instead."
+            )
+        );
+        assert_eq!(
+            crate::assistant::glossary::strip_glossary_markup(&macos.styled.if_blocked),
+            macos.if_blocked
+        );
+        for platform in [PlaybookPlatform::Linux, PlaybookPlatform::Windows] {
+            let rendered = render_playbook_card(flagged, &sample_facts(flagged), platform)
+                .expect("render PB-T01 for a non-macOS platform");
+            assert!(
+                !rendered
+                    .if_blocked
+                    .contains("rules cannot target a single program")
+            );
+        }
+
+        let reviewed_not_flagged = set.get("PB-T02").expect("PB-T02");
+        let rendered = render_playbook_card(
+            reviewed_not_flagged,
+            &sample_facts(reviewed_not_flagged),
+            PlaybookPlatform::Macos,
+        )
+        .expect("render reviewed-not-flagged PB-T02 for macOS");
+        assert!(
+            !rendered
+                .if_blocked
+                .contains("rules cannot target a single program")
+        );
+    }
+
+    #[test]
+    fn macos_program_rule_adjustments_render_as_destination_or_empty_prefill() {
+        let set = embedded_playbooks().expect("embedded playbooks");
+        let card = set.get("PB-T01").expect("PB-T01");
+        let linux = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Linux)
+            .expect("render PB-T01 for Linux");
+        assert_eq!(linux.adjust[0].prefill_keys, vec!["app", "ip"]);
+        assert_eq!(linux.adjust[0].actions, vec!["create_block_rule"]);
+        let macos = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Macos)
+            .expect("render PB-T01 for macOS");
+        assert_eq!(macos.adjust[0].prefill_keys, vec!["ip"]);
+        assert_eq!(macos.adjust[0].actions, vec!["create_block_rule"]);
+
+        let edit_card = set.get("PB-T09").expect("PB-T09");
+        let macos_edit =
+            render_playbook_card(edit_card, &sample_facts(edit_card), PlaybookPlatform::Macos)
+                .expect("render PB-T09 for macOS");
+        assert_eq!(
+            macos_edit.adjust[0].prefill_keys,
+            vec!["destination", "port"]
+        );
+        assert_eq!(macos_edit.adjust[0].actions, vec!["edit_rule"]);
+
+        let mut no_destination = valid_card("PB-T99");
+        no_destination["vars"] = json!(["name", "app", "port"]);
+        no_destination["adjust"] = json!([
+            {
+                "target": "firewall_rule_editor",
+                "prefill_keys": ["app", "port"],
+                "actions": ["create_inbound_block_rule"],
+                "instruction": "Open the rule editor and review the item."
+            },
+            {
+                "target": "firewall_rule_editor",
+                "prefill_keys": ["app", "port"],
+                "actions": ["edit_rule"],
+                "instruction": "Open the rule editor and correct the item."
+            }
+        ]);
+        let no_destination = single_linted_card(no_destination);
+        let facts = sample_facts(&no_destination);
+        let linux = render_playbook_card(&no_destination, &facts, PlaybookPlatform::Linux)
+            .expect("render no-destination fixture for Linux");
+        assert_eq!(linux.adjust[0].prefill_keys, vec!["app", "port"]);
+        let macos = render_playbook_card(&no_destination, &facts, PlaybookPlatform::Macos)
+            .expect("render no-destination fixture for macOS");
+        assert!(macos.adjust[0].prefill_keys.is_empty());
+        assert!(macos.adjust[0].actions.is_empty());
+        assert_eq!(macos.adjust[1].prefill_keys, vec!["port"]);
+        assert_eq!(macos.adjust[1].actions, vec!["edit_rule"]);
+
+        let mut undeclared_destination = valid_card("PB-T98");
+        undeclared_destination["vars"] = json!(["name", "app", "port"]);
+        undeclared_destination["adjust"] = json!([{
+            "target": "firewall_rule_editor",
+            "prefill_keys": ["app", "port"],
+            "actions": ["create_block_rule"],
+            "instruction": "Open the rule editor and review the item."
+        }]);
+        let undeclared_destination = single_linted_card(undeclared_destination);
+        let mut facts = sample_facts(&undeclared_destination);
+        facts.insert(
+            FactKey::new("destination").expect("destination fact key"),
+            sample_value("destination"),
+        );
+        let macos = render_playbook_card(&undeclared_destination, &facts, PlaybookPlatform::Macos)
+            .expect("render destination fallback fixture for macOS");
+        assert_eq!(macos.adjust[0].prefill_keys, vec!["destination", "port"]);
+        assert_eq!(macos.adjust[0].actions, vec!["create_block_rule"]);
+    }
+
+    fn stable_output_for_set(set: &PlaybookSet, platform: PlaybookPlatform) -> String {
         let mut actual = String::new();
         for card in set.iter() {
-            let rendered = render_playbook_card(card, &sample_facts(card))
+            let rendered = render_playbook_card(card, &sample_facts(card), platform)
                 .unwrap_or_else(|error| panic!("{} did not render: {error}", card.id));
             let _ = writeln!(actual, "=== {} ===", card.id);
             actual.push_str(&stable_rendered_output(&rendered));
@@ -3077,7 +3393,7 @@ mod tests {
             load_playbook_cards_json(EMBEDDED_CARDS_JSON).expect("original embedded playbooks");
         assert_eq!(set.len(), ORIGINAL_PLAYBOOK_COUNT);
         assert_eq!(
-            stable_output_for_set(&set),
+            stable_output_for_set(&set, PlaybookPlatform::Linux),
             include_str!("golden-renders.txt")
         );
     }
@@ -3088,7 +3404,7 @@ mod tests {
             .expect("catalog embedded playbooks");
         assert_eq!(set.len(), CATALOG_PLAYBOOK_COUNT);
         assert_eq!(
-            stable_output_for_set(&set),
+            stable_output_for_set(&set, PlaybookPlatform::Linux),
             include_str!("catalog-golden-renders.txt")
         );
     }
@@ -3099,7 +3415,7 @@ mod tests {
             .expect("baseline/purpose embedded playbooks");
         assert_eq!(set.len(), BASELINE_PURPOSE_PLAYBOOK_COUNT);
         assert_eq!(
-            stable_output_for_set(&set),
+            stable_output_for_set(&set, PlaybookPlatform::Linux),
             include_str!("baseline-purpose-golden-renders.txt")
         );
     }
@@ -3110,9 +3426,62 @@ mod tests {
             .expect("batch3 embedded playbooks");
         assert_eq!(set.len(), BATCH3_PLAYBOOK_COUNT);
         assert_eq!(
-            stable_output_for_set(&set),
+            stable_output_for_set(&set, PlaybookPlatform::Linux),
             include_str!("batch3-golden-renders.txt")
         );
+    }
+
+    #[test]
+    fn linux_and_windows_golden_rendering_is_byte_identical() {
+        for (json, golden, label) in [
+            (
+                EMBEDDED_CARDS_JSON,
+                include_str!("golden-renders.txt"),
+                "original",
+            ),
+            (
+                EMBEDDED_CATALOG_CARDS_JSON,
+                include_str!("catalog-golden-renders.txt"),
+                "catalog",
+            ),
+            (
+                EMBEDDED_BASELINE_PURPOSE_CARDS_JSON,
+                include_str!("baseline-purpose-golden-renders.txt"),
+                "baseline/purpose",
+            ),
+            (
+                EMBEDDED_BATCH3_CARDS_JSON,
+                include_str!("batch3-golden-renders.txt"),
+                "batch3",
+            ),
+        ] {
+            let set = load_playbook_cards_json(json)
+                .unwrap_or_else(|error| panic!("{label} embedded playbooks do not load: {error}"));
+            assert_eq!(
+                stable_output_for_set(&set, PlaybookPlatform::Windows),
+                golden,
+                "Windows rendering changed the existing {label} golden output"
+            );
+        }
+    }
+
+    #[test]
+    fn flagged_cards_render_macos_output_in_separate_golden_file() {
+        let set = embedded_playbooks().expect("embedded playbooks");
+        let mut actual = String::new();
+        let mut count = 0_usize;
+        for card in set
+            .iter()
+            .filter(|card| macos_no_program_rules_note_flagged(&card.id))
+        {
+            count += 1;
+            let rendered = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Macos)
+                .unwrap_or_else(|error| panic!("{} did not render for macOS: {error}", card.id));
+            let _ = writeln!(actual, "=== {} ===", card.id);
+            actual.push_str(&stable_rendered_output(&rendered));
+        }
+        assert_eq!(count, 17);
+        assert_eq!(actual, include_str!("macos-golden-renders.txt"));
     }
 
     #[test]
@@ -3121,7 +3490,7 @@ mod tests {
         let glossary = crate::assistant::glossary::embedded_glossary().expect("embedded glossary");
         let mut cards_with_links = 0_usize;
         for card in set.iter() {
-            let rendered = render_playbook_card(card, &sample_facts(card))
+            let rendered = render_playbook_card(card, &sample_facts(card), PlaybookPlatform::Linux)
                 .unwrap_or_else(|error| panic!("{} did not render: {error}", card.id));
             let mut pairs: Vec<(&str, &str)> = vec![
                 (rendered.meaning.as_str(), rendered.styled.meaning.as_str()),

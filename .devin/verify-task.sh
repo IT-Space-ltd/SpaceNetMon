@@ -882,6 +882,23 @@ if [ "$ID" = "MAC02" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC03" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::committed_macos_note_lists_match_owner_review_decision -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_note_list_validation_reports_all_owner_invariants -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_rendering_adds_the_exact_note_only_to_flagged_cards -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_program_rule_adjustments_render_as_destination_or_empty_prefill -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::flagged_cards_render_macos_output_in_separate_golden_file -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::linux_and_windows_golden_rendering_is_byte_identical -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::ui_glue::tests::macos_rendered_case_shows_note_and_destination_scoped_adjustment -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::suggest::tests::destination_scoped_block_rule_label_does_not_claim_application_scope -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::adjust::tests::empty_firewall_rule_prefill_is_detected_without_note_prefill -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC03b" ]; then
     run_step python3 -m py_compile ./.devin/check-mac03b-firewall-editor.py || exit 1
     run_step python3 ./.devin/check-mac03b-firewall-editor.py || exit 1

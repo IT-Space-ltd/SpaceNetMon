@@ -36,6 +36,8 @@ APP_HEALTH_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/app_health.rs"
 APP_HEALTH_DETECTORS_PATH = ROOT / "crates/snm-app/src/assistant/app_health_detectors.rs"
 PROTECTION_CHECKLIST_PATH = ROOT / "crates/snm-app/src/assistant/protection_checklist.rs"
 REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
+MACOS_FLAGGED_PATH = ROOT / "macos-flagged-cards.txt"
+MACOS_REVIEWED_PATH = ROOT / "macos-reviewed-not-flagged.txt"
 
 GROUPS = {
     "R": "Rules",
@@ -173,6 +175,49 @@ def load_cards(path: Path, name: str) -> list[dict]:
     return cards
 
 
+def load_committed_id_list(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or any(line != line.strip() or not line for line in lines):
+        raise ValueError(f"{path} must contain one non-empty untrimmed card id per line")
+    if len(set(lines)) != len(lines):
+        raise ValueError(f"{path} contains duplicate card ids")
+    if any(not re.fullmatch(r"PB-[A-Z]\d+", line) for line in lines):
+        raise ValueError(f"{path} contains an invalid card id")
+    return lines
+
+
+def validate_macos_note_lists(
+    cards: list[dict], flagged: list[str], reviewed: list[str]
+) -> set[str]:
+    if len(flagged) != 17 or len(reviewed) != 28:
+        raise ValueError(
+            f"macOS note list counts must be 17 flagged and 28 reviewed, got {len(flagged)}/{len(reviewed)}"
+        )
+    flagged_set = set(flagged)
+    reviewed_set = set(reviewed)
+    overlap = sorted(flagged_set & reviewed_set)
+    if overlap:
+        raise ValueError(f"macOS note lists overlap: {overlap}")
+    retired_flagged = sorted(flagged_set & set(RETIRED_DUPLICATES))
+    if retired_flagged:
+        raise ValueError(f"retired cards cannot be macOS-note flagged: {retired_flagged}")
+    ids = {card["id"] for card in cards}
+    missing = sorted((flagged_set | reviewed_set) - ids)
+    if missing:
+        raise ValueError(f"macOS note list ids do not exist: {missing}")
+    uncovered = sorted(
+        card["id"]
+        for card in cards
+        if ("{app}" in card.get("if_blocked", "")
+            or any("block" in step.lower() for step in card.get("steps", [])))
+        and card["id"] not in flagged_set
+        and card["id"] not in reviewed_set
+    )
+    if uncovered:
+        raise ValueError(f"macOS text-rule cards are in neither committed list: {uncovered}")
+    return flagged_set
+
+
 def load_inputs() -> tuple[
     list[dict], list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str, str, str
 ]:
@@ -286,6 +331,12 @@ def generate() -> str:
         bounded_source,
         playbooks_source,
     ) = load_inputs()
+    all_card_rows = cards + catalog_cards + baseline_purpose_cards + batch3_cards
+    macos_note_flagged = validate_macos_note_lists(
+        all_card_rows,
+        load_committed_id_list(MACOS_FLAGGED_PATH),
+        load_committed_id_list(MACOS_REVIEWED_PATH),
+    )
     production = (
         rules_production
         + "\n"
@@ -402,7 +453,7 @@ def generate() -> str:
     counts = Counter()
     group_counts: dict[str, Counter] = defaultdict(Counter)
     rows = []
-    for card in cards + catalog_cards + baseline_purpose_cards + batch3_cards:
+    for card in all_card_rows:
         card_id = card["id"]
         letter = card_id[3]
         group = "Rules" if card_id == "PB-N27" else GROUPS[letter]
@@ -438,6 +489,7 @@ def generate() -> str:
                 "status": status,
                 "missing": deferred.get(card_id, []),
                 "replacement": RETIRED_DUPLICATES.get(card_id),
+                "macos_note": "yes" if card_id in macos_note_flagged else "no",
             }
         )
 
@@ -457,6 +509,8 @@ def generate() -> str:
         (CATALOG_CARDS_PATH, "catalog embedded playbook cards"),
         (BASELINE_PURPOSE_CARDS_PATH, "baseline/purpose embedded playbook cards"),
         (BATCH3_CARDS_PATH, "batch3 embedded playbook cards"),
+        (MACOS_FLAGGED_PATH, "owner-reviewed macOS no-program-rule note cards"),
+        (MACOS_REVIEWED_PATH, "reviewed heuristic matches not macOS-note flagged"),
         (RULES_PATH, "rules/policy evaluator and deferred inventory"),
         (THREATS_PATH, "threats/DNS/network/TLS evaluator and deferred inventory"),
         (CATALOG_EVALUATOR_PATH, "catalog evaluator"),
@@ -609,10 +663,12 @@ def generate() -> str:
             "",
             "Baseline learning is local-only, default-on by owner decision, aggregated in the existing maintenance batch, and adds no polling, network access, or executable hashing. Store A records only the app's own protection/update state transitions, is not gated by baseline learning, is batched at most once per 60 seconds in one transaction, and is emptied by clear/reset paths. Store B records local application network-use, country, port, and inventory-device history only while Learn normal behaviour is on, uses the same at-most-60-second transaction boundary, never reads executable contents for its metadata-only mtime field, and is emptied by clear/reset paths. Store C records exact UTC-day DNS/query and threat-hit counters only while Learn normal behaviour is on, uses the same transaction boundary, and is emptied by clear/reset paths. Coverage, baseline, status-history, network-history, and daily-counter rows are not telemetry.",
             "",
+            "The **macOS note shown** column is `yes` only for the 17 owner-flagged cards whose macOS rendering appends the exact sentence `On this computer, rules cannot target a single program, so blocking applies to the destination instead.`; `no` means Linux, Windows, and macOS rendering do not append that sentence for the card.",
+            "",
             "## Complete card inventory",
             "",
-            "| Card | Group | Series | Title | Status | Missing facts or retirement pointer |",
-            "|---|---|---|---|---|---|",
+            "| Card | Group | Series | Title | Status | macOS note shown | Missing facts or retirement pointer |",
+            "|---|---|---|---|---|---|---|",
         ]
     )
     for row in rows:
@@ -621,12 +677,13 @@ def generate() -> str:
             missing = f"retired duplicate of {row['replacement']}"
         missing = missing or "—"
         lines.append(
-            "| {id} | {group} | {series} | {title} | {status} | {missing} |".format(
+            "| {id} | {group} | {series} | {title} | {status} | {macos_note} | {missing} |".format(
                 id=row["id"],
                 group=row["group"],
                 series=row["series"],
                 title=markdown_cell(row["title"]),
                 status=row["status"],
+                macos_note=row["macos_note"],
                 missing=missing,
             )
         )
