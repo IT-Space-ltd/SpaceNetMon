@@ -924,6 +924,13 @@ if [ "$ID" = "MAC04" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC07" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac07-identity-cache.py || exit 1
+    run_step python3 ./.devin/check-mac07-identity-cache.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib macos_identity::tests -- --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC00-fix01" ]; then
     run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
     run_step python3 ./.devin/check-mac00-fix01.py || exit 1

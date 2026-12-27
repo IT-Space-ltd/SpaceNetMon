@@ -363,12 +363,11 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
     if identity.pid == 0 {
         return;
     }
-    if let Ok(output) = std::process::Command::new("launchctl")
-        .args(["procinfo", &identity.pid.to_string()])
-        .output()
+    let pid = identity.pid.to_string();
+    if let Ok(output) =
+        crate::macos_identity::run_identity_command_output("launchctl", &["procinfo", &pid])
     {
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
+        for line in output.stdout.lines() {
             let line = line.trim();
             if let Some(label) = line
                 .strip_prefix("label =")
@@ -557,28 +556,10 @@ fn collect_signing_identity(identity: &mut ItemIdentity) {
         if identity.exe_path.is_empty() {
             return;
         }
-        if let Ok(output) = std::process::Command::new("codesign")
-            .args(["-dv", "--verbose=4", &identity.exe_path])
-            .output()
+        if let Some(signing) = crate::macos_identity::signing_identity_for_path(&identity.exe_path)
         {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            for line in text.lines() {
-                if let Some(value) = line.strip_prefix("Identifier=") {
-                    identity.signing_identity = value.trim().into();
-                }
-                if let Some(value) = line.strip_prefix("TeamIdentifier=") {
-                    identity.publisher = value.trim().into();
-                }
-                if let Some(value) = line.strip_prefix("Authority=")
-                    && value.contains("Apple")
-                {
-                    identity.publisher = "Apple".into();
-                }
-            }
+            identity.signing_identity = signing.signing_identity;
+            identity.publisher = signing.publisher;
         }
     }
 }

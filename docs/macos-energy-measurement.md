@@ -8,6 +8,8 @@ SpaceNetMon's collector, firewall-status, threat-sync, and DNS-bypass workers al
 
 The macOS QoS code is compile preparation only until this kit is run. Do not turn a successful build, Activity Monitor launch, or the presence of the API call into a runtime validation claim.
 
+The full-identity enrichment path has a separate compile/unit-tested subprocess control: `codesign` results are cached by executable path, modification time, and size in a 512-entry LRU, unsigned or unreadable-file failures are retained for ten minutes, and both `codesign` and `launchctl procinfo` are run one at a time through `taskpolicy -b` when it exists. `launchctl procinfo` is process-ID-specific and deliberately is not keyed only by the executable file. During the visible/hidden samples, watch the process evidence for repeated `codesign` or `launchctl` children while details are not being opened; repeated helpers in that idle state are a defect signal, not expected background cost. This paragraph is not runtime evidence that the cache or taskpolicy behavior works on macOS.
+
 ## Testbed preparation
 
 1. Use a real MacBook, not a Linux cross-compile. Record macOS version/build, Mac model, CPU, memory, battery state, AC/battery power state, Low Power Mode, thermal state if visible, and whether the machine is a VM (prefer not a VM).

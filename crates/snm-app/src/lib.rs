@@ -20,6 +20,7 @@ pub mod http;
 pub mod iconpack;
 pub mod icons;
 pub mod identify;
+pub mod macos_identity;
 pub mod map;
 pub mod mdns;
 pub mod models;
