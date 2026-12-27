@@ -884,6 +884,16 @@ if [ "$ID" = "MAC00-fix02" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC00-fix03" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac00-fix03.py || exit 1
+    run_step python3 ./.devin/check-mac00-fix03.py || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::connect_tunnel_passes_bytes_without_inspection -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::accepted_proxy_client_preparation_is_fail_closed_on_restore_error -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::restore_accepted_proxy_client_blocking_clears_socket_nonblocking_mode -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::proxy_stop_without_client_traffic_is_prompt -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "FW08" ]; then
     run_step bash -n ./.devin/gui-smoke-fw08-service-uninstall.sh || exit 1
     run_step cargo test -p snm-app --lib service_install::tests -- --test-threads=1 || exit 1
