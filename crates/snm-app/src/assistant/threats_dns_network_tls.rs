@@ -6283,9 +6283,11 @@ mod tests {
                         exe: format!("/usr/bin/{app_key}"),
                         display_name: (*app_key).to_string(),
                         catalog_matched: !category.is_empty() || !expected.is_empty(),
-                        catalog_entry_name: (!category.is_empty() || !expected.is_empty())
-                            .then(|| format!("{app_key}-entry"))
-                            .unwrap_or_default(),
+                        catalog_entry_name: if !category.is_empty() || !expected.is_empty() {
+                            format!("{app_key}-entry")
+                        } else {
+                            String::new()
+                        },
                         catalog_category: (*category).to_string(),
                         catalog_background_class: String::new(),
                         expected_domain_suffixes: expected

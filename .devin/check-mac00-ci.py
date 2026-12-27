@@ -196,6 +196,14 @@ if evaluator.is_file():
         and "context: DnsBehaviorEvalContext<'_>" in text,
         "PB-Y finding emission must keep the grouped context below the clippy argument limit",
     )
+    require(
+        '.then(|| format!("{app_key}-entry"))' not in text,
+        "test catalog-entry construction must not repeat the obfuscated if/else clippy failure",
+    )
+    require(
+        "catalog_entry_name: if !category.is_empty() || !expected.is_empty()" in text,
+        "test catalog-entry construction regression lock is missing the explicit if/else",
+    )
 
 if failures:
     print("MAC00 CI static gate: FAIL")
