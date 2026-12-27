@@ -43,6 +43,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `check-mac00-fix01.py` — read-only MAC00-fix01 static gate proving the LAN listener remains nonblocking while ACL-accepted client sockets are restored to blocking mode before CONNECT/tunnel handoff, restoration failure stays fail-closed, focused coverage exists, and documentation/verify wiring is present.
 - `check-mac00-fix03.py` — read-only MAC00-fix03 static gate proving the ordinary explicit/transparent proxy listeners remain nonblocking while accepted client sockets are restored to blocking mode before request parsing or tunnel handoff, restoration failure stays fail-closed, focused coverage exists, and documentation/verify wiring is present.
 - `check-mac02-capture-token.py` — read-only MAC02 static gate for the capture-helper protocol-version-2 token file, raw-token-first handshake, fail-closed blocking-mode restoration before timeout setup, rejection behavior, command-line quoting, focused Linux-testable coverage, documentation, and verify wiring.
+- `check-mac08-signing.py` — read-only MAC08 static gate for the exact frozen unsigned-macOS README section, release-workflow YAML syntax, ad-hoc signing order without `--deep`, strict bundle verification, absence of Developer-ID/notarization machinery, documentation, and verify wiring.
 - `WORKLOG.md` — one-line completion log maintained by task agents.
 
 ## Running the loop

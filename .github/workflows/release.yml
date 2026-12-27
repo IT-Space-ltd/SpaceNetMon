@@ -276,7 +276,8 @@ jobs:
           cp crates/snm-app/assets/adblock-lists/NOTICES.md "$app/Contents/Resources/licenses/adblock-lists-NOTICES.md"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmond"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmon"
-          codesign --force --deep --sign - "$app"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --verbose=2 "$app"
           ln -s /Applications "$root/dmg-root/Applications"
           mkdir -p "$root/release"
           hdiutil create \

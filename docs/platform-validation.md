@@ -130,7 +130,7 @@ for f in ./spacenetmon ./spacenetmond; do spctl -a -vv "$f" 2>&1 || true; done
 
 The commit hash must come from the source checkout used to build the artifacts (run `git rev-parse HEAD` there before copying them) or from the maintainer's signed build manifest. Do not run `git rev-parse` in an arbitrary artifact directory and record an unrelated repository by mistake.
 
-For macOS release validation, use properly signed/notarized artifacts. For unsigned development builds, record the Gatekeeper assessment; do not silently bypass platform security and then treat the result as release evidence.
+For macOS release validation, use the exact artifact produced by the release workflow. Current release artifacts are ad-hoc signed and are not notarized by Apple. Record the `codesign --verify --strict --verbose=2` result, Gatekeeper/`spctl` assessment, and the exact user approval step; do not silently bypass platform security and then treat the result as release evidence.
 
 ## 4. Shared deterministic fixtures
 
@@ -665,6 +665,7 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 ### M-01 — Baseline and artifact inventory
 
 1. Record artifact identity using section 3 into `M-01-system.txt`.
+   - Before the first launch, follow the README's exact unsigned-build approval path rather than disabling Gatekeeper. Record whether the Open Anyway or older right-click/Open path was required, plus the `spctl -a -vv` result, in `M-01-gatekeeper.txt`.
 2. Record initial service/DNS/pf state:
 
    ```sh
@@ -979,7 +980,7 @@ For negative tests that can still be submitted, capture exact GUI error text and
 ### M-11 — Upgrade/downgrade, reboot, and uninstall recovery
 
 1. Upgrade/downgrade:
-   - Use the newest validation build plus the nearest previous macOS build supplied by the maintainer. Record signatures, notarization/Gatekeeper state (`spctl -a -vv`), hashes, service logs, state migration outcome, and recovery behavior for both.
+   - Use the newest validation build plus the nearest previous macOS build supplied by the maintainer. Record signature verification, Gatekeeper/notarization state (`spctl -a -vv`), hashes, service logs, state migration outcome, and recovery behavior for both.
    - Configure the older daemon with firewall, adblock/encrypted DNS, and one narrow validation rule. Capture IPC `status`, DNS state, pf anchor/rules/tables, versions, and hashes as `M-11-upgrade-before.*`.
    - Replace the daemon in place and restart it. Record the running daemon PID from `sudo launchctl print system/com.spacenetmon.daemon` and substitute it for `<daemon-pid>` before bootout:
 
