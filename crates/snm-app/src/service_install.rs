@@ -29,6 +29,13 @@ pub mod text {
         "service.uninstall.result.removed_with_warnings";
     pub const RESULT_FAILED_KEY: &str = "service.uninstall.result.failed";
     pub const DAEMON_INSTALL_PATH_INSECURE_KEY: &str = "daemon.install_path_insecure";
+    pub const DAEMON_ENFORCEMENT_ACTIVE_KEY: &str = "daemon.enforcement.active";
+    pub const DAEMON_ENFORCEMENT_ANCHOR_MISSING_KEY: &str = "daemon.enforcement.anchor_missing";
+    pub const DAEMON_ENFORCEMENT_ANCHOR_MISSING_GAVE_UP_KEY: &str =
+        "daemon.enforcement.anchor_missing_gave_up";
+    pub const DAEMON_ENFORCEMENT_PF_DISABLED_KEY: &str = "daemon.enforcement.pf_disabled";
+    pub const DAEMON_ENFORCEMENT_ANCHOR_EMPTY_KEY: &str = "daemon.enforcement.anchor_empty";
+    pub const DAEMON_ENFORCEMENT_UNKNOWN_KEY: &str = "daemon.enforcement.unknown";
     pub const FW_MACOS_PROGRAM_UNAVAILABLE_KEY: &str = "fw.macos.program_unavailable";
     pub const FW_MACOS_PROMPT_UNAVAILABLE_KEY: &str = "fw.macos.prompt_unavailable";
     pub const FW_MACOS_UNTIL_EXIT_UNAVAILABLE_KEY: &str = "fw.macos.until_exit_unavailable";
@@ -92,6 +99,27 @@ pub mod text {
             DAEMON_INSTALL_PATH_INSECURE_KEY,
             "The firewall service is installed in a folder that other users can change.",
         ),
+        (DAEMON_ENFORCEMENT_ACTIVE_KEY, "Firewall rules are active."),
+        (
+            DAEMON_ENFORCEMENT_ANCHOR_MISSING_KEY,
+            "The firewall rules are not active. macOS removed the link to them, and the app is restoring it.",
+        ),
+        (
+            DAEMON_ENFORCEMENT_ANCHOR_MISSING_GAVE_UP_KEY,
+            "The firewall rules are not active. The app could not restore the link to them.",
+        ),
+        (
+            DAEMON_ENFORCEMENT_PF_DISABLED_KEY,
+            "The firewall rules are not active. The macOS packet filter is switched off.",
+        ),
+        (
+            DAEMON_ENFORCEMENT_ANCHOR_EMPTY_KEY,
+            "The firewall rules are not active. The rule set loaded into macOS is empty.",
+        ),
+        (
+            DAEMON_ENFORCEMENT_UNKNOWN_KEY,
+            "The app could not check whether the firewall rules are active.",
+        ),
         (
             FW_MACOS_PROGRAM_UNAVAILABLE_KEY,
             "Not available on macOS: rules cannot match a single program.",
@@ -115,6 +143,31 @@ pub mod text {
             .iter()
             .find_map(|(candidate, value)| (*candidate == key).then_some(*value))
             .unwrap_or("Missing protection-service text")
+    }
+
+    /// Map daemon-reported pf evidence to the exact owner-approved keyed
+    /// enforcement sentence. The retry-exhaustion flag only changes the
+    /// missing-anchor sentence; it is meaningless for the other states.
+    pub fn enforcement_text(enforcement: snm_core::PfEnforcementStatus) -> &'static str {
+        match enforcement.state {
+            snm_core::PfEnforcementState::Enforcing => ui_text(DAEMON_ENFORCEMENT_ACTIVE_KEY),
+            snm_core::PfEnforcementState::NotEnforcing(
+                snm_core::PfNotEnforcingReason::AnchorReferenceMissing,
+            ) => {
+                if enforcement.repair_exhausted {
+                    ui_text(DAEMON_ENFORCEMENT_ANCHOR_MISSING_GAVE_UP_KEY)
+                } else {
+                    ui_text(DAEMON_ENFORCEMENT_ANCHOR_MISSING_KEY)
+                }
+            }
+            snm_core::PfEnforcementState::NotEnforcing(
+                snm_core::PfNotEnforcingReason::PfDisabled,
+            ) => ui_text(DAEMON_ENFORCEMENT_PF_DISABLED_KEY),
+            snm_core::PfEnforcementState::NotEnforcing(
+                snm_core::PfNotEnforcingReason::AnchorEmpty,
+            ) => ui_text(DAEMON_ENFORCEMENT_ANCHOR_EMPTY_KEY),
+            snm_core::PfEnforcementState::Unknown => ui_text(DAEMON_ENFORCEMENT_UNKNOWN_KEY),
+        }
     }
 
     fn render(key: &str, detail: &str) -> String {
@@ -497,7 +550,7 @@ mod tests {
     #[test]
     fn keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy() {
         let keys = text::keys().collect::<Vec<_>>();
-        assert_eq!(keys.len(), 22);
+        assert_eq!(keys.len(), 28);
         assert_eq!(
             keys.iter()
                 .copied()
@@ -527,6 +580,30 @@ mod tests {
             "The firewall service is installed in a folder that other users can change."
         );
         assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_ACTIVE_KEY),
+            "Firewall rules are active."
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_ANCHOR_MISSING_KEY),
+            "The firewall rules are not active. macOS removed the link to them, and the app is restoring it."
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_ANCHOR_MISSING_GAVE_UP_KEY),
+            "The firewall rules are not active. The app could not restore the link to them."
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_PF_DISABLED_KEY),
+            "The firewall rules are not active. The macOS packet filter is switched off."
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_ANCHOR_EMPTY_KEY),
+            "The firewall rules are not active. The rule set loaded into macOS is empty."
+        );
+        assert_eq!(
+            text::ui_text(text::DAEMON_ENFORCEMENT_UNKNOWN_KEY),
+            "The app could not check whether the firewall rules are active."
+        );
+        assert_eq!(
             text::ui_text(text::FW_MACOS_PROGRAM_UNAVAILABLE_KEY),
             "Not available on macOS: rules cannot match a single program."
         );
@@ -542,6 +619,53 @@ mod tests {
             text::ui_text(text::FW_MACOS_PIN_UNAVAILABLE_KEY),
             "Not available on macOS: rules cannot check the contents of a program file."
         );
+    }
+
+    #[test]
+    fn enforcement_text_maps_every_state_to_exact_owner_approved_strings() {
+        use snm_core::{PfEnforcementState, PfEnforcementStatus, PfNotEnforcingReason};
+
+        let cases = [
+            (
+                PfEnforcementState::Enforcing,
+                false,
+                "Firewall rules are active.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorReferenceMissing),
+                false,
+                "The firewall rules are not active. macOS removed the link to them, and the app is restoring it.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorReferenceMissing),
+                true,
+                "The firewall rules are not active. The app could not restore the link to them.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::PfDisabled),
+                false,
+                "The firewall rules are not active. The macOS packet filter is switched off.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorEmpty),
+                false,
+                "The firewall rules are not active. The rule set loaded into macOS is empty.",
+            ),
+            (
+                PfEnforcementState::Unknown,
+                false,
+                "The app could not check whether the firewall rules are active.",
+            ),
+        ];
+        for (state, repair_exhausted, expected) in cases {
+            assert_eq!(
+                text::enforcement_text(PfEnforcementStatus {
+                    state,
+                    repair_exhausted,
+                }),
+                expected
+            );
+        }
     }
 
     #[test]

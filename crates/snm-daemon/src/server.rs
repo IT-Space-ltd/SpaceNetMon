@@ -278,6 +278,8 @@ pub fn run_server_with_shutdown(shutdown: Option<Shutdown>) -> io::Result<()> {
                                     // have just restored loopback DNS, or an
                                     // outside change may have broken it.
                                     guard.sync_dns_bypass_runtime();
+                                    #[cfg(target_os = "macos")]
+                                    guard.firewall.maintain_pf_enforcement();
                                 }
                                 guard.sync_threat_domain_runtime(false);
                                 guard.sync_doh_bypass_domain_runtime(false);

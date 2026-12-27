@@ -498,6 +498,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Linux nftables",
                     "Linux uses only the project-owned table inet spacenetmon. SpaceNetMon never runs flush ruleset and does not edit ufw, firewalld, Docker, or other tables. A block in one of those external tables can still make traffic fail.",
                 ),
+                detail_row(
+                    "macOS enforcement check",
+                    "On macOS the daemon rechecks the packet-filter link inside its existing 30-second maintenance pass while the firewall is enabled. If a macOS update removes the link, the daemon reruns the normal apply path at most once per minute and three times per hour, then stops and reports the failure instead of retrying forever. The decision logic is unit-tested; the macOS wiring is source-checked here but has not been runtime-validated on macOS.",
+                ),
                 detail_section("Inbound control"),
                 detail_row(
                     "Input policy",

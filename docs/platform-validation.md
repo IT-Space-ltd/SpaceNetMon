@@ -773,6 +773,18 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 6. Inbound/outbound **Reject** behavior: add a narrow outbound Reject rule and confirm `block return` appears in the anchor and the client receives a fast refusal rather than an indefinite silent drop. Repeat for a narrow inbound Reject rule if the peer test is available. Unlike Windows, macOS inbound Reject is architecturally supported by pf.
 7. User/interface/destination/port scoping may be runtime-tested if useful, but program scope is covered as unsupported in M-05.
 
+### macOS pf enforcement self-check
+
+MAC04 adds an implemented daemon self-check for the owned pf anchor link. This manual kit validates behavior on the real Mac; Linux unit tests are parser/policy evidence only and are not runtime validation.
+
+1. Start from the working M-04 firewall baseline with enforcement enabled. Wait at least 30 seconds with the Firewall page visible.
+2. Baseline oracle: with no other diagnostic warning or error present, the existing Firewall diagnostic/status area contains exactly `Firewall rules are active.` when pf is enabled, the marked `/etc/pf.conf` anchor-reference block is present, and the loaded anchor has rules.
+3. Controlled missing-link test, only on a disposable/controlled Mac: copy `/etc/pf.conf` to a backup first, then remove only the two marked SpaceNetMon anchor lines and their begin/end marker comments. Do not alter Apple's remaining pf configuration. Within the next 30-second daemon maintenance pass the daemon must reinstall the reference through the normal apply path. Confirm the marked block returned and the status settles back to `Firewall rules are active.`
+4. If automatic apply cannot restore the link, the diagnostic must use exactly `The firewall rules are not active. macOS removed the link to them, and the app is restoring it.` while retry budget remains. It may retry at most once per minute and three times per hour in any rolling hour. Once the rolling budget is exhausted it must use exactly `The firewall rules are not active. The app could not restore the link to them.` and must not continue hidden retries. Successful repairs still count toward the three-per-hour budget. The budget is daemon-lifetime state, so restarting the daemon starts a fresh rolling budget.
+5. Other state oracles when they can be reproduced safely: manually disabled pf must produce `The firewall rules are not active. The macOS packet filter is switched off.`; a linked but empty anchor must produce `The firewall rules are not active. The rule set loaded into macOS is empty.`; unreadable/failed probes must produce `The app could not check whether the firewall rules are active.` Never infer one of these states from another.
+6. Resource oracle: the check must occur only inside the daemon's existing 30-second slow maintenance pass. Record the PF15/WM02 `powermetrics` evidence with firewall enabled; there must be no additional thread or polling timer, and any extra cost should be limited to the two read-only `pfctl` probes plus one small `/etc/pf.conf` read per pass unless a repair is actually needed.
+7. Restore the original `/etc/pf.conf` from backup if the daemon cannot restore the owned block, then re-enable/apply firewall protection before continuing validation.
+
 ### M-05 — Unsupported macOS firewall choices and lifetime behavior
 
 For negative tests that can still be submitted, capture exact GUI error text and verify no partial rule application. For editor controls disabled on macOS, capture the exact inline reason and verify the unsupported value cannot be selected or entered.

@@ -395,6 +395,12 @@ trait FirewallExecutor: Send {
     fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
         Ok(std::collections::HashMap::new())
     }
+    /// Read-only macOS pf enforcement evidence. Test executors and backends
+    /// without pf evidence intentionally report Unknown rather than guessing.
+    #[cfg(target_os = "macos")]
+    fn pf_enforcement_state(&self) -> snm_core::PfEnforcementState {
+        snm_core::PfEnforcementState::Unknown
+    }
     /// Linux forwarding zone/top-talker kernel counters. The fake executor
     /// used by unit tests deliberately gets an explicit unavailable result
     /// rather than probing the host nftables ruleset.
@@ -507,6 +513,11 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     #[cfg(target_os = "macos")]
     fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
         self.macos.rule_label_counters()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn pf_enforcement_state(&self) -> snm_core::PfEnforcementState {
+        self.macos.enforcement_state()
     }
 
     #[cfg(target_os = "macos")]
@@ -861,6 +872,15 @@ pub struct FirewallManager {
     forwarded_device_set_error: Option<String>,
     #[cfg(target_os = "linux")]
     forwarded_device_interface_warnings: Vec<String>,
+    /// Latest read-only pf enforcement evidence. `None` means disabled or not
+    /// yet checked; the macOS slow maintenance tick refreshes it without any
+    /// additional thread or timer.
+    #[cfg(target_os = "macos")]
+    pf_enforcement: Option<snm_core::PfEnforcementStatus>,
+    #[cfg(target_os = "macos")]
+    pf_anchor_repair_rate_limit: snm_fw::macos::PfAnchorRepairRateLimit,
+    #[cfg(target_os = "macos")]
+    pf_anchor_repair_clock_start: Instant,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -1433,6 +1453,12 @@ impl FirewallManager {
             forwarded_device_set_error: None,
             #[cfg(target_os = "linux")]
             forwarded_device_interface_warnings: Vec::new(),
+            #[cfg(target_os = "macos")]
+            pf_enforcement: None,
+            #[cfg(target_os = "macos")]
+            pf_anchor_repair_rate_limit: snm_fw::macos::PfAnchorRepairRateLimit::default(),
+            #[cfg(target_os = "macos")]
+            pf_anchor_repair_clock_start: Instant::now(),
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -3414,6 +3440,47 @@ impl FirewallManager {
         }
     }
 
+    /// Refresh macOS pf enforcement evidence from the daemon's existing slow
+    /// maintenance cadence. A missing owned anchor reference reruns the normal
+    /// apply path at most once; the pure rate-limit policy bounds repeated
+    /// repairs to one per minute and three per hour. Successful repairs are
+    /// reprobed immediately so the status does not claim recovery merely
+    /// because a mutating pfctl command exited successfully.
+    #[cfg(target_os = "macos")]
+    pub fn maintain_pf_enforcement(&mut self) {
+        if !self.config.enabled {
+            self.pf_enforcement = None;
+            return;
+        }
+
+        let probed = self.executor.pf_enforcement_state();
+        let repair_clock_ms = self.pf_anchor_repair_clock_start.elapsed().as_millis() as u64;
+        let plan = snm_fw::macos::pf_anchor_repair_decision(
+            probed,
+            repair_clock_ms,
+            self.pf_anchor_repair_rate_limit,
+        );
+        self.pf_anchor_repair_rate_limit = plan.rate_limit;
+        self.pf_enforcement = Some(snm_core::PfEnforcementStatus {
+            state: probed,
+            repair_exhausted: plan.exhausted,
+        });
+
+        if plan.decision != snm_fw::macos::PfAnchorRepairDecision::Apply {
+            return;
+        }
+        eprintln!(
+            "spacenetmond: SpaceNetMon pf anchor reference is missing; running one bounded repair apply"
+        );
+        if self.apply_current().is_ok() {
+            let after = self.executor.pf_enforcement_state();
+            self.pf_enforcement = Some(snm_core::PfEnforcementStatus {
+                state: after,
+                repair_exhausted: plan.exhausted,
+            });
+        }
+    }
+
     pub fn status(&self) -> FirewallDaemonStatus {
         #[cfg(target_os = "linux")]
         let prompt_overflow_count = self
@@ -3538,6 +3605,16 @@ impl FirewallManager {
             // Filled by the IPC server, which owns process-start install-path
             // evidence. Direct FirewallManager users see the secure default.
             install_path_insecure: false,
+            pf_enforcement: {
+                #[cfg(target_os = "macos")]
+                {
+                    self.pf_enforcement
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    None
+                }
+            },
             other_ruleset: self.other_ruleset.clone(),
             warnings: {
                 let mut warnings = firewall_coexistence_warnings();

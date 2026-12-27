@@ -891,6 +891,22 @@ if [ "$ID" = "MAC03b" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC04" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac04-gate.py || exit 1
+    run_step python3 ./.devin/check-mac04-gate.py || exit 1
+    run_step cargo test -p snm-core tests::pf_enforcement_status_is_additive_serde_defaulted_and_versioned -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-fw pf_enforcement_state_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-fw pf_anchor_repair_rate_limit_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::enforcement_text_maps_every_state_to_exact_owner_approved_strings -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon firewall_ui::tests::pf_enforcement_states_use_exact_keyed_text_in_existing_diagnostic_area -- --exact --test-threads=1 || exit 1
+    # This is the owner-required check-cpu regression evidence for the release
+    # GUI. It cannot isolate macOS daemon pfctl cost on this Linux host; the
+    # static gate/manual kit separately verify that no new thread or timer exists.
+    run_step ./.devin/check-cpu.sh || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC00-fix01" ]; then
     run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
     run_step python3 ./.devin/check-mac00-fix01.py || exit 1

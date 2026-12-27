@@ -3011,8 +3011,14 @@ fn clear_forwarded_device_rule_form(app: &AppWindow) {
 }
 
 fn firewall_diagnostic_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    let enforcement_text = status
+        .pf_enforcement
+        .map(snm_app::service_install::text::enforcement_text);
     if !status.last_error.is_empty() {
-        return status.last_error.clone();
+        return enforcement_text.map_or_else(
+            || status.last_error.clone(),
+            |enforcement| format!("{enforcement} · {}", status.last_error),
+        );
     }
     let install_path_warning = snm_app::service_install::text::ui_text(
         snm_app::service_install::text::DAEMON_INSTALL_PATH_INSECURE_KEY,
@@ -3029,6 +3035,9 @@ fn firewall_diagnostic_text(status: &snm_core::FirewallDaemonStatus) -> String {
         }
         diagnostic.push_str(warning);
     };
+    if let Some(enforcement) = enforcement_text {
+        push_warning(enforcement);
+    }
     if include_install_path_warning {
         push_warning(install_path_warning);
     }
@@ -6658,6 +6667,72 @@ mod tests {
 
         status.last_error = "last error wins".into();
         assert_eq!(firewall_diagnostic_text(&status), "last error wins");
+    }
+
+    #[test]
+    fn pf_enforcement_states_use_exact_keyed_text_in_existing_diagnostic_area() {
+        use snm_core::{PfEnforcementState, PfEnforcementStatus, PfNotEnforcingReason};
+
+        let cases = [
+            (
+                PfEnforcementState::Enforcing,
+                false,
+                "Firewall rules are active.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorReferenceMissing),
+                false,
+                "The firewall rules are not active. macOS removed the link to them, and the app is restoring it.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorReferenceMissing),
+                true,
+                "The firewall rules are not active. The app could not restore the link to them.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::PfDisabled),
+                false,
+                "The firewall rules are not active. The macOS packet filter is switched off.",
+            ),
+            (
+                PfEnforcementState::NotEnforcing(PfNotEnforcingReason::AnchorEmpty),
+                false,
+                "The firewall rules are not active. The rule set loaded into macOS is empty.",
+            ),
+            (
+                PfEnforcementState::Unknown,
+                false,
+                "The app could not check whether the firewall rules are active.",
+            ),
+        ];
+        for (state, repair_exhausted, expected) in cases {
+            let status = snm_core::FirewallDaemonStatus {
+                pf_enforcement: Some(PfEnforcementStatus {
+                    state,
+                    repair_exhausted,
+                }),
+                ..Default::default()
+            };
+            assert_eq!(firewall_diagnostic_text(&status), expected);
+        }
+
+        let mut status = snm_core::FirewallDaemonStatus {
+            pf_enforcement: Some(PfEnforcementStatus {
+                state: PfEnforcementState::Enforcing,
+                repair_exhausted: false,
+            }),
+            warnings: vec!["existing warning".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            firewall_diagnostic_text(&status),
+            "Firewall rules are active. · existing warning"
+        );
+        status.last_error = "apply failed".into();
+        assert_eq!(
+            firewall_diagnostic_text(&status),
+            "Firewall rules are active. · apply failed"
+        );
     }
 
     /// CAT-08: built-in service groups expand to their catalog-covered

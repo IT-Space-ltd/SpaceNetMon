@@ -587,6 +587,35 @@ pub fn default_prompt_timeout_seconds() -> u32 {
     30
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PfNotEnforcingReason {
+    AnchorReferenceMissing,
+    PfDisabled,
+    AnchorEmpty,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PfEnforcementState {
+    Enforcing,
+    NotEnforcing(PfNotEnforcingReason),
+    #[default]
+    Unknown,
+}
+
+/// Runtime macOS pf enforcement evidence checked by the privileged daemon.
+/// `repair_exhausted` distinguishes a missing anchor reference that is still
+/// inside the bounded automatic-repair budget from one whose three hourly
+/// repair attempts have already been used.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct PfEnforcementStatus {
+    #[serde(default)]
+    pub state: PfEnforcementState,
+    #[serde(default)]
+    pub repair_exhausted: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FirewallDaemonStatus {
     pub enabled: bool,
@@ -693,6 +722,11 @@ pub struct FirewallDaemonStatus {
     /// is not silently removed; the desktop warning text explains the risk.
     #[serde(default)]
     pub install_path_insecure: bool,
+    /// macOS pf enforcement self-check evidence. `None` means the check is
+    /// not applicable to this backend or the firewall is disabled; it is
+    /// additive and serde-defaulted so mixed-version peers remain compatible.
+    #[serde(default)]
+    pub pf_enforcement: Option<PfEnforcementStatus>,
     #[serde(default)]
     pub warnings: Vec<String>,
     /// Read-only host firewall rules outside the project-owned table. This is
@@ -4854,6 +4888,39 @@ mod tests {
         let decoded: crate::DaemonStatus =
             serde_json::from_value(daemon_status_without_field).unwrap();
         assert!(decoded.install_path_insecure);
+    }
+
+    #[test]
+    fn pf_enforcement_status_is_additive_serde_defaulted_and_versioned() {
+        let mut value = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        value.as_object_mut().unwrap().remove("pf_enforcement");
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.pf_enforcement, None);
+
+        let mut forward_compatible =
+            serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        forward_compatible["pf_enforcement"] = serde_json::json!({
+            "state": {"not_enforcing": "anchor_reference_missing"},
+            "repair_exhausted": true,
+            "future_additive_field": true
+        });
+        forward_compatible["future_additive_field"] = serde_json::Value::Bool(true);
+        let decoded: crate::FirewallDaemonStatus =
+            serde_json::from_value(forward_compatible).unwrap();
+        assert_eq!(
+            decoded.pf_enforcement,
+            Some(crate::PfEnforcementStatus {
+                state: crate::PfEnforcementState::NotEnforcing(
+                    crate::PfNotEnforcingReason::AnchorReferenceMissing
+                ),
+                repair_exhausted: true,
+            })
+        );
+
+        let minimal_state = serde_json::json!({"state": "enforcing"});
+        let decoded: crate::PfEnforcementStatus = serde_json::from_value(minimal_state).unwrap();
+        assert_eq!(decoded.state, crate::PfEnforcementState::Enforcing);
+        assert!(!decoded.repair_exhausted);
     }
 
     #[test]
