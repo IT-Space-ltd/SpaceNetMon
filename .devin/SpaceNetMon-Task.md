@@ -535,6 +535,9 @@ Required deliverables:
 
 Verification: documentation accuracy review against current code, workspace formatting/checks as applicable, and exact notes. `blocked-manual` is the intended terminal state after the kit is committed.
 
+
+Owner Dock decision 2026-12-28 (recorded in `.devin/task-inputs/macos/04-OWNER-DOCK-DECISION-2026-12-28.md`): Dock icon staying visible while window-hidden IS intended 2.0.0 behavior; no LSUIElement/activation-policy work. The M-01-dock kit item in docs/platform-validation.md has been extended with the two required checks: Dock-icon click with hidden window brings the window back; re-launching while running brings the existing window to the front.
+
 ### SC01
 
 Implement the scorecard data foundation. Read the complete authoritative specification in `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md`, especially sections 0-4 and 9-11. This row corresponds exactly to spec section 12 SC01.
