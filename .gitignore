@@ -34,5 +34,6 @@ docs/archive/model-evaluation/__pycache__/
 !.devin/task-inputs/performance/
 !.devin/task-inputs/macos/
 
-# PF15 probe build output
+# Lightweight probe build output
 .devin/pf15-qos-probe/target/
+.devin/mac11-capture-probe/target/

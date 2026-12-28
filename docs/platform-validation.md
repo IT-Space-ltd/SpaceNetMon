@@ -13,7 +13,7 @@ Validate these areas on each platform:
 - DNS ownership, restoration, encrypted DNS, captive-portal behavior, adblock interactions, and the explicitly unenforced DNS-bypass platform boundary;
 - numeric threat-intelligence firewall enforcement and hit attribution;
 - TLS inspection boundaries: explicit CONNECT proxy availability where implemented, but transparent/forwarded-device/QUIC features stored-unenforced on Windows/macOS;
-- packet-capture helper authentication and real elevated capture startup, including successful token-handshake cleanup and rejection of frame-header-first local clients; see `docs/capture-helper.md` for the protocol and its same-user security boundary;
+- packet-capture helper authentication and real elevated capture startup, including successful token-handshake cleanup and rejection of frame-header-first local clients; see `docs/capture-helper.md` for the protocol and its same-user security boundary. The macOS checklist additionally validates live-packet startup latency and zero capture-buffer drops in M-12;
 - tray icon/menu/quick-panel behavior, update-lists behavior, and desktop notifications;
 - upgrade, downgrade, reboot, crash, and uninstall recovery.
 
@@ -1023,6 +1023,41 @@ For negative tests that can still be submitted, capture exact GUI error text and
 
    **Static-review watch item:** macOS uninstall also performs direct DNS/pf recovery before `launchctl bootout`. A slow maintenance tick could therefore reapply loopback DNS or pf state in the narrow window before the daemon stops. Residue after uninstall is a real uninstall race defect, not tester error.
 4. Reinstall once after uninstall and verify clean install/start. Then clean up or restore the snapshot.
+
+### M-12 — Packet-capture startup and drop accounting
+
+This section is a manual oracle, not runtime evidence. The owner-rescoped MAC11 change deliberately skips a before/after drop-rate comparison on a real Mac; do not use this checklist to claim that such a comparison was performed or that the 2 MiB buffer request has a measured benefit.
+
+1. **Live-packet startup oracle:**
+   - Select the active macOS network interface in **Settings → Network**. Start continuous controlled traffic before enabling capture, for example substitute the controlled endpoint and run:
+
+     ```sh
+     TARGET_HOST='<TARGET_HOST>'
+     TARGET_PORT=<TARGET_PORT>
+     while true; do
+       nc -vz -w 1 "$TARGET_HOST" "$TARGET_PORT" >/dev/null 2>&1
+       sleep 0.2
+     done
+     ```
+
+     Keep that loop running in its own terminal and record its exact command as `M-12a-traffic-command.txt`.
+   - Enable packet capture in Settings and approve the administrator prompt promptly. Record UTC timestamps for the toggle action, completion of the operating-system prompt, the first `Capture active` status, and the first nonzero packet count in `M-12a-live-capture-times.txt`. Capture a screenshot of the status/statistics line as `M-12a-live-capture.png`.
+   - Expected: live packets appear within 5 seconds of capture start. When the operating system waits for interactive approval, use prompt-completion time as the capture-start time for the 5-second product oracle and report the human prompt duration separately; do not hide either interval. If approval is already cached or immediate, the 5-second interval starts at the toggle action. The status must become `Capture active` and the first packet count must be nonzero; a GUI success notice without the nonzero packet evidence is not a pass.
+   - Stop the traffic loop after recording the result.
+2. **Sixty-second download drop oracle:**
+   - Turn capture off and back on so the libpcap counters belong to this capture activation. Before starting the download, confirm that the capture statistics line is visible and contains `0 dropped`; record it as `M-12b-before.png` or text copied exactly into `M-12b-before.txt`. If libpcap statistics are unavailable, mark this check `inconclusive`; Linux/unit-test evidence is not a substitute.
+   - Choose a large download expected to sustain traffic for at least 60 seconds on the test network and record its source in the evidence index. Do not use a destination that the tester cannot legally or safely use. Run:
+
+     ```sh
+     LARGE_DOWNLOAD_URL='<large-download-url chosen and recorded by the tester>'
+     curl -L --fail --max-time 75 -o /dev/null "$LARGE_DOWNLOAD_URL" 2>&1 | tee M-12b-download.txt
+     ```
+
+     The download must remain active for the full 60-second observation window. If it completes or stalls sooner, repeat with a more suitable source or mark the check `inconclusive`; do not treat a shorter download as a pass.
+   - Observe the capture statistics at the start, approximately halfway through, and immediately at the end of the 60 seconds. Save screenshots or exact copied text as `M-12b-start.*`, `M-12b-mid.*`, and `M-12b-end.*`.
+   - Expected MAC11 oracle: the `dropped` counter remains exactly `0` at every sample. Record `interface-dropped` whenever libpcap exposes it; a nonzero interface-drop value is capture-loss evidence requiring investigation, but it is not by itself proof that the userspace-requested buffer size was ineffective. Never infer either counter from throughput or from the absence of visible application problems.
+   - After the evidence is captured, disable capture or leave it enabled only if a later step needs it. Record the final state.
+3. **Boundary:** this check validates only the tested macOS capture activation, selected interface, traffic shape, and libpcap counter exposure. It does not validate Windows/Npcap, Linux, other macOS versions, virtual-network filtering behavior, or every application traffic pattern, and it is not a before/after measurement of the MAC11 buffer-size change.
 
 ## 7. Expected-results matrix
 

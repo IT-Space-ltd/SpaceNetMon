@@ -236,8 +236,14 @@ def main() -> int:
         "docs/platform-validation.md does not record the exact LICENSE copyright line oracle",
     )
     require(
-        "Should this regular Dock presence remain the intended macOS behavior" in validation,
-        "docs/platform-validation.md does not preserve the owner-directed Dock-behavior question",
+        "Owner decision 2026-12-28: the Dock icon staying visible while the window is hidden to the tray IS the intended 2.0.0 behavior" in validation,
+        "docs/platform-validation.md does not preserve the owner Dock-behavior decision",
+    )
+    require(
+        "click the Dock icon and record whether the window comes back" in validation
+        and "launch it again" in validation
+        and "existing window comes to the front" in validation,
+        "docs/platform-validation.md does not preserve the owner-directed M-01 Dock runtime checks",
     )
     require(
         "macOS bundle metadata" in changelog and "version consistency" in changelog,

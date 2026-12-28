@@ -32,9 +32,16 @@ const CAPTURE_FALLBACK_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 const CAPTURE_HELPER_PROTOCOL_VERSION: u8 = 2;
 const CAPTURE_HELPER_TOKEN_BYTES: usize = 32;
 const CAPTURE_HELPER_TOKEN_TIMEOUT: Duration = Duration::from_secs(2);
+const CAPTURE_SNAPSHOT_LENGTH: c_int = 2048;
+const CAPTURE_PROMISCUOUS: c_int = 0;
+const CAPTURE_TIMEOUT_MS: c_int = 100;
+const MACOS_CAPTURE_BUFFER_BYTES: c_int = 2 * 1024 * 1024;
 
 type PcapT = c_void;
 type OpenLive = unsafe extern "C" fn(*const c_char, c_int, c_int, c_int, *mut c_char) -> *mut PcapT;
+type Create = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut PcapT;
+type SetInt = unsafe extern "C" fn(*mut PcapT, c_int) -> c_int;
+type Activate = unsafe extern "C" fn(*mut PcapT) -> c_int;
 type Close = unsafe extern "C" fn(*mut PcapT);
 type DataLink = unsafe extern "C" fn(*mut PcapT) -> c_int;
 type SetNonBlock = unsafe extern "C" fn(*mut PcapT, c_int, *mut c_char) -> c_int;
@@ -102,6 +109,12 @@ struct PcapStat {
 struct PcapLibrary {
     _lib: Library,
     open_live: OpenLive,
+    create: Option<Create>,
+    set_snaplen: Option<SetInt>,
+    set_promisc: Option<SetInt>,
+    set_timeout: Option<SetInt>,
+    set_buffer_size: Option<SetInt>,
+    activate: Option<Activate>,
     close: Close,
     datalink: DataLink,
     setnonblock: SetNonBlock,
@@ -159,6 +172,12 @@ impl PcapLibrary {
         }
         Ok(Self {
             open_live: unsafe { symbol(&lib, b"pcap_open_live\0") }?,
+            create: unsafe { optional_symbol(&lib, b"pcap_create\0") },
+            set_snaplen: unsafe { optional_symbol(&lib, b"pcap_set_snaplen\0") },
+            set_promisc: unsafe { optional_symbol(&lib, b"pcap_set_promisc\0") },
+            set_timeout: unsafe { optional_symbol(&lib, b"pcap_set_timeout\0") },
+            set_buffer_size: unsafe { optional_symbol(&lib, b"pcap_set_buffer_size\0") },
+            activate: unsafe { optional_symbol(&lib, b"pcap_activate\0") },
             close: unsafe { symbol(&lib, b"pcap_close\0") }?,
             datalink: unsafe { symbol(&lib, b"pcap_datalink\0") }?,
             setnonblock: unsafe { symbol(&lib, b"pcap_setnonblock\0") }?,
@@ -199,6 +218,225 @@ struct PcapStatSnapshot {
     interface_dropped: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureHostPlatform {
+    Linux,
+    Macos,
+    Windows,
+    Other,
+}
+
+fn host_capture_platform() -> CaptureHostPlatform {
+    if cfg!(target_os = "macos") {
+        CaptureHostPlatform::Macos
+    } else if cfg!(target_os = "windows") {
+        CaptureHostPlatform::Windows
+    } else if cfg!(target_os = "linux") {
+        CaptureHostPlatform::Linux
+    } else {
+        CaptureHostPlatform::Other
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CaptureOpenConfiguration {
+    snapshot_length: c_int,
+    promiscuous: c_int,
+    timeout_ms: c_int,
+    buffer_size_bytes: Option<c_int>,
+}
+
+impl CaptureOpenConfiguration {
+    fn uses_configured_activation(self) -> bool {
+        self.buffer_size_bytes.is_some()
+    }
+}
+
+fn capture_open_configuration(platform: CaptureHostPlatform) -> CaptureOpenConfiguration {
+    CaptureOpenConfiguration {
+        snapshot_length: CAPTURE_SNAPSHOT_LENGTH,
+        promiscuous: CAPTURE_PROMISCUOUS,
+        timeout_ms: CAPTURE_TIMEOUT_MS,
+        buffer_size_bytes: match platform {
+            CaptureHostPlatform::Macos => Some(MACOS_CAPTURE_BUFFER_BYTES),
+            CaptureHostPlatform::Linux
+            | CaptureHostPlatform::Windows
+            | CaptureHostPlatform::Other => None,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureActivationStep {
+    SetSnapshotLength(c_int),
+    SetPromiscuous(c_int),
+    SetTimeoutMs(c_int),
+    SetBufferSizeBytes(c_int),
+    Activate,
+}
+
+fn capture_activation_steps(config: CaptureOpenConfiguration) -> Vec<CaptureActivationStep> {
+    let mut steps = vec![
+        CaptureActivationStep::SetSnapshotLength(config.snapshot_length),
+        CaptureActivationStep::SetPromiscuous(config.promiscuous),
+        CaptureActivationStep::SetTimeoutMs(config.timeout_ms),
+    ];
+    if let Some(buffer_size) = config.buffer_size_bytes {
+        steps.push(CaptureActivationStep::SetBufferSizeBytes(buffer_size));
+    }
+    steps.push(CaptureActivationStep::Activate);
+    steps
+}
+
+fn apply_capture_activation_steps<T>(
+    handle: &T,
+    steps: &[CaptureActivationStep],
+    mut apply_step: impl FnMut(&T, CaptureActivationStep) -> Result<(), String>,
+) -> Result<(), String> {
+    for step in steps.iter().copied() {
+        apply_step(handle, step)?;
+    }
+    Ok(())
+}
+
+fn configure_capture_before_activation<T>(
+    handle: T,
+    steps: &[CaptureActivationStep],
+    apply_step: impl FnMut(&T, CaptureActivationStep) -> Result<(), String>,
+    close: impl FnOnce(&T),
+) -> Result<T, String> {
+    if let Err(error) = apply_capture_activation_steps(&handle, steps, apply_step) {
+        close(&handle);
+        Err(error)
+    } else {
+        Ok(handle)
+    }
+}
+
+const CONFIGURED_CAPTURE_SYMBOLS: [&str; 6] = [
+    "pcap_create",
+    "pcap_set_snaplen",
+    "pcap_set_promisc",
+    "pcap_set_timeout",
+    "pcap_set_buffer_size",
+    "pcap_activate",
+];
+
+fn missing_configured_capture_symbols(
+    mut is_available: impl FnMut(&str) -> bool,
+) -> Vec<&'static str> {
+    CONFIGURED_CAPTURE_SYMBOLS
+        .iter()
+        .copied()
+        .filter(|name| !is_available(name))
+        .collect()
+}
+
+struct ConfiguredCaptureApi {
+    create: Create,
+    set_snaplen: SetInt,
+    set_promisc: SetInt,
+    set_timeout: SetInt,
+    set_buffer_size: SetInt,
+    activate: Activate,
+}
+
+impl ConfiguredCaptureApi {
+    fn load(lib: &PcapLibrary, device: &str) -> Result<Self, String> {
+        let missing = missing_configured_capture_symbols(|name| match name {
+            "pcap_create" => lib.create.is_some(),
+            "pcap_set_snaplen" => lib.set_snaplen.is_some(),
+            "pcap_set_promisc" => lib.set_promisc.is_some(),
+            "pcap_set_timeout" => lib.set_timeout.is_some(),
+            "pcap_set_buffer_size" => lib.set_buffer_size.is_some(),
+            "pcap_activate" => lib.activate.is_some(),
+            _ => false,
+        });
+        if !missing.is_empty() {
+            return Err(format!(
+                "{device}: libpcap does not provide the activation APIs required for the platform capture configuration: {}",
+                missing.join(", ")
+            ));
+        }
+        Ok(Self {
+            create: lib.create.expect("pcap_create availability checked"),
+            set_snaplen: lib
+                .set_snaplen
+                .expect("pcap_set_snaplen availability checked"),
+            set_promisc: lib
+                .set_promisc
+                .expect("pcap_set_promisc availability checked"),
+            set_timeout: lib
+                .set_timeout
+                .expect("pcap_set_timeout availability checked"),
+            set_buffer_size: lib
+                .set_buffer_size
+                .expect("pcap_set_buffer_size availability checked"),
+            activate: lib.activate.expect("pcap_activate availability checked"),
+        })
+    }
+}
+
+fn pcap_handle_error_text(lib: &PcapLibrary, ptr: *mut PcapT, fallback: &str) -> String {
+    let error_ptr = unsafe { (lib.geterr)(ptr) };
+    if error_ptr.is_null() {
+        return fallback.to_string();
+    }
+    let text = unsafe { CStr::from_ptr(error_ptr) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        fallback.to_string()
+    } else {
+        text
+    }
+}
+
+fn capture_activation_step_name(step: CaptureActivationStep) -> &'static str {
+    match step {
+        CaptureActivationStep::SetSnapshotLength(_) => "pcap_set_snaplen",
+        CaptureActivationStep::SetPromiscuous(_) => "pcap_set_promisc",
+        CaptureActivationStep::SetTimeoutMs(_) => "pcap_set_timeout",
+        CaptureActivationStep::SetBufferSizeBytes(_) => "pcap_set_buffer_size",
+        CaptureActivationStep::Activate => "pcap_activate",
+    }
+}
+
+fn capture_activation_step_failed(step: CaptureActivationStep, result: c_int) -> bool {
+    if matches!(step, CaptureActivationStep::Activate) {
+        result < 0
+    } else {
+        result != 0
+    }
+}
+
+fn apply_capture_activation_step(
+    lib: &PcapLibrary,
+    api: &ConfiguredCaptureApi,
+    ptr: *mut PcapT,
+    step: CaptureActivationStep,
+) -> Result<(), String> {
+    let result = match step {
+        CaptureActivationStep::SetSnapshotLength(value) => unsafe { (api.set_snaplen)(ptr, value) },
+        CaptureActivationStep::SetPromiscuous(value) => unsafe { (api.set_promisc)(ptr, value) },
+        CaptureActivationStep::SetTimeoutMs(value) => unsafe { (api.set_timeout)(ptr, value) },
+        CaptureActivationStep::SetBufferSizeBytes(value) => unsafe {
+            (api.set_buffer_size)(ptr, value)
+        },
+        CaptureActivationStep::Activate => unsafe { (api.activate)(ptr) },
+    };
+    if capture_activation_step_failed(step, result) {
+        let name = capture_activation_step_name(step);
+        Err(format!(
+            "{name} failed: {}",
+            pcap_handle_error_text(lib, ptr, "libpcap did not provide an error message")
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 struct PcapHandle<'a> {
     lib: &'a PcapLibrary,
     ptr: *mut PcapT,
@@ -210,11 +448,25 @@ impl<'a> PcapHandle<'a> {
     fn open(lib: &'a PcapLibrary, device: &str) -> Result<Self, String> {
         let name =
             CString::new(device).map_err(|_| format!("invalid capture device name {device}"))?;
-        let mut errbuf = [0 as c_char; 256];
-        let ptr = unsafe { (lib.open_live)(name.as_ptr(), 2048, 0, 100, errbuf.as_mut_ptr()) };
-        if ptr.is_null() {
-            return Err(format!("{device}: {}", errbuf_text(&errbuf)));
-        }
+        let configuration = capture_open_configuration(host_capture_platform());
+        let ptr = if configuration.uses_configured_activation() {
+            Self::open_configured(lib, device, &name, configuration)?
+        } else {
+            let mut errbuf = [0 as c_char; 256];
+            let ptr = unsafe {
+                (lib.open_live)(
+                    name.as_ptr(),
+                    configuration.snapshot_length,
+                    configuration.promiscuous,
+                    configuration.timeout_ms,
+                    errbuf.as_mut_ptr(),
+                )
+            };
+            if ptr.is_null() {
+                return Err(format!("{device}: {}", errbuf_text(&errbuf)));
+            }
+            ptr
+        };
         let mut nonblock_err = [0 as c_char; 256];
         let nonblock_result = unsafe { (lib.setnonblock)(ptr, 1, nonblock_err.as_mut_ptr()) };
         if nonblock_result != 0 {
@@ -236,6 +488,28 @@ impl<'a> PcapHandle<'a> {
             datalink,
             device: device.to_string(),
         })
+    }
+
+    fn open_configured(
+        lib: &PcapLibrary,
+        device: &str,
+        name: &CStr,
+        configuration: CaptureOpenConfiguration,
+    ) -> Result<*mut PcapT, String> {
+        let api = ConfiguredCaptureApi::load(lib, device)?;
+        let mut errbuf = [0 as c_char; 256];
+        let ptr = unsafe { (api.create)(name.as_ptr(), errbuf.as_mut_ptr()) };
+        if ptr.is_null() {
+            return Err(format!("{device}: {}", errbuf_text(&errbuf)));
+        }
+        let steps = capture_activation_steps(configuration);
+        configure_capture_before_activation(
+            ptr,
+            &steps,
+            |handle, step| apply_capture_activation_step(lib, &api, *handle, step),
+            |handle| unsafe { (lib.close)(*handle) },
+        )
+        .map_err(|error| format!("{device}: {error}"))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2524,6 +2798,157 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn macos_capture_configuration_requests_two_mib_buffer_before_activation() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        assert_eq!(configuration.snapshot_length, CAPTURE_SNAPSHOT_LENGTH);
+        assert_eq!(configuration.promiscuous, CAPTURE_PROMISCUOUS);
+        assert_eq!(configuration.timeout_ms, CAPTURE_TIMEOUT_MS);
+        assert_eq!(
+            configuration.buffer_size_bytes,
+            Some(MACOS_CAPTURE_BUFFER_BYTES)
+        );
+        assert_eq!(configuration.buffer_size_bytes, Some(2 * 1024 * 1024));
+        assert!(configuration.uses_configured_activation());
+        assert_eq!(
+            capture_activation_steps(configuration),
+            vec![
+                CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+                CaptureActivationStep::Activate,
+            ]
+        );
+    }
+
+    #[test]
+    fn non_macos_capture_configurations_keep_the_legacy_open_live_shape() {
+        for platform in [
+            CaptureHostPlatform::Linux,
+            CaptureHostPlatform::Windows,
+            CaptureHostPlatform::Other,
+        ] {
+            let configuration = capture_open_configuration(platform);
+            assert!(configuration.buffer_size_bytes.is_none());
+            assert!(!configuration.uses_configured_activation());
+            assert_eq!(
+                capture_activation_steps(configuration),
+                vec![
+                    CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                    CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                    CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                    CaptureActivationStep::Activate,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn configured_activation_applies_steps_in_order_and_returns_the_handle_on_success() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        let steps = capture_activation_steps(configuration);
+        let calls = RefCell::new(Vec::new());
+        let closed = RefCell::new(false);
+        let handle = configure_capture_before_activation(
+            7usize,
+            &steps,
+            |handle, step| {
+                assert_eq!(*handle, 7);
+                calls.borrow_mut().push(step);
+                Ok(())
+            },
+            |handle| {
+                assert_eq!(*handle, 7);
+                closed.replace(true);
+            },
+        )
+        .expect("injected activation succeeds");
+        assert_eq!(handle, 7);
+        assert_eq!(*calls.borrow(), steps);
+        assert!(!*closed.borrow());
+    }
+
+    #[test]
+    fn configured_activation_stops_at_the_first_failure_and_closes_the_inactive_handle() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        let steps = capture_activation_steps(configuration);
+        let calls = RefCell::new(Vec::new());
+        let closed = RefCell::new(false);
+        let error = configure_capture_before_activation(
+            9usize,
+            &steps,
+            |handle, step| {
+                assert_eq!(*handle, 9);
+                calls.borrow_mut().push(step);
+                if matches!(step, CaptureActivationStep::SetBufferSizeBytes(_)) {
+                    Err("injected buffer failure".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+            |handle| {
+                assert_eq!(*handle, 9);
+                closed.replace(true);
+            },
+        )
+        .expect_err("injected activation failure");
+        assert_eq!(error, "injected buffer failure");
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            ]
+        );
+        assert!(*closed.borrow());
+    }
+
+    #[test]
+    fn missing_configured_capture_symbols_are_reported_in_required_order() {
+        assert!(missing_configured_capture_symbols(|_| true).is_empty());
+        assert_eq!(
+            missing_configured_capture_symbols(|name| {
+                !matches!(
+                    name,
+                    "pcap_create" | "pcap_set_buffer_size" | "pcap_activate"
+                )
+            }),
+            vec!["pcap_create", "pcap_set_buffer_size", "pcap_activate"]
+        );
+    }
+
+    #[test]
+    fn activation_failure_classification_preserves_positive_activate_warnings() {
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            1
+        ));
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            0
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            -1
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            1
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            -1
+        ));
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            0
+        ));
+    }
 
     #[test]
     fn drain_available_stops_at_fairness_bound_without_dropping_input() {

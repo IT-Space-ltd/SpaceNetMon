@@ -1,0 +1,17 @@
+[package]
+name = "mac11-capture-probe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+snm-core = { path = "../../crates/snm-core" }
+libloading = "=0.9.1"
+getrandom = "=0.4.4"
+tempfile = "=3.27.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))'.dependencies]
+libc = "=0.2.191"

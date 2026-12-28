@@ -957,6 +957,26 @@ if [ "$ID" = "MAC10" ]; then
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "MAC11" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac11-capture-buffer.py || exit 1
+    run_step python3 ./.devin/check-mac11-capture-buffer.py || exit 1
+    run_step python3 ./.devin/check-mac02-capture-token.py || exit 1
+    run_step python3 -m py_compile ./.devin/check-mac10-metadata.py || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py --self-test || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py || exit 1
+    run_step cargo fmt --manifest-path .devin/mac11-capture-probe/Cargo.toml --check || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --tests || exit 1
+    run_step cargo clippy --manifest-path .devin/mac11-capture-probe/Cargo.toml --all-targets -- -D warnings || exit 1
+    run_step cargo test --manifest-path .devin/mac11-capture-probe/Cargo.toml --lib -- --test-threads=1 || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin --tests || exit 1
+    run_step cargo clippy --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin --all-targets -- -D warnings || exit 1
+    echo "MAC11 compile evidence: the pure-Rust probe typechecks the real capture.rs macOS create/activate/buffer branch for x86_64-apple-darwin locally; the existing every-push GitHub Actions macOS job remains the full-application compile/test gate after the finalize push. No real-Mac runtime or drop measurement is claimed."
+    run_step cargo test -p snm-app --no-default-features --lib capture::tests:: -- --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "MAC00-fix01" ]; then
     run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
     run_step python3 ./.devin/check-mac00-fix01.py || exit 1
