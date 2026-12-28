@@ -21,6 +21,10 @@ pub struct DaemonState {
     pub adblock: crate::adblock::AdblockManager,
     pub firewall: crate::firewall::FirewallManager,
     pub tls: crate::tls::TlsInspectionManager,
+    /// Runtime-only result of the macOS daemon-start root-ownership self-check.
+    /// It is deliberately not persisted: the executable location can change
+    /// between service installations and must be re-evaluated on every start.
+    pub install_path_insecure: bool,
     threat_domain_sync_key: Option<(bool, bool, u64, usize)>,
     doh_bypass_domain_sync_key: Option<(bool, bool, bool, bool)>,
 }
@@ -33,12 +37,25 @@ impl DaemonState {
         });
         let adblock = crate::adblock::AdblockManager::load();
         let tls_runtime = adblock.filter_runtime();
+        #[cfg(target_os = "macos")]
+        let install_path_insecure = match crate::service::check_own_install_path() {
+            Ok(()) => false,
+            Err(error) => {
+                eprintln!(
+                    "spacenetmond: warning: daemon install path failed the root-ownership check; continuing without stopping protection: {error}"
+                );
+                true
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let install_path_insecure = false;
         let mut state = Self {
             config,
             started_unix_ms: now_unix_ms(),
             adblock,
             firewall: crate::firewall::FirewallManager::load(),
             tls: crate::tls::TlsInspectionManager::load(tls_runtime),
+            install_path_insecure,
             threat_domain_sync_key: None,
             doh_bypass_domain_sync_key: None,
         };

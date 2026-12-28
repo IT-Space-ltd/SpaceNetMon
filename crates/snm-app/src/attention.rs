@@ -141,7 +141,7 @@ fn linux_do_not_disturb() -> bool {
     // KDE does not expose a stable cross-version command for inhibition. The
     // qdbus probe below is intentionally optional and absence simply means
     // "unknown", never a blocking error for the desktop UI.
-    if desktop.contains("kde")
+    desktop.contains("kde")
         && command_stdout(
             "qdbus",
             &[
@@ -151,10 +151,6 @@ fn linux_do_not_disturb() -> bool {
             ],
         )
         .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-    {
-        return true;
-    }
-    false
 }
 
 #[cfg(target_os = "linux")]

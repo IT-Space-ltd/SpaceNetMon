@@ -1,0 +1,124 @@
+=== PB-B03 ===
+title: Interactive app active at an unusual hour
+severity_hint: low
+fires_when: A program marked as interactive in the catalog has network traffic in an hour of the day in which it had none in the last 14 days. Its local baseline is ready.
+not_when: The baseline is still learning or learning is off; the program is not marked interactive; you marked the item looks fine.
+meaning: sample-app used the network around 03:00 UTC. It had no traffic at that hour in the last 14 days.
+why: Programs you open yourself normally connect while you use them. Traffic at a new hour can be an update, a scheduled task or a program left running. The baseline covers only what this computer has seen.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect at this hour. Background updates or sync may stop.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list.
+evidence: app,hour
+confidence_rule app: identity strong
+confidence_rule hour: behaviour strong
+false_positive: Updates and scheduled tasks run at hours you do not use the program.
+step 1: Check whether you were using sample-app then, or whether it was left open.
+step 2: Open the Scorecard details and compare the other factors.
+step 3: Add a rule only if the combined evidence supports it.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-B04 ===
+title: Program file changed since it last connected
+severity_hint: low
+fires_when: The size or modified time of the program file differs from the values stored the last time the program was seen connecting.
+not_when: No earlier file values are stored; the file cannot be read; learning is off; you marked the item looks fine.
+meaning: The file behind sample-app has a different size or modified time than when it last connected.
+why: Updates change program files, so this is normal after an update. A change you did not expect is worth checking. This check does not read the file contents and is not a signature check.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect with the changed file until you allow it again.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. The new values are stored.
+evidence: app,exe,baseline_file_change_detected
+confidence_rule app: identity strong
+confidence_rule baseline_file_change_detected: behaviour strong
+confidence_rule exe: identity strong
+false_positive: Updates and reinstalls change the file size and time.
+step 1: Check whether sample-app was updated or reinstalled.
+step 2: Look at where the file is and where it came from.
+step 3: Block it if the change is unexplained.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-U01 ===
+title: Update service
+severity_hint: low
+fires_when: A program connects to a destination whose domain the catalog tags as an update service.
+not_when: The destination has no purpose tag; the tag is not update; you marked the item looks fine.
+meaning: sample-app is connecting to destination.example.test, which the catalog lists as an update service.
+why: Programs check for new versions regularly. The tag describes the service. It does not show whether the update is wanted.
+if_allowed_label: If you allow it
+if_allowed: sample-app can look for and download updates.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot check for updates until the connection is allowed again.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. Updates continue.
+evidence: app,destination,purpose
+confidence_rule app: identity strong
+confidence_rule destination: destination strong
+confidence_rule purpose: destination weak
+false_positive: Every program with automatic updates does this.
+step 1: Check whether you expect sample-app to update now.
+step 2: Keep the connection if you want automatic updates.
+step 3: Block it only if you update the program another way.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-U02 ===
+title: Telemetry or crash-report service
+severity_hint: low
+fires_when: A program connects to a destination whose domain the catalog tags as telemetry or crash reporting.
+not_when: The destination has no purpose tag; the tag is neither telemetry nor crash-report; you marked the item looks fine.
+meaning: sample-app is connecting to destination.example.test, which the catalog lists as a telemetry or crash-report service.
+why: Programs send usage data or crash reports to their makers. What is sent depends on the program's settings. This view cannot show the content.
+if_allowed_label: If you allow it
+if_allowed: sample-app can keep sending this data.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot send this data. The program usually keeps working, but check whether a feature stops.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. The data keeps being sent.
+evidence: app,destination,purpose
+confidence_rule app: identity strong
+confidence_rule destination: destination strong
+confidence_rule purpose: destination weak
+false_positive: Most programs send crash reports unless you turn them off.
+step 1: Check the privacy settings of sample-app.
+step 2: Turn off sharing there if the program offers it.
+step 3: Block the destination if you do not want to share.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-U03 ===
+title: Time, certificate-check or sign-in service
+severity_hint: low
+fires_when: A program connects to a destination whose domain the catalog tags as time sync, certificate check or network sign-in page detection.
+not_when: The destination has no purpose tag; the tag is none of these; you marked the item looks fine.
+meaning: sample-app is connecting to destination.example.test, which the catalog lists as a time, certificate-check or network sign-in service.
+why: These services keep clocks right, check whether certificates were withdrawn and detect sign-in pages on public Wi-Fi. Many programs use them in the background.
+if_allowed_label: If you allow it
+if_allowed: These checks keep working.
+if_blocked_label: If you block it
+if_blocked: Clocks can drift, certificate checks can fail and sign-in pages on public Wi-Fi may not appear.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list.
+evidence: app,destination,purpose
+confidence_rule app: identity strong
+confidence_rule destination: destination strong
+confidence_rule purpose: destination weak
+false_positive: Operating system parts and browsers use these services all the time.
+step 1: Check what sample-app is.
+step 2: Keep these connections allowed unless you handle time or certificates another way.
+step 3: Review the destination only if sample-app is unfamiliar.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.

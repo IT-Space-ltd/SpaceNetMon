@@ -3078,6 +3078,7 @@ checksum = "4c9e49a0173dbb414d493b4120723a2a833829d7f8bf71fd80b0466fdcd17a16"
 dependencies = [
  "ipnetwork",
  "memchr",
+ "memmap2",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -5122,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "snm-app"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "arboard",
  "core-graphics 0.25.0",
@@ -5134,6 +5135,7 @@ dependencies = [
  "flate2",
  "flume",
  "fst",
+ "getrandom 0.4.4",
  "idna",
  "ipnet",
  "ksni",
@@ -5157,6 +5159,7 @@ dependencies = [
  "socket2",
  "sysinfo",
  "systemicons",
+ "tempfile",
  "time",
  "tray-icon",
  "ureq",
@@ -5168,14 +5171,14 @@ dependencies = [
 
 [[package]]
 name = "snm-app-ui"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "slint",
 ]
 
 [[package]]
 name = "snm-core"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "fst",
  "idna",
@@ -5188,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "snm-daemon"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "hpack-patched",
  "interprocess",
@@ -5217,11 +5220,12 @@ dependencies = [
  "widestring",
  "windows-service",
  "windows-sys 0.101.0",
+ "x509-parser",
 ]
 
 [[package]]
 name = "snm-dns"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "futures-util",
  "hickory-net",
@@ -5239,7 +5243,7 @@ dependencies = [
 
 [[package]]
 name = "snm-fw"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "ipnet",
  "libproc",
@@ -5254,7 +5258,7 @@ dependencies = [
 
 [[package]]
 name = "snm-ipc"
-version = "1.0.2"
+version = "2.0.0"
 dependencies = [
  "interprocess",
  "serde",

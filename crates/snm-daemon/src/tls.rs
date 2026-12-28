@@ -1119,12 +1119,15 @@ fn ca_params(excluded_names: &[String]) -> CertificateParams {
         KeyUsagePurpose::KeyCertSign,
         KeyUsagePurpose::DigitalSignature,
     ];
-    // An empty permitted DNS subtree denotes the DNS namespace as a whole;
-    // the built-in sensitive destinations are then explicitly excluded. The
-    // proxy additionally checks this list before signing, so a malformed or
+    // No permitted DNS subtree means the DNS name form is unconstrained in
+    // RFC 5280. Do not encode that state as a zero-length DNS entry: it is
+    // not a portable wildcard, and Apple's Security framework rejects the
+    // resulting chain as an invalid/non-standard certificate. The sensitive
+    // destinations remain explicitly excluded when present. The proxy
+    // additionally checks this list before signing, so a malformed or
     // bypassed name-constraint implementation is not the sole control.
-    params.name_constraints = Some(NameConstraints {
-        permitted_subtrees: vec![GeneralSubtree::DnsName(String::new())],
+    params.name_constraints = (!excluded_names.is_empty()).then(|| NameConstraints {
+        permitted_subtrees: Vec::new(),
         excluded_subtrees: excluded_names
             .iter()
             .map(|domain| GeneralSubtree::DnsName(domain.clone()))
@@ -1185,6 +1188,62 @@ mod tests {
         assert!(ca.key_pem.contains("BEGIN PRIVATE KEY"));
         assert!(ca.expires_unix_ms > ca.created_unix_ms);
         assert!(issuer_from_stored(&ca).is_ok());
+    }
+
+    fn first_certificate_der(pem: &str) -> Vec<u8> {
+        use rustls::pki_types::pem::PemObject;
+        rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes())
+            .next()
+            .expect("PEM must contain a certificate")
+            .expect("certificate PEM must parse")
+            .as_ref()
+            .to_vec()
+    }
+
+    #[test]
+    fn generated_ca_without_exclusions_omits_name_constraints() {
+        let ca = generate_ca(&[]).unwrap();
+        let der = first_certificate_der(&ca.cert_pem);
+        let (_, certificate) = x509_parser::parse_x509_certificate(&der).unwrap();
+        assert!(certificate.name_constraints().unwrap().is_none());
+    }
+
+    #[test]
+    fn generated_ca_exclusions_do_not_encode_empty_permitted_dns_subtree() {
+        let ca = generate_ca(&["sensitive.example".to_string()]).unwrap();
+        let der = first_certificate_der(&ca.cert_pem);
+        let (_, certificate) = x509_parser::parse_x509_certificate(&der).unwrap();
+        let constraints = certificate
+            .name_constraints()
+            .unwrap()
+            .expect("excluded never-intercept names must remain encoded");
+        assert!(constraints.critical);
+        assert!(
+            constraints
+                .value
+                .permitted_subtrees
+                .as_ref()
+                .is_none_or(Vec::is_empty),
+            "an empty DNS permitted subtree is not a portable wildcard"
+        );
+        let excluded = constraints
+            .value
+            .excluded_subtrees
+            .as_deref()
+            .unwrap_or(&[]);
+        assert!(excluded.iter().any(|subtree| {
+            matches!(
+                &subtree.base,
+                x509_parser::extensions::GeneralName::DNSName(name)
+                    if *name == "sensitive.example"
+            )
+        }));
+        assert!(!excluded.iter().any(|subtree| {
+            matches!(
+                &subtree.base,
+                x509_parser::extensions::GeneralName::DNSName(name) if name.is_empty()
+            )
+        }));
     }
 
     #[test]

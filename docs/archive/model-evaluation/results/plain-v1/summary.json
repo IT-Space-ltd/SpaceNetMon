@@ -1,0 +1,173 @@
+{
+  "environment": {
+    "cpu_count": 12,
+    "machine": "x86_64",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "python": "3.12.3",
+    "threads_requested": 4,
+    "timeout_seconds": 15.0
+  },
+  "generated_utc": "2026-12-20T23:56:10.945270+00:00",
+  "input_count": 60,
+  "input_coverage": {
+    "batches": {
+      "batch2": 34,
+      "original": 26
+    },
+    "groups": {
+      "dns_adblock": 12,
+      "network": 12,
+      "rules_policy": 12,
+      "threats_scorecard": 12,
+      "tls_inspection": 12
+    },
+    "platform_aspects": {
+      "bounded-evidence": 1,
+      "capacity-bound": 1,
+      "counter-platform-dependent": 1,
+      "cross-platform": 28,
+      "geoip-offline": 1,
+      "lan-active-discovery": 3,
+      "lan-forwarding": 1,
+      "lan-gateway": 1,
+      "lan-identity": 7,
+      "lan-inventory": 1,
+      "linux-attribution-gap": 2,
+      "linux-enforcement-gated": 1,
+      "platform-backend": 1,
+      "platform-certificate": 3,
+      "platform-implementation": 2,
+      "platform-proxy": 1,
+      "platform-support-dependent": 1,
+      "platform-trust-store": 1,
+      "privacy-mode": 1,
+      "privacy-sensitive": 1,
+      "windows-service-topic": 1
+    }
+  },
+  "inputs_file": "eval/inputs.jsonl",
+  "latency_method": "wall milliseconds from rewrite request write to complete response, including lazy model load on the first request; p95 uses nearest-rank; engine_ms is the helper-reported generation-only time",
+  "memory_method": "Linux /proc/<helper-pid>/status VmHWM high-water mark sampled after every response and before process shutdown",
+  "model": {
+    "candle_version": "0.11.1",
+    "id": "google/flan-t5-small",
+    "quantizations": [
+      "q6k",
+      "q8_0"
+    ],
+    "revision": "0fc9ddf78a1e988dac52e2dac162b0ede4fd74ab"
+  },
+  "models": {
+    "q6k": {
+      "command": [
+        "target/release/spacenetmon-ai",
+        "--model-dir",
+        "models/package",
+        "--threads",
+        "4",
+        "--idle-timeout-seconds",
+        "300"
+      ],
+      "completed_count": 60,
+      "elapsed_seconds": 15.106476288987324,
+      "engine_latency_ms": {
+        "count": 60,
+        "max": 466,
+        "median": 234.0,
+        "min": 65,
+        "p95": 434
+      },
+      "finished_utc": "2026-12-20T23:55:58.275434+00:00",
+      "helper_error_counts": {},
+      "helper_hello": {
+        "build_id": "d04015eba8a8adeb3ec485311b28001d9597f0a55abd1ca182b9814ec4e58a24|x86_64-unknown-linux-gnu",
+        "isolation": "linux-seccomp",
+        "isolation_detail": "seccomp-bpf returns EPERM for socket creation, socket operations, io_uring bypass paths, and cross-process socket/execution escapes",
+        "protocol": 1,
+        "type": "hello",
+        "version": "1.0.2"
+      },
+      "input_count": 60,
+      "model": "q6k",
+      "model_path": "models/package/model.gguf",
+      "model_sha256": "736c9092ee98fc5c8e14c3b5c0fefe63dd3e319e638ec23a2bcd659a285c83e7",
+      "model_size_bytes": 78221472,
+      "peak_rss_bytes": 206852096,
+      "process_exit_code": 0,
+      "results_file": "eval/results/plain-v1/q6k-results.jsonl",
+      "started_utc": "2026-12-20T23:55:43.168481+00:00",
+      "stderr_tail": "",
+      "validator_failure_counts": {
+        "NegationCountMismatch": 3,
+        "PlaceholderCountMismatch": 5
+      },
+      "validator_pass_count": 52,
+      "validator_pass_rate": 0.8666666666666667,
+      "wall_latency_ms": {
+        "count": 60,
+        "max": 466,
+        "median": 234.0,
+        "min": 65,
+        "p95": 434
+      }
+    },
+    "q8_0": {
+      "command": [
+        "target/release/spacenetmon-ai",
+        "--model-dir",
+        "/tmp/snm-ai14-eval-zg6g8_vy/q8_0-package",
+        "--threads",
+        "4",
+        "--idle-timeout-seconds",
+        "300"
+      ],
+      "completed_count": 60,
+      "elapsed_seconds": 12.587043851963244,
+      "engine_latency_ms": {
+        "count": 60,
+        "max": 443,
+        "median": 197.5,
+        "min": 54,
+        "p95": 346
+      },
+      "finished_utc": "2026-12-20T23:56:10.934272+00:00",
+      "helper_error_counts": {},
+      "helper_hello": {
+        "build_id": "d04015eba8a8adeb3ec485311b28001d9597f0a55abd1ca182b9814ec4e58a24|x86_64-unknown-linux-gnu",
+        "isolation": "linux-seccomp",
+        "isolation_detail": "seccomp-bpf returns EPERM for socket creation, socket operations, io_uring bypass paths, and cross-process socket/execution escapes",
+        "protocol": 1,
+        "type": "hello",
+        "version": "1.0.2"
+      },
+      "input_count": 60,
+      "model": "q8_0",
+      "model_path": "/tmp/snm-ai14-eval-zg6g8_vy/q8_0-package/model.gguf",
+      "model_sha256": "103a1599f67e3a8669aa330ce3ff616c52b14fb760ba1b680972e661b515b317",
+      "model_size_bytes": 81851552,
+      "peak_rss_bytes": 236023808,
+      "process_exit_code": 0,
+      "results_file": "eval/results/plain-v1/q8_0-results.jsonl",
+      "started_utc": "2026-12-20T23:55:58.346753+00:00",
+      "stderr_tail": "",
+      "validator_failure_counts": {
+        "NegationCountMismatch": 2,
+        "PlaceholderCountMismatch": 7
+      },
+      "validator_pass_count": 51,
+      "validator_pass_rate": 0.85,
+      "wall_latency_ms": {
+        "count": 60,
+        "max": 443,
+        "median": 198.0,
+        "min": 54,
+        "p95": 347
+      }
+    }
+  },
+  "network_access": "none; this harness only executes the local helper and never downloads model artifacts",
+  "prompt_version": "plain-v1",
+  "purpose": "AI14 FLAN-T5-small plain-v1 masked rewrite evaluation",
+  "schema_version": 1
+}

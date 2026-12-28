@@ -1102,6 +1102,197 @@ fn main_rules_include_anchor(rules: &str, anchor: &str) -> bool {
         .any(|line| line.trim_start().starts_with(&needle))
 }
 
+pub type EnforcementState = snm_core::PfEnforcementState;
+
+fn marked_main_anchor_reference_present(conf_text: &str, anchor: &str) -> bool {
+    let Some(begin) = conf_text.find(MAIN_BLOCK_BEGIN) else {
+        return false;
+    };
+    let Some(end_offset) = conf_text[begin..].find(MAIN_BLOCK_END) else {
+        return false;
+    };
+    let block = &conf_text[begin..begin + end_offset + MAIN_BLOCK_END.len()];
+    let anchor_line = format!("anchor \"{anchor}\"");
+    let load_line = format!(
+        "load anchor \"{anchor}\" from \"{}\"",
+        anchor_file_path(anchor)
+    );
+    block.lines().any(|line| line.trim() == anchor_line)
+        && block.lines().any(|line| line.trim() == load_line)
+}
+
+fn pf_info_enabled(pfctl_info_text: &str) -> Option<bool> {
+    for line in pfctl_info_text.lines() {
+        let lower = line.trim().to_ascii_lowercase();
+        let Some(value) = lower.strip_prefix("status:") else {
+            continue;
+        };
+        let value = value.trim_start();
+        if value.starts_with("enabled") {
+            return Some(true);
+        }
+        if value.starts_with("disabled") {
+            return Some(false);
+        }
+        return None;
+    }
+    None
+}
+
+/// Classify pf enforcement from successful read-only probes. The caller must
+/// treat a failure to read `/etc/pf.conf` or either `pfctl` command as
+/// `Unknown` rather than passing replacement text here: an empty successful
+/// anchor-rules response is meaningful evidence of an empty anchor. pf's
+/// enabled/disabled state is authoritative first because a disabled packet
+/// filter cannot enforce even a correctly linked non-empty anchor.
+pub fn pf_enforcement_state(
+    conf_text: &str,
+    pfctl_info_text: &str,
+    anchor_rules_text: &str,
+) -> EnforcementState {
+    match pf_info_enabled(pfctl_info_text) {
+        None => EnforcementState::Unknown,
+        Some(false) => EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::PfDisabled),
+        Some(true) => {
+            if !marked_main_anchor_reference_present(conf_text, MACOS_PF_ANCHOR) {
+                EnforcementState::NotEnforcing(
+                    snm_core::PfNotEnforcingReason::AnchorReferenceMissing,
+                )
+            } else if anchor_rules_text.lines().all(|line| line.trim().is_empty()) {
+                EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorEmpty)
+            } else {
+                EnforcementState::Enforcing
+            }
+        }
+    }
+}
+
+const PF_ANCHOR_REPAIR_MIN_INTERVAL_MS: u64 = 60_000;
+const PF_ANCHOR_REPAIR_WINDOW_MS: u64 = 60 * 60_000;
+const PF_ANCHOR_REPAIR_MAX_ATTEMPTS: u8 = 3;
+
+/// Bounded automatic-anchor-repair budget. Timestamps are caller-supplied
+/// monotonic milliseconds, and the rolling history is deliberately
+/// daemon-lifetime state rather than persisted data: a daemon restart starts a
+/// fresh hour. If an input clock ever moves backwards it is interpreted
+/// conservatively as no elapsed time and therefore cannot create extra repair
+/// attempts. Successful repairs still consume the budget; otherwise a repeating
+/// macOS update/restore flap could apply far more than three times in one hour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PfAnchorRepairRateLimit {
+    attempts_unix_ms: [u64; PF_ANCHOR_REPAIR_MAX_ATTEMPTS as usize],
+    attempts_len: u8,
+    last_attempt_unix_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PfAnchorRepairDecision {
+    NotRequired,
+    Apply,
+    Wait,
+    Exhausted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PfAnchorRepairPlan {
+    pub decision: PfAnchorRepairDecision,
+    pub rate_limit: PfAnchorRepairRateLimit,
+    pub exhausted: bool,
+}
+
+fn normalized_repair_rate_limit(
+    mut limit: PfAnchorRepairRateLimit,
+    now_unix_ms: u64,
+) -> PfAnchorRepairRateLimit {
+    let mut kept = [0_u64; PF_ANCHOR_REPAIR_MAX_ATTEMPTS as usize];
+    let mut kept_len = 0_u8;
+    for timestamp in limit
+        .attempts_unix_ms
+        .iter()
+        .take(limit.attempts_len as usize)
+    {
+        if now_unix_ms.saturating_sub(*timestamp) < PF_ANCHOR_REPAIR_WINDOW_MS {
+            kept[kept_len as usize] = *timestamp;
+            kept_len = kept_len.saturating_add(1);
+        }
+    }
+    limit.attempts_unix_ms = kept;
+    limit.attempts_len = kept_len;
+    if kept_len == 0 {
+        limit.last_attempt_unix_ms = None;
+    }
+    limit
+}
+
+/// Decide whether one missing-anchor observation may trigger the existing
+/// apply path. The functional input/output shape keeps the policy testable on
+/// every platform; callers replace their state with the returned limiter only
+/// after using the decision. Reaching the third attempt is reported as
+/// exhausted immediately, but the final UI state remains authoritative because
+/// the daemon reprobes after that apply: a successful repair reports Enforcing.
+/// Enforcing only suppresses further work; it never erases already consumed
+/// rolling repair attempts.
+pub fn pf_anchor_repair_decision(
+    state: EnforcementState,
+    now_unix_ms: u64,
+    rate_limit: PfAnchorRepairRateLimit,
+) -> PfAnchorRepairPlan {
+    let mut rate_limit = normalized_repair_rate_limit(rate_limit, now_unix_ms);
+    if state == EnforcementState::Enforcing {
+        return PfAnchorRepairPlan {
+            decision: PfAnchorRepairDecision::NotRequired,
+            rate_limit,
+            exhausted: rate_limit.attempts_len >= PF_ANCHOR_REPAIR_MAX_ATTEMPTS,
+        };
+    }
+
+    let exhausted = rate_limit.attempts_len >= PF_ANCHOR_REPAIR_MAX_ATTEMPTS;
+    if state
+        != EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing)
+    {
+        return PfAnchorRepairPlan {
+            decision: PfAnchorRepairDecision::NotRequired,
+            rate_limit,
+            exhausted,
+        };
+    }
+    if exhausted {
+        return PfAnchorRepairPlan {
+            decision: PfAnchorRepairDecision::Exhausted,
+            rate_limit,
+            exhausted: true,
+        };
+    }
+    if rate_limit
+        .last_attempt_unix_ms
+        .is_some_and(|last| now_unix_ms.saturating_sub(last) < PF_ANCHOR_REPAIR_MIN_INTERVAL_MS)
+    {
+        return PfAnchorRepairPlan {
+            decision: PfAnchorRepairDecision::Wait,
+            rate_limit,
+            exhausted: false,
+        };
+    }
+
+    let insert_at = rate_limit.attempts_len as usize;
+    if insert_at >= PF_ANCHOR_REPAIR_MAX_ATTEMPTS as usize {
+        return PfAnchorRepairPlan {
+            decision: PfAnchorRepairDecision::Exhausted,
+            rate_limit,
+            exhausted: true,
+        };
+    }
+    rate_limit.attempts_unix_ms[insert_at] = now_unix_ms;
+    rate_limit.attempts_len = rate_limit.attempts_len.saturating_add(1);
+    rate_limit.last_attempt_unix_ms = Some(now_unix_ms);
+    let exhausted = rate_limit.attempts_len >= PF_ANCHOR_REPAIR_MAX_ATTEMPTS;
+    PfAnchorRepairPlan {
+        decision: PfAnchorRepairDecision::Apply,
+        rate_limit,
+        exhausted,
+    }
+}
+
 fn pf_is_enabled() -> bool {
     run_pfctl(&["-s", "info"])
         .map(|info| {
@@ -1121,6 +1312,20 @@ fn write_owned_anchor_file(anchor: &str, rules: &str) -> Result<String, String> 
 }
 
 impl MacosPfFirewall {
+    /// Read-only runtime enforcement probe used by the daemon maintenance
+    /// tick. Any read/command failure is deliberately Unknown rather than an
+    /// empty-anchor or missing-reference claim.
+    pub fn enforcement_state(&self) -> EnforcementState {
+        let (Ok(conf_text), Ok(info_text), Ok(anchor_rules_text)) = (
+            std::fs::read_to_string(PF_CONF_PATH),
+            run_pfctl(&["-s", "info"]),
+            run_pfctl(&["-a", &self.anchor, "-s", "rules"]),
+        ) else {
+            return EnforcementState::Unknown;
+        };
+        pf_enforcement_state(&conf_text, &info_text, &anchor_rules_text)
+    }
+
     /// Install or refresh the owned anchor. The main pf.conf receives only a
     /// clearly marked two-line reference block; all filtering rules stay in
     /// the project-owned anchor file. pf is enabled only when enforcement was
@@ -1751,6 +1956,136 @@ mod tests {
         assert!(removed.contains("scrub-anchor"));
     }
 
+    fn pf_conf_with_anchor_reference() -> String {
+        format!(
+            "scrub-anchor \"com.apple/*\"\n{}\n",
+            owned_main_block(MACOS_PF_ANCHOR)
+        )
+    }
+
+    #[test]
+    fn pf_enforcement_state_classifies_owner_fixtures() {
+        let conf = pf_conf_with_anchor_reference();
+        let enabled_info = "Status: Enabled for 0 days 00:01:02            Debug: Urgent\n";
+        let disabled_info = "Status: Disabled for 0 days 00:01:02           Debug: Urgent\n";
+        let anchor_rules = "pass quick on lo0 all\nblock drop out quick proto tcp from self to 192.0.2.10 port 443\n";
+
+        assert_eq!(
+            pf_enforcement_state(&conf, enabled_info, anchor_rules),
+            EnforcementState::Enforcing
+        );
+        assert_eq!(
+            pf_enforcement_state(&conf, disabled_info, anchor_rules),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::PfDisabled)
+        );
+        assert_eq!(
+            pf_enforcement_state(&conf, enabled_info, ""),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorEmpty)
+        );
+        assert_eq!(
+            pf_enforcement_state(&conf, enabled_info, " \n\t\n"),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorEmpty)
+        );
+        assert_eq!(
+            pf_enforcement_state(
+                "scrub-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\n",
+                enabled_info,
+                anchor_rules,
+            ),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing)
+        );
+        assert_eq!(
+            pf_enforcement_state(&conf, "", anchor_rules),
+            EnforcementState::Unknown
+        );
+        assert_eq!(
+            pf_enforcement_state(&conf, "State: Enabled\n", anchor_rules),
+            EnforcementState::Unknown
+        );
+    }
+
+    #[test]
+    fn pf_enforcement_state_requires_the_complete_marked_reference_block() {
+        let enabled_info = "Status: Enabled for 0 days 00:01:02\n";
+        let anchor_rules = "pass quick on lo0 all\n";
+        let unmarked = format!(
+            "anchor \"{MACOS_PF_ANCHOR}\"\nload anchor \"{MACOS_PF_ANCHOR}\" from \"/etc/pf.anchors/{MACOS_PF_ANCHOR}.conf\"\n"
+        );
+        assert_eq!(
+            pf_enforcement_state(&unmarked, enabled_info, anchor_rules),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing)
+        );
+
+        let broken_load_line =
+            format!("{MAIN_BLOCK_BEGIN}\nanchor \"{MACOS_PF_ANCHOR}\"\n{MAIN_BLOCK_END}\n");
+        assert_eq!(
+            pf_enforcement_state(&broken_load_line, enabled_info, anchor_rules),
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing)
+        );
+    }
+
+    #[test]
+    fn pf_anchor_repair_rate_limit_enforces_minute_hourly_and_reset_boundaries() {
+        let missing =
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing);
+        let start = 1_000_000_u64;
+        let first = pf_anchor_repair_decision(missing, start, PfAnchorRepairRateLimit::default());
+        assert_eq!(first.decision, PfAnchorRepairDecision::Apply);
+        assert!(!first.exhausted);
+
+        let too_soon = pf_anchor_repair_decision(missing, start + 59_999, first.rate_limit);
+        assert_eq!(too_soon.decision, PfAnchorRepairDecision::Wait);
+        let second = pf_anchor_repair_decision(missing, start + 60_000, first.rate_limit);
+        assert_eq!(second.decision, PfAnchorRepairDecision::Apply);
+        assert!(!second.exhausted);
+        let third = pf_anchor_repair_decision(missing, start + 120_000, second.rate_limit);
+        assert_eq!(third.decision, PfAnchorRepairDecision::Apply);
+        assert!(third.exhausted);
+
+        let exhausted = pf_anchor_repair_decision(missing, start + 180_000, third.rate_limit);
+        assert_eq!(exhausted.decision, PfAnchorRepairDecision::Exhausted);
+        assert!(exhausted.exhausted);
+
+        // Exactly one hour later the oldest attempt expires, but the two newer
+        // attempts still count: this is a rolling three-per-hour budget rather
+        // than a fixed clock window that could be reset early.
+        let oldest_expired = pf_anchor_repair_decision(
+            missing,
+            start + PF_ANCHOR_REPAIR_WINDOW_MS,
+            third.rate_limit,
+        );
+        assert_eq!(oldest_expired.decision, PfAnchorRepairDecision::Apply);
+        assert!(oldest_expired.exhausted);
+
+        let all_expired = pf_anchor_repair_decision(
+            missing,
+            start + PF_ANCHOR_REPAIR_WINDOW_MS + 120_000,
+            third.rate_limit,
+        );
+        assert_eq!(all_expired.decision, PfAnchorRepairDecision::Apply);
+        assert!(!all_expired.exhausted);
+
+        let repaired = pf_anchor_repair_decision(
+            EnforcementState::Enforcing,
+            start + 180_000,
+            third.rate_limit,
+        );
+        assert_eq!(repaired.decision, PfAnchorRepairDecision::NotRequired);
+        // Success does not refund attempts: three successful repairs in a
+        // rolling hour are still three automatic applications.
+        assert_eq!(repaired.rate_limit, third.rate_limit);
+    }
+
+    #[test]
+    fn pf_anchor_repair_rate_limit_treats_clock_rewind_conservatively() {
+        let missing =
+            EnforcementState::NotEnforcing(snm_core::PfNotEnforcingReason::AnchorReferenceMissing);
+        let first = pf_anchor_repair_decision(missing, 100_000, PfAnchorRepairRateLimit::default());
+        assert_eq!(first.decision, PfAnchorRepairDecision::Apply);
+        let rewound = pf_anchor_repair_decision(missing, 50_000, first.rate_limit);
+        assert_eq!(rewound.decision, PfAnchorRepairDecision::Wait);
+    }
+
     #[test]
     fn renders_macos_rules_and_rejects_application_scope() {
         let mut rule = FirewallRule {
@@ -1764,7 +2099,7 @@ mod tests {
             ..Default::default()
         };
         let text = render_pf_anchor(
-            &[rule.clone()],
+            std::slice::from_ref(&rule),
             FirewallInputPolicy::Drop,
             &[],
             FirewallMode::SilentDeny,

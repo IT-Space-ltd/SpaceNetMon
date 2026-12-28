@@ -1,3 +1,0 @@
-target/release/spacenetmon 47903608
-target/release/spacenetmond 6565720
-target/release/examples/filter_benchmark 664640

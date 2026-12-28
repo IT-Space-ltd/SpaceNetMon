@@ -1,0 +1,121 @@
+port	protocols	purpose	cleartext	usually_internal	note	source_type	source_ref
+20	tcp	file-sharing	true	false	FTP data connections carry file and directory data without encryption; active mode uses TCP port 20.	official-doc	https://www.rfc-editor.org/rfc/rfc959
+21	tcp	file-sharing	true	false	FTP control connections carry commands and replies without transport encryption by default.	official-doc	https://www.rfc-editor.org/rfc/rfc959
+22	tcp	remote-access	false	false	SSH provides encrypted remote terminal and forwarding services over TCP.	official-doc	https://www.rfc-editor.org/rfc/rfc4253
+23	tcp	remote-access	true	false	Telnet carries terminal traffic, including credentials when used, without encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc854
+25	tcp	mail	true	false	SMTP mail relay starts as a cleartext protocol unless TLS is negotiated or required.	official-doc	https://www.rfc-editor.org/rfc/rfc5321
+43	tcp	network-infrastructure	true	false	WHOIS provides cleartext query and response access to registration directory data.	official-doc	https://www.rfc-editor.org/rfc/rfc3912
+49	tcp	directory-auth	false	true	TACACS+ carries authentication, authorization, and accounting with shared-key payload protection.	official-doc	https://www.rfc-editor.org/rfc/rfc8907
+53	tcp+udp	dns	true	false	DNS queries and responses use cleartext UDP or TCP transport on this port.	official-doc	https://www.rfc-editor.org/rfc/rfc1035
+67	udp	network-infrastructure	true	true	DHCP server messages use cleartext UDP broadcasts or unicast inside a local network.	official-doc	https://www.rfc-editor.org/rfc/rfc2131
+68	udp	network-infrastructure	true	true	DHCP client messages use cleartext UDP broadcasts or unicast inside a local network.	official-doc	https://www.rfc-editor.org/rfc/rfc2131
+69	udp	file-sharing	true	true	TFTP transfers files over UDP without authentication or transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc1350
+80	tcp	web	true	false	HTTP web requests and responses are cleartext unless carried through a separate encrypted tunnel.	official-doc	https://www.rfc-editor.org/rfc/rfc9110
+88	tcp+udp	directory-auth	false	true	Kerberos authentication exchanges use cryptographic protection over TCP or UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc4120
+110	tcp	mail	true	false	POP3 mail retrieval starts as cleartext unless TLS is negotiated or required.	official-doc	https://www.rfc-editor.org/rfc/rfc1939
+111	tcp+udp	network-infrastructure	true	true	ONC RPC portmapper registrations and lookups use cleartext TCP or UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc5531
+119	tcp	messaging	true	false	NNTP article transfer starts as cleartext unless TLS protection is negotiated.	official-doc	https://www.rfc-editor.org/rfc/rfc3977
+123	udp	network-infrastructure	true	false	NTP exchanges time synchronization packets over UDP without transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc5905
+135	tcp+udp	network-infrastructure	true	true	Microsoft RPC endpoint mapper traffic locates RPC services; privacy depends on the RPC authentication level.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+137	udp	network-infrastructure	true	true	NetBIOS name service datagrams resolve and register names on a local network.	official-doc	https://www.rfc-editor.org/rfc/rfc1002
+138	udp	network-infrastructure	true	true	NetBIOS datagram service carries connectionless messages on a local network.	official-doc	https://www.rfc-editor.org/rfc/rfc1002
+139	tcp	file-sharing	true	true	NetBIOS session service carries session traffic historically used by SMB file sharing.	official-doc	https://www.rfc-editor.org/rfc/rfc1002
+143	tcp	mail	true	false	IMAP mailbox access starts as cleartext unless TLS is negotiated or required.	official-doc	https://www.rfc-editor.org/rfc/rfc9051
+161	udp	network-management	true	true	SNMP managers and agents exchange device-management messages; privacy depends on SNMP version.	official-doc	https://www.rfc-editor.org/rfc/rfc3416
+162	udp	network-management	true	true	SNMP notifications are sent to trap receivers; privacy depends on the SNMP version.	official-doc	https://www.rfc-editor.org/rfc/rfc3416
+179	tcp	network-infrastructure	true	false	BGP routers exchange routing protocol messages over TCP without inherent payload encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc4271
+389	tcp+udp	directory-auth	true	true	LDAP directory access starts as cleartext unless StartTLS or another protection is used.	official-doc	https://www.rfc-editor.org/rfc/rfc4511
+427	tcp+udp	network-infrastructure	true	true	Service Location Protocol discovers network services using TCP or UDP without encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc2608
+443	tcp+udp	web	false	false	HTTPS uses TLS on TCP, while HTTP/3 uses encrypted QUIC transport on UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc9114
+445	tcp	file-sharing	true	true	SMB file and printer sharing uses this port; encryption is negotiated only in supported configurations.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+464	tcp+udp	directory-auth	false	true	Kerberos password-change traffic uses the Kerberos cryptographic protocol over TCP or UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc3244
+465	tcp	mail	false	false	Implicit-TLS message submission starts with an encrypted TLS connection.	official-doc	https://www.rfc-editor.org/rfc/rfc8314
+500	udp	vpn	false	false	IKE negotiates authenticated IPsec security associations over UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc7296
+514	udp	network-management	true	true	Traditional UDP syslog carries log messages without transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc5426
+515	tcp	printing	true	true	The line printer daemon protocol submits print jobs over TCP without encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc1179
+546	udp	network-infrastructure	true	true	DHCPv6 clients use cleartext UDP messages on local network links.	official-doc	https://www.rfc-editor.org/rfc/rfc8415
+547	udp	network-infrastructure	true	true	DHCPv6 servers and relays use cleartext UDP messages on local network links.	official-doc	https://www.rfc-editor.org/rfc/rfc8415
+554	tcp+udp	voice-video	true	false	RTSP controls streaming media sessions over TCP or UDP without inherent transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc7826
+587	tcp	mail	true	false	Mail submission starts as cleartext SMTP and normally upgrades with STARTTLS when configured.	official-doc	https://www.rfc-editor.org/rfc/rfc6409
+631	tcp	printing	true	true	IPP printing uses HTTP-based requests; TLS is optional unless explicitly configured.	official-doc	https://www.rfc-editor.org/rfc/rfc8011
+636	tcp	directory-auth	false	true	LDAP over TLS starts with an encrypted transport connection to the directory service.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+853	tcp+udp	dns	false	false	DNS over TLS uses TCP and DNS over QUIC uses UDP; both provide encrypted DNS transport.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+873	tcp	file-sharing	true	false	The rsync daemon protocol transfers file data over TCP without inherent transport encryption.	official-doc	https://download.samba.org/pub/rsync/generated-files/rsync.1.html
+989	tcp	file-sharing	false	false	Implicit FTPS data connections use TLS protection from the start of the connection.	official-doc	https://www.rfc-editor.org/rfc/rfc4217
+990	tcp	file-sharing	false	false	Implicit FTPS control connections use TLS protection from the start of the connection.	official-doc	https://www.rfc-editor.org/rfc/rfc4217
+993	tcp	mail	false	false	IMAP over TLS starts with an encrypted transport connection.	official-doc	https://www.rfc-editor.org/rfc/rfc8314
+995	tcp	mail	false	false	POP3 over TLS starts with an encrypted transport connection.	official-doc	https://www.rfc-editor.org/rfc/rfc8314
+1080	tcp	proxy	true	false	SOCKS version 5 relays TCP and UDP traffic but does not itself encrypt application data.	official-doc	https://www.rfc-editor.org/rfc/rfc1928
+1194	tcp+udp	vpn	false	false	OpenVPN uses encrypted tunnels over UDP by default and can also operate over TCP.	official-doc	https://build.openvpn.net/man/openvpn-2.6/openvpn.8.html
+1433	tcp	database	true	true	Microsoft SQL Server listens for database client connections here; encryption is configurable.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+1434	udp	database	true	true	SQL Server Browser answers instance-resolution requests over UDP without transport encryption.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+1521	tcp	database	true	true	Oracle Net Listener commonly receives database client connections here; encryption is configurable.	official-doc	https://docs.oracle.com/en/database/oracle/oracle-database/23/netag/
+1701	udp	vpn	true	false	L2TP tunnels traffic over UDP but the L2TP protocol itself does not provide encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc2661
+1723	tcp	vpn	true	false	PPTP control connections use TCP; data encryption depends on the separate MPPE mechanism.	official-doc	https://www.rfc-editor.org/rfc/rfc2637
+1812	udp	directory-auth	true	true	RADIUS authentication packets are not encrypted as a whole; selected fields are obfuscated.	official-doc	https://www.rfc-editor.org/rfc/rfc2865
+1813	udp	directory-auth	true	true	RADIUS accounting packets are not encrypted as a whole; selected fields are obfuscated.	official-doc	https://www.rfc-editor.org/rfc/rfc2866
+1883	tcp	iot	true	false	MQTT client connections use this port without transport encryption unless TLS is configured.	official-doc	https://mqtt.org/mqtt-specification/
+1900	udp	network-infrastructure	true	true	SSDP discovery messages use UDP multicast or unicast on local networks without encryption.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+2049	tcp+udp	file-sharing	true	true	NFS file-sharing traffic uses this port; privacy depends on RPC security configuration.	official-doc	https://www.rfc-editor.org/rfc/rfc7530
+2375	tcp	application-service	true	true	The unencrypted Docker HTTP API listens on this port when plain TCP access is configured.	official-doc	https://docs.docker.com/engine/security/protect-access/
+2376	tcp	application-service	false	true	The Docker HTTP API uses TLS on this port when TLS-protected remote access is configured.	official-doc	https://docs.docker.com/engine/security/protect-access/
+2379	tcp	application-service	true	true	etcd client traffic uses this port; TLS is enabled only when configured.	official-doc	https://etcd.io/docs/v3.6/op-guide/configuration/
+2380	tcp	application-service	true	true	etcd peer traffic uses this port; TLS is enabled only when configured.	official-doc	https://etcd.io/docs/v3.6/op-guide/configuration/
+3128	tcp	proxy	true	false	Squid commonly listens here for HTTP proxy requests; the proxy protocol adds no encryption.	official-doc	https://www.squid-cache.org/Doc/config/http_port/
+3260	tcp	file-sharing	true	true	iSCSI block-storage sessions use TCP; cryptographic protection requires separate configuration.	official-doc	https://www.rfc-editor.org/rfc/rfc7143
+3268	tcp	directory-auth	true	true	Microsoft Active Directory Global Catalog LDAP uses cleartext unless TLS protection is used.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+3269	tcp	directory-auth	false	true	Microsoft Active Directory Global Catalog LDAP over TLS uses an encrypted connection.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+3306	tcp	database	true	true	MySQL client connections use TCP here; TLS is supported but not inherently required.	official-doc	https://dev.mysql.com/doc/mysql-port-reference/en/mysql-port-reference-tables.html
+3389	tcp+udp	remote-access	false	true	Remote Desktop Protocol sessions use encryption when negotiating remote desktop access.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+3478	tcp+udp	voice-video	true	false	STUN and TURN messages support NAT traversal and relay; UDP transport itself is cleartext.	official-doc	https://www.rfc-editor.org/rfc/rfc8656
+3702	udp	network-infrastructure	true	true	WS-Discovery uses UDP multicast or unicast SOAP messages to discover local network services.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+4222	tcp	messaging	true	false	NATS client connections use this port; TLS is enabled only when configured.	official-doc	https://docs.nats.io/running-a-nats-service/configuration
+4369	tcp	messaging	true	true	epmd maps Erlang node names to ports for clustered Erlang and RabbitMQ systems.	official-doc	https://www.rabbitmq.com/docs/networking
+4500	udp	vpn	false	false	IPsec NAT traversal carries IKE and encapsulated security payload traffic over UDP.	official-doc	https://www.rfc-editor.org/rfc/rfc3948
+4789	udp	network-infrastructure	true	true	VXLAN encapsulates Ethernet frames in UDP without inherent payload encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc7348
+5060	tcp+udp	voice-video	true	false	SIP signaling on this port is cleartext unless a separate security mechanism is used.	official-doc	https://www.rfc-editor.org/rfc/rfc3261
+5061	tcp	voice-video	false	false	SIP over TLS uses an encrypted TCP transport connection for signaling.	official-doc	https://www.rfc-editor.org/rfc/rfc3261
+5222	tcp	messaging	true	false	XMPP client connections often start cleartext before negotiating STARTTLS.	official-doc	https://www.rfc-editor.org/rfc/rfc6120
+5269	tcp	messaging	true	false	XMPP server-to-server connections often start cleartext before negotiating STARTTLS.	official-doc	https://www.rfc-editor.org/rfc/rfc6120
+5353	udp	network-infrastructure	true	true	Multicast DNS resolves local-network names over UDP without transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc6762
+5355	udp	network-infrastructure	true	true	LLMNR resolves local-link names over UDP without transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc4795
+5432	tcp	database	true	true	PostgreSQL client connections use TCP here; TLS is negotiated only when configured.	official-doc	https://www.postgresql.org/docs/current/libpq-ssl.html
+5671	tcp	messaging	false	false	AMQP over TLS uses an encrypted transport connection on this registered port.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+5672	tcp	messaging	true	false	AMQP messaging uses this port without transport encryption unless TLS is configured.	official-doc	https://www.rabbitmq.com/docs/networking
+5900	tcp	remote-access	true	true	The RFB protocol used by VNC does not itself require transport encryption.	official-doc	https://www.rfc-editor.org/rfc/rfc6143
+5984	tcp	database	true	true	CouchDB HTTP API traffic uses this port; TLS is enabled only when configured.	official-doc	https://docs.couchdb.org/en/stable/config/http.html
+5985	tcp	network-management	true	true	WS-Management over HTTP uses cleartext transport on this port.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+5986	tcp	network-management	false	true	WS-Management over HTTPS uses TLS transport on this port.	official-doc	https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements
+6379	tcp	database	true	true	Redis uses this port for plaintext TCP unless a separate TLS listener is configured.	official-doc	https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/
+6443	tcp	application-service	false	true	The Kubernetes API server receives HTTPS API traffic on this port.	official-doc	https://kubernetes.io/docs/reference/networking/ports-and-protocols/
+6667	tcp	messaging	true	false	IRC client connections traditionally use cleartext TCP on this port.	official-doc	https://www.rfc-editor.org/rfc/rfc1459
+6697	tcp	messaging	false	false	IRC over TLS uses an encrypted transport connection on this assigned port.	official-doc	https://www.rfc-editor.org/rfc/rfc7194
+6881	tcp+udp	file-sharing	true	false	BitTorrent peer traffic commonly begins on this port; encryption is optional and separate.	official-doc	https://www.bittorrent.org/beps/bep_0003.html
+7687	tcp	database	true	true	Neo4j Bolt database connections use this port; TLS is enabled only when configured.	official-doc	https://neo4j.com/docs/operations-manual/current/configuration/ports/
+7946	tcp+udp	application-service	true	true	Serf cluster gossip uses TCP and UDP; encryption is enabled only when a key is configured.	official-doc	https://developer.hashicorp.com/serf/docs/agent/options
+8080	tcp	web	true	false	HTTP alternate port traffic is cleartext unless an application separately provides TLS.	official-doc	https://www.rfc-editor.org/rfc/rfc9110
+8091	tcp	database	true	true	Couchbase administration and client traffic commonly uses this port without inherent TLS.	official-doc	https://docs.couchbase.com/server/current/install/install-ports.html
+8200	tcp	application-service	false	true	Vault API traffic uses this port; TCP listeners accept TLS connections by default.	official-doc	https://developer.hashicorp.com/vault/docs/configuration/listener/tcp
+8443	tcp	web	false	false	This alternate HTTPS port carries HTTP over TLS for services that use it.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+8500	tcp	application-service	true	true	Consul HTTP API traffic uses this port; TLS is enabled only when configured.	official-doc	https://developer.hashicorp.com/consul/docs/agent/config/config-files
+8883	tcp	iot	false	false	MQTT over TLS uses an encrypted transport connection on this port.	official-doc	https://mqtt.org/mqtt-specification/
+9042	tcp	database	true	true	Cassandra native transport client connections use this port; TLS is configurable.	official-doc	https://cassandra.apache.org/doc/latest/cassandra/configuration/cass_yaml_file.html
+9090	tcp	monitoring	true	true	Prometheus serves its HTTP interface on this port unless configured otherwise.	official-doc	https://prometheus.io/docs/prometheus/latest/configuration/configuration/
+9092	tcp	messaging	true	true	Kafka broker client connections use this port; plaintext and TLS listeners are configurable.	official-doc	https://kafka.apache.org/documentation/#security
+9100	tcp	printing	true	true	PDL print data is sent to network printers over TCP without inherent encryption.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+9101	tcp	backup	true	true	Bacula director communication uses this port; transport encryption depends on configuration.	official-doc	https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+9200	tcp	application-service	false	true	Elasticsearch HTTP REST traffic uses this port; automatic security setup enables TLS by default.	official-doc	https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings
+9300	tcp	application-service	false	true	Elasticsearch transport-layer node traffic uses this port; automatic security setup enables TLS.	official-doc	https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings
+9418	tcp	application-service	true	false	The Git daemon protocol transfers repository data over TCP without transport encryption.	official-doc	https://git-scm.com/book/en/v2/Git-on-the-Server-The-Protocols
+9440	tcp	database	false	true	ClickHouse native TCP traffic uses TLS on this port when the TLS listener is enabled.	official-doc	https://clickhouse.com/docs/en/interfaces/tcp
+10050	tcp	monitoring	true	true	Zabbix agents commonly listen on this port; encryption depends on agent configuration.	official-doc	https://www.zabbix.com/documentation/current/en/manual/concepts/agent
+10051	tcp	monitoring	true	true	Zabbix servers and proxies receive trapper data on this port; encryption is configurable.	official-doc	https://www.zabbix.com/documentation/current/en/manual/concepts/server
+11211	tcp	application-service	true	true	memcached client traffic uses this port without inherent transport encryption.	official-doc	https://docs.memcached.org/protocols/basic/
+15672	tcp	application-service	true	true	The RabbitMQ management HTTP interface uses this port unless TLS is configured.	official-doc	https://www.rabbitmq.com/docs/management
+22000	tcp+udp	file-sharing	false	false	Syncthing device connections use encrypted TLS transport over TCP or QUIC UDP.	official-doc	https://docs.syncthing.net/users/firewall.html
+25672	tcp	messaging	true	true	RabbitMQ inter-node and CLI distribution traffic uses this TCP port.	official-doc	https://www.rabbitmq.com/docs/networking
+26257	tcp	database	false	true	CockroachDB SQL and node traffic uses this port; the default certificate mode uses TLS encryption.	official-doc	https://www.cockroachlabs.com/docs/stable/cockroach-start
+27017	tcp	database	true	true	MongoDB client connections use this port; TLS is enabled only when configured.	official-doc	https://www.mongodb.com/docs/manual/reference/default-mongodb-port/
+33060	tcp	database	true	true	MySQL X Protocol client connections use this port; TLS is supported but not inherently required.	official-doc	https://dev.mysql.com/doc/mysql-port-reference/en/mysql-port-reference-tables.html
+41641	udp	vpn	false	false	Tailscale WireGuard-based device traffic uses encrypted UDP transport on this port.	official-doc	https://tailscale.com/kb/1082/firewall-ports
+51820	udp	vpn	false	false	WireGuard transports encrypted tunnel packets over UDP on this commonly documented port.	official-doc	https://www.wireguard.com/protocol/

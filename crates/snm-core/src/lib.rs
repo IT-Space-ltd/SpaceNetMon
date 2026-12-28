@@ -59,6 +59,10 @@ pub struct DaemonStatus {
     pub dns: CapabilityStatus,
     pub firewall: CapabilityStatus,
     pub pid: u32,
+    /// macOS startup self-check result for the root-launched daemon binary.
+    /// It is additive and serde-defaulted so older/newer peers remain compatible.
+    #[serde(default)]
+    pub install_path_insecure: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -583,6 +587,35 @@ pub fn default_prompt_timeout_seconds() -> u32 {
     30
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PfNotEnforcingReason {
+    AnchorReferenceMissing,
+    PfDisabled,
+    AnchorEmpty,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PfEnforcementState {
+    Enforcing,
+    NotEnforcing(PfNotEnforcingReason),
+    #[default]
+    Unknown,
+}
+
+/// Runtime macOS pf enforcement evidence checked by the privileged daemon.
+/// `repair_exhausted` distinguishes a missing anchor reference that is still
+/// inside the bounded automatic-repair budget from one whose three hourly
+/// repair attempts have already been used.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct PfEnforcementStatus {
+    #[serde(default)]
+    pub state: PfEnforcementState,
+    #[serde(default)]
+    pub repair_exhausted: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FirewallDaemonStatus {
     pub enabled: bool,
@@ -684,6 +717,16 @@ pub struct FirewallDaemonStatus {
     #[serde(default)]
     pub forwarded_device_rule_events: Vec<String>,
     pub last_error: String,
+    /// macOS startup self-check result for the root-launched daemon binary.
+    /// The daemon deliberately keeps running when this is true so protection
+    /// is not silently removed; the desktop warning text explains the risk.
+    #[serde(default)]
+    pub install_path_insecure: bool,
+    /// macOS pf enforcement self-check evidence. `None` means the check is
+    /// not applicable to this backend or the firewall is disabled; it is
+    /// additive and serde-defaulted so mixed-version peers remain compatible.
+    #[serde(default)]
+    pub pf_enforcement: Option<PfEnforcementStatus>,
     #[serde(default)]
     pub warnings: Vec<String>,
     /// Read-only host firewall rules outside the project-owned table. This is
@@ -1365,6 +1408,10 @@ impl ForwardingZone {
 
 pub const MAX_FORWARDED_DEVICE_RULES: usize = 256;
 pub const MAX_FORWARDED_DEVICE_IPS: usize = 16;
+pub const MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES: usize = 100;
+pub const MAX_DNS_QUERY_LOG_ENTRIES: usize = 500;
+pub const MAX_NETWORK_INVENTORY_DEVICES: usize = 512;
+pub const MAX_TLS_INSPECTION_SCOPE_ENTRIES: usize = 256;
 
 fn default_forwarded_device_group() -> String {
     "Devices".into()
@@ -3485,8 +3532,10 @@ impl Default for TlsInspectionConfig {
 
 impl TlsInspectionConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.scope.len() > 256 {
-            return Err("at most 256 TLS inspection scope entries are supported".into());
+        if self.scope.len() > MAX_TLS_INSPECTION_SCOPE_ENTRIES {
+            return Err(format!(
+                "at most {MAX_TLS_INSPECTION_SCOPE_ENTRIES} TLS inspection scope entries are supported"
+            ));
         }
         let mut ids = std::collections::BTreeSet::new();
         for entry in &self.scope {
@@ -4796,6 +4845,82 @@ mod tests {
             ..Default::default()
         };
         assert!(byte_oversized_domains.validate().is_err());
+    }
+
+    #[test]
+    fn install_path_insecure_status_fields_are_additive_and_serde_defaulted() {
+        let mut value = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("install_path_insecure");
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(value).unwrap();
+        assert!(!decoded.install_path_insecure);
+
+        let mut forward_compatible =
+            serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        forward_compatible["future_additive_field"] = serde_json::Value::Bool(true);
+        assert!(
+            serde_json::from_value::<crate::FirewallDaemonStatus>(forward_compatible).is_ok(),
+            "unknown additive status fields must remain ignorable"
+        );
+
+        let mut flagged = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        flagged["install_path_insecure"] = serde_json::Value::Bool(true);
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(flagged).unwrap();
+        assert!(decoded.install_path_insecure);
+
+        let mut daemon_status_without_field = serde_json::json!({
+            "protocol_version": crate::IPC_PROTOCOL_VERSION,
+            "daemon_version": "test",
+            "started_unix_ms": 1,
+            "uptime_seconds": 2,
+            "protection": "Enabled",
+            "dns": {"name": "dns", "state": "Enabled", "detail": ""},
+            "firewall": {"name": "firewall", "state": "Enabled", "detail": ""},
+            "pid": 123
+        });
+        let decoded: crate::DaemonStatus =
+            serde_json::from_value(daemon_status_without_field.clone()).unwrap();
+        assert!(!decoded.install_path_insecure);
+        daemon_status_without_field["install_path_insecure"] = serde_json::Value::Bool(true);
+        daemon_status_without_field["future_additive_field"] = serde_json::Value::Bool(true);
+        let decoded: crate::DaemonStatus =
+            serde_json::from_value(daemon_status_without_field).unwrap();
+        assert!(decoded.install_path_insecure);
+    }
+
+    #[test]
+    fn pf_enforcement_status_is_additive_serde_defaulted_and_versioned() {
+        let mut value = serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        value.as_object_mut().unwrap().remove("pf_enforcement");
+        let decoded: crate::FirewallDaemonStatus = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.pf_enforcement, None);
+
+        let mut forward_compatible =
+            serde_json::to_value(crate::FirewallDaemonStatus::default()).unwrap();
+        forward_compatible["pf_enforcement"] = serde_json::json!({
+            "state": {"not_enforcing": "anchor_reference_missing"},
+            "repair_exhausted": true,
+            "future_additive_field": true
+        });
+        forward_compatible["future_additive_field"] = serde_json::Value::Bool(true);
+        let decoded: crate::FirewallDaemonStatus =
+            serde_json::from_value(forward_compatible).unwrap();
+        assert_eq!(
+            decoded.pf_enforcement,
+            Some(crate::PfEnforcementStatus {
+                state: crate::PfEnforcementState::NotEnforcing(
+                    crate::PfNotEnforcingReason::AnchorReferenceMissing
+                ),
+                repair_exhausted: true,
+            })
+        );
+
+        let minimal_state = serde_json::json!({"state": "enforcing"});
+        let decoded: crate::PfEnforcementStatus = serde_json::from_value(minimal_state).unwrap();
+        assert_eq!(decoded.state, crate::PfEnforcementState::Enforcing);
+        assert!(!decoded.repair_exhausted);
     }
 
     #[test]

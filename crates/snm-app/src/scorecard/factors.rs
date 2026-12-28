@@ -198,6 +198,15 @@ fn listed_by_blocklist(context: &ItemContext<'_>) -> Option<FactorHit> {
     })
 }
 
+pub(crate) fn malware_port_description(port: u16, proto: &str) -> Option<&'static str> {
+    MALWARE_PORTS
+        .iter()
+        .find(|(listed_port, listed_proto, _, _, _)| {
+            *listed_port == port && proto.eq_ignore_ascii_case(listed_proto)
+        })
+        .map(|(_, _, _, description, _)| *description)
+}
+
 fn malware_port(context: &ItemContext<'_>) -> Option<FactorHit> {
     if ports_missing(context) {
         return Some(inactive("S02", text::NO_PORT_REASON));
@@ -206,12 +215,8 @@ fn malware_port(context: &ItemContext<'_>) -> Option<FactorHit> {
         .remote_ports
         .iter()
         .find_map(|observed| {
-            MALWARE_PORTS
-                .iter()
-                .find(|(port, proto, _, _, _)| {
-                    *port == observed.port && observed.proto.eq_ignore_ascii_case(proto)
-                })
-                .map(|(_, _, _, description, _)| (observed, description))
+            malware_port_description(observed.port, &observed.proto)
+                .map(|description| (observed, description))
         })
         .map(|(observed, description)| {
             hit(
@@ -687,16 +692,20 @@ mod tests {
     fn protected_path_catalog() -> CatalogInfo {
         CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
+            category: String::new(),
         }
     }
 
     fn name_only_catalog() -> CatalogInfo {
         CatalogInfo {
             confidence: CatalogConfidence::NameOnly,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
+            category: String::new(),
         }
     }
 
@@ -788,6 +797,33 @@ mod tests {
                 .contains("The local catalog does not identify application")
         );
         assert!(context.catalog.is_none());
+    }
+
+    #[test]
+    fn catalog_additive_facts_have_no_scorecard_decision_input() {
+        // DT08/DT10/DT11 regression boundary: schema-3/4/5 explanatory facts
+        // intentionally have no representation anywhere in the pure scorecard
+        // context or factor evaluator. Keep the spellings split here so this regression
+        // test can scan its own source without matching the test itself.
+        for source in [include_str!("context.rs"), include_str!("factors.rs")] {
+            for forbidden in [
+                concat!("if", "_blocked"),
+                concat!("background", "_class"),
+                concat!("dual", "_use"),
+                concat!("expected", "_domains"),
+                concat!("location", "_hints"),
+                concat!("domain", "_purpose_tags"),
+                concat!("domain", "_suffix"),
+                concat!("port", "_metadata"),
+                concat!("usually", "_internal"),
+                concat!("clear", "text"),
+            ] {
+                assert!(
+                    !source.contains(forbidden),
+                    "scorecard decision input unexpectedly references {forbidden}"
+                );
+            }
+        }
     }
 
     #[test]

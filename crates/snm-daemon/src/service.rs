@@ -3,6 +3,8 @@ use crate::state::{current_user_sid, write_config};
 #[cfg(unix)]
 use crate::state::{installer_user_ids, write_config};
 use std::env;
+#[cfg(any(target_os = "macos", test))]
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +13,7 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 const SERVICE_NAME: &str = "spacenetmond.service";
 #[cfg(target_os = "linux")]
-const INSTALL_BIN: &str = "/usr/local/sbin/spacenetmond";
+const LINUX_INSTALL_BIN: &str = "/usr/local/sbin/spacenetmond";
 #[cfg(target_os = "linux")]
 const UNIT_PATH: &str = "/etc/systemd/system/spacenetmond.service";
 #[cfg(target_os = "linux")]
@@ -35,16 +37,18 @@ PrivateTmp=true
 WantedBy=multi-user.target
 "#;
 
-#[cfg(target_os = "macos")]
-const INSTALL_BIN: &str = "/usr/local/libexec/spacenetmond";
+#[cfg(any(target_os = "macos", test))]
+const INSTALL_BIN: &str = "/Library/PrivilegedHelperTools/com.spacenetmon.daemon";
+#[cfg(any(target_os = "macos", test))]
+const LEGACY_INSTALL_BIN: &str = "/usr/local/libexec/spacenetmond";
 #[cfg(target_os = "macos")]
 const PLIST_PATH: &str = "/Library/LaunchDaemons/com.spacenetmon.daemon.plist";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 const MACOS_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>com.spacenetmon.daemon</string>
-<key>ProgramArguments</key><array><string>/usr/local/libexec/spacenetmond</string><string>run</string></array>
+<key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/com.spacenetmon.daemon</string><string>run</string></array>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>StandardErrorPath</key><string>/var/log/spacenetmond.err.log</string>
@@ -79,6 +83,126 @@ pub fn uninstall() -> Result<(), String> {
 
 fn current_exe() -> Result<PathBuf, String> {
     env::current_exe().map_err(|e| format!("cannot locate current executable: {e}"))
+}
+
+/// Reason a path cannot be trusted as a root-executed daemon binary location.
+/// Every variant carries the exact lexical path component that failed so the
+/// installer can refuse with actionable evidence instead of a generic error.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PathCheckError {
+    NotAbsolute { path: PathBuf },
+    Metadata { path: PathBuf, error: String },
+    Symlink { path: PathBuf },
+    NonRootOwner { path: PathBuf, uid: u32 },
+    Writable { path: PathBuf, mode: u32 },
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl fmt::Display for PathCheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAbsolute { path } => {
+                write!(f, "path {} is not absolute", path.display())
+            }
+            Self::Metadata { path, error } => {
+                write!(f, "cannot inspect path {}: {error}", path.display())
+            }
+            Self::Symlink { path } => {
+                write!(f, "path {} is a symbolic link", path.display())
+            }
+            Self::NonRootOwner { path, uid } => write!(
+                f,
+                "path {} is owned by uid {uid} instead of root",
+                path.display()
+            ),
+            Self::Writable { path, mode } => write!(
+                f,
+                "path {} has group/other write permission (mode {mode:o})",
+                path.display()
+            ),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl std::error::Error for PathCheckError {}
+
+/// Walk `path` and every lexical ancestor through `/`, requiring root
+/// ownership and no group/other write bit. `mode_of` must report the raw Unix
+/// mode from `symlink_metadata` (`MetadataExt::mode`), including the file-type
+/// bits; both metadata callbacks are injected so the security decision itself
+/// is platform-independent and testable without a macOS host.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn check_root_owned_path(
+    path: impl AsRef<Path>,
+    uid_of: impl Fn(&Path) -> io::Result<u32>,
+    mode_of: impl Fn(&Path) -> io::Result<u32>,
+) -> Result<(), PathCheckError> {
+    const FILE_TYPE_MASK: u32 = 0o170000;
+    const SYMLINK_FILE_TYPE: u32 = 0o120000;
+    const GROUP_OR_OTHER_WRITE: u32 = 0o022;
+
+    let path = path.as_ref();
+    // The checked paths are Unix launchd paths. `has_root` keeps the pure
+    // fixture behavior identical even when tests are compiled on Windows,
+    // where `is_absolute` additionally requires a drive/prefix component.
+    if !path.has_root() {
+        return Err(PathCheckError::NotAbsolute {
+            path: path.to_path_buf(),
+        });
+    }
+
+    let mut current = Some(path);
+    while let Some(candidate) = current {
+        let mode = mode_of(candidate).map_err(|error| PathCheckError::Metadata {
+            path: candidate.to_path_buf(),
+            error: error.to_string(),
+        })?;
+        if mode & FILE_TYPE_MASK == SYMLINK_FILE_TYPE {
+            return Err(PathCheckError::Symlink {
+                path: candidate.to_path_buf(),
+            });
+        }
+        let uid = uid_of(candidate).map_err(|error| PathCheckError::Metadata {
+            path: candidate.to_path_buf(),
+            error: error.to_string(),
+        })?;
+        if uid != 0 {
+            return Err(PathCheckError::NonRootOwner {
+                path: candidate.to_path_buf(),
+                uid,
+            });
+        }
+        if mode & GROUP_OR_OTHER_WRITE != 0 {
+            return Err(PathCheckError::Writable {
+                path: candidate.to_path_buf(),
+                mode,
+            });
+        }
+        current = candidate.parent();
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_root_owned_path_on_disk(path: &Path) -> Result<(), PathCheckError> {
+    use std::os::unix::fs::MetadataExt;
+
+    check_root_owned_path(
+        path,
+        |candidate| fs::symlink_metadata(candidate).map(|metadata| metadata.uid()),
+        |candidate| fs::symlink_metadata(candidate).map(|metadata| metadata.mode()),
+    )
+}
+
+/// Check the executable path used for this daemon start. This is deliberately
+/// advisory at runtime: macOS keeps the daemon running so a host is not left
+/// unprotected, while the status flag explains the insecure install location.
+#[cfg(target_os = "macos")]
+pub(crate) fn check_own_install_path() -> Result<(), String> {
+    let exe = current_exe()?;
+    check_root_owned_path_on_disk(&exe).map_err(|error| error.to_string())
 }
 
 fn copy_daemon_binary(dest: &str) -> Result<(), String> {
@@ -120,7 +244,7 @@ fn command_status(program: &str, args: &[&str], required: bool) -> Result<(), St
 
 #[cfg(target_os = "linux")]
 fn install_linux() -> Result<(), String> {
-    copy_daemon_binary(INSTALL_BIN)?;
+    copy_daemon_binary(LINUX_INSTALL_BIN)?;
     let unit = LINUX_UNIT;
     fs::write(UNIT_PATH, unit).map_err(|e| {
         format!("cannot write {UNIT_PATH}: {e}; run install with administrator privileges")
@@ -193,7 +317,7 @@ fn uninstall_linux() -> Result<(), String> {
             warnings.push(e);
         }
     }
-    for path in [UNIT_PATH, INSTALL_BIN] {
+    for path in [UNIT_PATH, LINUX_INSTALL_BIN] {
         match fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -211,8 +335,88 @@ fn uninstall_linux() -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
+fn chown_root_wheel(path: &Path) -> Result<(), String> {
+    std::os::unix::fs::chown(path, Some(0), Some(0))
+        .map_err(|e| format!("cannot set root:wheel ownership on {}: {e}", path.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn set_mode_0755(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("cannot set mode 0755 on {}: {e}", path.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn path_is_present(path: &Path) -> bool {
+    // `exists` follows symlinks and therefore misses broken symlinks. The
+    // migration/uninstall boundary must remove the link itself in either case.
+    fs::symlink_metadata(path).is_ok()
+}
+
+#[cfg(target_os = "macos")]
 fn install_macos() -> Result<(), String> {
+    let dest_path = Path::new(INSTALL_BIN);
+    let install_dir = dest_path
+        .parent()
+        .ok_or_else(|| format!("daemon install path has no parent: {INSTALL_BIN}"))?;
+    fs::create_dir_all(install_dir)
+        .map_err(|e| format!("cannot create {}: {e}", install_dir.display()))?;
+    chown_root_wheel(install_dir)?;
+    set_mode_0755(install_dir)?;
+
+    // Remove a previous destination link/file before copying. Once the parent
+    // is root-owned this is not a race hardening boundary, but it prevents a
+    // pre-existing symlink or hard link in a previously writable folder from
+    // redirecting or propagating the privileged copy before the final check.
+    let source = current_exe()?;
+    if source != dest_path {
+        match fs::remove_file(dest_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "cannot replace existing daemon binary {}: {e}",
+                    dest_path.display()
+                ));
+            }
+        }
+    }
     copy_daemon_binary(INSTALL_BIN)?;
+    chown_root_wheel(dest_path)?;
+    set_mode_0755(dest_path)?;
+    if let Err(error) = check_root_owned_path_on_disk(dest_path) {
+        return Err(format!(
+            "refusing to install the daemon at an insecure path: {error}"
+        ));
+    }
+
+    // Quarantine is inherited only when the elevated installer binary itself
+    // came from a quarantined bundle on some macOS versions. Removal is best
+    // effort because the attribute is often absent. Marked "verify in WM02":
+    // real macOS behavior is required rather than treating this Linux compile
+    // path as runtime evidence.
+    let _ = Command::new("xattr")
+        .args(["-d", "com.apple.quarantine", INSTALL_BIN])
+        .output();
+
+    let legacy_present = path_is_present(Path::new(LEGACY_INSTALL_BIN));
+    if legacy_present {
+        let _ = command_status(
+            "launchctl",
+            &["bootout", "system/com.spacenetmon.daemon"],
+            false,
+        );
+        if let Err(e) = fs::remove_file(LEGACY_INSTALL_BIN) {
+            if e.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "spacenetmond install warning: cannot remove legacy daemon binary {LEGACY_INSTALL_BIN}: {e}"
+                );
+            }
+        }
+    }
+
     let plist = MACOS_PLIST;
     fs::write(PLIST_PATH, plist).map_err(|e| {
         format!("cannot write {PLIST_PATH}: {e}; run install with administrator privileges")
@@ -224,11 +428,13 @@ fn install_macos() -> Result<(), String> {
         }
     }
     write_config(&config).map_err(|e| format!("cannot write daemon state: {e}"))?;
-    let _ = command_status(
-        "launchctl",
-        &["bootout", "system/com.spacenetmon.daemon"],
-        false,
-    );
+    if !legacy_present {
+        let _ = command_status(
+            "launchctl",
+            &["bootout", "system/com.spacenetmon.daemon"],
+            false,
+        );
+    }
     command_status("launchctl", &["bootstrap", "system", PLIST_PATH], true)?;
     println!("installed and started com.spacenetmon.daemon");
     Ok(())
@@ -244,7 +450,7 @@ fn uninstall_macos() -> Result<(), String> {
     ) {
         warnings.push(e);
     }
-    for path in [PLIST_PATH, INSTALL_BIN] {
+    for path in [PLIST_PATH, INSTALL_BIN, LEGACY_INSTALL_BIN] {
         match fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -321,6 +527,11 @@ fn uninstall_windows() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{PathCheckError, check_root_owned_path};
+    use std::collections::BTreeMap;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
     #[cfg(target_os = "linux")]
     #[test]
     fn packaged_service_definitions_match_embedded_templates() {
@@ -330,12 +541,147 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn packaged_launchd_definition_matches_embedded_template() {
         assert_eq!(
             super::MACOS_PLIST,
             include_str!("../../../packaging/macos/com.spacenetmon.daemon.plist")
         );
+    }
+
+    #[test]
+    fn macos_install_path_uses_privileged_helper_tools_and_retains_legacy_migration_path() {
+        assert_eq!(
+            super::INSTALL_BIN,
+            "/Library/PrivilegedHelperTools/com.spacenetmon.daemon"
+        );
+        assert_eq!(super::LEGACY_INSTALL_BIN, "/usr/local/libexec/spacenetmond");
+        assert!(super::MACOS_PLIST.contains(
+            "<string>/Library/PrivilegedHelperTools/com.spacenetmon.daemon</string><string>run</string>"
+        ));
+        assert!(!super::MACOS_PLIST.contains("/usr/local/libexec/spacenetmond"));
+    }
+
+    const SECURE_BINARY: &str = "/Library/PrivilegedHelperTools/com.spacenetmon.daemon";
+    const REGULAR_FILE_0755: u32 = 0o100755;
+    const DIRECTORY_0755: u32 = 0o040755;
+
+    fn secure_path_modes() -> BTreeMap<PathBuf, (u32, u32)> {
+        [
+            (PathBuf::from("/"), (0, DIRECTORY_0755)),
+            (PathBuf::from("/Library"), (0, DIRECTORY_0755)),
+            (
+                PathBuf::from("/Library/PrivilegedHelperTools"),
+                (0, DIRECTORY_0755),
+            ),
+            (PathBuf::from(SECURE_BINARY), (0, REGULAR_FILE_0755)),
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    fn check_with_fixture(
+        path: &str,
+        fixture: &BTreeMap<PathBuf, (u32, u32)>,
+    ) -> Result<(), PathCheckError> {
+        check_root_owned_path(
+            Path::new(path),
+            |candidate| {
+                fixture
+                    .get(candidate)
+                    .map(|entry| entry.0)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing fake path"))
+            },
+            |candidate| {
+                fixture
+                    .get(candidate)
+                    .map(|entry| entry.1)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing fake path"))
+            },
+        )
+    }
+
+    #[test]
+    fn root_owned_path_accepts_root_owned_nonwritable_binary_and_ancestors() {
+        assert_eq!(
+            check_with_fixture(SECURE_BINARY, &secure_path_modes()),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn root_owned_path_rejects_group_writable_file() {
+        let mut fixture = secure_path_modes();
+        fixture.insert(PathBuf::from(SECURE_BINARY), (0, 0o100775));
+        assert_eq!(
+            check_with_fixture(SECURE_BINARY, &fixture),
+            Err(PathCheckError::Writable {
+                path: PathBuf::from(SECURE_BINARY),
+                mode: 0o100775,
+            })
+        );
+    }
+
+    #[test]
+    fn root_owned_path_rejects_other_writable_parent() {
+        let mut fixture = secure_path_modes();
+        fixture.insert(
+            PathBuf::from("/Library/PrivilegedHelperTools"),
+            (0, 0o040777),
+        );
+        assert_eq!(
+            check_with_fixture(SECURE_BINARY, &fixture),
+            Err(PathCheckError::Writable {
+                path: PathBuf::from("/Library/PrivilegedHelperTools"),
+                mode: 0o040777,
+            })
+        );
+    }
+
+    #[test]
+    fn root_owned_path_rejects_nonroot_owned_homebrew_style_ancestor() {
+        let mut fixture = secure_path_modes();
+        fixture.insert(PathBuf::from("/Library"), (501, DIRECTORY_0755));
+        assert_eq!(
+            check_with_fixture(SECURE_BINARY, &fixture),
+            Err(PathCheckError::NonRootOwner {
+                path: PathBuf::from("/Library"),
+                uid: 501,
+            })
+        );
+    }
+
+    #[test]
+    fn root_owned_path_rejects_a_symlink_anywhere_in_the_path() {
+        for symlinked in [SECURE_BINARY, "/Library/PrivilegedHelperTools", "/Library"] {
+            let mut fixture = secure_path_modes();
+            fixture.insert(PathBuf::from(symlinked), (0, 0o120777));
+            assert_eq!(
+                check_with_fixture(SECURE_BINARY, &fixture),
+                Err(PathCheckError::Symlink {
+                    path: PathBuf::from(symlinked),
+                }),
+                "symlink component {symlinked} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn root_owned_path_rejects_relative_paths_and_error_display_names_failing_path() {
+        let fixture = secure_path_modes();
+        assert!(matches!(
+            check_with_fixture(
+                "Library/PrivilegedHelperTools/com.spacenetmon.daemon",
+                &fixture
+            ),
+            Err(PathCheckError::NotAbsolute { .. })
+        ));
+
+        let mut insecure = secure_path_modes();
+        insecure.insert(PathBuf::from("/Library"), (501, DIRECTORY_0755));
+        let error = check_with_fixture(SECURE_BINARY, &insecure).unwrap_err();
+        let rendered = error.to_string();
+        assert!(rendered.contains("/Library"));
+        assert!(rendered.contains("uid 501"));
     }
 }

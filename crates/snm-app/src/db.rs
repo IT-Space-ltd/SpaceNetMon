@@ -1,5 +1,6 @@
 use crate::models::{
-    BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic,
+    BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity,
+    StoredConnectionActivityGroup, StoredDeviceConnectionActivity, StoredHourlyTraffic,
     StoredTrafficSample,
 };
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS connection_activity (
     remote_ip TEXT, remote_port INTEGER, remote_host TEXT,
     state TEXT, is_local INTEGER, service TEXT, service_category TEXT);
 CREATE INDEX IF NOT EXISTS idx_connection_activity_seen ON connection_activity(last_seen);
+CREATE INDEX IF NOT EXISTS idx_connection_activity_remote_seen ON connection_activity(remote_ip,last_seen);
 CREATE TABLE IF NOT EXISTS flows (
     ts INTEGER NOT NULL,
     app TEXT NOT NULL,
@@ -106,6 +108,19 @@ CREATE TABLE IF NOT EXISTS score_feedback (
     label    INTEGER NOT NULL,
     features TEXT NOT NULL,
     ts       INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scorecard_marks (
+    scope      TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    decision   INTEGER NOT NULL,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, key));
+CREATE TABLE IF NOT EXISTS scorecard_history (
+    item_key TEXT NOT NULL,
+    day      INTEGER NOT NULL,
+    score    INTEGER NOT NULL,
+    band     INTEGER NOT NULL,
+    PRIMARY KEY (item_key, day));
 CREATE TABLE IF NOT EXISTS flow_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -118,10 +133,124 @@ CREATE TABLE IF NOT EXISTS flow_records (
     bytes INTEGER DEFAULT 0,
     packets INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_flow_records_ts ON flow_records(ts);
+CREATE TABLE IF NOT EXISTS assistant_dismissals (
+    finding_key TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK(scope IN ('once','thirty_days','always_for_item')),
+    until INTEGER);
+CREATE TABLE IF NOT EXISTS assistant_app_mutes (
+    app_key TEXT PRIMARY KEY,
+    display TEXT NOT NULL,
+    created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_baseline_apps (
+    app_key TEXT PRIMARY KEY,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    total_connections INTEGER NOT NULL DEFAULT 0,
+    exe_path TEXT NOT NULL DEFAULT '',
+    file_size INTEGER,
+    file_modified_ns INTEGER,
+    file_observed INTEGER,
+    file_change_conn_key TEXT NOT NULL DEFAULT '',
+    file_change_item_key TEXT NOT NULL DEFAULT '',
+    file_change_previous_size INTEGER,
+    file_change_previous_modified_ns INTEGER,
+    file_change_detected INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_apps_seen ON assistant_baseline_apps(last_seen);
+CREATE TABLE IF NOT EXISTS assistant_baseline_destinations (
+    app_key TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY(app_key, destination));
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_destinations_seen ON assistant_baseline_destinations(last_seen);
+CREATE TABLE IF NOT EXISTS assistant_baseline_hourly (
+    app_key TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    rx_bytes INTEGER NOT NULL DEFAULT 0,
+    tx_bytes INTEGER NOT NULL DEFAULT 0,
+    conn_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(app_key, hour));
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_hourly_hour ON assistant_baseline_hourly(hour);
+CREATE TABLE IF NOT EXISTS assistant_cache (
+    cache_key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_cache_created ON assistant_cache(created);
+CREATE TABLE IF NOT EXISTS assistant_feedback (
+    finding_key TEXT PRIMARY KEY,
+    vote TEXT NOT NULL CHECK(vote IN ('up','down')),
+    created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_feedback_created ON assistant_feedback(created);
+CREATE TABLE IF NOT EXISTS assistant_coverage (
+    finding_kind TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_finding_state (
+    finding_key TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_status_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    detail_int INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_status_history_source_ts ON assistant_status_history(source,ts_ms);
+CREATE TABLE IF NOT EXISTS assistant_app_seen (
+    app_key TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    days_seen INTEGER NOT NULL,
+    exe_mtime_ms INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_app_seen_last_seen ON assistant_app_seen(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_app_port (
+    app_key TEXT NOT NULL,
+    proto TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY(app_key,proto,port));
+CREATE INDEX IF NOT EXISTS idx_assistant_app_port_last_seen ON assistant_app_port(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_country_seen (
+    country TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_country_seen_last_seen ON assistant_country_seen(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_device_history (
+    mac TEXT PRIMARY KEY,
+    first_ip TEXT NOT NULL,
+    last_ip TEXT NOT NULL,
+    last_ports TEXT NOT NULL,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_device_history_last_seen ON assistant_device_history(last_seen_ms);
+CREATE TABLE IF NOT EXISTS assistant_domain_daily (
+    day INTEGER NOT NULL,
+    domain TEXT NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0 CHECK(total >= 0),
+    blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked >= 0),
+    listed INTEGER NOT NULL DEFAULT 0 CHECK(listed >= 0),
+    PRIMARY KEY(day,domain));
+CREATE INDEX IF NOT EXISTS idx_assistant_domain_daily_domain_day ON assistant_domain_daily(domain,day);
+CREATE TABLE IF NOT EXISTS assistant_threat_daily (
+    day INTEGER NOT NULL,
+    direction TEXT NOT NULL CHECK(direction IN ('out','in')),
+    kind TEXT NOT NULL CHECK(kind IN ('ip','domain')),
+    list_name TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    target TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0 CHECK(count >= 0),
+    PRIMARY KEY(day,direction,kind,list_name,subject,target));
+CREATE INDEX IF NOT EXISTS idx_assistant_threat_daily_target_day ON assistant_threat_daily(target,day);
+CREATE INDEX IF NOT EXISTS idx_assistant_threat_daily_direction_day ON assistant_threat_daily(direction,day);
 "#;
 
 pub struct Db {
     conn: Mutex<Connection>,
+    pub(crate) assistant_status_history: crate::assistant::status_history::StatusHistoryMemory,
 }
 
 fn now() -> i64 {
@@ -132,6 +261,63 @@ fn now() -> i64 {
 }
 
 pub const BLACKLIST_SCAN_BATCH_ROWS: usize = 8192;
+
+/// Settings whose values are inputs to daemon threat/DNS-bypass policy
+/// synchronization. Last-sync bookkeeping is deliberately excluded: writing it
+/// is a result of synchronization, not a new user/policy input, and signalling
+/// it would create a redundant immediate worker wake cycle.
+fn firewall_policy_setting_key(key: &str) -> bool {
+    matches!(
+        key,
+        "threat_firewall_enabled"
+            | "threat_forward_exceptions"
+            | "blacklist_revision"
+            | "dns_bypass_enabled"
+            | "dns_bypass_block_doh"
+            | "dns_bypass_exceptions"
+    )
+}
+
+fn apply_additive_migrations(conn: &Connection) {
+    let _ = conn.execute(
+        "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0",
+        [],
+    );
+    for migration in [
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_conn_key TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_item_key TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_previous_size INTEGER",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_previous_modified_ns INTEGER",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_detected INTEGER",
+    ] {
+        let _ = conn.execute(migration, []);
+    }
+}
+
+pub(crate) fn analyze_tables_after_clear(
+    conn: &Connection,
+    tables: &[&str],
+) -> rusqlite::Result<()> {
+    let statistics_exist = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_stat1'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !statistics_exist {
+        return Ok(());
+    }
+    for table in tables {
+        conn.execute_batch(&format!("ANALYZE \"{}\"", table.replace('"', "\"\"")))?;
+    }
+    Ok(())
+}
 
 impl Db {
     pub fn open() -> rusqlite::Result<Self> {
@@ -144,16 +330,11 @@ impl Db {
         conn.pragma_update(None, "cache_size", -512)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        let _ = conn.execute(
-            "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0",
-            [],
-        );
+        apply_additive_migrations(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
         })
     }
 
@@ -162,7 +343,32 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_at_path_for_test(path: &std::path::Path) -> rusqlite::Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA)?;
+        apply_additive_migrations(&conn);
+        Ok(Self {
+            conn: Mutex::new(conn),
+            assistant_status_history:
+                crate::assistant::status_history::StatusHistoryMemory::default(),
+        })
+    }
+
+    pub fn optimize_startup(&self) -> rusqlite::Result<()> {
+        self.with_connection(|conn| conn.execute_batch("PRAGMA optimize=0x10002"))
+    }
+
+    pub fn optimize_periodic(&self) -> rusqlite::Result<()> {
+        self.with_connection(|conn| conn.execute_batch("PRAGMA optimize"))
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -188,10 +394,16 @@ impl Db {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
-        let _ = self.lock().execute(
-            "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
-            params![key, value],
-        );
+        let written = self
+            .lock()
+            .execute(
+                "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
+                params![key, value],
+            )
+            .is_ok();
+        if written && firewall_policy_setting_key(key) {
+            crate::notify_firewall_state_changed();
+        }
     }
 
     pub fn dns_get_record(&self, ip: &str) -> Option<(String, i64)> {
@@ -426,6 +638,8 @@ impl Db {
     pub fn touch_blacklist_revision(&self) {
         let conn = self.lock();
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn add_blacklist_entries<K, V>(&self, entries: &[(K, V)], source: &str) -> usize
@@ -516,7 +730,10 @@ impl Db {
         if added > 0 && bump_revision {
             Self::bump_blacklist_revision_tx(&tx);
         }
-        let _ = tx.commit();
+        let committed = tx.commit().is_ok();
+        if committed && added > 0 && bump_revision {
+            crate::notify_firewall_state_changed();
+        }
         added
     }
 
@@ -524,6 +741,8 @@ impl Db {
         let conn = self.lock();
         let _ = conn.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn set_blacklist_enabled(&self, id: i64, enabled: bool) {
@@ -533,6 +752,8 @@ impl Db {
             params![id, if enabled { 1 } else { 0 }],
         );
         Self::bump_blacklist_revision_tx(&conn);
+        drop(conn);
+        crate::notify_firewall_state_changed();
     }
 
     pub fn record_blacklist_use(&self, id: i64) {
@@ -693,7 +914,10 @@ impl Db {
         if inserted + reenabled + deleted > 0 {
             Self::bump_blacklist_revision_tx(&tx);
         }
-        let _ = tx.commit();
+        let committed = tx.commit().is_ok();
+        if committed && inserted + reenabled + deleted > 0 {
+            crate::notify_firewall_state_changed();
+        }
         usize::try_from(wanted).unwrap_or(usize::MAX)
     }
 
@@ -866,6 +1090,73 @@ impl Db {
         .unwrap_or_default()
     }
 
+    pub fn connection_activity_groups_for_remote_ips_since(
+        &self,
+        remote_ips: &[String],
+        cutoff: i64,
+    ) -> StoredDeviceConnectionActivity {
+        const MAX_DEVICE_ADDRESSES: usize = 64;
+        const MAX_TRAFFIC_GROUPS: usize = 5;
+        let mut unique = std::collections::BTreeSet::new();
+        for address in remote_ips {
+            let address = address.trim();
+            if !address.is_empty() {
+                unique.insert(address.to_string());
+            }
+        }
+        let remote_ips = unique
+            .into_iter()
+            .take(MAX_DEVICE_ADDRESSES)
+            .collect::<Vec<_>>();
+        if remote_ips.is_empty() {
+            return StoredDeviceConnectionActivity::default();
+        }
+        let placeholders = vec!["?"; remote_ips.len()].join(",");
+        let application_sql = format!(
+            "SELECT COALESCE(app,''),'', '', 0, '', '', COUNT(*), MAX(last_seen)
+             FROM connection_activity
+             WHERE last_seen >= ? AND remote_ip IN ({placeholders})
+             GROUP BY COALESCE(app,'')
+             ORDER BY COUNT(*) DESC, MAX(last_seen) DESC, COALESCE(app,'') ASC
+             LIMIT {MAX_TRAFFIC_GROUPS}"
+        );
+        let destination_sql = format!(
+            "SELECT '', MAX(COALESCE(remote_host,'')), COALESCE(remote_ip,''), COALESCE(remote_port,0), COALESCE(proto,''), MAX(COALESCE(service,'')), COUNT(*), MAX(last_seen)
+             FROM connection_activity
+             WHERE last_seen >= ? AND remote_ip IN ({placeholders})
+             GROUP BY COALESCE(remote_ip,''), COALESCE(remote_port,0), COALESCE(proto,'')
+             ORDER BY COUNT(*) DESC, MAX(last_seen) DESC, COALESCE(remote_ip,'') ASC, COALESCE(remote_port,0) ASC, COALESCE(proto,'') ASC
+             LIMIT {MAX_TRAFFIC_GROUPS}"
+        );
+        let conn = self.lock();
+        let query_groups = |sql: &str| -> Vec<StoredConnectionActivityGroup> {
+            let mut stmt = match conn.prepare(sql) {
+                Ok(stmt) => stmt,
+                Err(_) => return Vec::new(),
+            };
+            let mut values = vec![rusqlite::types::Value::Integer(cutoff)];
+            values.extend(remote_ips.iter().cloned().map(rusqlite::types::Value::Text));
+            stmt.query_map(params_from_iter(values), |row| {
+                Ok(StoredConnectionActivityGroup {
+                    app: row.get(0)?,
+                    remote_host: row.get(1)?,
+                    remote_ip: row.get(2)?,
+                    remote_port: row.get::<_, i64>(3)?.clamp(0, u16::MAX as i64) as u16,
+                    proto: row.get(4)?,
+                    service: row.get(5)?,
+                    connections: row.get::<_, i64>(6)?.max(0) as u64,
+                    last_seen: row.get(7)?,
+                })
+            })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+        };
+        StoredDeviceConnectionActivity {
+            applications: query_groups(&application_sql),
+            destinations: query_groups(&destination_sql),
+        }
+    }
+
     pub fn history_counts(&self) -> (usize, usize) {
         let conn = self.lock();
         let traffic = conn
@@ -902,6 +1193,10 @@ impl Db {
         let _ = conn.execute("DELETE FROM traffic_samples", []);
         let _ = conn.execute("DELETE FROM traffic_hourly", []);
         let _ = conn.execute("DELETE FROM connection_activity", []);
+        let _ = analyze_tables_after_clear(
+            &conn,
+            &["traffic_samples", "traffic_hourly", "connection_activity"],
+        );
     }
 
     pub fn export_history(&self, retention_secs: i64) -> String {
@@ -1085,6 +1380,146 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_device_activity_filters_addresses_and_cutoff_deterministically() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut first = crate::models::Connection {
+            key: "first".into(),
+            app: "browser".into(),
+            proto: "tcp".into(),
+            local_port: 41000,
+            remote_ip: "192.0.2.20".into(),
+            remote_port: 443,
+            remote_host: "device.example".into(),
+            service: "https".into(),
+            ..crate::models::Connection::default()
+        };
+        first.state = "ESTABLISHED".into();
+        let mut second = first.clone();
+        second.key = "second".into();
+        second.local_port = 41001;
+        let mut other_address = first.clone();
+        other_address.key = "other".into();
+        other_address.remote_ip = "192.0.2.21".into();
+        let mut old = first.clone();
+        old.key = "old".into();
+        old.local_port = 41002;
+        db.record_connection_activity(&[old], 500, 1000);
+        db.record_connection_activity(&[first, second, other_address], 2000, 1000);
+
+        let rows = db.connection_activity_groups_for_remote_ips_since(
+            &["192.0.2.20".to_string(), "192.0.2.20".to_string()],
+            1000,
+        );
+        assert_eq!(rows.applications.len(), 1);
+        assert_eq!(rows.applications[0].app, "browser");
+        assert_eq!(rows.applications[0].connections, 2);
+        assert_eq!(rows.applications[0].last_seen, 2000);
+        assert_eq!(rows.destinations.len(), 1);
+        assert_eq!(rows.destinations[0].remote_ip, "192.0.2.20");
+        assert_eq!(rows.destinations[0].remote_port, 443);
+        assert_eq!(rows.destinations[0].service, "https");
+        assert_eq!(rows.destinations[0].connections, 2);
+        assert_eq!(rows.destinations[0].last_seen, 2000);
+        let empty = db.connection_activity_groups_for_remote_ips_since(&[], 1000);
+        assert!(empty.applications.is_empty());
+        assert!(empty.destinations.is_empty());
+    }
+
+    #[test]
+    fn schema_migrates_legacy_database_with_assistant_tables() {
+        let conn = Connection::open_in_memory().expect("legacy in-memory database opens");
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);")
+            .expect("legacy schema is created");
+        conn.execute_batch(SCHEMA)
+            .expect("schema migration succeeds");
+
+        let mut statement = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'assistant_%' ORDER BY name")
+            .expect("assistant schema query prepares");
+        let tables = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("assistant schema query runs")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("assistant schema rows collect");
+        assert_eq!(
+            tables,
+            vec![
+                "assistant_app_mutes",
+                "assistant_app_port",
+                "assistant_app_seen",
+                "assistant_baseline_apps",
+                "assistant_baseline_destinations",
+                "assistant_baseline_hourly",
+                "assistant_cache",
+                "assistant_country_seen",
+                "assistant_coverage",
+                "assistant_device_history",
+                "assistant_dismissals",
+                "assistant_domain_daily",
+                "assistant_feedback",
+                "assistant_finding_state",
+                "assistant_status_history",
+                "assistant_threat_daily"
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_baseline_schema_gains_file_change_columns_additively() {
+        let conn = Connection::open_in_memory().expect("legacy in-memory database opens");
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE assistant_baseline_apps (
+                app_key TEXT PRIMARY KEY,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                total_connections INTEGER NOT NULL DEFAULT 0,
+                exe_path TEXT NOT NULL DEFAULT '',
+                file_size INTEGER,
+                file_modified_ns INTEGER,
+                file_observed INTEGER);",
+        )
+        .expect("legacy baseline schema is created");
+        conn.execute_batch(SCHEMA)
+            .expect("current additive schema applies");
+        apply_additive_migrations(&conn);
+
+        let mut statement = conn
+            .prepare("PRAGMA table_info(assistant_baseline_apps)")
+            .expect("baseline table info prepares");
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("baseline table info reads")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("baseline table info collects");
+        for column in [
+            "file_change_conn_key",
+            "file_change_item_key",
+            "file_change_previous_size",
+            "file_change_previous_modified_ns",
+            "file_change_detected",
+        ] {
+            assert!(
+                columns.iter().any(|existing| existing == column),
+                "missing migrated column {column}: {columns:?}"
+            );
+        }
+        conn.execute(
+            "INSERT INTO assistant_baseline_apps (app_key,first_seen,last_seen) VALUES ('app',1,2)",
+            [],
+        )
+        .expect("legacy-shaped row inserts after migration");
+        let keys = conn
+            .query_row(
+                "SELECT file_change_conn_key,file_change_item_key FROM assistant_baseline_apps WHERE app_key='app'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .expect("migrated file-change keys read");
+        assert_eq!(keys, (String::new(), String::new()));
+    }
+
+    #[test]
     fn add_blacklist_entries_batches_and_ignores_duplicates() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let entries = (0..1201)
@@ -1149,5 +1584,107 @@ mod tests {
         let unchanged = vec![("domain", "keep.example"), ("domain", "new.example")];
         assert_eq!(db.replace_blacklist_source(unchanged, "test"), 2);
         assert_eq!(db.blacklist_revision(), revision);
+    }
+
+    #[test]
+    fn sqlite_optimize_entry_points_execute_and_preserve_existing_rows() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        db.set_setting("pf13_optimize_test", "kept");
+        db.optimize_startup().expect("startup optimize succeeds");
+        db.optimize_periodic().expect("periodic optimize succeeds");
+        assert_eq!(db.get_setting("pf13_optimize_test", ""), "kept");
+        let quick_check = db.with_connection(|conn| {
+            conn.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+        });
+        assert_eq!(quick_check.expect("quick_check reads after optimize"), "ok");
+    }
+
+    #[test]
+    fn clear_history_without_statistics_does_not_create_statistics_tables() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        db.clear_history();
+        let statistics_tables = db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('sqlite_stat1','sqlite_stat4')",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        });
+        assert_eq!(
+            statistics_tables.expect("statistics schema query succeeds"),
+            0
+        );
+    }
+
+    #[test]
+    fn clear_history_refreshes_sqlite_statistics_for_erased_tables() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let before = db.with_connection(|conn| -> rusqlite::Result<i64> {
+            {
+                let tx = conn.transaction()?;
+                for index in 0..1_000_i64 {
+                    tx.execute(
+                        "INSERT INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)",
+                        params![index, index as f64, 0.0],
+                    )?;
+                }
+                tx.commit()?;
+            }
+            conn.execute_batch("ANALYZE traffic_samples")?;
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl='traffic_samples'",
+                [],
+                |row| row.get(0),
+            )
+        });
+        assert!(before.expect("traffic statistics are created") > 0);
+        db.clear_history();
+        let (stat1_rows, stat4_rows, traffic_rows) = db.with_connection(|conn| {
+            let stat1_rows = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl IN ('traffic_samples','traffic_hourly','connection_activity')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            let stat4_rows = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_stat4 WHERE tbl IN ('traffic_samples','traffic_hourly','connection_activity')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0);
+            let traffic_rows = conn
+                .query_row("SELECT COUNT(*) FROM traffic_samples", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap_or(-1);
+            (stat1_rows, stat4_rows, traffic_rows)
+        });
+        assert_eq!(traffic_rows, 0);
+        assert_eq!(stat1_rows, 0);
+        assert_eq!(stat4_rows, 0);
+    }
+
+    #[test]
+    fn pf09_firewall_policy_setting_keys_exclude_sync_bookkeeping() {
+        for key in [
+            "threat_firewall_enabled",
+            "threat_forward_exceptions",
+            "blacklist_revision",
+            "dns_bypass_enabled",
+            "dns_bypass_block_doh",
+            "dns_bypass_exceptions",
+        ] {
+            assert!(firewall_policy_setting_key(key), "{key}");
+        }
+        for key in [
+            "threat_firewall_last_sync",
+            "dns_bypass_last_sync",
+            "window_width",
+            "",
+        ] {
+            assert!(!firewall_policy_setting_key(key), "{key}");
+        }
     }
 }

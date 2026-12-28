@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const DEFAULT_BLOCKED_TTL: u32 = 30;
 pub const MAX_UDP_PACKET: usize = 4096;
 pub const MAX_TCP_MESSAGE: usize = 16 * 1024;
-pub const MAX_QUERY_LOG: usize = 500;
+pub const MAX_QUERY_LOG: usize = snm_core::MAX_DNS_QUERY_LOG_ENTRIES;
 const MAX_IN_FLIGHT: usize = 64;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -149,6 +149,17 @@ impl QueryClient {
 #[cfg(target_os = "linux")]
 fn proc_socket_pid(addr: SocketAddr, udp: bool) -> Option<u32> {
     let inode = proc_socket_inode(addr, udp)?;
+    if let Some(pid) = pid_for_socket_inode(inode) {
+        return Some(pid);
+    }
+    // `/proc` directory scans are not atomic snapshots of a process whose fd
+    // table is changing. A closed socket needs no retry; when the same socket
+    // inode is still present, perform exactly one bounded second scan before
+    // treating attribution as unavailable.
+    if proc_socket_inode(addr, udp) != Some(inode) {
+        return None;
+    }
+    thread::yield_now();
     pid_for_socket_inode(inode)
 }
 
@@ -2951,29 +2962,123 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "linux")]
+    const PROC_SOCKET_FIXTURE_ENV: &str = "SNM_DNS_PROC_SOCKET_FIXTURE";
+
+    #[cfg(target_os = "linux")]
+    struct ProcSocketFixture {
+        child: std::process::Child,
+        udp_addr: SocketAddr,
+        tcp_addr: SocketAddr,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl ProcSocketFixture {
+        fn spawn() -> Self {
+            use std::io::{BufRead, BufReader};
+
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "resolver::tests::udp_client_socket_resolves_fixture_pid",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(PROC_SOCKET_FIXTURE_ENV, "1")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take().expect("fixture stdout piped");
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let (udp_port, tcp_port) = loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("socket fixture exited before reporting readiness");
+                }
+                let tokens = line.split_whitespace().collect::<Vec<_>>();
+                if let Some(index) = tokens
+                    .iter()
+                    .position(|token| *token == "SNM_DNS_SOCKET_FIXTURE")
+                {
+                    let udp = tokens[index + 1].parse::<u16>().unwrap();
+                    let tcp = tokens[index + 2].parse::<u16>().unwrap();
+                    break (udp, tcp);
+                }
+            };
+            Self {
+                child,
+                udp_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, udp_port)),
+                tcp_addr: SocketAddr::from((Ipv4Addr::LOCALHOST, tcp_port)),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for ProcSocketFixture {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn proc_socket_fixture_child_main() -> ! {
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_accepted, _peer) = listener.accept().unwrap();
+        println!(
+            "SNM_DNS_SOCKET_FIXTURE {} {}",
+            udp.local_addr().unwrap().port(),
+            client.local_addr().unwrap().port()
+        );
+        use std::io::{Read as _, Write as _};
+        std::io::stdout().flush().unwrap();
+        let mut stdin = std::io::stdin();
+        let mut byte = [0u8; 1];
+        loop {
+            match stdin.read(&mut byte) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+        std::process::exit(0);
+    }
+
     /// Linux loopback query attribution: a bound client socket's inode maps
-    /// back to its owning pid through `/proc/net` + `/proc/*/fd`.
+    /// back to its owning pid through `/proc/net` + `/proc/*/fd`. The fixture
+    /// is a quiet child process: scanning this test process itself is not a
+    /// deterministic assertion because the parallel harness constantly opens
+    /// and closes fds while `/proc` is being read.
     #[cfg(target_os = "linux")]
     #[test]
-    fn udp_client_socket_resolves_own_pid() {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = socket.local_addr().unwrap();
+    fn udp_client_socket_resolves_fixture_pid() {
+        if std::env::var_os(PROC_SOCKET_FIXTURE_ENV).is_some() {
+            proc_socket_fixture_child_main();
+        }
+        let fixture = ProcSocketFixture::spawn();
         assert_eq!(
-            proc_socket_address(addr),
-            format!("0100007F:{:04X}", addr.port())
+            proc_socket_address(fixture.udp_addr),
+            format!("0100007F:{:04X}", fixture.udp_addr.port())
         );
-        assert_eq!(proc_socket_pid(addr, true), Some(std::process::id()));
+        assert_eq!(
+            proc_socket_pid(fixture.udp_addr, true),
+            Some(fixture.child.id())
+        );
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn tcp_client_socket_resolves_own_pid() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (_stream, _peer) = listener.accept().unwrap();
+    fn tcp_client_socket_resolves_fixture_pid() {
+        let fixture = ProcSocketFixture::spawn();
         assert_eq!(
-            proc_socket_pid(client.local_addr().unwrap(), false),
-            Some(std::process::id())
+            proc_socket_pid(fixture.tcp_addr, false),
+            Some(fixture.child.id())
         );
     }
 
@@ -2983,8 +3088,15 @@ mod tests {
     #[test]
     fn client_identity_resolves_only_for_logged_queries() {
         let runtime = FilterRuntime::default();
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let peer = socket.local_addr().unwrap();
+        #[cfg(target_os = "linux")]
+        let fixture = ProcSocketFixture::spawn();
+        #[cfg(target_os = "linux")]
+        let peer = fixture.udp_addr;
+        #[cfg(not(target_os = "linux"))]
+        let peer = {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.local_addr().unwrap()
+        };
         runtime.record_query(
             QueryLogMode::BlockedOnly,
             "example.com",
@@ -3012,7 +3124,7 @@ mod tests {
             .expect("blocked query recorded");
         assert_eq!(entry.client_addr, Some(peer));
         #[cfg(target_os = "linux")]
-        assert_eq!(entry.client_pid, Some(std::process::id()));
+        assert_eq!(entry.client_pid, Some(fixture.child.id()));
         #[cfg(not(target_os = "linux"))]
         assert!(entry.client_pid.is_none());
     }
@@ -3024,5 +3136,124 @@ mod tests {
         let exe = client_exe_path(std::process::id()).expect("own exe path");
         assert!(!exe.is_empty());
         assert_eq!(client_exe_path(u32::MAX), None);
+    }
+
+    #[test]
+    #[ignore = "release-build PF11 performance measurement"]
+    fn pf11_release_performance_dns_runtime_workload() {
+        let mut input = String::new();
+        for i in 0..20_000u32 {
+            input.push_str(&format!("d{i}.example{i}.com\n"));
+        }
+        let parsed = snm_core::filter::parse_filter_list(
+            &input,
+            1,
+            snm_core::filter::FilterRuleOrigin::Subscription,
+        );
+        let runtime = FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules));
+        let queries = (0..50_000u32)
+            .map(|i| {
+                if i.is_multiple_of(2) {
+                    format!("www.d{}.example{}.com", i % 20_000, i % 20_000)
+                } else {
+                    format!("www.unknown{}.example", i)
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let verdict_started = Instant::now();
+        let mut blocked = 0usize;
+        for name in &queries {
+            if runtime.protection_verdict_normalized(name).is_blocked() {
+                blocked += 1;
+            }
+        }
+        let verdict_elapsed = verdict_started.elapsed();
+
+        let query_objects = (0..1_024u32)
+            .map(|i| {
+                hickory_proto::rr::Name::from_ascii(format!("www.d{}.example{}.com.", i, i))
+                    .expect("synthetic DNS name")
+            })
+            .collect::<Vec<_>>();
+        let normalize_iterations = 50_000usize;
+        let normalize_started = Instant::now();
+        let mut normalized_checksum = 0u64;
+        for index in 0..normalize_iterations {
+            let mut name_buf = [0u8; 254];
+            let name = &query_objects[index % query_objects.len()];
+            if let Some(normalized) =
+                normalized_name_into(std::hint::black_box(name), &mut name_buf)
+            {
+                let bytes = std::hint::black_box(normalized.as_bytes());
+                normalized_checksum = normalized_checksum
+                    .rotate_left(1)
+                    .wrapping_add(bytes.len() as u64)
+                    .wrapping_add(u64::from(*bytes.first().unwrap_or(&0)))
+                    .wrapping_add(u64::from(*bytes.last().unwrap_or(&0)));
+            }
+        }
+        let normalize_elapsed = normalize_started.elapsed();
+        assert_ne!(normalized_checksum, 0);
+
+        let expiry = now_unix_ms() + 300_000;
+        let batches = (0..128u32)
+            .map(|batch| {
+                (0..32u32)
+                    .map(|index| {
+                        let unique = batch * 32 + index;
+                        (
+                            format!("cache{unique}.example.com"),
+                            IpAddr::V4(Ipv4Addr::new(
+                                192,
+                                0,
+                                (unique / 250) as u8,
+                                (unique % 250 + 1) as u8,
+                            )),
+                            expiry,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let cache_rounds = 2_048usize;
+        let cache_started = Instant::now();
+        let mut changed_batches = 0usize;
+        let mut revision_checksum = 0u64;
+        for round in 0..cache_rounds {
+            let batch = &batches[round % batches.len()];
+            let mut cache = runtime.answer_cache.lock().expect("answer cache lock");
+            if cache.record_batch(batch) {
+                changed_batches += 1;
+            }
+            if round.is_multiple_of(32) {
+                revision_checksum = revision_checksum.wrapping_add(cache.revision());
+            }
+        }
+        let snapshot_size = {
+            let mut cache = runtime.answer_cache.lock().expect("answer cache lock");
+            cache.snapshot().1.len()
+        };
+        let cache_elapsed = cache_started.elapsed();
+
+        assert!(blocked > 0);
+        assert!(changed_batches > 0);
+        assert!(snapshot_size > 0);
+        eprintln!(
+            "pf11-benchmark workload=dns-runtime verdict_iterations={} verdict_total_ms={:.3} verdict_mean_ns={:.3} normalize_iterations={} normalize_total_ms={:.3} normalize_mean_ns={:.3} normalize_checksum={} cache_rounds={} cache_total_ms={:.3} cache_mean_us={:.3} blocked={} snapshot_names={} revision_checksum={}",
+            queries.len(),
+            verdict_elapsed.as_secs_f64() * 1000.0,
+            verdict_elapsed.as_secs_f64() * 1_000_000_000.0 / queries.len() as f64,
+            normalize_iterations,
+            normalize_elapsed.as_secs_f64() * 1000.0,
+            normalize_elapsed.as_secs_f64() * 1_000_000_000.0 / normalize_iterations as f64,
+            normalized_checksum,
+            cache_rounds,
+            cache_elapsed.as_secs_f64() * 1000.0,
+            cache_elapsed.as_secs_f64() * 1_000_000.0 / cache_rounds as f64,
+            blocked,
+            snapshot_size,
+            revision_checksum
+        );
     }
 }

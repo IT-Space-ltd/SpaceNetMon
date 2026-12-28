@@ -22,7 +22,11 @@ pub fn status() -> Result<Box<FirewallDaemonStatus>, String> {
 }
 
 pub fn set_enabled(enabled: bool) -> Result<FirewallDaemonStatus, String> {
-    firewall_status(request(IpcCommand::SetFirewallEnabled { enabled })?)
+    let result = firewall_status(request(IpcCommand::SetFirewallEnabled { enabled })?);
+    if result.is_ok() {
+        crate::notify_firewall_state_changed();
+    }
+    result
 }
 
 pub fn set_input_policy(policy: &str) -> Result<FirewallDaemonStatus, String> {
@@ -32,7 +36,11 @@ pub fn set_input_policy(policy: &str) -> Result<FirewallDaemonStatus, String> {
 }
 
 pub fn set_mode(mode: &str) -> Result<FirewallDaemonStatus, String> {
-    firewall_status(request(IpcCommand::SetFirewallMode { mode: mode.into() })?)
+    let result = firewall_status(request(IpcCommand::SetFirewallMode { mode: mode.into() })?);
+    if result.is_ok() {
+        crate::notify_firewall_state_changed();
+    }
+    result
 }
 
 pub fn set_prompt_fail_open(fail_open: bool) -> Result<FirewallDaemonStatus, String> {

@@ -7,10 +7,26 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const ICON_SOURCE_SIZE: u32 = 64;
-const MAX_CACHE_ENTRIES: usize = 600;
+const MAX_CACHE_ENTRIES: usize = 2048;
 const MAX_CACHE_BYTES: usize = 5 * 1024 * 1024;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const PENDING_CACHE_TTL: Duration = Duration::from_secs(2);
+
+thread_local! {
+    static LETTER_TILES: std::cell::RefCell<HashMap<(char, usize), Image>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn shared_letter_tile_cache_bytes() -> usize {
+    LETTER_TILES.with(|cache| {
+        cache.borrow().len().saturating_mul(
+            (ICON_SOURCE_SIZE as usize)
+                .saturating_mul(ICON_SOURCE_SIZE as usize)
+                .saturating_mul(4)
+                .saturating_add(128),
+        )
+    })
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CacheState {
@@ -171,7 +187,9 @@ impl IconCache {
     pub fn coverage(&self) -> IconCoverage {
         let mut coverage = self.coverage.clone();
         coverage.cache_entries = self.icons.len();
-        coverage.cache_bytes = self.total_bytes;
+        coverage.cache_bytes = self
+            .total_bytes
+            .saturating_add(shared_letter_tile_cache_bytes());
         coverage
     }
 
@@ -214,7 +232,13 @@ impl IconCache {
     }
 
     fn insert(&mut self, key: String, image: Image, state: CacheState) -> Image {
-        let bytes = estimated_image_bytes(&image);
+        let metadata_bytes = key.len().saturating_add(128);
+        let bytes = match state {
+            CacheState::Positive | CacheState::Bundled => {
+                estimated_image_bytes(&image).saturating_add(metadata_bytes)
+            }
+            CacheState::Negative | CacheState::Pending => metadata_bytes,
+        };
         self.access_clock = self.access_clock.wrapping_add(1);
         self.remove_entry(&key);
         self.coverage_increment(state);
@@ -263,7 +287,10 @@ impl IconCache {
     }
 
     fn enforce_limits(&mut self) {
-        while self.icons.len() > MAX_CACHE_ENTRIES || self.total_bytes > MAX_CACHE_BYTES {
+        let shared_tile_bytes = shared_letter_tile_cache_bytes();
+        while self.icons.len() > MAX_CACHE_ENTRIES
+            || self.total_bytes.saturating_add(shared_tile_bytes) > MAX_CACHE_BYTES
+        {
             let Some((oldest_key, _)) = self
                 .icons
                 .iter()
@@ -1125,6 +1152,36 @@ fn linux_icon_resolution(app: &str, exe: &str) -> IconResolution {
 }
 
 #[cfg(target_os = "linux")]
+fn desktop_entry_positions(index: &LinuxIconIndex, candidate: &str) -> Vec<usize> {
+    let mut positions = std::collections::BTreeSet::new();
+    for alias in name_aliases(candidate) {
+        if let Some(entries) = index.desktop_alias_entries.get(&alias) {
+            positions.extend(entries.iter().copied());
+        }
+    }
+    positions.into_iter().collect()
+}
+
+#[cfg(target_os = "linux")]
+fn build_desktop_alias_entries(entries: &[DesktopEntry]) -> HashMap<String, Vec<usize>> {
+    let mut aliases = HashMap::<String, Vec<usize>>::new();
+    for (position, entry) in entries.iter().enumerate() {
+        let mut entry_aliases = name_aliases(&entry.desktop_stem);
+        for exec_name in &entry.exec_names {
+            for alias in name_aliases(exec_name) {
+                if !entry_aliases.contains(&alias) {
+                    entry_aliases.push(alias);
+                }
+            }
+        }
+        for alias in entry_aliases {
+            aliases.entry(alias).or_default().push(position);
+        }
+    }
+    aliases
+}
+
+#[cfg(target_os = "linux")]
 fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option<Image> {
     let mut candidates = Vec::new();
     add_candidate(&mut candidates, app);
@@ -1139,8 +1196,8 @@ fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option
         }
     }
     for candidate in &candidates {
-        for entry in index.desktop_entries.iter() {
-            if let Some(icon) = entry.icon_for_candidate(candidate)
+        for entry_position in desktop_entry_positions(index, candidate) {
+            if let Some(icon) = index.desktop_entries[entry_position].icon_for_candidate(candidate)
                 && let Some(image) = load_named_icon(index, &icon)
             {
                 return Some(image);
@@ -1203,7 +1260,7 @@ fn canonical_name(value: &str) -> String {
     name
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn add_candidate(candidates: &mut Vec<String>, value: &str) {
     for candidate in [normalize_name(value), canonical_name(value)] {
         if !candidate.is_empty() && !candidates.contains(&candidate) {
@@ -1522,6 +1579,10 @@ struct IconFile {
 #[cfg(target_os = "linux")]
 struct LinuxIconIndex {
     desktop_entries: std::sync::Arc<Vec<DesktopEntry>>,
+    /// Alias-to-entry-index lookup. Values remain in desktop-entry scan order;
+    /// merging them through a sorted set preserves the previous scan-order
+    /// priority while avoiding an O(entries × aliases) scan for every row.
+    desktop_alias_entries: HashMap<String, Vec<usize>>,
     themes: HashMap<String, HashMap<String, Vec<IconFile>>>,
     theme_chain: Vec<String>,
     unthemed: HashMap<String, PathBuf>,
@@ -1571,6 +1632,14 @@ pub fn background_icons_ready() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+pub fn prepare_icon_index_async() {
+    let _ = linux_icon_index();
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn prepare_icon_index_async() {}
+
+#[cfg(target_os = "linux")]
 pub fn prepare_icon_index_blocking(timeout: Duration) -> bool {
     let start = Instant::now();
     let _ = linux_icon_index();
@@ -1609,7 +1678,19 @@ fn linux_icon_index() -> Option<std::sync::Arc<LinuxIconIndex>> {
         let result = std::thread::Builder::new()
             .name("snm-icon-index".into())
             .spawn(|| {
+                let started = crate::benchmark::timer();
                 let built = std::panic::catch_unwind(build_linux_icon_index).ok();
+                crate::benchmark::log_elapsed(
+                    "icon_index_build",
+                    || {
+                        if built.is_some() {
+                            "state=ready".to_string()
+                        } else {
+                            "state=failed".to_string()
+                        }
+                    },
+                    started,
+                );
                 let mut state = linux_icon_state()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1690,12 +1771,14 @@ fn build_linux_icon_index() -> LinuxIconIndex {
         themes.insert(theme_key.clone(), icons);
     }
     let desktop_entries = shared_desktop_entries();
+    let desktop_alias_entries = build_desktop_alias_entries(desktop_entries.as_slice());
     let mut unthemed = HashMap::new();
     for root in unthemed_icon_roots() {
         scan_unthemed_icons(&root, 0, &mut unthemed, &mut file_budget);
     }
     LinuxIconIndex {
         desktop_entries,
+        desktop_alias_entries,
         themes,
         theme_chain,
         unthemed,
@@ -2629,12 +2712,25 @@ fn make_globe_icon() -> Image {
 }
 
 pub fn letter_tile_icon(label: &str) -> Image {
-    let size = ICON_SOURCE_SIZE as usize;
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
-    let pixels = buffer.make_mut_slice();
     let hash = label
         .bytes()
         .fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
+    let key = (fallback_letter(label), (hash as usize) % 7);
+    LETTER_TILES.with(|cache| {
+        let cached = cache.borrow().get(&key).cloned();
+        if let Some(image) = cached {
+            return image;
+        }
+        let image = make_letter_tile_icon(key.0, key.1);
+        cache.borrow_mut().insert(key, image.clone());
+        image
+    })
+}
+
+fn make_letter_tile_icon(letter: char, color_index: usize) -> Image {
+    let size = ICON_SOURCE_SIZE as usize;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
+    let pixels = buffer.make_mut_slice();
     let base = [
         (44, 105, 141),
         (0, 132, 119),
@@ -2643,7 +2739,7 @@ pub fn letter_tile_icon(label: &str) -> Image {
         (70, 125, 73),
         (143, 76, 112),
         (82, 101, 144),
-    ][(hash as usize) % 7];
+    ][color_index];
     for y in 0..size {
         for x in 0..size {
             let inset = 4usize;
@@ -2668,7 +2764,6 @@ pub fn letter_tile_icon(label: &str) -> Image {
             }
         }
     }
-    let letter = fallback_letter(label);
     draw_letter(pixels, size, letter, (246, 249, 252));
     Image::from_rgba8(buffer)
 }
@@ -3054,6 +3149,24 @@ mod tests {
     }
 
     #[test]
+    fn negative_entries_survive_a_scale_working_set() {
+        let mut cache = IconCache::default();
+        for index in 0..1000 {
+            let label = format!("missing-{index}");
+            cache.insert(
+                format!("missing-key-{index}"),
+                letter_tile_icon(&label),
+                CacheState::Negative,
+            );
+        }
+        assert!(cache.icons.len() >= 1000);
+        assert!(cache.icons.contains_key("missing-key-0"));
+        assert!(cache.icons.contains_key("missing-key-999"));
+        assert!(cache.total_bytes <= MAX_CACHE_BYTES);
+        assert!(cache.coverage().cache_bytes <= MAX_CACHE_BYTES);
+    }
+
+    #[test]
     fn negative_entries_expire_after_ten_minutes() {
         let mut cache = IconCache::default();
         let image = letter_tile_icon("missing");
@@ -3264,6 +3377,41 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn desktop_alias_lookup_preserves_scan_order_over_alias_order() {
+        let entries = vec![
+            DesktopEntry {
+                desktop_stem: "scan-order-first".to_string(),
+                exec_names: vec!["alpha".to_string()],
+                icon: Some("first-icon".to_string()),
+                metadata: LinuxDesktopEntryMetadata::default(),
+            },
+            DesktopEntry {
+                desktop_stem: "scan-order-second".to_string(),
+                exec_names: vec!["comexamplealphaapp".to_string()],
+                icon: Some("second-icon".to_string()),
+                metadata: LinuxDesktopEntryMetadata::default(),
+            },
+        ];
+        let desktop_alias_entries = build_desktop_alias_entries(&entries);
+        let index = LinuxIconIndex {
+            desktop_entries: std::sync::Arc::new(entries),
+            desktop_alias_entries,
+            themes: HashMap::new(),
+            theme_chain: Vec::new(),
+            unthemed: HashMap::new(),
+        };
+        // The squashed complete reverse-domain alias is generated before the
+        // short tail alias. Scan-order priority must still win over that alias
+        // generation order, matching the former exhaustive entry scan.
+        assert_eq!(
+            desktop_entry_positions(&index, "com.example.alpha-app"),
+            vec![0, 1]
+        );
+        assert!(desktop_entry_positions(&index, "unrelated").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn theme_scan_prefers_selected_theme_before_parent_and_pixmaps() {
         let root = linux_test_dir("theme-scan");
         let png = std::fs::read(concat!(
@@ -3306,6 +3454,7 @@ mod tests {
         unthemed.insert("example".to_string(), pixmap_path);
         let index = LinuxIconIndex {
             desktop_entries: std::sync::Arc::new(Vec::new()),
+            desktop_alias_entries: HashMap::new(),
             themes,
             theme_chain: vec!["child".into(), "parent".into(), "hicolor".into()],
             unthemed,
@@ -3405,6 +3554,7 @@ mod tests {
         unthemed.insert("example".to_string(), unthemed_path);
         let index = LinuxIconIndex {
             desktop_entries: std::sync::Arc::new(Vec::new()),
+            desktop_alias_entries: HashMap::new(),
             themes,
             theme_chain: vec!["hicolor".into()],
             unthemed,
@@ -3583,21 +3733,36 @@ mod tests {
 
     #[test]
     fn category_glyph_rows_are_wired_in_ui_and_builders() {
-        let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-            .expect("main.rs must be readable");
-        let compact = main
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .collect::<String>();
+        let compact_source = |source: &str| {
+            source
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect::<String>()
+        };
+        let rendering =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/rendering.rs"))
+                .expect("rendering.rs must be readable");
+        let rendering_compact = compact_source(&rendering);
         for required in [
             "category_icon:group_category_icon",
             "category_icon:row_category_icon",
+        ] {
+            assert!(
+                rendering_compact.contains(required),
+                "missing row category wiring {required}"
+            );
+        }
+        let adblock =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/adblock_ui.rs"))
+                .expect("adblock_ui.rs must be readable");
+        let adblock_compact = compact_source(&adblock);
+        for required in [
             "icons::category_icon(&found.category)",
             ".map(icons::category_icon)",
         ] {
             assert!(
-                compact.contains(required),
-                "missing row category wiring {required}"
+                adblock_compact.contains(required),
+                "missing adblock category wiring {required}"
             );
         }
         let firewall =

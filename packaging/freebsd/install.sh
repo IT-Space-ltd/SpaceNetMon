@@ -67,8 +67,8 @@ Space Net Monitor has been installed for FreeBSD/$ARCH.
 Start it from the application menu or run:
   spacenetmon
 
-The daemon binary was installed at $PREFIX/sbin/spacenetmond, but FreeBSD service
-installation and firewall/DNS enforcement are currently unsupported and experimental.
+The daemon binary was installed at $PREFIX/sbin/spacenetmond.
+FreeBSD service installation and firewall/DNS enforcement are currently unsupported and experimental.
 The build is intended for desktop interface/traffic evaluation; it is not a fully
 validated per-connection monitoring or enforcement release. If the GUI cannot start
 on a minimal desktop, install runtime libraries with:

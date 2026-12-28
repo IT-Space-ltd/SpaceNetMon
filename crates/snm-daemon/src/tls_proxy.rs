@@ -6,6 +6,7 @@ use rustls::pki_types::ServerName;
 use rustls::server::ResolvesServerCert;
 use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, Connection, ServerConfig, ServerConnection, StreamOwned};
+#[cfg(not(test))]
 use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::filter::{DomainDecision, normalize_query_name};
 use snm_core::{
@@ -918,6 +919,18 @@ fn wait_for_next_accept(
     }
 }
 
+fn restore_accepted_lan_client_blocking(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)
+}
+
+fn prepare_accepted_lan_client(
+    stream: TcpStream,
+    restore_blocking: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+) -> std::io::Result<TcpStream> {
+    restore_blocking(&stream)?;
+    Ok(stream)
+}
+
 fn lan_proxy_accept_loop(
     listener: TcpListener,
     acl: Arc<Vec<ipnet::IpNet>>,
@@ -941,6 +954,12 @@ fn lan_proxy_accept_loop(
                     drop(stream);
                     continue;
                 }
+                let stream =
+                    match prepare_accepted_lan_client(stream, restore_accepted_lan_client_blocking)
+                    {
+                        Ok(stream) => stream,
+                        Err(_) => continue,
+                    };
                 let runtime = runtime.clone();
                 thread::spawn(move || handle_client(stream, runtime, false, true));
             }
@@ -1398,6 +1417,18 @@ pub fn start_listener(
     })
 }
 
+fn restore_accepted_proxy_client_blocking(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)
+}
+
+fn prepare_accepted_proxy_client(
+    stream: TcpStream,
+    restore_blocking: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+) -> std::io::Result<TcpStream> {
+    restore_blocking(&stream)?;
+    Ok(stream)
+}
+
 fn proxy_loop(
     listener: TcpListener,
     runtime: TlsProxyRuntime,
@@ -1412,6 +1443,13 @@ fn proxy_loop(
                     drop(stream);
                     break;
                 }
+                let stream = match prepare_accepted_proxy_client(
+                    stream,
+                    restore_accepted_proxy_client_blocking,
+                ) {
+                    Ok(stream) => stream,
+                    Err(_) => continue,
+                };
                 let runtime = runtime.clone();
                 thread::spawn(move || handle_client(stream, runtime, transparent_only, false));
             }
@@ -2370,6 +2408,48 @@ fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
+#[cfg(test)]
+static TEST_PLATFORM_EXTRA_ROOT: Mutex<Option<rustls::pki_types::CertificateDer<'static>>> =
+    Mutex::new(None);
+
+#[cfg(test)]
+fn test_platform_extra_root() -> Option<rustls::pki_types::CertificateDer<'static>> {
+    TEST_PLATFORM_EXTRA_ROOT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+#[cfg(test)]
+fn set_test_platform_extra_root(root: Option<rustls::pki_types::CertificateDer<'static>>) {
+    *TEST_PLATFORM_EXTRA_ROOT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = root;
+}
+
+#[cfg(not(test))]
+fn upstream_tls_client_config() -> Result<ClientConfig, String> {
+    ClientConfig::with_platform_verifier()
+        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))
+}
+
+#[cfg(test)]
+fn upstream_tls_client_config() -> Result<ClientConfig, String> {
+    let provider = tls_crypto_provider();
+    let verifier = if let Some(root) = test_platform_extra_root() {
+        rustls_platform_verifier::Verifier::new_with_extra_roots([root], provider.clone())
+    } else {
+        rustls_platform_verifier::Verifier::new(provider.clone())
+    }
+    .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("platform TLS protocol versions unavailable: {e}"))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth())
+}
+
 fn accept_client_tls(
     client: TcpStream,
     connect_host: &str,
@@ -2420,8 +2500,7 @@ fn connect_upstream_tls(
         connect_tcp(host, port, dial_addr).map_err(|e| format!("upstream connect failed: {e}"))?;
     let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
-    let mut config = ClientConfig::with_platform_verifier()
-        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    let mut config = upstream_tls_client_config()?;
     if let Some(protocols) = alpn_protocols {
         config.alpn_protocols = protocols;
     }
@@ -4032,6 +4111,7 @@ mod tests {
 
     impl Drop for SslCertFileGuard {
         fn drop(&mut self) {
+            set_test_platform_extra_root(None);
             if let Some(old) = &self.old {
                 unsafe {
                     std::env::set_var("SSL_CERT_FILE", old);
@@ -4046,9 +4126,14 @@ mod tests {
     }
 
     fn install_test_platform_root(ca_pem: &str) -> SslCertFileGuard {
+        let root = rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+            .next()
+            .expect("test CA PEM must contain a certificate")
+            .expect("test CA certificate must parse");
         let lock = SSL_CERT_FILE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_test_platform_extra_root(Some(root));
         let unique = SSL_CERT_FILE_UNIQUE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "snm-test-roots-{}-{}-{unique}.pem",
@@ -4096,6 +4181,15 @@ mod tests {
                 params.not_after = now + time::Duration::hours(2);
             }
         }
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, certificate_host);
+        params.key_usages = vec![
+            rcgen::KeyUsagePurpose::DigitalSignature,
+            rcgen::KeyUsagePurpose::KeyEncipherment,
+        ];
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
         let cert = params.signed_by(&leaf_key, &issuer).unwrap();
         (ca_pem, cert.pem(), leaf_key.serialize_pem())
     }
@@ -5701,6 +5795,87 @@ mod tests {
         listener.stop();
     }
 
+    fn loopback_tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let client = TcpStream::connect(endpoint).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        (client, accepted)
+    }
+
+    #[cfg(unix)]
+    fn unix_socket_nonblocking(stream: &TcpStream) -> bool {
+        use std::os::fd::AsRawFd;
+
+        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags, -1, "fcntl(F_GETFL) failed for test socket");
+        flags & libc::O_NONBLOCK != 0
+    }
+
+    #[test]
+    fn accepted_lan_client_preparation_is_fail_closed_on_restore_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        assert!(
+            prepare_accepted_lan_client(accepted, |_| Ok(())).is_ok(),
+            "successful blocking-mode restoration must keep the accepted client"
+        );
+
+        let (_client, accepted) = loopback_tcp_pair();
+        let error = prepare_accepted_lan_client(accepted, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected restoration failure",
+            ))
+        })
+        .expect_err("restoration failure must reject the accepted client before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_accepted_lan_client_blocking_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(unix_socket_nonblocking(&accepted));
+        restore_accepted_lan_client_blocking(&accepted).unwrap();
+        assert!(
+            !unix_socket_nonblocking(&accepted),
+            "accepted LAN clients must be returned to blocking mode"
+        );
+    }
+
+    #[test]
+    fn accepted_proxy_client_preparation_is_fail_closed_on_restore_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        assert!(
+            prepare_accepted_proxy_client(accepted, |_| Ok(())).is_ok(),
+            "successful blocking-mode restoration must keep the accepted client"
+        );
+
+        let (_client, accepted) = loopback_tcp_pair();
+        let error = prepare_accepted_proxy_client(accepted, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected restoration failure",
+            ))
+        })
+        .expect_err("restoration failure must reject the accepted client before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_accepted_proxy_client_blocking_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(unix_socket_nonblocking(&accepted));
+        restore_accepted_proxy_client_blocking(&accepted).unwrap();
+        assert!(
+            !unix_socket_nonblocking(&accepted),
+            "accepted explicit/transparent proxy clients must be returned to blocking mode"
+        );
+    }
+
     #[test]
     fn proxy_stop_without_client_traffic_is_prompt() {
         let control = start_listener(
@@ -6712,6 +6887,85 @@ mod tests {
         assert!(
             rss_delta <= 30 * 1024 * 1024,
             "RSS delta {rss_delta} bytes exceeds the 30 MB budget"
+        );
+    }
+
+    #[test]
+    #[ignore = "release-build PF11 performance measurement"]
+    fn pf11_release_performance_tls_metadata_workload() {
+        let hello = client_hello_records("example.com", None);
+        let headers = vec![
+            (b":method".to_vec(), b"GET".to_vec()),
+            (b":authority".to_vec(), b"example.com".to_vec()),
+            (b":path".to_vec(), b"/index.html".to_vec()),
+            (b":scheme".to_vec(), b"https".to_vec()),
+            (
+                b"accept".to_vec(),
+                b"text/html,application/xhtml+xml".to_vec(),
+            ),
+            (b"accept-encoding".to_vec(), b"gzip, deflate".to_vec()),
+            (b"accept-language".to_vec(), b"en-US,en;q=0.9".to_vec()),
+            (b"cache-control".to_vec(), b"no-cache".to_vec()),
+            (b"cookie".to_vec(), b"session=redacted".to_vec()),
+            (b"user-agent".to_vec(), b"SpaceNetMon-PF11/1.0".to_vec()),
+            (b"x-request-id".to_vec(), b"0123456789abcdef".to_vec()),
+        ];
+        let block = H2HeaderBlock {
+            stream_id: 1,
+            raw: Vec::new(),
+            fragment: vec![0; 256],
+            end_stream: true,
+            priority: None,
+        };
+        let iterations = 20_000usize;
+        let started = Instant::now();
+        let mut sni_bytes = 0usize;
+        let mut parsed_bytes = 0usize;
+        let mut encoded_bytes = 0usize;
+        let mut checksum = 0usize;
+        for _ in 0..iterations {
+            let (complete, sni) = parse_tls_client_hello_sni(std::hint::black_box(&hello));
+            if complete {
+                sni_bytes += sni.as_deref().unwrap_or_default().len();
+            }
+            let request = parse_h2_request_headers(std::hint::black_box(headers.as_slice()), true)
+                .expect("synthetic HTTP/2 request headers parse");
+            parsed_bytes += request.method.len()
+                + request.target.len()
+                + request.host.len()
+                + request.headers.len();
+            let mut encoded = Vec::new();
+            h2_encode_header_block(
+                headers
+                    .iter()
+                    .map(|(name, value)| (name.as_slice(), value.as_slice())),
+                &mut encoded,
+            );
+            encoded_bytes += encoded.len();
+            let mut forward = Vec::new();
+            emit_reencoded_block(
+                &mut forward,
+                &block,
+                headers
+                    .iter()
+                    .map(|(name, value)| (name.as_slice(), value.as_slice())),
+            );
+            checksum = checksum.wrapping_add(forward.len() + encoded.len() + request.method.len());
+        }
+        let elapsed = started.elapsed();
+        assert_eq!(sni_bytes, iterations * "example.com".len());
+        assert!(parsed_bytes > 0);
+        assert!(encoded_bytes > 0);
+        assert_ne!(checksum, 0);
+        eprintln!(
+            "pf11-benchmark workload=tls-metadata iterations={} total_ms={:.3} mean_ns={:.3} sni_bytes={} parsed_bytes={} encoded_bytes={} checksum={}",
+            iterations,
+            elapsed.as_secs_f64() * 1000.0,
+            elapsed.as_secs_f64() * 1_000_000_000.0 / iterations as f64,
+            sni_bytes,
+            parsed_bytes,
+            encoded_bytes,
+            checksum
         );
     }
 }

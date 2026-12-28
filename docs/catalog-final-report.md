@@ -6,12 +6,79 @@ by CB07. It is a local/offline catalog evidence report, not a claim that
 cataloged software is trustworthy. Catalog and application-supplied metadata
 are informational only and never drive automatic allow/block/trust decisions.
 
-## Final catalog state after CB01l
+## Feature/2.0.0 CB07 reconciliation closeout
 
-The current authoritative artifact is the externally rebuilt and validated
-CB01l catalog. `catalog_version` is still `2026-12-19` because CB01g-2 through
-CB01l were all built on the same UTC date; the build timestamp and content
-checksums below distinguish the artifacts.
+The completed feature/2.0.0 CB07 row was a schema-4 reconciliation and audit
+closeout, not a repeat of the historical 1.0.2 CB07 release-quality gate. Its
+consolidated schema-4 evidence, semantic reproducibility contract, license and
+packaging audit, exact duplicate/conflict accounting, consolidated skipped-item
+list, and threat-feed consistency audit are in
+`docs/catalog-cb07-closeout.md`. The rest of this report intentionally preserves
+historical schema-2 1.0.2 measurements plus later schema-3/4/5 context; schema-2
+artifact hashes and byte counts below must not be read as current schema-5
+artifact measurements.
+
+## DT08/DT09/DT10/DT11 additive-schema and catalog-data note
+
+The batch measurements in this report remain the historical CB07/schema-2
+catalog evidence. DT08 subsequently changed the catalog schema, builder, lint,
+compatibility validation, and documentation: the builder reports the exact
+transition schema version 2 → 3 and creates additive `entry_expected_domains`,
+`entry_location_hints`, and `entry_profile` tables. DT08 intentionally shipped
+those tables empty.
+
+DT09 then populated catalog data batch 1 without changing the base HF102/CB07
+entry, identifier, alias, or coverage corpus. The batch annotates 150 existing
+common-application entries with 171 expected-domain facts across 41 entries,
+35 install-location hints across 18 entries, 150 background-class facts, 108
+factual `if_blocked` lines, and four sourced dual-use flags. The exact fact
+distribution, source coverage, artifact counts, and skipped/unpopulated items
+are recorded in `docs/catalog-data-batch1-report.md`; the historical CB07
+evidence below remains the base-corpus baseline rather than the current
+additive-data count.
+
+Schema-3/4/5 additive facts are CC0 project-curated explanatory metadata with
+official-document or real-install sources. They are not signatures, trust
+verdicts, firewall inputs, or Scorecard decision inputs. Schema-1/schema-2
+catalogs remain readable through compatibility views without being migrated in
+place; schema-3/4/5 additive rows are covered by the same embedded content
+checksum validation as the base catalog.
+
+DT10 subsequently raised the current builder output additively to schema 4 by
+adding the global `domain_purpose_tags` table while keeping the schema-2 base
+shape and exact schema-3 entry fact tables unchanged. It populated catalog data
+batch 2 for another 150 pre-existing entries and added 300 sourced global
+well-known-domain purpose rows across 298 suffixes. The exact batch-2 counts,
+source coverage, skipped/unpopulated items, and boundary language are recorded
+in `docs/catalog-data-batch2-report.md`. Exact schema-3 files remain readable
+as legacy catalogs, but schema 3 and schema 4 are not interchangeable: a file
+whose version label and additive table shape disagree is rejected. Domain tags
+describe documented infrastructure purposes only; advertising, telemetry, and
+crash-report tags are not block recommendations, and update, authentication,
+CDN, or cloud-API tags are not allow recommendations.
+
+DT11 subsequently raised the current builder output additively to schema 5 by
+adding the global `port_metadata` table while keeping the schema-2 base shape,
+exact schema-3 entry fact tables, and schema-4 domain-purpose table unchanged.
+The initial curated table contains exactly 120 unique sourced ports: 87 rows
+marked cleartext and 33 encrypted, 71 usually-internal and 49 not usually
+internal, with 78 TCP, 24 UDP, and 18 TCP+UDP rows. Every row uses an HTTPS
+official-document source. Exact flag definitions, purpose/source distributions,
+counterpart consistency rows, selected port list, and non-selected candidate
+dispositions are recorded in `docs/catalog-port-metadata-report.md`. Exact
+schema-4 files remain readable as legacy catalogs, but schema 4 and schema 5
+are not interchangeable: a file whose version label and additive table shape
+disagree is rejected. Port metadata is explanatory service evidence only;
+cleartext/internal flags do not prove one connection's transport, create
+exposure verdicts, identify malware, or feed firewall, Scorecard,
+automatic-rule, or default-decision logic.
+
+## Historical schema-2 catalog state after CB01l
+
+The authoritative 1.0.2 artifact at the historical end of CB01l was the
+externally rebuilt and validated schema-2 catalog. `catalog_version` is still
+`2026-12-19` because CB01g-2 through CB01l were all built on the same UTC
+date; the build timestamp and content checksums below distinguish the artifacts.
 
 | Measure | Value |
 |---|---:|
@@ -89,9 +156,13 @@ Wireshark, the pre-existing endpoint-security entries extended in CB01j, and
 the pre-existing Linux Samba `smbd` ownership boundary.
 
 The exhaustive per-product source URLs, evidence types, OS/version notes, and
-identifier lists for CB01j/CB01k/CB01l remain in their detail sections in
-`.devin/SpaceNetMon-Task.md`; the three closeout sections below record the
-durable batch-level evidence, omissions, exact artifact transitions, and
+identifier lists were originally recorded in the 1.0.2 hotfix task-detail
+sections. On `feature/2.0.0`, the CB01j endpoint-security evidence is preserved
+in `docs/catalog-cb01j-reconciliation.md`, the CB01k monitoring/logging
+evidence is preserved in `docs/catalog-cb01k-reconciliation.md`, and the CB01l
+network/security-testing evidence is preserved in
+`docs/catalog-cb01l-reconciliation.md`. The three closeout sections below record
+the durable batch-level evidence, omissions, exact artifact transitions, and
 verification outcomes without duplicating hundreds of identifier rows.
 
 ## CB01j closeout: antivirus and endpoint-security vendors
@@ -163,6 +234,13 @@ rounds exposed unrelated head-of-branch compile/static issues, which were
 repaired with semantics-preserving compile/lint corrections before the gates
 could pass.
 
+Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
+into the current branch. The later CB01j row therefore adds no duplicate catalog
+rows; `docs/catalog-cb01j-reconciliation.md` preserves the exhaustive evidence,
+exact frozen row manifest, schema-4 reconciliation context, remaining platform gaps,
+and the row-specific audit contract. The measurements above remain historical
+schema-2 1.0.2 artifact evidence rather than later schema-4/5 artifact hashes.
+
 ## CB01k closeout: defender-side monitoring and logging tools
 
 CB01k added 45 product-level monitoring/logging/vulnerability-management
@@ -233,6 +311,20 @@ and launchd labels; the repair changed only the test harness dispatch order to
 match production evidence order. SEC-26 service lookup was confirmed as cgroup
 leaf `.service` identity independent of system/user slices, with template
 normalization, but real unit instantiation was not runtime-tested.
+
+Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
+into the current branch. The later CB01k row therefore adds no duplicate catalog
+rows; `docs/catalog-cb01k-reconciliation.md` preserves the exhaustive evidence,
+exact frozen row manifest, schema-4 reconciliation context, the deliberate
+case-sensitive `Splunkd.service`/`splunkd.service` boundary, the overlapping
+bundle/launchd regression boundary, remaining platform gaps, and the
+row-specific audit contract. Feature/2.0.0 external verification passed at
+`2026-12-22T07:56:32+01:00` with the schema-4 catalog rebuild, cumulative
+consistency gate, row gate, production coverage lookup, focused catalog and
+identify tests, and warnings-denied clippy all passing; full workspace tests
+and the release build were skipped by the harness because no Rust/Cargo source
+changed. The measurements above remain historical schema-2 1.0.2 artifact
+evidence rather than later schema-4/5 artifact hashes.
 
 ## CB01l closeout: network and security-testing tools
 
@@ -308,6 +400,19 @@ identify tests, warnings-denied clippy, workspace tests (784 passed / 0 failed
 / 8 ignored / 95 filtered across 24 summaries), and release build all passed;
 cgroup peak was 2,425 MiB. Finalize independently recomputed the embedded
 checksums and corrected stale implementation-phase artifact measurements.
+
+Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
+into the current branch. The later CB01l row therefore adds no duplicate catalog
+rows; `docs/catalog-cb01l-reconciliation.md` preserves the exhaustive evidence,
+exact frozen row manifest, schema-4 reconciliation context, script/Java/generic-name
+boundaries, the generated-ngrok structural limitation, remaining platform gaps,
+and the row-specific audit contract. Feature/2.0.0 external verification passed
+at `2026-12-22T08:11:09+01:00` with the schema-4 catalog rebuild, cumulative
+consistency gate, row gate, production coverage lookup, focused catalog and
+identify tests, and warnings-denied clippy all passing; full workspace tests
+and the release build were skipped by the harness because no Rust/Cargo source
+changed. The measurements above remain historical schema-2 1.0.2 artifact
+evidence rather than later schema-4/5 artifact hashes.
 
 ## Decision-input and behavior boundary confirmation
 
@@ -509,13 +614,15 @@ the indexed lookup/cache path, while positive XML/binary-plist and desktop-entry
 parsing correctness is covered by fixtures rather than presented as Windows/macOS
 runtime performance evidence.
 
-## CB07 final catalog quality-gate wiring
+## Historical 1.0.2 CB07 final catalog quality-gate wiring
 
-CB06 established the catalog-final gate. CB07 does not duplicate ad hoc quality
-commands: `.devin/verify-task.sh` delegates this closeout row to the generalized
-`.devin/final-quality-gate.sh` with `SNM_FINAL_GATE_ROW=CB07`. CB07 mode reuses
-the same audit machinery and unconditional evidence sequence as CB06 catalog
-mode: formatting, workspace check, complete workspace tests, the read-only
+This section is preserved 1.0.2 evidence, not the current feature/2.0.0 CB07
+reconciliation closeout. CB06 established the catalog-final gate. The historical
+1.0.2 CB07 did not duplicate ad hoc quality commands: `.devin/verify-task.sh`
+delegated that closeout row to the generalized `.devin/final-quality-gate.sh`
+with `SNM_FINAL_GATE_ROW=CB07`. That historical CB07 mode reused the same audit
+machinery and unconditional evidence sequence as CB06 catalog mode: formatting,
+workspace check, complete workspace tests, the read-only
 catalog static consistency gate, both serial cache-miss budget tests, Windows
 cross-target compile checks, TLS feature-on/feature-off checks, release build,
 `.devin/quality-gate.sh` (static clippy, leak, CPU/RSS/wake-up, and security
@@ -618,10 +725,16 @@ CB01j/CB01k/CB01l each reran the catalog builder, catalog consistency gate,
 coverage/catalog/identify tests, warnings-denied clippy, workspace check,
 workspace tests, and release build as summarized in their sections above. Their
 final workspace aggregate remained **784 passed, 0 failed, 8 ignored, 95
-filtered across 24 test-target summaries**. The current final catalog static
-consistency evidence is exact TSV/SQLite multisets, zero normalized duplicate
-core identifiers, matching recomputed content checksums, 751 core entries,
-2,290 non-alias identifiers, 112 aliases, and 1,131 coverage rows.
+filtered across 24 test-target summaries**. The base curated-core portion of
+the current catalog static consistency evidence is exact TSV/SQLite multisets,
+zero normalized duplicate core identifiers, matching recomputed content
+checksums, 751 core entries, 2,290 non-alias identifiers, 112 aliases, and
+1,131 coverage rows. At the schema-4 DT10/CB07 state those base checks were
+accompanied by exactly 235 expected-domain, 49 install-location, 300
+entry-profile, and 300 domain-purpose rows; the consolidated schema-4 closeout
+is `docs/catalog-cb07-closeout.md`. DT11's current schema-5 catalog additionally
+carries exactly 120 global port-metadata rows documented in
+`docs/catalog-port-metadata-report.md`.
 
 The first CB06 verification attempts exposed real gate failures rather than
 being hidden: Rust 1.99 clippy rejected several pre-existing/newly touched lint

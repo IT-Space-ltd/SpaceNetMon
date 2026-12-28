@@ -1,9 +1,6 @@
 name: CI
 
-on:
-  push:
-    branches: [main]
-  pull_request:
+on: [push, pull_request]
 
 permissions:
   contents: read
@@ -17,10 +14,14 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Rust components
+        run: rustup component add clippy
       - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
@@ -29,8 +30,33 @@ jobs:
         run: rustc --version && cargo --version
       - name: Check workspace
         run: cargo check --workspace
+      - name: Clippy workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --no-fail-fast
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Rust components
+        run: rustup component add clippy
+      - name: Rust version
+        run: rustc --version && cargo --version
+      - name: Check workspace
+        run: cargo check --workspace
+      - name: Clippy workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test macOS crates
+        run: cargo test -p snm-fw -p snm-daemon -p snm-dns -p snm-core -p snm-app --no-fail-fast
+      - name: Install Intel macOS target
+        run: rustup target add x86_64-apple-darwin
+      - name: Check Intel macOS target
+        run: cargo check --target x86_64-apple-darwin
 
   licenses:
     runs-on: ubuntu-latest

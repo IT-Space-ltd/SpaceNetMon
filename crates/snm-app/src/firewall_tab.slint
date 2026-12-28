@@ -104,6 +104,13 @@ export struct FirewallBlockedRow {
     forwarded: bool,
 }
 
+export struct FirewallRuleEditorAvailability {
+    program_unavailable: string,
+    prompt_action_unavailable: string,
+    until_exit_unavailable: string,
+    pin_unavailable: string,
+}
+
 component FirewallNavButton inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
@@ -238,6 +245,11 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> rule_ports: "";
     in-out property <string> rule_program: "";
     in-out property <bool> rule_program_pinned: true;
+    in-out property <FirewallRuleEditorAvailability> rule_editor_availability;
+    property <bool> rule_program_controls_enabled: root.rule_editor_availability.program_unavailable.is-empty;
+    property <bool> rule_prompt_action_enabled: root.rule_editor_availability.prompt_action_unavailable.is-empty;
+    property <bool> rule_until_exit_enabled: root.rule_editor_availability.until_exit_unavailable.is-empty;
+    property <bool> rule_pin_enabled: root.rule_editor_availability.pin_unavailable.is-empty;
     in-out property <int> rule_user_index: 0;
     in-out property <string> rule_user_text: "";
     in-out property <string> rule_interface: "";
@@ -296,6 +308,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <int> section: 0;
     in-out property <bool> service_available: false;
     in-out property <bool> service_installing: false;
+    in-out property <bool> service_uninstalling: false;
     in-out property <bool> disable_all_confirm: false;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
@@ -391,7 +404,7 @@ export component FirewallTab inherits Rectangle {
                 if !root.service_available: FirewallActionButton {
                     width: 140px;
                     text: root.service_installing ? "Installing…" : "Install service";
-                    enabled: !root.service_installing;
+                    enabled: !root.service_installing && !root.service_uninstalling;
                     clicked => { root.install_service(); }
                 }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
@@ -491,7 +504,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 7px;
                     Text { text: "Firewall rules"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit on Linux and macOS (pf label counters, compile-checked). Until app exits requires an exact application pin and is Linux-only. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows hit counters remain backend-limited.";
+                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit on Linux and macOS (pf label counters, compile-checked). Until app exits requires an exact application pin and is Linux-only. On macOS the unsupported program, Prompt, Until-app-exits and SHA-256-pin editor controls are disabled with inline reasons. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows hit counters remain backend-limited.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;
@@ -532,7 +545,19 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                AppComboBox { width: 108px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
+                                AppComboBox {
+                                    width: 108px;
+                                    model: ["Allow", "Block", "Reject", "Prompt"];
+                                    disabled-index: root.rule_prompt_action_enabled ? -1 : 3;
+                                    current-index <=> root.rule_action_index;
+                                }
+                                if !root.rule_prompt_action_enabled: Text {
+                                    text: root.rule_editor_availability.prompt_action_unavailable;
+                                    color: ItSpaceTheme.warning-text;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                                 AppComboBox { width: 126px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
                                 AppComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "host, *.domain, IP/CIDR, lan, any"; text <=> root.rule_destination; }
@@ -570,16 +595,42 @@ export component FirewallTab inherits Rectangle {
                                 }
                                 LineEdit { width: 128px; placeholder-text: "group"; text <=> root.rule_group; }
                                 CheckBox { width: 104px; text: "High priority"; checked <=> root.rule_priority_high; }
-                                AppComboBox { width: 156px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot", "Once", "Until app exits"]; current-index <=> root.rule_lifetime_index; }
+                                AppComboBox {
+                                    width: 156px;
+                                    model: ["Permanent", "5 minutes", "1 hour", "Until reboot", "Once", "Until app exits"];
+                                    disabled-index: root.rule_until_exit_enabled ? -1 : 5;
+                                    current-index <=> root.rule_lifetime_index;
+                                }
+                                if !root.rule_until_exit_enabled: Text {
+                                    text: root.rule_editor_availability.until_exit_unavailable;
+                                    color: ItSpaceTheme.warning-text;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
                             }
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                LineEdit { horizontal-stretch: 1; placeholder-text: "application executable path optional"; text <=> root.rule_program; }
-                                FirewallActionButton { width: 68px; text: "Browse"; clicked => { root.browse_rule_program(); } }
-                                CheckBox { width: 112px; text: "Pin SHA-256"; checked <=> root.rule_program_pinned; }
-                                Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                LineEdit { horizontal-stretch: 1; enabled: root.rule_program_controls_enabled; placeholder-text: "application executable path optional"; text <=> root.rule_program; }
+                                FirewallActionButton { width: 68px; text: "Browse"; enabled: root.rule_program_controls_enabled; clicked => { root.browse_rule_program(); } }
+                                if !root.rule_program_controls_enabled: Text {
+                                    text: root.rule_editor_availability.program_unavailable;
+                                    color: ItSpaceTheme.warning-text;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                CheckBox { width: 112px; enabled: root.rule_pin_enabled; text: "Pin SHA-256"; checked <=> root.rule_program_pinned; }
+                                if !root.rule_pin_enabled: Text {
+                                    text: root.rule_editor_availability.pin_unavailable;
+                                    color: ItSpaceTheme.warning-text;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if root.rule_program_controls_enabled && root.rule_pin_enabled: Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;

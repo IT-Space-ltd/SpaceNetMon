@@ -61,7 +61,7 @@ fi
     echo "- cargo audit exited zero without emitting vulnerability or unsoundness"
     echo "  advisories; the only remaining advisories are transitive-only"
     echo "  'unmaintained' notices, each individually justified in .cargo/audit.toml"
-    echo "  (chrono, paste, pin-utils, bincode, ttf-parser, zvariant, zbus_names,"
+    echo "  (chrono, pin-utils, bincode, ttf-parser, zvariant, zbus_names,"
     echo "  zvariant_derive)."
     echo "- Tool divergence: cargo-audit flags bincode 2.0.1 under RUSTSEC-2025-0141"
     echo "  (patched = [] covers all versions) while cargo-deny's matching does not"
@@ -80,7 +80,7 @@ fi
     echo "- Secret scan covers tracked files only (git grep), excluding target/."
     echo
     echo '```text'
-    cat "$LOG"
+    sed 's/[[:space:]]\+$//' "$LOG"
     echo '```'
 } >"$REPORT"
 cat "$REPORT"

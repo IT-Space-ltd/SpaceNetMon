@@ -1,0 +1,81 @@
+card_id	title	fires_when
+PB-R01	Unused rule	The rule has had no hit for the unused-rule threshold and is older than 14 days.
+PB-R02	Duplicate rule	Two rules have the same action, direction, protocol, ports, app and destination.
+PB-R03	Shadowed rule	A higher-priority rule matches everything the rule matches, so the rule can never apply.
+PB-R04	Allow-any rule	An enabled allow rule has no app, no destination and no port limit in the given direction.
+PB-R05	Inbound service open to all interfaces	An enabled inbound allow rule opens a port with no interface or source limit.
+PB-R06	Default policy is allow	The default policy for incoming (or outgoing) traffic is set to allow.
+PB-R07	Firewall is off	The firewall status shows it is disabled.
+PB-R08	Firewall service is not running	The background service (daemon) is unreachable or reports an error.
+PB-R09	Temporary rules expired	One or more temporary rules expired since the last review and the traffic is now blocked or prompting again.
+PB-R10	Priority conflict	Two rules with opposite actions (allow and block) match the same traffic and have the same priority.
+PB-R11	Rule without a note	A permanent rule has an empty note and is older than 7 days.
+PB-R12	Rule not in a group	More than 10 rules have no group.
+PB-R13	Very broad port range	An enabled allow rule covers more than the broad-port-range threshold of ports.
+PB-R14	Rule for an app that is gone	An app-based rule points to a program file that no longer exists on this computer.
+PB-R15	Forwarded device without rules	Forwarding is on and a device on the local network has traffic forwarded but no device rule.
+PB-R16	High-risk service open	An enabled inbound allow rule opens a port known for remote access or file sharing (for example 23, 445, 3389, 5900, 21).
+PB-D01	Block list is out of date	An enabled list was last updated more than the stale-list threshold ago.
+PB-D02	List update failed	The last {attempts} update tries for an enabled list failed.
+PB-D03	Heavy blocking of one domain	One domain was blocked more than 200 times in 24 hours.
+PB-D04	DNS bypass is active	An app sends DNS lookups directly to a resolver, instead of using the system or app resolver.
+PB-D05	Encrypted DNS is off	Encrypted DNS is available in the app but disabled, and the system uses a plain DNS resolver.
+PB-D06	Allow list is too broad	An allow entry matches a whole top-level domain or a very short pattern.
+PB-D07	Custom list has problems	A custom list has more than 5 lines the app could not read.
+PB-D08	Resolver not reachable	The configured DNS resolver failed to answer for the last 5 minutes while other traffic works.
+PB-R17	Firewall enabled but inactive	The firewall enable switch is on while the firewall backend reports inactive enforcement.
+PB-R18	Firewall status warning	The firewall status contains one or more warning strings.
+PB-R19	Firewall reports an error	The firewall status last-error field is non-empty.
+PB-R20	Daemon-down firewall failure allows traffic	The prompt/firewall failure mode is configured as fail-open.
+PB-R21	Threat blocking enabled but inactive	Threat-indicator firewall enforcement is enabled while the daemon reports that it is inactive.
+PB-R22	Threat blocking has no indicators	Threat-indicator firewall enforcement is enabled and active with zero synchronized indicators.
+PB-R23	DNS bypass protection is not active	DNS-bypass protection is enabled but the daemon does not report it active.
+PB-R24	Public encrypted-DNS fallback is allowed	DNS-bypass protection is enabled while its public well-known DoH blocking option is off.
+PB-R25	Forwarded traffic is accepted by default	Forwarding is enabled and the forwarding policy accepts otherwise unmatched routed traffic.
+PB-R26	Forwarded traffic evidence unavailable	Forwarding is enabled while forwarded traffic accounting/observation evidence is unavailable.
+PB-R27	Forwarded-device evidence is full	The bounded forwarded-device top-talker kernel set reports full.
+PB-R28	Very large firewall rule list	The firewall rule count reaches the centralized large-rule-list review threshold.
+PB-R29	Disabled rule with past traffic	A disabled rule is older than the centralized stale-disabled-rule threshold and has lifetime hits.
+PB-R30	Inbound allow without a note	An enabled permanent inbound allow rule older than the rule-note threshold has an empty note.
+PB-R31	Program allow lacks executable pin	An enabled allow rule names an executable but has no executable SHA-256 pin.
+PB-R32	Script allow lacks script pin	An enabled allow rule names an interpreted script but has no script SHA-256 pin.
+PB-R33	Very broad prompt rule	An enabled prompt rule has no destination restriction and no port restriction.
+PB-R34	Very broad reject rule	An enabled reject rule covers at least the centralized broad-port threshold.
+PB-R35	Inbound allow opens many ports	An enabled inbound allow rule covers at least the centralized inbound-many-ports threshold.
+PB-R36	Inbound allow uses every protocol	An enabled inbound allow rule has no protocol restriction.
+PB-R37	Outbound allow applies to every user	An enabled outbound allow rule has no user-scope restriction.
+PB-R38	Very long temporary rule	A timed rule has a lifetime longer than the centralized long-temporary-rule threshold.
+PB-R39	Inbound allow lasts until reboot	An enabled inbound allow rule uses the until-reboot lifetime.
+PB-R40	Old once rule still waiting	A once-only rule is older than the centralized stale-once threshold and has no post-baseline hit.
+PB-R41	Enabled rule inside a disabled group	An enabled rule belongs to a rule group that is currently disabled.
+PB-R42	Empty custom rule group	A non-built-in rule group contains no collected rules.
+PB-R43	Busy rule group has no note	A custom rule group contains at least the centralized busy-group threshold and has an empty note.
+PB-R44	Forwarded-device allow has no traffic limit	An enabled forwarded-device allow rule has no destination restriction and no remote-port restriction.
+PB-R45	Forwarded-device allow covers both directions	An enabled forwarded-device allow rule covers both directions and has no remote-port restriction.
+PB-R46	Forwarded-device rule lacks a note	An enabled permanent forwarded-device rule older than the rule-note threshold has an empty note.
+PB-R47	Unused forwarded-device rule	An enabled forwarded-device rule is older than the unused-rule threshold and has no hits.
+PB-R48	Forwarded device rule uses only an address	A forwarded-device rule uses IP identity even though correlated inventory has a MAC address for the device.
+PB-R49	Forwarded rule uses a private randomized MAC	A forwarded-device rule is pinned to a MAC address identified as locally administered/private or randomized.
+PB-R50	Duplicate forwarded-device rule	Two enabled forwarded-device rules have the same device identity, action, direction, destination, protocol, and ports.
+PB-D09	Filtering resolver is not running	Adblock filtering is enabled while the local filtering resolver reports not running.
+PB-D10	DNS filtering reports an error	The DNS filtering status last-error field is non-empty.
+PB-D11	Encrypted DNS is enabled but inactive	Encrypted DNS is enabled while its runtime status reports inactive.
+PB-D12	Encrypted DNS reports an error	The encrypted-DNS runtime last-error field is non-empty.
+PB-D13	Encrypted DNS failures recorded	The cumulative encrypted-DNS failure counter is greater than zero.
+PB-D14	DNS upstream errors recorded	The cumulative plaintext/filtering upstream error counter is greater than zero.
+PB-D15	No DNS upstream is configured	The filtering resolver has an empty upstream list while encrypted DNS is not active.
+PB-D16	DNS query logging is reduced	The resolver query-log mode is not the full local logging mode.
+PB-D17	DNS query log is full	The retained resolver query log reaches its centralized capacity.
+PB-D18	DNS filtering is paused	The resolver reports a future filtering-pause expiry.
+PB-D19	No DNS filtering list is enabled	Adblock filtering is enabled while no collected list is enabled.
+PB-D20	Enabled DNS list has no rules	An enabled filtering list has zero domain and network rules.
+PB-D21	DNS list evidence is truncated	The bounded adblock-list fact collection omits one or more lists.
+PB-D22	Personal DNS list evidence is truncated	The bounded personal allow or block list collection omits one or more lines.
+PB-D23	Domain is heavily blocked in retained DNS log	One domain has at least the centralized heavy-blocking count within retained rows from the last 24 hours.
+PB-D24	Domain has conflicting DNS outcomes	The retained query log contains both blocked and allowed outcomes for the same domain.
+PB-D25	Blocked DNS query lacks app attribution	A retained blocked-query aggregate has no process name evidence.
+PB-D26	Blocked DNS query has ambiguous apps	A retained blocked-query aggregate names more than one possible client process.
+PB-D27	Domain retries a block within one hour	One domain has at least the centralized repeated-block count within retained rows from the last hour.
+PB-D28	Many distinct domains are blocked	The retained query evidence contains at least the centralized distinct-blocked-domain threshold.
+PB-D29	Large share of retained DNS queries is blocked	At least the centralized high-block-share percentage of a sufficiently large retained query sample is blocked.
+PB-D30	Very broad personal block entry	A personal block entry is a wildcard or suffix broad enough to cover many unrelated names.

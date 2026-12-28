@@ -1,12 +1,46 @@
+mod adblock_ui;
+mod assistant_panel;
+mod background_workers;
+mod connections_view;
+mod details_panel;
+mod feed_config;
+mod firewall_catalog;
 mod firewall_ui;
+mod help_format;
+mod network_graph_view;
+mod notifications_reports;
+mod render_backend;
+mod rendering;
+mod scorecard_panel;
+mod security_feeds;
+mod startup_workers;
 mod tray;
+mod tray_popover;
+mod tray_status;
 #[cfg(target_os = "linux")]
 mod tray_x11;
+use adblock_ui::*;
+use assistant_panel::*;
+use background_workers::*;
+use connections_view::*;
+use details_panel::*;
+use feed_config::*;
+use firewall_catalog::*;
+use help_format::*;
+use network_graph_view::*;
+use notifications_reports::*;
+use rendering::*;
+use scorecard_panel::*;
+use security_feeds::*;
+use snm_app::service_install::text as service_text;
 use snm_app::{
-    ChangeSignal, ControlState, adblock_client, app_metadata, attention, capture, catalog,
-    catalog_report, chart, collector, db, firewall_client, flags, flow, geo, icons, identify, map,
-    mdns, models, network, notifier, scorecard, security, spawn_named, userdb,
+    ChangeSignal, ControlState, adblock_client, app_metadata, assistant, attention, capture,
+    catalog, catalog_report, chart, collector, db, firewall_client, flags, flow, geo, icons,
+    identify, map, mdns, models, network, notifier, scorecard, security, spawn_named, userdb,
 };
+use startup_workers::*;
+use tray_popover::*;
+use tray_status::*;
 
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
@@ -17,14 +51,20 @@ use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
 use icons::IconCache;
 use models::{BlacklistEntry, Connection, Favorite, Snapshot};
+use network::device_sections::{
+    DeviceFindingCase, DeviceSectionEntry, DeviceSectionsInput, TRAFFIC_EMPTY, TRAFFIC_NOTE,
+    build_device_sections, visible_entries,
+};
 use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_app_ui::{
-    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow,
-    NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
-    SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, AssistantMutedRow,
+    AssistantProtectionChecklistRow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow,
+    FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow, NetworkGraphListRow,
+    NetworkGraphNodeRow, NetworkRow, ProtectionServiceText, ScoreMarkRow, ScoreRow,
+    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
+    TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -33,7 +73,7 @@ use snm_core::{
     cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
@@ -42,6 +82,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
+static PROFILE_RENDER_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static PROFILE_RENDER_FRAME_REPORTED: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -61,6 +103,15 @@ static IDENTITY_REQUEST_TX: Mutex<Option<Sender<IdentityResolutionRequest>>> = M
 static METADATA_SUBMITTER: Mutex<Option<app_metadata::MetadataSubmitter>> = Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+static ASSISTANT_ADBLOCK_LIST_FOCUS: Mutex<Option<u32>> = Mutex::new(None);
+
+type ScorecardPublicationContext =
+    Option<(slint::Weak<AppWindow>, std::rc::Weak<RefCell<AppState>>)>;
+
+thread_local! {
+    static SCORECARD_PUBLICATION_CONTEXT: RefCell<ScorecardPublicationContext> =
+        const { RefCell::new(None) };
+}
 
 #[derive(Clone)]
 struct IdentityResolutionRequest {
@@ -125,14 +176,6 @@ const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[RecommendedFeed {
     url: "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
     bundled: Some(PHISHING_DATABASE_SNAPSHOT),
 }];
-
-fn restricted_feed_marker(url: &str) -> Option<&'static str> {
-    let url = url.to_ascii_lowercase();
-    RESTRICTED_FEED_MARKERS
-        .iter()
-        .copied()
-        .find(|marker| url.contains(marker))
-}
 
 struct AdblockDefaultFeed {
     list_id: u32,
@@ -622,6 +665,8 @@ const SUGGESTED_ADBLOCK_FEEDS: &[SuggestedAdblockFeed] = &[
 
 enum AdblockUiMessage {
     Status(Result<Box<snm_core::AdblockStatus>, String>),
+    ServiceInstallState(bool),
+    ServiceActionNotice(String),
     Test(Result<snm_core::DomainTestResult, String>),
     EncryptedTest(String),
     PersonalImported(bool, String),
@@ -629,399 +674,6 @@ enum AdblockUiMessage {
     ListUpdateSummary(String),
     ListUpdateFailed(String, String),
     UpdatesFinished(bool),
-}
-
-fn stable_adblock_list_id(url: &str) -> u32 {
-    // FNV-1a; stable across releases so refreshing the same URL replaces the
-    // same user-imported list.
-    let mut hash = 0xcbf29ce484222325_u64;
-    for byte in url.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    // Keep user imports outside the small built-in ID range.
-    1000 + (hash % 2_000_000_000) as u32
-}
-
-fn adblock_http_cache_key(url: &str, kind: &str) -> String {
-    format!("adblock_http_{kind}:{url}")
-}
-
-/// Download a list with a hard byte/time cap. `Ok(None)` means the remote
-/// server confirmed the unchanged copy with HTTP 304; callers keep the
-/// existing daemon-side version in that case.
-fn download_text_capped(url: &str, db: &Db) -> Result<Option<String>, String> {
-    download_text_capped_with_cache(url, db, true)
-}
-
-fn download_text_capped_fresh(url: &str, db: &Db) -> Result<Option<String>, String> {
-    download_text_capped_with_cache(url, db, false)
-}
-
-fn download_text_capped_with_cache(
-    url: &str,
-    db: &Db,
-    use_cache: bool,
-) -> Result<Option<String>, String> {
-    use std::io::Read;
-    const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
-    let mut request = snm_app::http::agent(Duration::from_secs(45)).get(url);
-    let etag_key = adblock_http_cache_key(url, "etag");
-    let modified_key = adblock_http_cache_key(url, "last_modified");
-    let etag = if use_cache {
-        db.get_setting(&etag_key, "")
-    } else {
-        String::new()
-    };
-    let last_modified = if use_cache {
-        db.get_setting(&modified_key, "")
-    } else {
-        String::new()
-    };
-    if !etag.is_empty() {
-        request = request.header("If-None-Match", &etag);
-    }
-    if !last_modified.is_empty() {
-        request = request.header("If-Modified-Since", &last_modified);
-    }
-    let response = match request.call() {
-        Ok(response) if response.status().as_u16() == 304 => return Ok(None),
-        Ok(response) => response,
-        Err(e) => return Err(e.to_string()),
-    };
-    let new_etag = response
-        .headers()
-        .get("ETag")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let new_modified = response
-        .headers()
-        .get("Last-Modified")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
-    let mut body = String::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(MAX_LIST_BYTES + 1)
-        .read_to_string(&mut body)
-        .map_err(|e| e.to_string())?;
-    if body.len() as u64 > MAX_LIST_BYTES {
-        return Err("list exceeds the 50 MiB safety limit".into());
-    }
-    if let Some(value) = new_etag.filter(|value| !value.is_empty()) {
-        db.set_setting(&etag_key, &value);
-    }
-    if let Some(value) = new_modified.filter(|value| !value.is_empty()) {
-        db.set_setting(&modified_key, &value);
-    }
-    Ok(Some(body))
-}
-
-fn default_adblock_category(list_id: u32) -> &'static str {
-    match list_id {
-        1 => "Ads & trackers",
-        2 => "Malware & phishing",
-        _ => "Custom",
-    }
-}
-
-fn seed_missing_bundled_adblock_lists(status: &snm_core::AdblockStatus) -> Result<usize, String> {
-    let mut inserted = 0usize;
-    for feed in ADBLOCK_DEFAULT_FEEDS {
-        if status.lists.iter().any(|list| list.list_id == feed.list_id) {
-            continue;
-        }
-        let Some(compressed) = feed.bundled else {
-            continue;
-        };
-        let content = decode_embedded_feed(compressed)
-            .map_err(|e| format!("embedded {} snapshot is invalid: {e}", feed.name))?;
-        adblock_client::replace_list(
-            feed.list_id,
-            feed.name,
-            feed.license,
-            default_adblock_category(feed.list_id),
-            Some(feed.url.into()),
-            content,
-        )?;
-        inserted += 1;
-    }
-    Ok(inserted)
-}
-
-fn daemon_binary_path() -> Result<std::path::PathBuf, String> {
-    if let Ok(path) = std::env::var("SPACENETMON_DAEMON_BINARY") {
-        let path = std::path::PathBuf::from(path);
-        if path.is_file() {
-            return Ok(path);
-        }
-        return Err(format!(
-            "SPACENETMON_DAEMON_BINARY does not exist: {}",
-            path.display()
-        ));
-    }
-    let current = std::env::current_exe()
-        .map_err(|e| format!("cannot locate the application executable: {e}"))?;
-    let binary_name = if cfg!(windows) {
-        "spacenetmond.exe"
-    } else {
-        "spacenetmond"
-    };
-    let mut candidates = Vec::new();
-    if let Some(parent) = current.parent() {
-        candidates.push(parent.join(binary_name));
-        candidates.push(parent.join("../sbin").join(binary_name));
-        candidates.push(parent.join("../libexec").join(binary_name));
-    }
-    #[cfg(target_os = "linux")]
-    candidates.push(std::path::PathBuf::from("/usr/local/sbin/spacenetmond"));
-    #[cfg(target_os = "macos")]
-    candidates.push(std::path::PathBuf::from("/usr/local/libexec/spacenetmond"));
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            "spacenetmond was not found beside the application; install or rebuild the complete package".into()
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    let output = std::process::Command::new("pkexec")
-        .arg(daemon)
-        .arg("install")
-        .output()
-        .map_err(|e| format!("cannot start the system authorization prompt (pkexec): {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    fn shell_single_quote(value: &str) -> String {
-        format!("'{}'", value.replace('\'', "'\\''"))
-    }
-    fn applescript_escape(value: &str) -> String {
-        value.replace('\\', "\\\\").replace('"', "\\\"")
-    }
-    let command = format!("{} install", shell_single_quote(&daemon.to_string_lossy()));
-    let script = format!(
-        "do shell script \"{}\" with administrator privileges",
-        applescript_escape(&command)
-    );
-    let output = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-        .map_err(|e| format!("cannot start the macOS administrator prompt: {e}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-#[cfg(windows)]
-fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
-    let path = daemon.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Start-Process -FilePath '{}' -ArgumentList 'install' -Verb RunAs -Wait",
-        path
-    );
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| format!("cannot start the Windows UAC prompt: {e}"))?;
-    if output.status.success() {
-        Ok("service installation finished".into())
-    } else {
-        Err(format!(
-            "service installation was not completed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn run_daemon_installer(_daemon: &std::path::Path) -> Result<String, String> {
-    Err("service installation is not supported on this platform".into())
-}
-
-fn install_daemon_service() -> Result<String, String> {
-    let daemon = daemon_binary_path()?;
-    run_daemon_installer(&daemon)
-}
-
-fn encrypted_dns_custom_text(config: &EncryptedDnsConfig) -> String {
-    config
-        .servers
-        .iter()
-        .map(|server| {
-            format!(
-                "{} | {} | {} | {}",
-                server.name, server.server_name, server.address, server.path
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-fn encrypted_dns_index(config: &EncryptedDnsConfig) -> i32 {
-    if !config.enabled {
-        return 0;
-    }
-    let provider = config
-        .servers
-        .first()
-        .map(|server| server.server_name.as_str())
-        .unwrap_or_default();
-    match (provider, config.protocol) {
-        ("cloudflare-dns.com", EncryptedDnsProtocol::Tls) => 1,
-        ("cloudflare-dns.com", EncryptedDnsProtocol::Https) => 2,
-        ("dns.quad9.net", EncryptedDnsProtocol::Tls) => 3,
-        ("dns.quad9.net", EncryptedDnsProtocol::Https) => 4,
-        (_, EncryptedDnsProtocol::Tls) => 5,
-        (_, EncryptedDnsProtocol::Https) => 6,
-    }
-}
-
-fn parse_encrypted_custom_servers(text: &str) -> Result<Vec<EncryptedDnsServer>, String> {
-    let mut servers = Vec::new();
-    for (index, raw) in text
-        .split([';', '\n'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .enumerate()
-    {
-        let parts = raw.split('|').map(str::trim).collect::<Vec<_>>();
-        if parts.len() < 3 || parts.len() > 4 {
-            return Err(format!(
-                "custom resolver {} must use name | TLS host | IP:port | /dns-query",
-                index + 1
-            ));
-        }
-        let address = parts[2].parse().map_err(|_| {
-            format!(
-                "custom resolver {} has invalid IP:port {}",
-                index + 1,
-                parts[2]
-            )
-        })?;
-        servers.push(EncryptedDnsServer {
-            name: parts[0].into(),
-            server_name: parts[1].into(),
-            address,
-            path: parts.get(3).copied().unwrap_or("/dns-query").into(),
-        });
-    }
-    if servers.len() > 2 {
-        servers.truncate(2);
-    }
-    if servers.is_empty() {
-        Err("enter at least one custom encrypted resolver".into())
-    } else {
-        Ok(servers)
-    }
-}
-
-fn encrypted_config_for_index(
-    index: i32,
-    base: &EncryptedDnsConfig,
-    custom_text: &str,
-) -> Result<EncryptedDnsConfig, String> {
-    let mut config = base.clone();
-    config.enabled = index != 0;
-    let (protocol, mut servers, preset_ports) = match index {
-        0 => return Ok(config),
-        1 => (
-            EncryptedDnsProtocol::Tls,
-            cloudflare_encrypted_dns_servers(),
-            true,
-        ),
-        2 => (
-            EncryptedDnsProtocol::Https,
-            cloudflare_encrypted_dns_servers(),
-            true,
-        ),
-        3 => (
-            EncryptedDnsProtocol::Tls,
-            quad9_encrypted_dns_servers(),
-            true,
-        ),
-        4 => (
-            EncryptedDnsProtocol::Https,
-            quad9_encrypted_dns_servers(),
-            true,
-        ),
-        5 => (
-            EncryptedDnsProtocol::Tls,
-            parse_encrypted_custom_servers(custom_text)?,
-            false,
-        ),
-        6 => (
-            EncryptedDnsProtocol::Https,
-            parse_encrypted_custom_servers(custom_text)?,
-            false,
-        ),
-        _ => return Err("unsupported encrypted DNS selection".into()),
-    };
-    if preset_ports {
-        for server in &mut servers {
-            server
-                .address
-                .set_port(if protocol == EncryptedDnsProtocol::Https {
-                    443
-                } else {
-                    853
-                });
-        }
-    }
-    config.protocol = protocol;
-    config.servers = servers;
-    Ok(config)
-}
-
-fn apply_encrypted_detail_text(
-    config: &mut EncryptedDnsConfig,
-    exceptions_text: &str,
-    timeout_text: &str,
-) -> Result<(), String> {
-    let exceptions = exceptions_text
-        .split([',', ';'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            part.trim_start_matches('.')
-                .trim_end_matches('.')
-                .to_string()
-        })
-        .collect::<Vec<_>>();
-    if exceptions
-        .iter()
-        .any(|part| part.len() > 253 || part.contains(char::is_whitespace))
-    {
-        return Err("encrypted DNS exceptions must be domain suffixes".into());
-    }
-    let timeout = timeout_text
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| "encrypted DNS failover timeout must be milliseconds".to_string())?;
-    if !(250..=10_000).contains(&timeout) {
-        return Err("encrypted DNS failover timeout must be 250–10000 ms".into());
-    }
-    config.exceptions = exceptions;
-    config.failover_timeout_ms = timeout;
-    Ok(())
 }
 
 const FMT_LOCAL_HM: &[time::format_description::FormatItem<'static>] =
@@ -1034,949 +686,6 @@ const FMT_UTC_SHORT: &[time::format_description::FormatItem<'static>] =
     time::macros::format_description!("[month]-[day] [hour]:[minute]");
 const FMT_UTC_FULL: &[time::format_description::FormatItem<'static>] =
     time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second] UTC");
-
-fn local_offset() -> time::UtcOffset {
-    time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC)
-}
-
-fn local_day_start_unix_ms() -> u64 {
-    let Ok(now) = time::OffsetDateTime::now_local() else {
-        return epoch_millis().saturating_sub(24 * 60 * 60 * 1000);
-    };
-    let ms = now
-        .date()
-        .midnight()
-        .assume_offset(now.offset())
-        .unix_timestamp_nanos()
-        .div_euclid(1_000_000);
-    ms.max(0) as u64
-}
-
-fn current_tray_menu_text_state() -> tray::TrayMenuTextState {
-    let adblock = LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|status| status.clone());
-    let firewall = firewall_ui::last_firewall_status();
-    let pending = LAST_FIREWALL_PROMPT_COUNT.load(Ordering::Relaxed);
-    let now = epoch_millis();
-
-    let adblock_active = adblock
-        .as_ref()
-        .is_some_and(|status| status.enabled && status.resolver_running);
-    let firewall_active = firewall
-        .as_ref()
-        .is_some_and(|status| status.enabled && status.active);
-    let protection_title = if adblock_active && firewall_active {
-        "Space Net Monitor — Protected"
-    } else if adblock_active || firewall_active {
-        "Space Net Monitor — Partial protection"
-    } else {
-        "Space Net Monitor — Protection off"
-    }
-    .to_string();
-
-    let adblock_paused = adblock.as_ref().is_some_and(|status| {
-        status.paused_until_unix_ms != 0 && status.paused_until_unix_ms > now
-    });
-    let adblock_state = if adblock_active {
-        "Adblock: On"
-    } else {
-        "Adblock: Off"
-    }
-    .to_string();
-    let adblock_detail = adblock.as_ref().map_or_else(
-        || "daemon unavailable".to_string(),
-        |status| {
-            if adblock_paused {
-                "paused".to_string()
-            } else {
-                format!("{} blocked today", status.stats.blocked_total)
-            }
-        },
-    );
-    let pause_title = if adblock_paused {
-        "Resume Adblock"
-    } else {
-        "Pause Adblock"
-    }
-    .to_string();
-
-    let firewall_state = if firewall_active {
-        "Firewall: On"
-    } else {
-        "Firewall: Off"
-    }
-    .to_string();
-    let firewall_detail = firewall.as_ref().map_or_else(
-        || "daemon unavailable".to_string(),
-        |status| format!("{} rules", status.rule_count),
-    );
-    let mode = firewall
-        .as_ref()
-        .map_or("ask", |status| status.mode.as_str());
-    let firewall_mode_detail = match mode {
-        "silent_allow" => "Silent allow",
-        "silent_deny" => "Silent deny",
-        _ => "Ask",
-    }
-    .to_string();
-    let input_policy_detail = match firewall
-        .as_ref()
-        .map_or("allow", |status| status.input_policy.as_str())
-    {
-        "drop" => "Block",
-        "reject" => "Reject",
-        _ => "Allow all",
-    }
-    .to_string();
-    let pending_detail = pending.to_string();
-
-    let encrypted_enabled = adblock
-        .as_ref()
-        .is_some_and(|status| status.encrypted_dns.enabled);
-    let encrypted_dns_state = if encrypted_enabled {
-        "Encrypted DNS: On"
-    } else {
-        "Encrypted DNS: Off"
-    }
-    .to_string();
-    let encrypted_dns_detail = adblock.as_ref().map_or_else(
-        || "daemon unavailable".to_string(),
-        |status| {
-            if status.encrypted_dns.enabled {
-                let server = status.encrypted_dns_status.last_server.trim();
-                if server.is_empty() {
-                    "configured".to_string()
-                } else {
-                    server.to_string()
-                }
-            } else {
-                "plain upstream".to_string()
-            }
-        },
-    );
-
-    let (scorecard_review_visible, scorecard_review_count) = tray::tray_scorecard_review_state();
-    tray::TrayMenuTextState {
-        protection_title,
-        adblock_state,
-        adblock_detail,
-        pause_title,
-        firewall_state,
-        firewall_detail,
-        firewall_mode_detail,
-        input_policy_detail,
-        pending_detail,
-        encrypted_dns_state,
-        encrypted_dns_detail,
-        scorecard_review_visible,
-        scorecard_review_detail: tray::scorecard_review_label(scorecard_review_count),
-    }
-}
-
-fn sync_tray_menu_state(menu: &TrayMenu) {
-    let text = current_tray_menu_text_state();
-    menu.set_protection_title(text.protection_title.into());
-    menu.set_adblock_state(text.adblock_state.into());
-    menu.set_adblock_detail(text.adblock_detail.into());
-    menu.set_pause_title(text.pause_title.into());
-    menu.set_firewall_state(text.firewall_state.into());
-    menu.set_firewall_detail(text.firewall_detail.into());
-    menu.set_firewall_mode_detail(text.firewall_mode_detail.into());
-    menu.set_input_policy_detail(text.input_policy_detail.into());
-    menu.set_pending_detail(text.pending_detail.into());
-    menu.set_encrypted_dns_state(text.encrypted_dns_state.into());
-    menu.set_encrypted_dns_detail(text.encrypted_dns_detail.into());
-    menu.set_scorecard_review_visible(text.scorecard_review_visible);
-    menu.set_scorecard_review_text(text.scorecard_review_detail.into());
-}
-
-fn apply_scorecard_tray_review(
-    panel: &TrayPanel,
-    tray: &tray::AppTray,
-    visible: bool,
-    count: usize,
-) {
-    panel.set_scorecard_review_visible(visible);
-    panel.set_scorecard_review_text(tray::scorecard_review_label(count).into());
-    tray.set_scorecard_review(visible, count);
-}
-
-fn open_main_window_at_tab(app: &AppWindow, tab: i32) {
-    app.set_current_tab(tab);
-    let _ = app.show();
-    app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
-}
-
-fn apply_tray_panel_protection(panel: &TrayPanel, state: &mut AppState) {
-    let adblock = LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|status| status.clone());
-    let firewall = firewall_ui::last_firewall_status();
-    let pending = LAST_FIREWALL_PROMPT_COUNT.load(Ordering::Relaxed);
-    panel.set_protection_adblock_enabled(
-        adblock
-            .as_ref()
-            .is_some_and(|status| status.enabled && status.resolver_running),
-    );
-    panel.set_protection_firewall_enabled(
-        firewall
-            .as_ref()
-            .is_some_and(|status| status.enabled && status.active),
-    );
-    let adblock_text = adblock.as_ref().map_or_else(
-        || "Adblock daemon unavailable".to_string(),
-        |status| {
-            let state = if status.paused_until_unix_ms != 0
-                && status.paused_until_unix_ms > epoch_millis()
-            {
-                "paused"
-            } else if status.enabled && status.resolver_running {
-                "on"
-            } else if status.enabled {
-                "degraded"
-            } else {
-                "off"
-            };
-            format!(
-                "Adblock {state} · {} blocked today",
-                status.stats.blocked_total
-            )
-        },
-    );
-    let firewall_today = firewall.as_ref().map_or(0_u32, |status| {
-        let day_start = local_day_start_unix_ms();
-        status
-            .blocked
-            .iter()
-            .filter(|event| event.time_unix_ms >= day_start)
-            .map(|event| event.count)
-            .sum()
-    });
-    let firewall_text = firewall.as_ref().map_or_else(
-        || "firewall daemon unavailable".to_string(),
-        |status| {
-            format!(
-                "firewall {} · {} mode · {} conn blocked today",
-                if status.active { "enforcing" } else { "off" },
-                status.mode.replace('_', " "),
-                firewall_today
-            )
-        },
-    );
-    let tls_active = firewall_ui::tls_inspection_active();
-    tray::set_tray_tls_active(tls_active);
-    let tls_text = if tls_active {
-        " · TLS inspection on (scoped)"
-    } else {
-        ""
-    };
-    panel.set_protection_detail_text(format!("{adblock_text} · {firewall_text}{tls_text}").into());
-    panel.set_protection_pending_text(if pending == 0 {
-        "".into()
-    } else {
-        format!("{pending} prompt(s)").into()
-    });
-    let mut blocks = Vec::<(u64, String)>::new();
-    if let Some(status) = adblock.as_ref() {
-        for query in status
-            .recent_queries
-            .iter()
-            .filter(|query| query.result == "blocked")
-        {
-            // CAT-11: tray rows use the catalog display name where a local
-            // match exists while keeping the queried name alongside.
-            let label = cached_domain_lookup(state, &query.name)
-                .map(|found| {
-                    format!(
-                        "{} ({})",
-                        catalog_match_display_name(&found, &query.name),
-                        query.name
-                    )
-                })
-                .unwrap_or_else(|| query.name.clone());
-            blocks.push((
-                query.time_unix_ms,
-                format!(
-                    "{}  DNS {}",
-                    format_unix_time((query.time_unix_ms / 1000) as i64),
-                    label
-                ),
-            ));
-        }
-    }
-    if let Some(status) = firewall.as_ref() {
-        for event in &status.blocked {
-            // CAT-11: tray text uses the catalog display name while keeping
-            // the technical process name for disambiguation.
-            let process_label = catalog_process_notification_label(
-                state,
-                event.pid.unwrap_or_default(),
-                &event.process_name,
-                event.process_path.as_deref().unwrap_or_default(),
-            );
-            blocks.push((
-                event.time_unix_ms,
-                format!(
-                    "{}  FW {} → {}:{}",
-                    format_unix_time((event.time_unix_ms / 1000) as i64),
-                    process_label,
-                    event.destination,
-                    event.destination_port.unwrap_or(0)
-                ),
-            ));
-        }
-    }
-    blocks.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-    let rows = blocks
-        .into_iter()
-        .take(5)
-        .map(|(_, text)| text.into())
-        .collect::<Vec<SharedString>>();
-    panel.set_protection_block_rows(ModelRc::new(VecModel::from(rows)));
-}
-
-fn tray_protection_state_for(
-    adblock: Option<&snm_core::AdblockStatus>,
-    firewall: Option<&snm_core::FirewallDaemonStatus>,
-    now_ms: u64,
-) -> tray::TrayProtectionState {
-    if adblock.is_none() && firewall.is_none() {
-        return tray::TrayProtectionState::Unknown;
-    }
-    let adblock_error = adblock.is_some_and(|status| {
-        status.last_error.is_some() || (status.enabled && !status.resolver_running)
-    });
-    let firewall_error = firewall
-        .is_some_and(|status| !status.last_error.is_empty() || (status.enabled && !status.active));
-    let paused = adblock.is_some_and(|status| {
-        status.paused_until_unix_ms != 0 && status.paused_until_unix_ms > now_ms
-    });
-    let adblock_protected = adblock.is_some_and(|status| status.enabled && status.resolver_running);
-    let firewall_protected = firewall.is_some_and(|status| status.enabled && status.active);
-    if adblock_error || firewall_error {
-        tray::TrayProtectionState::Error
-    } else if paused {
-        tray::TrayProtectionState::Paused
-    } else if !adblock_protected && !firewall_protected {
-        tray::TrayProtectionState::Off
-    } else {
-        tray::TrayProtectionState::Normal
-    }
-}
-
-fn refresh_tray_protection_state() {
-    let adblock = LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|status| status.clone());
-    let firewall = firewall_ui::last_firewall_status();
-    tray::set_tray_protection_state(tray_protection_state_for(
-        adblock.as_ref(),
-        firewall.as_ref(),
-        epoch_millis(),
-    ));
-}
-
-fn current_encrypted_dns_config() -> EncryptedDnsConfig {
-    LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|status| status.as_ref().map(|status| status.encrypted_dns.clone()))
-        .unwrap_or_default()
-}
-
-fn encrypted_dns_protocol_display(protocol: EncryptedDnsProtocol) -> &'static str {
-    match protocol {
-        EncryptedDnsProtocol::Tls => "DoT",
-        EncryptedDnsProtocol::Https => "DoH",
-    }
-}
-
-fn encrypted_dns_configured_summary(config: &EncryptedDnsConfig) -> String {
-    let Some(primary) = config.servers.first() else {
-        return format!(
-            "no encrypted resolver · {}",
-            encrypted_dns_protocol_display(config.protocol)
-        );
-    };
-    let label = if primary.name.trim().is_empty() {
-        primary.server_name.as_str()
-    } else {
-        primary.name.as_str()
-    };
-    let backups = match config.servers.len().saturating_sub(1) {
-        0 => String::new(),
-        1 => " · +1 backup".to_string(),
-        count => format!(" · +{count} backups"),
-    };
-    format!(
-        "{label} · {}{backups}",
-        encrypted_dns_protocol_display(config.protocol)
-    )
-}
-
-fn count_text(count: u64, singular: &str, plural: &str) -> String {
-    if count == 1 {
-        format!("1 {singular}")
-    } else {
-        format!("{count} {plural}")
-    }
-}
-
-fn encrypted_dns_test_result_message(result: &Result<String, String>) -> String {
-    match result {
-        Ok(message) if message.starts_with("Encrypted DNS test") => message.clone(),
-        Ok(message) => format!("Encrypted DNS test succeeded: {message}"),
-        Err(error) => format!("Encrypted DNS test failed: {error}"),
-    }
-}
-
-fn encrypted_dns_status_text(status: &snm_core::AdblockStatus) -> String {
-    let config = &status.encrypted_dns;
-    if !config.enabled {
-        return "Encrypted DNS off".into();
-    }
-    let configured = encrypted_dns_configured_summary(config);
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-    if config.captive_portal_until_unix_ms > now_ms {
-        let remaining_seconds = (config.captive_portal_until_unix_ms - now_ms) / 1000;
-        return format!(
-            "Captive-portal mode: plaintext network DNS for another {}m{:02}s · configured {} bypassed",
-            remaining_seconds / 60,
-            remaining_seconds % 60,
-            configured
-        );
-    }
-    let runtime = &status.encrypted_dns_status;
-    if !runtime.active {
-        return format!("{configured} configured · resolver not running");
-    }
-
-    let mut parts = vec![format!("configured {configured}")];
-    if runtime.last_server.is_empty() {
-        parts.push("no successful encrypted query yet".into());
-    } else {
-        parts.push(format!(
-            "last {} · {} · {} ms",
-            runtime.last_server,
-            if runtime.last_protocol == "https" {
-                "DoH"
-            } else {
-                "DoT"
-            },
-            runtime.last_latency_ms
-        ));
-    }
-    parts.push(count_text(
-        runtime.encrypted_failures_total,
-        "failure",
-        "failures",
-    ));
-    if runtime.plain_fallback_total > 0 {
-        parts.push(count_text(
-            runtime.plain_fallback_total,
-            "plaintext fallback",
-            "plaintext fallbacks",
-        ));
-    }
-    if !runtime.last_error.is_empty() {
-        parts.push(format!("error: {}", runtime.last_error));
-    }
-    parts.join(" · ")
-}
-
-fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
-    spawn_named("snm-adblock-ui", move || {
-        loop {
-            let mut status = adblock_client::status();
-            // The two permissively licensed defaults ship compressed with the
-            // application so first-run filtering works offline. Install them
-            // exactly once; later refresh jobs replace them from upstream.
-            if !ADBLOCK_SEED_ATTEMPTED.swap(true, Ordering::SeqCst)
-                && let Ok(existing) = &status
-                && let Ok(inserted) = seed_missing_bundled_adblock_lists(existing)
-                && inserted > 0
-            {
-                status = adblock_client::status();
-            }
-            let _ = tx.send(AdblockUiMessage::Status(status.map(Box::new)));
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    });
-}
-
-fn update_all_adblock_lists(db: &Db) -> Result<(String, Vec<(String, String)>), String> {
-    let status = adblock_client::status()?;
-    struct Job {
-        list_id: u32,
-        name: String,
-        license: String,
-        category: String,
-        url: String,
-    }
-    let mut jobs = Vec::new();
-    for feed in ADBLOCK_DEFAULT_FEEDS {
-        if !status.lists.iter().any(|list| list.list_id == feed.list_id) {
-            jobs.push(Job {
-                list_id: feed.list_id,
-                name: feed.name.into(),
-                license: feed.license.into(),
-                category: default_adblock_category(feed.list_id).into(),
-                url: feed.url.into(),
-            });
-        }
-    }
-    for list in status.lists {
-        if let Some(url) = list.url {
-            jobs.push(Job {
-                list_id: list.list_id,
-                name: list.name,
-                license: list.license,
-                category: list.category,
-                url,
-            });
-        }
-    }
-    if jobs.is_empty() {
-        return Ok(("No remote adblock lists are configured".into(), Vec::new()));
-    }
-    let mut updated = 0usize;
-    let mut unchanged = 0usize;
-    let mut errors = Vec::new();
-    for job in jobs {
-        let result = download_text_capped(&job.url, db).and_then(|content| {
-            let Some(content) = content else {
-                return Ok(false);
-            };
-            adblock_client::replace_list(
-                job.list_id,
-                &job.name,
-                &job.license,
-                &job.category,
-                Some(job.url.clone()),
-                content,
-            )?;
-            Ok(true)
-        });
-        match result {
-            Ok(true) => updated += 1,
-            Ok(false) => unchanged += 1,
-            Err(e) => errors.push((job.name.clone(), e)),
-        }
-    }
-    let failure_text = errors
-        .iter()
-        .map(|(name, error)| format!("{name}: {error}"))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if errors.is_empty() {
-        Ok((
-            format!("Updated {updated} adblock lists; {unchanged} unchanged"),
-            errors,
-        ))
-    } else if updated > 0 {
-        Ok((
-            format!("Updated {updated} adblock lists; {failure_text}"),
-            errors,
-        ))
-    } else {
-        Err(failure_text)
-    }
-}
-
-fn start_adblock_list_updates(
-    tx: crossbeam_channel::Sender<AdblockUiMessage>,
-    db: Arc<Db>,
-) -> bool {
-    if ADBLOCK_UPDATE_RUNNING.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    std::thread::spawn(move || {
-        let (succeeded, message, failures) = match update_all_adblock_lists(&db) {
-            Ok((message, failures)) => (failures.is_empty(), message, failures),
-            Err(e) => (
-                false,
-                format!("Adblock list update failed: {e}"),
-                vec![("adblock lists".into(), e)],
-            ),
-        };
-        let _ = tx.send(AdblockUiMessage::ListUpdateSummary(message));
-        for (name, error) in failures {
-            let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
-        }
-        let _ = tx.send(AdblockUiMessage::UpdatesFinished(succeeded));
-        let _ = tx.send(AdblockUiMessage::Status(
-            adblock_client::status().map(Box::new),
-        ));
-        ADBLOCK_UPDATE_RUNNING.store(false, Ordering::SeqCst);
-    });
-    true
-}
-
-fn maybe_schedule_adblock_updates(db: &Arc<Db>, tx: &crossbeam_channel::Sender<AdblockUiMessage>) {
-    let index = db
-        .get_setting("adblock_update_index", "1")
-        .parse::<i32>()
-        .unwrap_or(1);
-    let interval = match index {
-        1 => 24 * 60 * 60,
-        2 => 7 * 24 * 60 * 60,
-        _ => return,
-    };
-    let now = now_unix();
-    let last = db
-        .get_setting("last_adblock_update", "0")
-        .parse::<i64>()
-        .unwrap_or(0);
-    if now.saturating_sub(last) < interval {
-        return;
-    }
-    // Spread update requests without coordinating with any remote service. The
-    // first run uses a short delay; later daily/weekly runs use up to thirty
-    // minutes, as required for feed operators.
-    let maximum_jitter = if last == 0 { 120 } else { 30 * 60 };
-    let not_before = db
-        .get_setting("next_adblock_update", "0")
-        .parse::<i64>()
-        .unwrap_or(0);
-    if not_before == 0 {
-        let jitter = (SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .subsec_nanos()
-            % (maximum_jitter as u32 + 1)) as i64;
-        db.set_setting("next_adblock_update", &(now + jitter).to_string());
-        return;
-    }
-    if now < not_before {
-        return;
-    }
-    start_adblock_list_updates(tx.clone(), Arc::clone(db));
-}
-
-fn suggested_category_rank(category: &str) -> usize {
-    match category {
-        "Core & Privacy" => 0,
-        "Security" => 1,
-        "Multipurpose" => 2,
-        "Annoyances" => 3,
-        "Resource Abuse & Mining" => 4,
-        "Regional" => 5,
-        _ => 6,
-    }
-}
-
-fn suggested_adblock_rows() -> Vec<SuggestedAdblockRow> {
-    let installed_urls = LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|status| {
-            status.as_ref().map(|status| {
-                status
-                    .lists
-                    .iter()
-                    .filter_map(|list| list.url.clone())
-                    .collect::<HashSet<_>>()
-            })
-        })
-        .unwrap_or_default();
-    let pending = PENDING_SUGGESTED_ADBLOCK
-        .lock()
-        .map(|pending| pending.clone())
-        .unwrap_or_default();
-    let mut rows = SUGGESTED_ADBLOCK_FEEDS
-        .iter()
-        .enumerate()
-        .map(|(index, feed)| SuggestedAdblockRow {
-            feed_index: index as i32,
-            name: feed.name.into(),
-            url: feed.url.into(),
-            category: feed.category.into(),
-            license: feed.license.into(),
-            description: feed.description.into(),
-            installed: installed_urls.contains(feed.url),
-            pending: pending.contains(&index),
-            is_header: false,
-            collapsed: false,
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| suggested_category_rank(&row.category));
-    let collapsed_groups = COLLAPSED_ADBLOCK_GROUPS
-        .lock()
-        .map(|groups| groups.clone())
-        .unwrap_or_default();
-    let mut grouped = Vec::with_capacity(rows.len() + 8);
-    let mut index = 0usize;
-    while index < rows.len() {
-        let category = rows[index].category.clone();
-        let end = rows[index..]
-            .iter()
-            .position(|row| row.category != category)
-            .map(|offset| index + offset)
-            .unwrap_or(rows.len());
-        let collapsed = collapsed_groups.contains(category.as_str());
-        grouped.push(SuggestedAdblockRow {
-            feed_index: -1,
-            name: category.clone(),
-            url: "".into(),
-            category: category.clone(),
-            license: "".into(),
-            description: format!("{} lists", end - index).into(),
-            installed: false,
-            pending: false,
-            is_header: true,
-            collapsed,
-        });
-        if !collapsed {
-            grouped.extend(rows[index..end].iter().cloned());
-        }
-        index = end;
-    }
-    grouped
-}
-
-fn refresh_suggested_adblock_rows(app: &AppWindow) {
-    app.set_suggested_adblock_rows(ModelRc::new(VecModel::from(suggested_adblock_rows())));
-}
-
-fn apply_adblock_status(
-    app: &AppWindow,
-    status: &snm_core::AdblockStatus,
-    load_personal: bool,
-    state: Option<&mut AppState>,
-) {
-    if let Ok(mut cached) = LAST_ADBLOCK_STATUS.lock() {
-        *cached = Some(status.clone());
-    }
-    app.set_adblock_enabled(status.enabled);
-    app.set_adblock_running(status.resolver_running);
-    app.set_adblock_paused(status.paused_until_unix_ms != 0);
-    app.set_adblock_error_text(status.last_error.clone().unwrap_or_default().into());
-    app.set_adblock_encrypted_status_text(encrypted_dns_status_text(status).into());
-    if load_personal {
-        app.set_adblock_encrypted_dns_index(encrypted_dns_index(&status.encrypted_dns));
-        app.set_adblock_encrypted_custom_text(
-            encrypted_dns_custom_text(&status.encrypted_dns).into(),
-        );
-        app.set_adblock_encrypted_exceptions_text(
-            status.encrypted_dns.exceptions.join(", ").into(),
-        );
-        app.set_adblock_encrypted_timeout_text(
-            status.encrypted_dns.failover_timeout_ms.to_string().into(),
-        );
-        app.set_adblock_encrypted_fallback(status.encrypted_dns.allow_plain_fallback);
-    }
-    let blocked_percent = if status.stats.queries_total > 0 {
-        (status.stats.blocked_total as f64 * 100.0) / status.stats.queries_total as f64
-    } else {
-        0.0
-    };
-    app.set_adblock_status_text(
-        format!(
-            "{} · {} domain + {} network rules",
-            if status.paused_until_unix_ms != 0 {
-                "paused"
-            } else if status.resolver_running {
-                "active"
-            } else {
-                "stopped"
-            },
-            status.domain_rule_count,
-            status.network_rule_count,
-        )
-        .into(),
-    );
-    app.set_adblock_queries_text(status.stats.queries_total.to_string().into());
-    app.set_adblock_blocked_text(status.stats.blocked_total.to_string().into());
-    app.set_adblock_percent_text(format!("{blocked_percent:.1}%").into());
-    app.set_adblock_rules_text(
-        format!(
-            "{} domain + {} network",
-            status.domain_rule_count, status.network_rule_count
-        )
-        .into(),
-    );
-    app.set_adblock_listen_text(status.bound_addresses.join(", ").into());
-    app.set_adblock_active_domains_text(status.stats.active_unique_domains.to_string().into());
-    let mut blocked_counts = HashMap::<&str, u32>::new();
-    for query in &status.recent_queries {
-        if query.result == "blocked" {
-            *blocked_counts.entry(query.name.as_str()).or_insert(0) += 1;
-        }
-    }
-    let mut top_blocked = blocked_counts.into_iter().collect::<Vec<_>>();
-    top_blocked.sort_by(|(name_a, count_a), (name_b, count_b)| {
-        count_b.cmp(count_a).then_with(|| name_a.cmp(name_b))
-    });
-    app.set_adblock_top_blocked_text(if top_blocked.is_empty() {
-        "none".into()
-    } else {
-        top_blocked
-            .iter()
-            .take(2)
-            .map(|(name, count)| format!("{name} ×{count}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-            .into()
-    });
-    let last_update = status
-        .lists
-        .iter()
-        .map(|list| list.updated_unix_ms)
-        .max()
-        .unwrap_or(0);
-    app.set_adblock_last_update_text(
-        if last_update == 0 {
-            "never".into()
-        } else {
-            format_unix_time((last_update / 1000) as i64)
-        }
-        .into(),
-    );
-    app.set_adblock_block_answer_index(if status.blocked_answer == "Nxdomain" {
-        1
-    } else {
-        0
-    });
-    app.set_adblock_query_log_index(match status.query_log_mode.as_str() {
-        "Full" => 0,
-        "Off" => 2,
-        _ => 1,
-    });
-    if load_personal {
-        app.set_adblock_allow_text(status.personal_allow_content.clone().into());
-        app.set_adblock_block_text(status.personal_block_content.clone().into());
-    }
-
-    let lists = status
-        .lists
-        .iter()
-        .map(|list| AdblockListRow {
-            list_id: list.list_id as i32,
-            name: list.name.clone().into(),
-            url: list.url.clone().unwrap_or_else(|| "built in".into()).into(),
-            category: if list.category.is_empty() {
-                "Custom".into()
-            } else {
-                list.category.clone().into()
-            },
-            license: list.license.clone().into(),
-            rules: (list.domain_rules + list.network_rules).to_string().into(),
-            unsupported: list.unsupported_lines.to_string().into(),
-            updated: {
-                let updated = format_unix_time((list.updated_unix_ms / 1000) as i64);
-                let age_ms =
-                    ((now_unix().max(0) as u64) * 1000).saturating_sub(list.updated_unix_ms);
-                if age_ms > 30 * 86_400_000 {
-                    format!("{updated} · stale").into()
-                } else {
-                    updated.into()
-                }
-            },
-            enabled: list.enabled,
-        })
-        .collect::<Vec<_>>();
-    app.set_adblock_list_rows(ModelRc::new(VecModel::from(lists)));
-
-    refresh_suggested_adblock_rows(app);
-
-    let filter = app.get_adblock_query_filter().trim().to_lowercase();
-    let icon_preferences = state
-        .as_deref()
-        .map(|state| state.icon_preferences)
-        .unwrap_or_default();
-    let mut state = state;
-    let queries = status
-        .recent_queries
-        .iter()
-        .rev()
-        .filter(|query| {
-            filter.is_empty()
-                || query.name.to_lowercase().contains(&filter)
-                || query.query_type.to_lowercase().contains(&filter)
-                || query.result.to_lowercase().contains(&filter)
-                || query
-                    .matched_pattern
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_lowercase()
-                    .contains(&filter)
-                || query
-                    .client_process_name
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_lowercase()
-                    .contains(&filter)
-        })
-        .map(|query| {
-            // CAT-10/CAT-12: the "asking application" and the domain's catalog
-            // name are resolved only at display time, from the GUI's own
-            // catalog and session caches — the daemon records raw facts only.
-            let client = state
-                .as_deref()
-                .map(|s| adblock_query_client_label(s, query))
-                .unwrap_or_else(|| {
-                    query
-                        .client_process_name
-                        .clone()
-                        .unwrap_or_else(|| "—".into())
-                });
-            let catalog_match = state
-                .as_deref_mut()
-                .and_then(|s| cached_domain_lookup(s, &query.name));
-            let list_category = query
-                .list_id
-                .and_then(|list_id| status.lists.iter().find(|list| list.list_id == list_id))
-                .map(|list| list.category.as_str())
-                .filter(|category| !category.trim().is_empty());
-            let catalog_brand_icon = catalog_match
-                .as_ref()
-                .filter(|found| icon_preferences.show_brand_logos && !found.icon.trim().is_empty())
-                .map(|found| {
-                    icons::catalog_or_category_icon(&found.icon, &found.category, icon_preferences)
-                });
-            let catalog_icon = catalog_match
-                .as_ref()
-                .map(|found| icons::category_icon(&found.category));
-            let icon = catalog_brand_icon
-                .or_else(|| list_category.map(icons::category_icon))
-                .or(catalog_icon)
-                .unwrap_or_else(|| icons::category_icon("domain"));
-            let catalog = catalog_match
-                .map(|found| {
-                    let display = catalog_match_display_name(&found, &query.name);
-                    if found.category.is_empty() {
-                        display
-                    } else {
-                        format!("{display} · {}", found.category)
-                    }
-                })
-                .unwrap_or_else(|| "—".into());
-            AdblockQueryRow {
-                time: format_unix_time((query.time_unix_ms / 1000) as i64).into(),
-                name: query.name.clone().into(),
-                query_type: query.query_type.clone().into(),
-                result: query.result.clone().into(),
-                pattern: query
-                    .matched_pattern
-                    .clone()
-                    .or_else(|| query.list_id.map(|id| format!("list {id}")))
-                    .unwrap_or_else(|| "—".into())
-                    .into(),
-                client: client.into(),
-                catalog: catalog.into(),
-                icon,
-            }
-        })
-        .collect::<Vec<_>>();
-    app.set_adblock_query_rows(ModelRc::new(VecModel::from(queries)));
-}
 
 #[derive(Clone)]
 struct VisibleConn {
@@ -2036,160 +745,6 @@ struct BlacklistSnapshot {
     threat_indicator_sources: firewall_ui::ThreatIndicatorSourceMap,
 }
 
-fn compile_blacklist_snapshot(
-    db: &Db,
-    shared: &scorecard::SharedBlacklistMatcher,
-    seed_in_progress: &AtomicBool,
-) -> BlacklistSnapshot {
-    while seed_in_progress.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    loop {
-        let revision = db.blacklist_revision();
-        let mut matcher = BlacklistMatcher::default();
-        let mut preview = Vec::new();
-        let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
-        let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
-        let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
-        let shared_current = {
-            let guard = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.as_ref().and_then(|(shared_revision, matcher)| {
-                (*shared_revision == revision).then(|| Arc::clone(matcher))
-            })
-        };
-        let mut after_id = 0_i64;
-        loop {
-            let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
-            let Some(last) = entries.last() else {
-                break;
-            };
-            after_id = last.id;
-            let count = entries.len();
-            if preview.len() < 500 {
-                let needed = 500 - preview.len();
-                preview.extend(entries.iter().take(needed).cloned());
-            }
-            for entry in entries {
-                let stat = match feed_stats.get_mut(&entry.source) {
-                    Some(stat) => stat,
-                    None => feed_stats.entry(entry.source.clone()).or_default(),
-                };
-                stat.0 += 1;
-                if entry.enabled {
-                    stat.1 += 1;
-                    // Kernel-attributed hits report the canonical enforcement
-                    // value, so index enabled numeric rows by that form rather
-                    // than the stored text.
-                    if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value) {
-                        let indicator = threat_indicator_sources
-                            .entry((entry.kind.clone(), key))
-                            .or_default();
-                        indicator.row_ids.push(entry.id);
-                        let interned =
-                            if let Some(existing) = threat_source_interner.get(&entry.source) {
-                                Arc::clone(existing)
-                            } else {
-                                let interned: Arc<str> = Arc::from(entry.source.as_str());
-                                threat_source_interner
-                                    .insert(entry.source.clone(), Arc::clone(&interned));
-                                interned
-                            };
-                        if !indicator
-                            .sources
-                            .iter()
-                            .any(|source| &**source == entry.source.as_str())
-                        {
-                            indicator.sources.push(interned);
-                        }
-                    }
-                }
-                stat.2 += entry.usage_count;
-                stat.3 = stat.3.max(entry.last_used);
-                if shared_current.is_none() {
-                    matcher.add_entry(entry);
-                }
-            }
-            if count < db::BLACKLIST_SCAN_BATCH_ROWS {
-                break;
-            }
-        }
-        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
-            continue;
-        }
-        let (matcher, newly_compiled) = if let Some(matcher) = shared_current {
-            (matcher, false)
-        } else {
-            (Arc::new(matcher.finish()), true)
-        };
-        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
-            continue;
-        }
-        if newly_compiled {
-            let mut guard = shared
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let replace = guard
-                .as_ref()
-                .is_none_or(|(shared_revision, _)| *shared_revision <= revision);
-            if replace {
-                *guard = Some((revision, Arc::clone(&matcher)));
-            }
-        }
-        return BlacklistSnapshot {
-            revision,
-            preview,
-            matcher,
-            feed_stats: feed_stats
-                .into_iter()
-                .map(|(source, (total, enabled, matches, last_used))| {
-                    (source, total, enabled, matches, last_used)
-                })
-                .collect(),
-            threat_indicator_sources,
-        };
-    }
-}
-
-fn start_catalog_load_worker() -> Receiver<crate::catalog::Catalog> {
-    let (result_tx, result_rx) = bounded::<crate::catalog::Catalog>(1);
-    spawn_named("snm-catalog", move || {
-        let _ = result_tx.send(crate::catalog::Catalog::load());
-    });
-    result_rx
-}
-
-fn refresh_firewall_catalog_services(
-    app: &AppWindow,
-    catalog: &crate::catalog::Catalog,
-    catalog_services: &RefCell<Vec<crate::catalog::CatalogServiceEntry>>,
-) {
-    let entries = catalog.service_entries_with_domains();
-    catalog_services.replace(entries);
-    let borrowed = catalog_services.borrow();
-    firewall_ui::set_firewall_catalog_service_choices(app, borrowed.as_slice());
-}
-
-fn start_blacklist_snapshot_worker(
-    db: Arc<Db>,
-    shared: scorecard::SharedBlacklistMatcher,
-    seed_in_progress: Arc<AtomicBool>,
-) -> (Sender<u64>, Receiver<BlacklistSnapshot>) {
-    let (request_tx, request_rx) = bounded::<u64>(8);
-    let (result_tx, result_rx) = bounded::<BlacklistSnapshot>(2);
-    spawn_named("snm-blacklist", move || {
-        while request_rx.recv().is_ok() {
-            while request_rx.try_recv().is_ok() {}
-            let snapshot = compile_blacklist_snapshot(&db, &shared, &seed_in_progress);
-            if result_tx.send(snapshot).is_err() {
-                break;
-            }
-        }
-    });
-    (request_tx, result_rx)
-}
-
 #[derive(Clone, Copy)]
 struct MetadataUiRequestState {
     completed: bool,
@@ -2203,11 +758,52 @@ struct CatalogCoverageUiState {
     finished_at: Option<std::time::Instant>,
 }
 
+#[derive(Clone, Eq, PartialEq)]
+struct ScorecardTableCacheKey {
+    presentation_revision: u64,
+    catalog_revision: u64,
+    filter: String,
+    selected_key: Option<String>,
+    counts: (usize, usize, usize),
+    mode_index: i32,
+    band_filter: i32,
+    needs_review_only: bool,
+    new_this_week_only: bool,
+    assistant_review_enabled: bool,
+    background_icons_ready: bool,
+    icon_preferences: icons::IconPreferences,
+    new_item_flags: Vec<bool>,
+    published_rows: usize,
+    publication_rows: usize,
+}
+
+impl ScorecardTableCacheKey {
+    // Selection is row decoration rather than table input order/content. The
+    // caller handles selection-only changes by updating the bounded row model
+    // in place instead of restarting chunked publication.
+    fn same_inputs(&self, other: &Self) -> bool {
+        self.presentation_revision == other.presentation_revision
+            && self.catalog_revision == other.catalog_revision
+            && self.filter == other.filter
+            && self.counts == other.counts
+            && self.mode_index == other.mode_index
+            && self.band_filter == other.band_filter
+            && self.needs_review_only == other.needs_review_only
+            && self.new_this_week_only == other.new_this_week_only
+            && self.assistant_review_enabled == other.assistant_review_enabled
+            && self.background_icons_ready == other.background_icons_ready
+            && self.icon_preferences == other.icon_preferences
+            && self.new_item_flags == other.new_item_flags
+    }
+}
+
 struct AppState {
+    db: Arc<Db>,
     rows: HashMap<String, Connection>,
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
     lan_devices: Vec<crate::models::LanDeviceInfo>,
     activity: LruCache<String, ConnectionActivity>,
+    outbound_initiations: HashSet<String>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
@@ -2238,6 +834,9 @@ struct AppState {
     domain_catalog_cache: LruCache<String, Option<CatalogMatch>>,
     process_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
+    profile_geo_lookup_us: Cell<u64>,
+    profile_catalog_lookup_us: Cell<u64>,
+    profile_icon_lookup_us: Cell<u64>,
     identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
     identity_full_inflight: RefCell<HashSet<String>>,
     metadata_request_states: RefCell<LruCache<String, MetadataUiRequestState>>,
@@ -2249,10 +848,12 @@ struct AppState {
     first_pass: bool,
     filter: String,
     history: History,
+    chart_visual_signature: Cell<Option<u64>>,
     icon_cache: IconCache,
     icon_preferences: icons::IconPreferences,
     geo: Arc<GeoResolver>,
     catalog: crate::catalog::Catalog,
+    assistant_dns_lookalike_index: Arc<assistant::dns_detectors::DnsLookAlikeServiceIndex>,
     catalog_loading: bool,
     userdb: crate::userdb::UserDb,
     catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
@@ -2267,10 +868,18 @@ struct AppState {
     sort_index: i32,
     last_history_persist: std::time::Instant,
     scorecard_ingest: scorecard::ScorecardIngestor,
+    scorecard_history_writer: scorecard::ScorecardHistoryWriter,
     scorecard_maintain_day: i64,
     scorecard_items: Vec<scorecard::ScoredItem>,
     scorecard_display_keys: Vec<String>,
     scorecard_selected_key: Option<String>,
+    scorecard_presentation_revision: u64,
+    scorecard_table_cache_key: Option<ScorecardTableCacheKey>,
+    scorecard_publication_active: bool,
+    scorecard_publication_next_row: usize,
+    scorecard_publication_rows: usize,
+    scorecard_publication_plan: Option<Rc<scorecard::ScorecardTablePlan>>,
+    scorecard_publication_timer_pending: bool,
     scorecard_run_counter: u64,
     scorecard_in_flight: bool,
     scorecard_learning_enabled: bool,
@@ -2280,29 +889,82 @@ struct AppState {
     scorecard_review_published: bool,
     scorecard_counts: (usize, usize, usize),
     scorecard_last_submitted_at: Option<std::time::Instant>,
+    scorecard_graph_navigation_suppress_once: bool,
+    scorecard_graph_navigation_deferred_auto_at: Option<std::time::Instant>,
     scorecard_clear_clicked_at: Option<std::time::Instant>,
     scorecard_details_refresh_pending: bool,
+    assistant_throttle: assistant::ui_glue::AssistantReviewThrottle,
+    assistant_result: Option<assistant::ui_glue::AssistantReviewResult>,
+    assistant_protection_rows:
+        Option<[assistant::ProtectionChecklistRow; assistant::PROTECTION_CHECKLIST_ROW_COUNT]>,
+    assistant_visible_rows: usize,
+    assistant_expanded_keys: HashSet<String>,
+    assistant_firewall_signature: Option<(bool, u64)>,
+    assistant_adblock_signature: Option<(bool, u64)>,
+    assistant_scorecard_signature: Option<u64>,
+    assistant_firewall_state_known: bool,
+    assistant_firewall_status_available: bool,
+    assistant_adblock_state_known: bool,
+    assistant_adblock_status_available: bool,
+    assistant_review_enabled: bool,
+    assistant_learn_enabled: bool,
+    assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor,
+    assistant_network_history_ingest: assistant::network_history::AssistantNetworkHistoryIngestor,
+    assistant_daily_counter_ingest: assistant::daily_counters::AssistantDailyCounterIngestor,
+    assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows,
+    assistant_reset_clicked_at: Option<std::time::Instant>,
+    assistant_clear_learned_clicked_at: Option<std::time::Instant>,
+    assistant_pending_mute_key: Option<String>,
+    assistant_pending_mute_display: Option<String>,
+    assistant_maintain_day: i64,
     history_index: i32,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
+    network_inventory: Option<network::NetworkInventory>,
     network_devices: Vec<network::NetworkDevice>,
     network_device_joins: network::notifications::NetworkDeviceJoinTracker,
     network_graph_manual_positions: BTreeMap<String, network::graph::GraphPosition>,
+    network_graph_assistant_highlights: HashSet<String>,
     network_graph_layout: Option<network::graph::GraphLayoutResult>,
     network_graph_layout_applied_signature: u64,
     network_graph_layout_in_flight: bool,
+    network_graph_internet_expanded: bool,
+    expanded_app: Option<String>,
+    network_graph_expansion: network::graph_expand::InternetExpansion,
     network_graph_selected_id: Option<String>,
+    network_graph_hovered_id: Option<String>,
+    network_graph_filter: network::graph_filter::GraphFilter,
+    network_graph_view_index: i32,
+    network_graph_list_sort_column: i32,
+    network_graph_list_sort_ascending: bool,
+    network_device_detail_expanded: BTreeSet<String>,
     lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
 }
 
+fn add_profile_micros(cell: &Cell<u64>, started: Option<std::time::Instant>) {
+    if started.is_some() {
+        cell.set(
+            cell.get()
+                .saturating_add(snm_app::profile::micros_since(started)),
+        );
+    }
+}
+
+fn profile_render_frames_delta() -> u64 {
+    let frames = PROFILE_RENDER_FRAME_COUNT.load(Ordering::Relaxed);
+    let reported = PROFILE_RENDER_FRAME_REPORTED.swap(frames, Ordering::Relaxed);
+    frames.saturating_sub(reported)
+}
+
 impl AppState {
     fn new(
         filter: String,
+        db: Arc<Db>,
         lan_discovery: network::discovery::SharedLanDiscoveryState,
         capture_state: crate::capture::SharedCaptureState,
         flow_state: crate::flow::SharedFlowCollectorState,
@@ -2310,10 +972,12 @@ impl AppState {
         blacklist_snapshot_tx: Sender<u64>,
     ) -> Self {
         Self {
+            db,
             rows: HashMap::new(),
             interfaces: Vec::new(),
             lan_devices: Vec::new(),
             activity: LruCache::new(CONNECTION_ACTIVITY_ENTRIES),
+            outbound_initiations: HashSet::new(),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
@@ -2344,6 +1008,9 @@ impl AppState {
             domain_catalog_cache: LruCache::new(DOMAIN_CATALOG_CACHE_ENTRIES),
             process_catalog_cache: RefCell::new(LruCache::new(PROCESS_CATALOG_CACHE_ENTRIES)),
             port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
+            profile_geo_lookup_us: Cell::new(0),
+            profile_catalog_lookup_us: Cell::new(0),
+            profile_icon_lookup_us: Cell::new(0),
             identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
             identity_full_inflight: RefCell::new(HashSet::new()),
             metadata_request_states: RefCell::new(LruCache::new(METADATA_UI_CACHE_ENTRIES)),
@@ -2355,10 +1022,14 @@ impl AppState {
             first_pass: true,
             filter,
             history: History::new(),
+            chart_visual_signature: Cell::new(None),
             icon_cache: IconCache::default(),
             icon_preferences: icons::IconPreferences::default(),
             geo: Arc::new(GeoResolver::load_default()),
             catalog: crate::catalog::Catalog::loading(),
+            assistant_dns_lookalike_index: Arc::new(
+                assistant::dns_detectors::DnsLookAlikeServiceIndex::default(),
+            ),
             catalog_loading: true,
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
             catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
@@ -2375,10 +1046,18 @@ impl AppState {
                 .checked_sub(Duration::from_secs(60))
                 .unwrap_or_else(std::time::Instant::now),
             scorecard_ingest: scorecard::ScorecardIngestor::new(),
+            scorecard_history_writer: scorecard::ScorecardHistoryWriter::default(),
             scorecard_maintain_day: now_unix().div_euclid(86_400),
             scorecard_items: Vec::new(),
             scorecard_display_keys: Vec::new(),
             scorecard_selected_key: None,
+            scorecard_presentation_revision: 0,
+            scorecard_table_cache_key: None,
+            scorecard_publication_active: false,
+            scorecard_publication_next_row: 0,
+            scorecard_publication_rows: 0,
+            scorecard_publication_plan: None,
+            scorecard_publication_timer_pending: false,
             scorecard_run_counter: 0,
             scorecard_in_flight: false,
             scorecard_learning_enabled: false,
@@ -2388,25 +1067,75 @@ impl AppState {
             scorecard_review_published: false,
             scorecard_counts: (0, 0, 0),
             scorecard_last_submitted_at: None,
+            scorecard_graph_navigation_suppress_once: false,
+            scorecard_graph_navigation_deferred_auto_at: None,
             scorecard_clear_clicked_at: None,
             scorecard_details_refresh_pending: false,
+            assistant_throttle: assistant::ui_glue::AssistantReviewThrottle::default(),
+            assistant_result: None,
+            assistant_protection_rows: None,
+            assistant_visible_rows: assistant::ui_glue::INITIAL_PRESENTED_CASES,
+            assistant_expanded_keys: HashSet::new(),
+            assistant_firewall_signature: None,
+            assistant_adblock_signature: None,
+            assistant_scorecard_signature: None,
+            assistant_firewall_state_known: false,
+            assistant_firewall_status_available: false,
+            assistant_adblock_state_known: false,
+            assistant_adblock_status_available: false,
+            assistant_review_enabled: true,
+            assistant_learn_enabled: true,
+            assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor::new(),
+            assistant_network_history_ingest:
+                assistant::network_history::AssistantNetworkHistoryIngestor::new(),
+            assistant_daily_counter_ingest:
+                assistant::daily_counters::AssistantDailyCounterIngestor::default(),
+            assistant_rolling_windows: assistant::rolling_windows::AssistantRollingWindows::new(),
+            assistant_reset_clicked_at: None,
+            assistant_clear_learned_clicked_at: None,
+            assistant_pending_mute_key: None,
+            assistant_pending_mute_display: None,
+            assistant_maintain_day: 0,
             history_index: 0,
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
+            network_inventory: None,
             network_devices: Vec::new(),
             network_device_joins: network::notifications::NetworkDeviceJoinTracker::default(),
             network_graph_manual_positions: BTreeMap::new(),
+            network_graph_assistant_highlights: HashSet::new(),
             network_graph_layout: None,
             network_graph_layout_applied_signature: 0,
             network_graph_layout_in_flight: false,
+            network_graph_internet_expanded: false,
+            expanded_app: None,
+            network_graph_expansion: network::graph_expand::InternetExpansion::default(),
             network_graph_selected_id: None,
+            network_graph_hovered_id: None,
+            network_graph_filter: network::graph_filter::GraphFilter::default(),
+            network_graph_view_index: 0,
+            network_graph_list_sort_column: 0,
+            network_graph_list_sort_ascending: true,
+            network_device_detail_expanded: BTreeSet::new(),
             lan_discovery,
             capture_state,
             flow_state,
         }
+    }
+
+    fn geo_lookup_profiled(&self, ip: &str) -> geo::GeoInfo {
+        let profiling = snm_app::profile::phase_enabled();
+        let started = snm_app::profile::start(profiling);
+        let result = self.geo.lookup(ip);
+        add_profile_micros(&self.profile_geo_lookup_us, started);
+        result
+    }
+
+    fn mark_scorecard_presentation_changed(&mut self) {
+        self.scorecard_presentation_revision = self.scorecard_presentation_revision.wrapping_add(1);
     }
 
     fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
@@ -2428,11 +1157,16 @@ impl AppState {
     }
 
     fn install_catalog(&mut self, catalog: crate::catalog::Catalog) {
+        self.assistant_dns_lookalike_index =
+            Arc::new(assistant::dns_detectors::DnsLookAlikeServiceIndex::new(
+                catalog.dns_behavior_domain_suffixes(),
+            ));
         self.catalog = catalog;
         self.catalog_loading = false;
         self.domain_catalog_cache.clear();
         self.process_catalog_cache.borrow_mut().clear();
         self.port_catalog_cache.borrow_mut().clear();
+        self.mark_scorecard_presentation_changed();
         self.force_render = true;
     }
 
@@ -2469,109 +1203,37 @@ impl AppState {
     }
 }
 
-/// Move one worker message into the UI drain channel and wake the Slint event
-/// loop. This keeps channel delivery event-driven; the slow housekeeping timer
-/// is not responsible for noticing fresh worker results.
-fn start_ui_event_forwarder<T>(
-    source: crossbeam_channel::Receiver<T>,
-    events: crossbeam_channel::Sender<T>,
-    app: slint::Weak<AppWindow>,
-) where
-    T: Send + 'static,
-{
-    std::thread::spawn(move || {
-        while let Ok(message) = source.recv() {
-            if events.send(message).is_err() {
-                break;
-            }
-            let app = app.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = app.upgrade() {
-                    app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
-                }
-            });
-        }
+const ASSISTANT_MUTED_LIST_MAX_ROWS: usize = 200;
+
+fn protection_service_state_hint(install_state_known: bool, installed: bool) -> &'static str {
+    service_text::ui_text(if !install_state_known {
+        service_text::STATE_HINT_CHECKING_KEY
+    } else if installed {
+        service_text::STATE_HINT_INSTALLED_KEY
+    } else {
+        service_text::STATE_HINT_NOT_INSTALLED_KEY
+    })
+}
+
+fn set_initial_protection_service_text(app: &AppWindow) {
+    use snm_app::service_install::text::{
+        ACTION_UNINSTALL_KEY, ACTION_UNINSTALLING_KEY, DIALOG_CANCEL_KEY, DIALOG_EFFECTS_KEY,
+        DIALOG_RETENTION_KEY, DIALOG_SUMMARY_KEY, DIALOG_TITLE_KEY,
+    };
+    app.set_protection_service_text(ProtectionServiceText {
+        action_uninstall: service_text::ui_text(ACTION_UNINSTALL_KEY).into(),
+        action_uninstalling: service_text::ui_text(ACTION_UNINSTALLING_KEY).into(),
+        dialog_title: service_text::ui_text(DIALOG_TITLE_KEY).into(),
+        dialog_summary: service_text::ui_text(DIALOG_SUMMARY_KEY).into(),
+        dialog_effects: service_text::ui_text(DIALOG_EFFECTS_KEY).into(),
+        dialog_retention: service_text::ui_text(DIALOG_RETENTION_KEY).into(),
+        cancel: service_text::ui_text(DIALOG_CANCEL_KEY).into(),
     });
-}
-
-fn start_identity_worker(
-    requests: crossbeam_channel::Receiver<IdentityResolutionRequest>,
-    results: crossbeam_channel::Sender<IdentityResolutionResult>,
-) {
-    std::thread::spawn(move || {
-        while let Ok(request) = requests.recv() {
-            let identity =
-                crate::identify::collect_identity(request.pid, &request.app_name, &request.exe);
-            if results
-                .send(IdentityResolutionResult {
-                    key: request.key,
-                    identity,
-                })
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
-}
-
-fn icon_preferences_from_db(db: &Db) -> icons::IconPreferences {
-    icons::IconPreferences {
-        prefer_builtin: db.get_setting("prefer_builtin_icons", "0") == "1",
-        show_brand_logos: db.get_setting("show_brand_logos", "1") != "0",
-    }
-}
-
-fn print_icon_report() {
-    let index_ready = icons::prepare_icon_index_blocking(Duration::from_secs(15));
-    let mut cache = IconCache::default();
-    let process_kind = sysinfo::ProcessRefreshKind::nothing()
-        .with_exe(sysinfo::UpdateKind::OnlyIfNotSet)
-        .with_cmd(sysinfo::UpdateKind::OnlyIfNotSet);
-    let mut system = sysinfo::System::new().expect("sysinfo system initialization failed");
-    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, process_kind);
-    let catalog = catalog::Catalog::load();
-    let mut hint_cache = HashMap::<(String, String), (Option<String>, Option<String>)>::new();
-    let mut seen = HashSet::new();
-    for (pid, process) in system.processes() {
-        let app = process.name().to_string_lossy().into_owned();
-        let exe = process
-            .exe()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if seen.insert((app.clone(), exe.clone())) {
-            let hint_key = (app.to_lowercase(), exe.clone());
-            let (catalog_icon, category) = hint_cache
-                .entry(hint_key)
-                .or_insert_with(|| {
-                    catalog
-                        .lookup_process(&app, &exe)
-                        .map(|found| {
-                            (
-                                Some(found.icon).filter(|icon| !icon.trim().is_empty()),
-                                Some(found.category).filter(|category| !category.trim().is_empty()),
-                            )
-                        })
-                        .unwrap_or((None, None))
-                })
-                .clone();
-            let hints = icons::IconLookupHints {
-                catalog_icon,
-                category,
-                service_name: None,
-                preferences: icons::IconPreferences::default(),
-            };
-            let _ = cache.icon_for_process_with_hints(&app, &exe, pid.as_u32(), &hints);
-        }
-    }
-    print!("{}", icons::format_icon_coverage_report(&cache.coverage()));
-    println!("Platform icon index ready: {index_ready}");
-    println!(
-        "Icon runtime inputs: embedded offline pack and local platform icon files only; no network access"
-    );
+    app.set_protection_service_state_hint_text(protection_service_state_hint(false, false).into());
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let _ = assistant::status_history::process_uptime_ms();
     snm_app::http::install_rustls_ring_provider();
     let args = std::env::args().collect::<Vec<_>>();
     if args.iter().any(|arg| arg == "--catalog-report") {
@@ -2586,18 +1248,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         print_icon_report();
         return Ok(());
     }
-    if args.len() == 4 && args[1] == "--capture-helper" {
+    if args.len() == 5 && args[1] == "--capture-helper" {
         let port = args[2]
             .parse::<u16>()
             .map_err(|_| "invalid capture-helper port")?;
-        crate::capture::run_capture_helper(port, &args[3])?;
+        crate::capture::run_capture_helper(port, &args[3], &args[4])?;
         return Ok(());
     }
     notifier::initialize_platform_notifications();
 
+    assistant::embedded_playbooks()?;
+
     let db = Arc::new(Db::open()?);
+    let data_dir = db::db_path()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    match assistant::cleanup::run_startup_cleanup(&db, &data_dir) {
+        Ok(stats) if stats.has_notice() => {
+            db.log_event("assistant", &stats.event_text());
+        }
+        Ok(_) => {}
+        Err(error) => {
+            db.log_event(
+                "assistant",
+                &format!("Could not complete Assistant first-start cleanup: {error}"),
+            );
+        }
+    }
     db.seed_services()?;
+    if let Err(error) = db.optimize_startup() {
+        db.log_event(
+            "lifecycle",
+            &format!("Could not optimize SQLite statistics at startup: {error}"),
+        );
+    }
     scorecard::maintain(&db, now_unix());
+    if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
+        db.log_event(
+            "assistant",
+            &format!("Could not prune assistant local data at startup: {error}"),
+        );
+    }
     db.log_event("lifecycle", "Space Net Monitor started");
 
     let filter = db.get_setting("filter", "");
@@ -2657,14 +1349,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_adblock_status_worker(adblock_tx.clone());
     let (firewall_tx, firewall_source_rx) = bounded::<FirewallUiMessage>(32);
     let (firewall_event_tx, firewall_rx) = bounded::<FirewallUiMessage>(32);
-    firewall_ui::start_status_worker(firewall_tx.clone());
-    firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
-    firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
+    firewall_ui::start_status_worker(firewall_tx.clone(), Arc::clone(&control), Arc::clone(&db));
+    firewall_ui::start_threat_sync_worker(
+        Arc::clone(&db),
+        firewall_tx.clone(),
+        Arc::clone(&control),
+    );
+    firewall_ui::start_dns_bypass_sync_worker(
+        Arc::clone(&db),
+        firewall_tx.clone(),
+        Arc::clone(&control),
+    );
     let (geo_tx, geo_source_rx) = bounded::<Result<String, String>>(4);
     let (geo_event_tx, geo_rx) = bounded::<Result<String, String>>(4);
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
     let (scorecard_event_tx, scorecard_rx) = bounded::<scorecard::ScorecardRunResult>(2);
+    let (assistant_tx, assistant_source_rx) =
+        assistant::ui_glue::start_review_worker(Arc::clone(&db));
+    let (assistant_event_tx, assistant_rx) =
+        bounded::<assistant::ui_glue::AssistantReviewResult>(2);
     let catalog_source_rx = start_catalog_load_worker();
     let (catalog_event_tx, catalog_rx) = bounded::<crate::catalog::Catalog>(1);
     let blacklist_seed_in_progress = Arc::new(AtomicBool::new(false));
@@ -2727,13 +1431,68 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("legacy tray selected: using X11 windows for tray-adjacent positioning");
     }
 
+    match render_backend::select_software_renderer_if_unaccelerated() {
+        Ok(true) => {
+            eprintln!(
+                "display OpenGL appears unaccelerated: using the software renderer (set SLINT_BACKEND to override)"
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!(
+                "software renderer selection failed; using the default Slint renderer: {error}"
+            );
+        }
+    }
+
     let app = AppWindow::new()?;
+    set_initial_protection_service_text(&app);
+    let render_benchmark = snm_app::benchmark::enabled();
+    let render_profile = snm_app::profile::phase_enabled();
+    if render_benchmark || render_profile {
+        match app
+            .window()
+            .set_rendering_notifier(move |state, _graphics_api| {
+                if matches!(state, slint::RenderingState::AfterRendering) {
+                    if render_benchmark {
+                        eprintln!("benchmark metric=render_frame state=after_rendering");
+                    }
+                    if render_profile {
+                        PROFILE_RENDER_FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }) {
+            Ok(()) => {
+                if render_benchmark {
+                    eprintln!("benchmark metric=render_notifier state=installed");
+                }
+                if render_profile {
+                    eprintln!(
+                        "profile ts_unix_ms={} subject=ui-render-notifier state=installed",
+                        snm_app::profile::unix_millis()
+                    );
+                }
+            }
+            Err(error) => {
+                if render_benchmark {
+                    eprintln!("benchmark metric=render_notifier state=unavailable error={error}");
+                }
+                if render_profile {
+                    eprintln!(
+                        "profile ts_unix_ms={} subject=ui-render-notifier state=unavailable",
+                        snm_app::profile::unix_millis()
+                    );
+                }
+            }
+        }
+    }
     start_ui_event_forwarder(snapshot_source_rx, snapshot_event_tx, app.as_weak());
     start_ui_event_forwarder(security_source_rx, security_event_tx, app.as_weak());
     start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
+    start_ui_event_forwarder(assistant_source_rx, assistant_event_tx, app.as_weak());
     start_ui_event_forwarder(catalog_source_rx, catalog_event_tx, app.as_weak());
     start_ui_event_forwarder(
         blacklist_snapshot_source_rx,
@@ -2809,6 +1568,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_network_graph_overlay_enabled(
         db.get_setting(network::graph::GRAPH_OVERLAY_SETTING, "1") != "0",
     );
+    app.set_network_graph_legend_new_text(network::graph_info::LEGEND_NEW.into());
+    app.set_network_graph_legend_unmanaged_text(network::graph_info::LEGEND_UNMANAGED.into());
+    app.set_network_graph_legend_dashed_text(network::graph_info::LEGEND_DASHED.into());
+    app.set_network_graph_legend_thickness_text(network::graph_info::LEGEND_THICKNESS.into());
     let initial_network_device_notifications = network_device_notifications_enabled(&db);
     app.set_network_graph_notify(initial_network_device_notifications);
     app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
@@ -2870,8 +1633,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => 1,
     });
     app.set_scorecard_learning_disclosure(scorecard::LEARNING_STORAGE_DISCLOSURE.into());
+    app.set_scorecard_newest_sort_label(scorecard::NEWEST_SORT_LABEL.into());
+    app.set_scorecard_new_this_week_label(scorecard::NEW_THIS_WEEK_FILTER_LABEL.into());
+    app.set_scorecard_new_tag_label(scorecard::NEW_TAG_LABEL.into());
+    app.set_details_assistant_open_label(scorecard::OPEN_IN_ASSISTANT_LABEL.into());
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
+    let initial_assistant_review_enabled = assistant::settings::review_enabled(&db);
+    let initial_assistant_learn_enabled = assistant::settings::learn_normal_enabled(&db);
+    app.set_assistant_review_enabled(initial_assistant_review_enabled);
+    app.set_assistant_learn_enabled(initial_assistant_learn_enabled);
+    app.set_assistant_settings_status_text("".into());
+    app.set_assistant_reset_confirm(false);
+    app.set_assistant_clear_learned_confirm(false);
+    app.set_assistant_sensitivity_index(assistant::settings::sensitivity(&db).index());
+    app.set_assistant_group_enabled(assistant_group_enabled_model(&db));
+    refresh_assistant_local_data_status(&app, &db);
+    refresh_assistant_muted_list(&app, &db);
     let initial_icon_preferences = icon_preferences_from_db(&db);
     app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
     app.set_show_brand_logos(initial_icon_preferences.show_brand_logos);
@@ -3048,12 +1826,16 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let state = Rc::new(RefCell::new(AppState::new(
         filter,
+        Arc::clone(&db),
         Arc::clone(&lan_discovery_state),
         Arc::clone(&capture_state),
         Arc::clone(&flow_state),
         shared_blacklist_matcher,
         blacklist_snapshot_request_tx,
     )));
+    SCORECARD_PUBLICATION_CONTEXT.with(|context| {
+        *context.borrow_mut() = Some((app.as_weak(), Rc::downgrade(&state)));
+    });
     {
         let mut state = state.borrow_mut();
         state.group_index = group_index;
@@ -3062,6 +1844,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_learning_enabled = scorecard::learning_enabled(&db);
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
+        state.assistant_review_enabled = initial_assistant_review_enabled;
+        state.assistant_learn_enabled = initial_assistant_learn_enabled;
         state.icon_preferences = initial_icon_preferences;
         state.network_graph_manual_positions = network::graph::decode_positions(
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
@@ -3521,7 +2305,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             if let Some(app) = weak.upgrade() {
                 let _ = app.hide();
-                control.hidden.store(true, Ordering::Relaxed);
+                control.set_hidden(true);
                 app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
         }
@@ -3795,7 +2579,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.selected_app = Some(conn.app.clone());
                     let icon =
                         icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let geo = state.geo_lookup_profiled(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
                     show_connection_details(
@@ -3866,7 +2650,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.selected_app = Some(conn.app.clone());
                         let icon =
                             icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                        let geo = state.geo.lookup(&conn.remote_ip);
+                        let geo = state.geo_lookup_profiled(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
                             lookup_connection_capture_metadata(&state, &conn.key);
@@ -3972,7 +2756,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.selected_conn_key = Some(conn.key.clone());
             state.selected_app = Some(conn.app.clone());
             let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
             show_connection_details(
@@ -4028,7 +2812,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.selected_app = Some(conn.app.clone());
                         let icon =
                             icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                        let geo = state.geo.lookup(&conn.remote_ip);
+                        let geo = state.geo_lookup_profiled(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
                             lookup_connection_capture_metadata(&state, &conn.key);
@@ -4147,7 +2931,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.selected_app = Some(conn.app.clone());
                     let icon =
                         icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let geo = state.geo_lookup_profiled(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
                     show_connection_details(
@@ -4542,7 +3326,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            let tab = app.get_current_tab();
+            let tab = if app.get_assistant_review_visible() {
+                100
+            } else {
+                app.get_current_tab()
+            };
             let icon = state.icon_cache.icon_for("help", "");
             show_help_details(&app, tab, icon);
         }
@@ -4662,13 +3450,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_tab_changed({
         let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
         let weak = app.as_weak();
         move |tab| {
             let Some(app) = weak.upgrade() else { return };
+            if tab == 9 && app.get_settings_category() == 7 {
+                refresh_assistant_local_data_status(&app, &db);
+            }
             let mut state = state.borrow_mut();
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
             } else if tab == scorecard::SCORECARD_TAB_ID
+                && !state.scorecard_graph_navigation_suppress_once
                 && submit_scorecard_run_if_possible(
                     &mut state,
                     app.get_current_tab(),
@@ -4679,8 +3472,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             {
                 app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
             }
+            if tab != scorecard::SCORECARD_TAB_ID {
+                state.scorecard_graph_navigation_suppress_once = false;
+            }
             drop(state);
             app.invoke_refresh_ui();
+        }
+    });
+
+    app.on_settings_category_changed({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |category| {
+            let Some(app) = weak.upgrade() else { return };
+            if category == 7 && app.get_current_tab() == 9 {
+                refresh_assistant_local_data_status(&app, &db);
+            }
         }
     });
 
@@ -4704,6 +3511,48 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_scorecard_export_csv({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Comma-separated values", &["csv"])
+                .set_file_name("spacenetmon-scorecard.csv")
+                .save_file()
+            else {
+                return;
+            };
+            let (csv, row_count) = {
+                let state = state.borrow();
+                let items = scorecard_export_items(&app, &state);
+                let row_count = items.len();
+                (
+                    scorecard::to_csv_iter(items, state.scorecard_learning_enabled),
+                    row_count,
+                )
+            };
+            match scorecard::write_csv_file(Some(path.as_path()), &csv) {
+                Ok(true) => {
+                    let message = format!(
+                        "Exported {row_count} Scorecard row{} to {}",
+                        if row_count == 1 { "" } else { "s" },
+                        path.display()
+                    );
+                    db.log_event("settings", &message);
+                    app.set_status_text(message.into());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let message = format!("Could not export Scorecard CSV: {error}");
+                    db.log_event("settings", &message);
+                    app.set_status_text(message.into());
+                }
+            }
+        }
+    });
+
     app.on_scorecard_sort_selected({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
@@ -4713,6 +3562,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let sort = scorecard_sort_from_index(index);
             let items = std::mem::take(&mut state.scorecard_items);
             state.scorecard_items = scorecard::merge_stable_order(&[], items, true, sort);
+            state.mark_scorecard_presentation_changed();
             refresh_scorecard_table(&app, &mut state);
         }
     });
@@ -4736,6 +3586,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
     app.on_scorecard_review_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |_enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+    app.on_scorecard_new_this_week_toggled({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |_enabled| {
@@ -4787,12 +3646,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.set_setting("filter", &state.filter);
                     app.set_current_tab(1);
                 }
-                "fine" | "suspicious" | "undo" => {
-                    let label = if action == "fine" { 0 } else { 1 };
+                "fine" => {
+                    refresh_scorecard_table(&app, &mut state);
+                    open_scorecard_item_details(&app, &mut state, &item);
+                    open_scorecard_mark_choice(&app);
+                }
+                "suspicious" | "undo" => {
                     if action == "undo" {
                         undo_scorecard_decision(&app, &mut state, &db, &item);
                     } else {
-                        apply_scorecard_decision(&app, &mut state, &db, &item, label);
+                        apply_scorecard_decision(&app, &mut state, &db, &item, 1);
                     }
                 }
                 "favorite" => {
@@ -4818,6 +3681,77 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => {}
             }
             refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_marks_toggled({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_scorecard_marks_open() {
+                refresh_scorecard_marks(&app, &db);
+            }
+        }
+    });
+
+    app.on_scorecard_mark_removed({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(mark) = active_scorecard_marks(&db).get(index as usize).cloned() else {
+                refresh_scorecard_marks(&app, &db);
+                return;
+            };
+            if !scorecard::remove_mark(&db, mark.scope, &mark.key) {
+                app.set_status_text("Could not remove the scorecard mark".into());
+                return;
+            }
+            refresh_scorecard_marks(&app, &db);
+            app.set_status_text(
+                format!(
+                    "Removed the {} mark; rescore is running",
+                    mark.scope.label()
+                )
+                .into(),
+            );
+            let mut state = state.borrow_mut();
+            let details_connection = app.get_details_context_kind().as_str() == "connection";
+            let selected_key = state.selected_conn_key.clone();
+            let mut details_decision_cleared = false;
+            for item in &mut state.scorecard_items {
+                let applies = match mark.scope {
+                    scorecard::ScorecardMarkScope::App => {
+                        item.decision_source == Some(scorecard::ScorecardFeedbackSource::App)
+                            && item.app_key == mark.key
+                    }
+                    scorecard::ScorecardMarkScope::Destination => {
+                        item.decision_source
+                            == Some(scorecard::ScorecardFeedbackSource::Destination)
+                            && item.host_key == mark.key
+                    }
+                };
+                if applies {
+                    item.decision = -1;
+                    item.decision_source = None;
+                    item.mark_not_applied_text.clear();
+                    details_decision_cleared |= details_connection
+                        && selected_key.as_deref() == Some(item.conn.key.as_str());
+                }
+            }
+            state.mark_scorecard_presentation_changed();
+            if details_decision_cleared {
+                app.set_details_score_decision(-1);
+            }
+            submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                false,
+            );
         }
     });
 
@@ -4887,11 +3821,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             scorecard::clear_learned(&db, scorecard::ClearLearnedMode::IncludeFeedback);
             state.scorecard_ingest.discard_pending();
+            state.scorecard_history_writer.clear();
             for item in &mut state.scorecard_items {
                 item.decision = -1;
+                item.decision_source = None;
+                item.mark_not_applied_text.clear();
                 item.suggestion = "-".into();
+                item.history.clear();
             }
+            state.mark_scorecard_presentation_changed();
             app.set_details_score_decision(-1);
+            refresh_scorecard_marks(&app, &db);
             state.scorecard_clear_clicked_at = None;
             app.set_scorecard_clear_confirm(false);
             db.log_event("settings", "Cleared learned scorecard behavior data");
@@ -4916,12 +3856,26 @@ fn main() -> Result<(), Box<dyn Error>> {
             scorecard::reset_suggestions(&db);
             if let Some(app) = weak.upgrade() {
                 let mut state = state.borrow_mut();
+                state.scorecard_history_writer.clear();
                 for item in &mut state.scorecard_items {
+                    if matches!(
+                        item.decision_source,
+                        Some(scorecard::ScorecardFeedbackSource::App)
+                            | Some(scorecard::ScorecardFeedbackSource::Destination)
+                    ) {
+                        item.decision = -1;
+                        item.decision_source = None;
+                    }
+                    item.mark_not_applied_text.clear();
                     item.suggestion = "-".into();
+                    item.history.clear();
                 }
+                state.mark_scorecard_presentation_changed();
                 refresh_scorecard_table(&app, &mut state);
+                refresh_scorecard_marks(&app, &db);
                 app.set_status_text(
-                    "Reset learned scorecard suggestions; decisions were kept".into(),
+                    "Reset learned scorecard suggestions and score history; item decisions were kept"
+                        .into(),
                 );
                 submit_scorecard_run_if_possible(
                     &mut state,
@@ -5662,6 +4616,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.network_graph_layout = None;
             state.network_graph_layout_applied_signature = 0;
             state.network_graph_selected_id = None;
+            state.network_graph_assistant_highlights.clear();
+            state.network_device_detail_expanded.clear();
             db.log_event(
                 "settings",
                 &format!("cleared {removed} local LAN device records"),
@@ -5676,22 +4632,103 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move |key| {
             let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
             let key = key.to_string();
-            if key == network::graph::INTERNET_NODE_ID {
-                show_internet_node_details(&app);
+            match network::graph_expand::expansion_click(&state.network_graph_expansion, &key) {
+                network::graph_expand::InternetExpansionClick::Application { node_id } => {
+                    state.network_graph_internet_expanded = true;
+                    state.expanded_app = if state.expanded_app.as_deref() == Some(node_id.as_str())
+                    {
+                        None
+                    } else {
+                        Some(node_id)
+                    };
+                    update_network_graph_model(&app, &mut state);
+                }
+                network::graph_expand::InternetExpansionClick::Destination {
+                    item_key,
+                    score_result_exists,
+                } => {
+                    open_scorecard_item_from_graph(
+                        &app,
+                        &mut state,
+                        &item_key,
+                        score_result_exists,
+                    );
+                }
+                network::graph_expand::InternetExpansionClick::More => {
+                    show_internet_node_details(&app, &state);
+                }
+                network::graph_expand::InternetExpansionClick::NotVirtual => {
+                    select_network_graph_device(&app, &mut state, key);
+                }
+            }
+        }
+    });
+
+    app.on_network_graph_node_hover_changed({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key, hovered| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = key.to_string();
+            let mut state = state.borrow_mut();
+            if !hovered {
+                if state.network_graph_hovered_id.as_deref() == Some(key.as_str()) {
+                    state.network_graph_hovered_id = None;
+                    app.set_network_graph_hover_card_text("".into());
+                }
                 return;
             }
-            let mut state = state.borrow_mut();
-            state.network_graph_selected_id = Some(key.clone());
-            let device = state
-                .network_devices
-                .iter()
-                .find(|device| device.id == key)
-                .cloned();
-            update_network_graph_model(&app, &mut state);
-            if let Some(device) = device {
-                show_network_device_details(&app, &mut state, &device);
+            state.network_graph_hovered_id = Some(key.clone());
+            if let Some(application) = state.network_graph_expansion.applications.get(&key) {
+                let bytes = assistant::settings::format_bytes(application.bytes);
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "{}\n{} live connection(s) · {}\nScorecard: {}\nClick to show or hide destination groups.",
+                        application.app_name,
+                        application.connections,
+                        bytes,
+                        expansion_band_label(application.band_index)
+                    )
+                    .into(),
+                );
+                return;
             }
+            if let Some(destination) = state.network_graph_expansion.destinations.get(&key) {
+                let bytes = assistant::settings::format_bytes(destination.bytes);
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "{}\n{} · {} live connection(s) · {}\nClick to open the best matching existing Scorecard item; no scoring run is started.",
+                        destination.network_owner,
+                        destination.country,
+                        destination.connections,
+                        bytes
+                    )
+                    .into(),
+                );
+                return;
+            }
+            if key == network::graph::GRAPH_MORE_NODE_ID
+                && state.network_graph_expansion.more_count > 0
+            {
+                app.set_network_graph_hover_card_text(
+                    format!(
+                        "+{} more live expansion entries are hidden by the application/destination caps.",
+                        state.network_graph_expansion.more_count
+                    )
+                    .into(),
+                );
+                return;
+            }
+            let Some(device) = state.network_devices.iter().find(|device| device.id == key) else {
+                app.set_network_graph_hover_card_text("".into());
+                return;
+            };
+            let graph_info = network_graph_info_context(&state, &state.network_devices, true);
+            app.set_network_graph_hover_card_text(
+                network::graph_info::hover_text(device, &graph_info).into(),
+            );
         }
     });
 
@@ -5699,7 +4736,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |key, dx, dy| {
-            if key.as_str() == network::graph::INTERNET_NODE_ID {
+            if key.as_str() == network::graph::INTERNET_NODE_ID
+                || network::graph::is_virtual_graph_node_id(key.as_str())
+            {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
@@ -5739,6 +4778,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &inventory_signature,
                         &state.network_graph_manual_positions,
                         app.get_network_graph_overlay_enabled(),
+                        &state.network_graph_expansion.virtual_nodes,
                     );
             }
         }
@@ -5749,7 +4789,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let db = Arc::clone(&db);
         let weak = app.as_weak();
         move |key| {
-            if key.as_str() == network::graph::INTERNET_NODE_ID {
+            if key.as_str() == network::graph::INTERNET_NODE_ID
+                || network::graph::is_virtual_graph_node_id(key.as_str())
+            {
                 return;
             }
             let Some(app) = weak.upgrade() else { return };
@@ -5811,6 +4853,147 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             state.network_graph_layout_applied_signature = 0;
             render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_internet_expansion_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_internet_expanded = !state.network_graph_internet_expanded;
+            if !state.network_graph_internet_expanded {
+                state.expanded_app = None;
+            }
+            app.set_network_graph_internet_expanded(state.network_graph_internet_expanded);
+            update_network_graph_model(&app, &mut state);
+            show_internet_node_details(&app, &state);
+        }
+    });
+
+    app.on_network_graph_view_changed({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_view_index = if index == 1 { 1 } else { 0 };
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_search_edited({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.query = text.to_string();
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_type_filter_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.kinds.clear();
+            if let Some(kind) = network_graph_kind_for_index(index) {
+                state.network_graph_filter.kinds.insert(kind);
+            }
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_online_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.online_only = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_findings_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.has_findings = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_new_only_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.new_only = enabled;
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_cluster_filter_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter.cluster = if index <= 0 {
+                String::new()
+            } else {
+                network_graph_cluster_values(&state.network_devices)
+                    .get(index as usize - 1)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_clear_filters({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_filter = network::graph_filter::GraphFilter::default();
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_list_sort_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |column| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let column = if (0..=8).contains(&column) { column } else { 0 };
+            if state.network_graph_list_sort_column == column {
+                state.network_graph_list_sort_ascending = !state.network_graph_list_sort_ascending;
+            } else {
+                state.network_graph_list_sort_column = column;
+                state.network_graph_list_sort_ascending = true;
+            }
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_list_row_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            select_network_graph_device(&app, &mut state, key.to_string());
         }
     });
 
@@ -6127,6 +5310,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             if state.network_graph_selected_id.as_deref() == Some(id.as_str()) {
                 state.network_graph_selected_id = None;
             }
+            state.network_graph_assistant_highlights.remove(&id);
+            let expansion_prefix = format!("{id}\u{1f}");
+            state
+                .network_device_detail_expanded
+                .retain(|key| !key.starts_with(&expansion_prefix));
             state.network_graph_layout_applied_signature = 0;
             app.set_details_visible(false);
             db.log_event(
@@ -6320,17 +5508,44 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_detail_score_fine({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
-        let db = Arc::clone(&db);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let Some(conn) = selected_detail_connection(&app, &state) else {
                 return;
             };
-            let mut state = state.borrow_mut();
-            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
-                apply_scorecard_decision(&app, &mut state, &db, &item, 0);
+            if scorecard_item_for_connection(&state.borrow(), &conn).is_some() {
+                open_scorecard_mark_choice(&app);
             } else {
                 app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_mark_confirm({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                app.set_details_score_mark_choice_open(false);
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
+                apply_scorecard_looks_fine_choice(&app, &mut state, &db, &item);
+            } else {
+                app.set_details_score_mark_choice_open(false);
+                app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_mark_cancel({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_details_score_mark_choice_open(false);
             }
         }
     });
@@ -6477,6 +5692,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         let firewall_tx = firewall_tx.clone();
         move |url| {
             let Some(app) = weak.upgrade() else { return };
+            if let Some(case_id) = url.strip_prefix("spacenetmon://assistant/case/") {
+                let mut state = state.borrow_mut();
+                open_assistant_case(&app, &mut state, case_id);
+                return;
+            }
+            if let Some(section) = url.strip_prefix("spacenetmon://network-device-section/") {
+                let mut state = state.borrow_mut();
+                if app.get_details_context_kind().as_str() == "network-device" {
+                    let device_id = app.get_details_item_key().to_string();
+                    let key = network_device_detail_expansion_key(&device_id, section);
+                    if !state.network_device_detail_expanded.insert(key.clone()) {
+                        state.network_device_detail_expanded.remove(&key);
+                    }
+                    if let Some(device) = detail_network_device(&app, &state) {
+                        show_network_device_details(&app, &mut state, &device);
+                    }
+                }
+                return;
+            }
             if let Some(target) = url.strip_prefix("spacenetmon://firewall/") {
                 if target == "rules/destination" || target == "rules/application" {
                     let filter = if target == "rules/destination" {
@@ -6694,11 +5928,694 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_assistant_toggle({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let visible = !app.get_assistant_review_visible();
+            app.set_assistant_review_visible(visible);
+            if visible {
+                app.set_details_visible(false);
+                app.set_details_rule_choice_open(false);
+                let mut state = state.borrow_mut();
+                refresh_assistant_panel(&app, &mut state);
+            }
+        }
+    });
+    app.on_assistant_close({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_assistant_review_visible(false);
+            }
+        }
+    });
+    app.on_assistant_protection_open({
+        let weak = app.as_weak();
+        move |key| {
+            if let Some(app) = weak.upgrade() {
+                handle_assistant_protection_open(&app, key.as_str());
+            }
+        }
+    });
+    app.on_assistant_rerun({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if !state.assistant_review_enabled {
+                app.set_assistant_status_text(
+                    "Review is off; enable it in Settings > Assistant before re-running.".into(),
+                );
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                app.set_assistant_status_text("Running deterministic review…".into());
+            } else if state.assistant_throttle.in_flight() {
+                app.set_assistant_status_text("A deterministic review is already running.".into());
+            } else {
+                app.set_assistant_status_text(
+                    "Review queued; deterministic reviews are limited to one per minute.".into(),
+                );
+            }
+            app.set_assistant_rerun_enabled(
+                state.assistant_review_enabled && !state.assistant_throttle.in_flight(),
+            );
+        }
+    });
+    app.on_assistant_show_more({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if let Some(result) = state.assistant_result.as_ref() {
+                state.assistant_visible_rows =
+                    assistant::ui_glue::presentation_count_after_show_more(
+                        state.assistant_visible_rows,
+                        result.total_cases,
+                    );
+            }
+            refresh_assistant_panel(&app, &mut state);
+        }
+    });
+    app.on_assistant_row_toggled({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let key = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(index.max(0) as usize))
+                .map(|finding| finding.stable_key.clone());
+            if let Some(key) = key {
+                if !state.assistant_expanded_keys.insert(key.clone()) {
+                    state.assistant_expanded_keys.remove(&key);
+                }
+                refresh_assistant_panel(&app, &mut state);
+            }
+        }
+    });
+    app.on_assistant_open_case({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |case_id| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            open_assistant_case(&app, &mut state, case_id.as_str());
+        }
+    });
+    app.on_assistant_adjust_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |row, slot| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_adjust_request(&app, &mut state, row, slot);
+        }
+    });
+    app.on_assistant_suggestion_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |row, slot| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_suggestion_request(&app, &mut state, &db, &tx, row, slot);
+        }
+    });
+    app.on_assistant_dismiss_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |row, scope_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_dismiss_request(&app, &mut state, &db, &tx, row, scope_index);
+        }
+    });
+    app.on_assistant_feedback_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move |row, vote_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(finding) = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(row.max(0) as usize))
+                .cloned()
+            else {
+                app.set_assistant_status_text(
+                    "The finding is no longer current; no feedback was stored.".into(),
+                );
+                return;
+            };
+            let vote = match vote_index {
+                1 => assistant::FeedbackVote::Up,
+                2 => assistant::FeedbackVote::Down,
+                _ => {
+                    app.set_assistant_status_text(
+                        "Unknown feedback choice; no feedback was stored.".into(),
+                    );
+                    return;
+                }
+            };
+            let keys = finding
+                .finding_keys
+                .iter()
+                .filter_map(|key| assistant::StableKey::from_canonical(key.clone()).ok())
+                .collect::<Vec<_>>();
+            if keys.is_empty() {
+                app.set_assistant_status_text(
+                    "The finding key is invalid; no feedback was stored.".into(),
+                );
+                return;
+            }
+            let created = now_unix();
+            let entries = keys
+                .iter()
+                .map(|finding_key| assistant::AssistantFeedback {
+                    finding_key: finding_key.clone(),
+                    vote,
+                    created,
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = assistant::store::record_feedback_entries(&db, &entries) {
+                app.set_assistant_status_text(
+                    format!("Could not store local feedback: {error}").into(),
+                );
+                return;
+            }
+            if let Some(result) = state.assistant_result.as_mut()
+                && let Some(current) = result
+                    .findings
+                    .iter_mut()
+                    .find(|candidate| candidate.stable_key == finding.stable_key)
+            {
+                current.feedback_vote = Some(vote);
+                current.feedback_mixed = false;
+            }
+            refresh_assistant_local_data_status(&app, &db);
+            refresh_assistant_panel(&app, &mut state);
+            app.set_assistant_status_text(
+                format!(
+                    "Stored {} feedback locally for {} finding(s); nothing was uploaded and review ordering did not change.",
+                    if vote == assistant::FeedbackVote::Up { "helpful" } else { "not-helpful" },
+                    entries.len(),
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_help_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let icon = state.icon_cache.icon_for("help", "");
+            show_help_details(&app, 100, icon);
+        }
+    });
+    app.on_assistant_glossary_link_activated({
+        let weak = app.as_weak();
+        move |_row, link| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(id) = assistant::glossary::glossary_link_id(link.as_str()) else {
+                return;
+            };
+            let Ok(glossary) = assistant::glossary::embedded_glossary() else {
+                app.set_assistant_status_text(
+                    "The embedded glossary failed validation; definitions are unavailable.".into(),
+                );
+                return;
+            };
+            let Some(entry) = glossary.get(id) else {
+                app.set_assistant_status_text(
+                    format!("Glossary term {id:?} is not in the approved table.").into(),
+                );
+                return;
+            };
+            app.set_assistant_glossary_callout_title(format!("Glossary: {}", entry.term).into());
+            app.set_assistant_glossary_callout_body(entry.definition.clone().into());
+            app.set_assistant_glossary_callout_visible(true);
+        }
+    });
+    app.on_assistant_glossary_row_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |row| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some(finding) = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(row.max(0) as usize))
+            else {
+                app.set_assistant_status_text(
+                    "The finding is no longer current; no definitions are shown.".into(),
+                );
+                return;
+            };
+            let Ok(glossary) = assistant::glossary::embedded_glossary() else {
+                app.set_assistant_status_text(
+                    "The embedded glossary failed validation; definitions are unavailable.".into(),
+                );
+                return;
+            };
+            let entries = glossary.entries_for_ids(&finding.glossary_term_ids);
+            if entries.is_empty() {
+                app.set_assistant_status_text(
+                    "This finding has no underlined glossary terms.".into(),
+                );
+                return;
+            };
+            app.set_assistant_glossary_callout_title("Glossary".into());
+            app.set_assistant_glossary_callout_body(
+                assistant::glossary::format_glossary_entries_plain(
+                    &entries,
+                    assistant::glossary::GLOSSARY_CALLOUT_ENTRY_LIMIT,
+                )
+                .into(),
+            );
+            app.set_assistant_glossary_callout_visible(true);
+        }
+    });
+
+    app.on_assistant_review_changed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            assistant::settings::set_review_enabled(&db, enabled);
+            let mut state = state.borrow_mut();
+            state.assistant_review_enabled = enabled;
+            let message = if enabled {
+                let queued = queue_assistant_review(
+                    &mut state,
+                    &tx,
+                    assistant::ui_glue::AssistantReviewTrigger::Manual,
+                );
+                if queued {
+                    "Review enabled; running a deterministic local review…"
+                } else if state.assistant_throttle.in_flight() {
+                    "Review enabled; the deterministic review already running will refresh the panel."
+                } else {
+                    "Review enabled; a review is queued behind the one-minute throttle."
+                }
+            } else {
+                state.assistant_throttle.clear_pending();
+                "Review off; pending reviews are cancelled and any already-running result is discarded. No network or cloud service is involved."
+            };
+            refresh_assistant_panel(&app, &mut state);
+            refresh_scorecard_table(&app, &mut state);
+            refresh_open_details(&app, &mut state);
+            app.set_assistant_settings_status_text(message.into());
+        }
+    });
+    app.on_assistant_learn_changed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            assistant::settings::set_learn_normal_enabled(&db, enabled);
+            let mut state = state.borrow_mut();
+            state.assistant_learn_enabled = enabled;
+            if !enabled {
+                state.assistant_baseline_ingest.discard_pending();
+                state.assistant_network_history_ingest.discard_pending();
+                state.assistant_daily_counter_ingest.discard_pending();
+                state.assistant_rolling_windows.clear();
+            }
+            app.set_assistant_settings_status_text(
+                if enabled {
+                    "Learning normal behaviour is on. Observations stay local and no new network polling or hashing was added."
+                } else {
+                    "Learning normal behaviour is off. Pending observations were discarded; existing learned rows remain until cleared or they age out."
+                }
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_sensitivity_selected({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let value = assistant::settings::AssistantSensitivity::from_index(index);
+            assistant::settings::set_sensitivity(&db, value);
+            app.set_assistant_sensitivity_index(value.index());
+            app.set_assistant_settings_focus(0);
+            let multiplier = match value {
+                assistant::settings::AssistantSensitivity::Low => "x2",
+                assistant::settings::AssistantSensitivity::Normal => "x1",
+                assistant::settings::AssistantSensitivity::High => "x0.5",
+            };
+            let mut state = state.borrow_mut();
+            let review_message = if !state.assistant_review_enabled {
+                "Review is off, so the change applies when Review is enabled."
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                "A deterministic review is running with the new sensitivity."
+            } else if state.assistant_throttle.in_flight() {
+                "A follow-up review is queued after the current review."
+            } else {
+                "A follow-up review is queued behind the one-minute throttle."
+            };
+            app.set_assistant_settings_status_text(
+                format!(
+                    "Sensitivity is {}: direct detection thresholds scale {multiplier}; inverse-direction thresholds adjust oppositely and fixed evidence windows do not scale. Fact collection, severity ordering, enforcement, and card wording are unchanged. {review_message}",
+                    value.label(),
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_group_toggled({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |index, enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let group = assistant::settings::AssistantFindingGroup::from_index(index);
+            assistant::settings::set_finding_group_enabled(&db, group, enabled);
+            app.set_assistant_group_enabled(assistant_group_enabled_model(&db));
+            app.set_assistant_settings_focus(0);
+            let mut state = state.borrow_mut();
+            let review_message = if !state.assistant_review_enabled {
+                "Review is off, so the change applies when Review is enabled."
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                "A deterministic review is running with the updated groups."
+            } else if state.assistant_throttle.in_flight() {
+                "A follow-up review is queued after the current review."
+            } else {
+                "A follow-up review is queued behind the one-minute throttle."
+            };
+            app.set_assistant_settings_status_text(
+                format!(
+                    "{} findings are {}. Group visibility filters evaluator emission only; facts, severity ordering, enforcement, and card wording are unchanged. {review_message}",
+                    group.label(),
+                    if enabled { "shown" } else { "not emitted" },
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_unmute_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |app_key| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app_key.trim();
+            if key.is_empty() {
+                return;
+            }
+            match assistant::store::delete_app_mute(&db, key) {
+                Ok(removed) => {
+                    refresh_assistant_muted_list(&app, &db);
+                    refresh_assistant_local_data_status(&app, &db);
+                    let mut state = state.borrow_mut();
+                    let review_message = if !state.assistant_review_enabled {
+                        "Review is off, so its findings can appear after Review is enabled."
+                    } else if queue_assistant_review(
+                        &mut state,
+                        &tx,
+                        assistant::ui_glue::AssistantReviewTrigger::Manual,
+                    ) {
+                        "A deterministic review is running so its findings can appear again."
+                    } else if state.assistant_throttle.in_flight() {
+                        "A follow-up review is queued after the current review."
+                    } else {
+                        "A follow-up review is queued behind the one-minute throttle."
+                    };
+                    app.set_assistant_settings_status_text(
+                        if removed {
+                            format!("Unmuted {key}. Only that one stored application key was removed. {review_message}")
+                        } else {
+                            format!("{key} was not in the muted list; nothing was removed. {review_message}")
+                        }
+                        .into(),
+                    );
+                }
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Could not unmute {key}: {error}. No other data was changed.")
+                            .into(),
+                    );
+                }
+            }
+        }
+    });
+    app.on_assistant_confirm_pending_mute({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_pending_mute_confirm(&app, &mut state, &db, &tx);
+        }
+    });
+    app.on_assistant_cancel_pending_mute({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            cancel_assistant_pending_mute(&app, &mut state);
+        }
+    });
+    app.on_assistant_restore_dismissed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            match assistant::store::restore_dismissed_findings(&db) {
+                Ok(restored) => {
+                    refresh_assistant_local_data_status(&app, &db);
+                    refresh_assistant_muted_list(&app, &db);
+                    let mut state = state.borrow_mut();
+                    let message = if restored == 0 {
+                        "No dismissed findings or app mutes are stored.".to_string()
+                    } else {
+                        let review_message = if !state.assistant_review_enabled {
+                            "Review is off, so they can appear after Review is enabled."
+                        } else if queue_assistant_review(
+                            &mut state,
+                            &tx,
+                            assistant::ui_glue::AssistantReviewTrigger::Manual,
+                        ) {
+                            "A deterministic review is running so they can appear again."
+                        } else if state.assistant_throttle.in_flight() {
+                            "A follow-up review is queued after the current review."
+                        } else {
+                            "A follow-up review is queued behind the one-minute throttle."
+                        };
+                        let noun = if restored == 1 {
+                            "suppression row"
+                        } else {
+                            "suppression rows"
+                        };
+                        format!("Restored {restored} {noun}. {review_message}")
+                    };
+                    app.set_assistant_settings_status_text(message.into());
+                }
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Could not restore dismissed findings and app mutes: {error}")
+                            .into(),
+                    );
+                }
+            }
+        }
+    });
+    app.on_assistant_reset_data({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let now = std::time::Instant::now();
+            let armed = app.get_assistant_reset_confirm()
+                && state
+                    .assistant_reset_clicked_at
+                    .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(6));
+            if !armed {
+                state.assistant_reset_clicked_at = Some(now);
+                app.set_assistant_reset_confirm(true);
+                app.set_assistant_settings_status_text(
+                    "Click Confirm reset again within six seconds to erase assistant-local data; unrelated user data is kept."
+                        .into(),
+                );
+                return;
+            }
+            if state.assistant_throttle.in_flight() {
+                app.set_assistant_settings_status_text(
+                    "A deterministic review is currently writing assistant state; wait for it to finish before resetting."
+                        .into(),
+                );
+                return;
+            }
+            match assistant::store::reset_assistant_data(&db) {
+                Ok(stats) => {
+                    state.assistant_baseline_ingest.discard_pending();
+                    state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_daily_counter_ingest.discard_pending();
+                    state.assistant_rolling_windows.clear();
+                    state.assistant_reset_clicked_at = None;
+                    app.set_assistant_reset_confirm(false);
+                    state.assistant_result = None;
+                    state.mark_scorecard_presentation_changed();
+                    state.assistant_expanded_keys.clear();
+                    state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
+                    let message = format!(
+                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, daily DNS rows: {}, daily threat rows: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}, status-history rows: {}. Settings and unrelated user data were kept.",
+                        stats.baseline_apps,
+                        stats.baseline_destinations,
+                        stats.baseline_hourly_rows,
+                        stats.network_apps,
+                        stats.network_ports,
+                        stats.network_countries,
+                        stats.network_devices,
+                        stats.daily_domain_rows,
+                        stats.daily_threat_rows,
+                        stats.dismissals,
+                        stats.app_mutes,
+                        stats.cache_entries,
+                        stats.feedback_entries,
+                        stats.coverage_entries,
+                        stats.finding_states,
+                        stats.status_history_rows,
+                    );
+                    db.log_event("assistant", &message);
+                    refresh_assistant_local_data_status(&app, &db);
+                    refresh_assistant_muted_list(&app, &db);
+                    let review_message = if !state.assistant_review_enabled {
+                        "Review remains off."
+                    } else if queue_assistant_review(
+                        &mut state,
+                        &tx,
+                        assistant::ui_glue::AssistantReviewTrigger::Manual,
+                    ) {
+                        "A fresh deterministic review is running."
+                    } else {
+                        "A fresh deterministic review is queued behind the one-minute throttle."
+                    };
+                    refresh_assistant_panel(&app, &mut state);
+                    refresh_scorecard_table(&app, &mut state);
+                    refresh_open_details(&app, &mut state);
+                    app.set_assistant_settings_status_text(
+                        format!("{message} {review_message}").into(),
+                    );
+                }
+                Err(error) => {
+                    state.assistant_reset_clicked_at = None;
+                    app.set_assistant_reset_confirm(false);
+                    app.set_assistant_settings_status_text(
+                        format!("Could not reset assistant data: {error}. No unrelated user data was changed.")
+                            .into(),
+                    );
+                }
+            }
+        }
+    });
+
+    app.on_assistant_clear_learned({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let now = std::time::Instant::now();
+            let armed = app.get_assistant_clear_learned_confirm()
+                && state
+                    .assistant_clear_learned_clicked_at
+                    .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(6));
+            if !armed {
+                state.assistant_clear_learned_clicked_at = Some(now);
+                app.set_assistant_clear_learned_confirm(true);
+                app.set_assistant_settings_status_text(
+                    "Click Confirm clear again within six seconds to erase learned normal-behaviour baseline rows, network history, assistant status history, daily DNS/threat counters, and memory-only rolling observations."
+                        .into(),
+                );
+                return;
+            }
+            match assistant::baseline::clear_learned_data(&db) {
+                Ok(stats) => {
+                    state.assistant_baseline_ingest.discard_pending();
+                    state.assistant_network_history_ingest.discard_pending();
+                    state.assistant_daily_counter_ingest.discard_pending();
+                    state.assistant_rolling_windows.clear();
+                    state.assistant_clear_learned_clicked_at = None;
+                    app.set_assistant_clear_learned_confirm(false);
+                    let message = format!(
+                        "Cleared learned normal-behaviour, network-history, assistant status-history, daily DNS/threat counters, and memory-only rolling observation data: removed baseline apps: {}, destinations: {}, hourly rows: {}, network apps: {}, network ports: {}, countries: {}, devices: {}, daily DNS rows: {}, daily threat rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        stats.apps,
+                        stats.destinations,
+                        stats.hourly_rows,
+                        stats.network_apps,
+                        stats.network_ports,
+                        stats.network_countries,
+                        stats.network_devices,
+                        stats.daily_domain_rows,
+                        stats.daily_threat_rows
+                    );
+                    db.log_event("assistant", &message);
+                    refresh_assistant_local_data_status(&app, &db);
+                    app.set_assistant_settings_status_text(message.into());
+                }
+                Err(error) => {
+                    state.assistant_clear_learned_clicked_at = None;
+                    app.set_assistant_clear_learned_confirm(false);
+                    app.set_assistant_settings_status_text(
+                        format!(
+                            "Could not clear learned normal-behaviour data: {error}. No unrelated user data was changed."
+                        )
+                        .into(),
+                    );
+                }
+            }
+        }
+    });
+
     app.on_close_details({
         let weak = app.as_weak();
         move || {
             if let Some(app) = weak.upgrade() {
                 app.set_details_visible(false);
+                app.set_details_score_mark_choice_open(false);
                 app.set_details_rule_choice_open(false);
             }
         }
@@ -6750,8 +6667,48 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Ok(output) => format!("Protection service installed: {output}"),
                     Err(e) => format!("Could not install protection service: {e}"),
                 };
+                let installed = snm_app::service_install::daemon_service_installed();
                 ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
-                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::ServiceInstallState(installed));
+                let _ = tx.send(AdblockUiMessage::ServiceActionNotice(message));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
+            });
+        }
+    });
+
+    app.on_adblock_uninstall_confirmed({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade()
+                && !app.get_daemon_service_installed()
+            {
+                return;
+            }
+            if ADBLOCK_INSTALL_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_adblock_uninstall_open(false);
+                app.set_adblock_uninstalling(true);
+                app.set_adblock_notice_text(
+                    service_text::ui_text(service_text::NOTICE_PENDING_KEY).into(),
+                );
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = uninstall_daemon_service();
+                let installed = snm_app::service_install::daemon_service_installed();
+                let message =
+                    snm_app::service_install::uninstall_result_message(&result, installed);
+                ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
+                let _ = tx.send(AdblockUiMessage::ServiceInstallState(installed));
+                let _ = tx.send(AdblockUiMessage::ServiceActionNotice(message));
                 let _ = tx.send(AdblockUiMessage::Status(
                     adblock_client::status().map(Box::new),
                 ));
@@ -6927,6 +6884,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         )?;
                         Ok(true)
                     });
+                    record_adblock_list_update_result(&db, feed.list_id, &result);
                     messages.push(match result {
                         Ok(true) => format!("updated {}", feed.name),
                         Ok(false) => format!("{} unchanged", feed.name),
@@ -6983,9 +6941,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .next()
                     .unwrap_or("custom list")
                     .to_string();
-                let message = match download_text_capped(&url, &db).and_then(|content| {
-                    let content = content
-                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                let result = download_text_capped(&url, &db).and_then(|content| {
+                    let Some(content) = content else {
+                        return Ok(false);
+                    };
                     adblock_client::replace_list(
                         id,
                         &name,
@@ -6993,9 +6952,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "Custom",
                         Some(url.clone()),
                         content,
-                    )
-                }) {
-                    Ok(()) => format!("Updated adblock list from {name}"),
+                    )?;
+                    Ok(true)
+                });
+                record_adblock_list_update_result(&db, id, &result);
+                let message = match result {
+                    Ok(true) => format!("Updated adblock list from {name}"),
+                    Ok(false) => {
+                        "Could not import adblock list: list is unchanged since the cached copy"
+                            .to_string()
+                    }
                     Err(e) => format!("Could not import adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
@@ -7044,19 +7010,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tx = tx.clone();
             let db = Arc::clone(&db);
             std::thread::spawn(move || {
-                let message = match download_text_capped_fresh(feed.url, &db).and_then(|content| {
-                    let content = content
-                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                let list_id = stable_adblock_list_id(feed.url);
+                let result = download_text_capped_fresh(feed.url, &db).and_then(|content| {
+                    let Some(content) = content else {
+                        return Ok(false);
+                    };
                     adblock_client::replace_list(
-                        stable_adblock_list_id(feed.url),
+                        list_id,
                         feed.name,
                         feed.license,
                         feed.category,
                         Some(feed.url.into()),
                         content,
-                    )
-                }) {
-                    Ok(()) => format!("Added adblock list {}", feed.name),
+                    )?;
+                    Ok(true)
+                });
+                record_adblock_list_update_result(&db, list_id, &result);
+                let message = match result {
+                    Ok(true) => format!("Added adblock list {}", feed.name),
+                    Ok(false) => format!(
+                        "Could not add {}: list is unchanged since the cached copy",
+                        feed.name
+                    ),
                     Err(e) => format!("Could not add {}: {e}", feed.name),
                 };
                 if let Ok(mut pending) = PENDING_SUGGESTED_ADBLOCK.lock() {
@@ -7164,6 +7139,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let list_id = list_id as u32;
+                let mut update_attempted = false;
                 let outcome: Result<String, (String, String)> = (|| {
                     let status =
                         adblock_client::status().map_err(|e| ("adblock list".to_string(), e))?;
@@ -7184,6 +7160,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             format!("{} has no remote URL", list.name),
                         )
                     })?;
+                    update_attempted = true;
                     let content = match download_text_capped(&url, &db) {
                         Ok(Some(content)) => content,
                         Ok(None) => return Ok(format!("{} is unchanged", list.name)),
@@ -7201,6 +7178,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     Ok(format!("Updated adblock list {}", list.name))
                 })();
+                if update_attempted {
+                    let (success, reason) = match &outcome {
+                        Ok(_) => (
+                            true,
+                            snm_app::assistant::status_history::StatusReasonCode::Ok,
+                        ),
+                        Err((_, error)) => (
+                            false,
+                            snm_app::assistant::status_history::classify_list_update_error(error),
+                        ),
+                    };
+                    let _ = snm_app::assistant::status_history::record_list_update_outcome(
+                        &db,
+                        list_id,
+                        success,
+                        reason,
+                        snm_app::assistant::status_history::now_unix_ms(),
+                    );
+                }
                 match outcome {
                     Ok(message) => {
                         let _ = tx.send(AdblockUiMessage::Notice(message));
@@ -7314,7 +7310,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return;
             };
             let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
+            let geo = state.geo_lookup_profiled(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
             show_connection_details(
@@ -7633,12 +7629,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
         let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
+        let assistant_tx = assistant_tx.clone();
         let catalog_services = Rc::clone(&catalog_services);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let main_window_visible = app.window().is_visible();
-            let window_visible = main_window_visible || panel.window().is_visible();
-            control.hidden.store(!window_visible, Ordering::Relaxed);
+            let panel_visible = panel.window().is_visible();
+            let window_visible = main_window_visible || panel_visible;
+            control.set_hidden(!window_visible);
             if !window_visible {
                 // Release immediately on the hide event rather than waiting for
                 // the collector's deliberately slowed hidden snapshot cadence.
@@ -7646,6 +7644,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     hidden_window_models_released = true;
                     release_hidden_window_models(&app);
                     let mut state = state.borrow_mut();
+                    state.scorecard_table_cache_key = None;
+                    state.scorecard_display_keys.clear();
                     if app.get_details_visible() {
                         state.scorecard_details_refresh_pending = true;
                     }
@@ -7710,6 +7710,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .borrow_mut()
                         .insert(result.key, result.identity);
                 }
+                state.mark_scorecard_presentation_changed();
                 refresh_open_details(&app, &mut state);
             }
             let mut metadata_results = Vec::new();
@@ -7741,6 +7742,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if main_window_visible {
                     render(&app, &mut state, &db, &tray, &panel);
                 }
+            }
+            let mut assistant_results = Vec::new();
+            while let Ok(result) = assistant_rx.try_recv() {
+                assistant_results.push(result);
+            }
+            for result in assistant_results {
+                let mut state = state.borrow_mut();
+                state.assistant_throttle.complete();
+                if !state.assistant_review_enabled {
+                    continue;
+                }
+                let current_keys = result
+                    .findings
+                    .iter()
+                    .map(|finding| finding.stable_key.clone())
+                    .collect::<HashSet<_>>();
+                state
+                    .assistant_expanded_keys
+                    .retain(|key| current_keys.contains(key));
+                let item_findings_changed = state
+                    .assistant_result
+                    .as_ref()
+                    .is_none_or(|previous| previous.item_findings != result.item_findings);
+                state.assistant_result = Some(result);
+                if item_findings_changed {
+                    state.mark_scorecard_presentation_changed();
+                }
+                refresh_assistant_panel(&app, &mut state);
+                refresh_assistant_local_data_status(&app, &db);
+                refresh_scorecard_table(&app, &mut state);
+                refresh_open_details(&app, &mut state);
+                refresh_network_graph_if_visible(&app, &mut state);
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -7784,12 +7817,51 @@ fn main() -> Result<(), Box<dyn Error>> {
             while let Ok(result) = scorecard_rx.try_recv() {
                 scorecard_results.push(result);
             }
-            for result in scorecard_results {
+            for mut result in scorecard_results {
                 let mut state = state.borrow_mut();
                 if scorecard::is_stale_run(result.run_id, state.scorecard_run_counter) {
                     continue;
                 }
                 state.scorecard_in_flight = false;
+                let history_rows = result
+                    .items
+                    .iter()
+                    .map(|item| {
+                        (
+                            item.item_key.as_str(),
+                            item.result.attention_score,
+                            item.result.band,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                match state.scorecard_history_writer.write_run(
+                    &db,
+                    result.generated_at,
+                    history_rows,
+                ) {
+                    Ok(written_keys) => {
+                        if !written_keys.is_empty() {
+                            let written_keys = written_keys.into_iter().collect::<HashSet<_>>();
+                            let day = result.generated_at.div_euclid(86_400);
+                            for item in &mut result.items {
+                                if written_keys.contains(&item.item_key) {
+                                    scorecard::upsert_history_point(
+                                        &mut item.history,
+                                        scorecard::ScoreHistoryPoint {
+                                            day,
+                                            score: item.result.attention_score,
+                                            band: item.result.band,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => db.log_event(
+                        "scorecard",
+                        &format!("Could not store daily scorecard history: {err}"),
+                    ),
+                }
                 let previous_bands = state
                     .scorecard_items
                     .iter()
@@ -7829,6 +7901,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     result.resort,
                     sort,
                 );
+                state.mark_scorecard_presentation_changed();
                 state.scorecard_counts = (result.low_count, result.review_count, result.high_count);
                 state.scorecard_learning_enabled = result.learning_enabled;
                 state.scorecard_review_published = true;
@@ -7839,6 +7912,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     scorecard::needs_review_count(result.review_count, result.high_count),
                 );
                 app.set_scorecard_learning_status(result.learning_status.clone().into());
+                if app.get_scorecard_marks_open() {
+                    refresh_scorecard_marks(&app, &db);
+                }
                 app.set_scorecard_status_text(
                     format!(
                         "Scored {} item rows at {}",
@@ -7858,26 +7934,63 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.scorecard_details_refresh_pending = true;
                 }
             }
+            let scorecard_signature = {
+                let state = state.borrow();
+                state
+                    .scorecard_review_published
+                    .then(|| assistant::ui_glue::scorecard_review_signature(&state.scorecard_items))
+            };
+            if let Some(signature) = scorecard_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_scorecard_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_scorecard_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::ScorecardState,
+                    );
+                }
+            }
             let current_tab = app.get_current_tab();
             {
                 let visible_scorecard =
                     main_window_visible && current_tab == scorecard::SCORECARD_TAB_ID;
-                let (opened, due, in_flight, notifications_enabled) = {
+                let (opened, due, in_flight, notifications_enabled, suppress_graph_navigation_run) = {
                     let state = state.borrow();
                     (
                         last_scorecard_tab != Some(current_tab),
                         state
                             .scorecard_last_submitted_at
-                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300))
+                            && state
+                                .scorecard_graph_navigation_deferred_auto_at
+                                .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
                         state.scorecard_in_flight,
                         state.scorecard_notifications_enabled,
+                        state.scorecard_graph_navigation_suppress_once,
                     )
                 };
                 let visible_run_due = visible_scorecard && (opened || due);
                 let notification_run_due = notifications_enabled && due;
-                if (visible_run_due || notification_run_due) && !in_flight {
+                if suppress_graph_navigation_run
+                    || ((visible_run_due || notification_run_due) && !in_flight)
+                {
                     let mut state = state.borrow_mut();
-                    if submit_scorecard_run_if_possible(
+                    if suppress_graph_navigation_run {
+                        state.scorecard_graph_navigation_suppress_once = false;
+                        if visible_run_due || notification_run_due {
+                            state.scorecard_graph_navigation_deferred_auto_at =
+                                Some(std::time::Instant::now());
+                        }
+                    } else if submit_scorecard_run_if_possible(
                         &mut state,
                         app.get_current_tab(),
                         main_window_visible,
@@ -7912,6 +8025,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         firewall_daemon_outage_notified = false;
                         let previous_overflow = app.get_firewall_prompt_overflow_count() as usize;
                         {
+                            let mut state = state.borrow_mut();
+                            state.assistant_firewall_state_known = true;
+                            state.assistant_firewall_status_available = true;
+                        }
+                        {
                             let state = state.borrow();
                             for rule in &mut status.rules {
                                 let annotation = firewall_rule_user_annotation(&state, rule);
@@ -7931,6 +8049,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 state.icon_preferences,
                             );
                         }
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         app.set_threat_firewall_status(
                             if threat_sync_error.is_empty() {
                                 firewall_ui::threat_firewall_status_text(&status)
@@ -7949,6 +8071,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             .into(),
                         );
+                        {
+                            let mut state = state.borrow_mut();
+                            let threat_sources = Arc::clone(&state.threat_indicator_sources);
+                            let learn_enabled = state.assistant_learn_enabled;
+                            state
+                                .assistant_daily_counter_ingest
+                                .observe_inbound_blocked_history(
+                                    &status.blocked,
+                                    &threat_sources,
+                                    learn_enabled,
+                                    assistant::network_history::now_unix_ms(),
+                                );
+                            let _ = state
+                                .assistant_daily_counter_ingest
+                                .flush_if_due(&db, assistant::network_history::now_unix_ms());
+                        }
                         // Kernel-attributed threat hits arrive as deltas keyed
                         // by canonical indicator value; map them through the
                         // canonical row index and batch the usage updates so
@@ -8424,7 +8562,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     }
                                 }
                                 window.set_destination_catalog_text(destination_text.into());
-                                let geo = state.geo.lookup(&prompt.destination);
+                                let geo = state.geo_lookup_profiled(&prompt.destination);
                                 let geo_text =
                                     match (geo.country_name.is_empty(), geo.asn_org.is_empty()) {
                                         (false, false) => format!(
@@ -8524,6 +8662,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::TlsStatus(Ok(status)) => {
                         firewall_ui::apply_tls_status(&app, &status);
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         if status.enabled && status.ca_present && status.ca_days_remaining <= 30 {
                             // The TLS card already shows the countdown; this
                             // durable event fires at most once per day so the
@@ -8555,10 +8697,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::TlsStatus(Err(e)) => {
                         firewall_ui::clear_tls_status();
+                        {
+                            let mut state = state.borrow_mut();
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         app.set_tls_status_text("TLS inspection daemon unavailable".into());
                         app.set_tls_error_text(e.into());
                     }
                     FirewallUiMessage::Status(Err(e)) => {
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_firewall_state_known = true;
+                            state.assistant_firewall_status_available = false;
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;
                             let technical_message = format!("Firewall daemon unavailable: {e}");
@@ -8667,17 +8819,75 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            let (firewall_state_known, firewall_status_available) = {
+                let state = state.borrow();
+                (
+                    state.assistant_firewall_state_known,
+                    state.assistant_firewall_status_available,
+                )
+            };
+            let firewall_signature = firewall_state_known.then(|| {
+                let hash = if firewall_status_available {
+                    firewall_ui::last_firewall_review_signature().unwrap_or(0)
+                } else {
+                    0
+                };
+                (firewall_status_available, hash)
+            });
+            if let Some(signature) = firewall_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_firewall_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_firewall_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::FirewallState,
+                    );
+                }
+            }
             let mut adblock_messages = Vec::new();
             while let Ok(message) = adblock_rx.try_recv() {
                 adblock_messages.push(message);
             }
             for message in adblock_messages {
                 match message {
+                    AdblockUiMessage::ServiceInstallState(installed) => {
+                        app.set_daemon_service_install_state_known(true);
+                        app.set_daemon_service_installed(installed);
+                        app.set_protection_service_state_hint_text(
+                            protection_service_state_hint(true, installed).into(),
+                        );
+                    }
+                    AdblockUiMessage::ServiceActionNotice(message) => {
+                        db.log_event("adblock", &message);
+                        app.set_adblock_notice_text(message.clone().into());
+                        app.set_adblock_installing(false);
+                        app.set_adblock_uninstalling(false);
+                        app.set_status_text(message.into());
+                    }
                     AdblockUiMessage::Status(Ok(status)) => {
                         adblock_daemon_outage_notified = false;
                         let load_personal = !adblock_personal_loaded;
                         let mut app_state = state.borrow_mut();
+                        app_state.assistant_adblock_state_known = true;
+                        app_state.assistant_adblock_status_available = true;
                         apply_adblock_status(&app, &status, load_personal, Some(&mut app_state));
+                        let assistant_learn_enabled = app_state.assistant_learn_enabled;
+                        app_state
+                            .assistant_daily_counter_ingest
+                            .observe_adblock_status(&status, assistant_learn_enabled);
+                        let _ = app_state
+                            .assistant_daily_counter_ingest
+                            .flush_if_due(&db, assistant::network_history::now_unix_ms());
+                        refresh_assistant_protection_checklist(&app, &mut app_state);
                         drop(app_state);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
                         if status.encrypted_dns.enabled && !dns_error.is_empty() {
@@ -8835,6 +9045,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_status_text("Adblock daemon status updated".into());
                     }
                     AdblockUiMessage::Status(Err(e)) => {
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_adblock_state_known = true;
+                            state.assistant_adblock_status_available = false;
+                            refresh_assistant_protection_checklist(&app, &mut state);
+                        }
                         if !adblock_daemon_outage_notified {
                             adblock_daemon_outage_notified = true;
                             let message = format!("Adblock daemon unavailable: {e}");
@@ -8960,6 +9176,43 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            let (adblock_state_known, adblock_status_available) = {
+                let state = state.borrow();
+                (
+                    state.assistant_adblock_state_known,
+                    state.assistant_adblock_status_available,
+                )
+            };
+            let adblock_hash = if adblock_status_available {
+                LAST_ADBLOCK_STATUS.lock().ok().and_then(|status| {
+                    status
+                        .as_ref()
+                        .map(assistant::ui_glue::adblock_review_signature)
+                })
+            } else {
+                None
+            };
+            let adblock_signature =
+                adblock_state_known.then(|| (adblock_status_available, adblock_hash.unwrap_or(0)));
+            if let Some(signature) = adblock_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_adblock_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_adblock_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::AdblockState,
+                    );
+                }
+            }
             let mut latest = None;
             while let Ok(snapshot) = snapshot_rx.try_recv() {
                 latest = Some(snapshot);
@@ -8972,6 +9225,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 crate::capture::apply_passive_dns_names(&mut rows, &state.capture_state);
                 crate::capture::apply_capture_hostnames(&mut rows, &state.capture_state);
                 crate::mdns::apply_mdns_connection_names(&mut rows, &mdns_inventory);
+                scorecard::refresh_outbound_initiation_evidence(
+                    &mut state.outbound_initiations,
+                    &rows,
+                );
                 let mdns_evidence = network::mdns_evidence(&mdns_inventory);
                 let active_evidence = state.lan_discovery.evidence_snapshot();
                 let inventory_signature = network_inventory_signature(
@@ -8998,6 +9255,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                         now,
                     );
                     state.network_devices = inventory.devices.clone();
+                    state.network_inventory = Some(inventory.clone());
+                    assistant::network_history::observe_network_inventory(
+                        &mut state.assistant_network_history_ingest,
+                        &db,
+                        &inventory,
+                        now.saturating_mul(1000),
+                    );
+                    assistant::network_history::flush_if_due(
+                        &mut state.assistant_network_history_ingest,
+                        &db,
+                        now.saturating_mul(1000),
+                    );
+                    let _ = state
+                        .assistant_daily_counter_ingest
+                        .flush_if_due(&db, now.saturating_mul(1000));
                     {
                         let state = &mut *state;
                         prune_network_graph_manual_positions(
@@ -9059,6 +9331,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 update_connection_activity(&mut state, &rows);
+                {
+                    let state_ref = &mut *state;
+                    let learn_enabled = state_ref.assistant_learn_enabled;
+                    let activity = &state_ref.activity;
+                    let rolling_windows = &mut state_ref.assistant_rolling_windows;
+                    assistant::rolling_windows::observe_connections(
+                        rolling_windows,
+                        rows.values(),
+                        learn_enabled,
+                        |key| {
+                            activity
+                                .peek(key)
+                                .map(|item| instant_to_unix(item.first_seen))
+                        },
+                        now.saturating_mul(1000),
+                    );
+                }
                 state.rows = rows;
                 state.interfaces = snapshot.interfaces;
                 state.lan_devices = snapshot.lan_devices;
@@ -9083,16 +9372,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     refresh_tray_protection_state();
                     tray.update(&state.history);
                 } else {
-                    app.set_bandwidth_text(
-                        format!(
-                            "▼ {}   ▲ {}",
-                            fmt_rate(snapshot.rx_rate),
-                            fmt_rate(snapshot.tx_rate)
-                        )
-                        .into(),
+                    let bandwidth_text = format!(
+                        "▼ {}   ▲ {}",
+                        fmt_rate(snapshot.rx_rate),
+                        fmt_rate(snapshot.tx_rate)
                     );
-                    app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
-                    app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
+                    if app.get_bandwidth_text().as_str() != bandwidth_text.as_str() {
+                        app.set_bandwidth_text(bandwidth_text.into());
+                    }
+                    let download_text = format!("▼ {}", fmt_rate(snapshot.rx_rate));
+                    if app.get_download_text().as_str() != download_text.as_str() {
+                        app.set_download_text(download_text.into());
+                    }
+                    let upload_text = format!("▲ {}", fmt_rate(snapshot.tx_rate));
+                    if app.get_upload_text().as_str() != upload_text.as_str() {
+                        app.set_upload_text(upload_text.into());
+                    }
                     let signature = render_signature(&state);
                     let structural_change = signature != state.last_render_signature;
                     if structural_change
@@ -9105,7 +9400,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         // Light refresh: live chart and rate readouts update every
                         // tick, but the expensive table/model rebuild only runs on
-                        // structural change or a 5-second cadence.
+                        // structural change or every fifth collector snapshot.
                         let chart_range_index = db
                             .get_setting("chart_range_index", "0")
                             .parse::<i32>()
@@ -9116,23 +9411,93 @@ fn main() -> Result<(), Box<dyn Error>> {
                         } else {
                             chart_visible_history(&state)
                         };
-                        let chart = render_chart(&chart_history, app.get_dark_theme());
-                        app.set_chart_image(chart.clone());
-                        panel.set_chart_image(chart);
-                        panel.set_bandwidth_text(app.get_bandwidth_text());
-                        panel.set_download_rate_text(
-                            app.get_download_text()
-                                .trim_start_matches('▼')
-                                .trim()
-                                .into(),
+                        publish_chart_if_changed(
+                            &app,
+                            &panel,
+                            &state.chart_visual_signature,
+                            chart_history.as_ref(),
                         );
-                        panel.set_upload_rate_text(
-                            app.get_upload_text().trim_start_matches('▲').trim().into(),
-                        );
+                        let panel_bandwidth = app.get_bandwidth_text();
+                        if panel.get_bandwidth_text().as_str() != panel_bandwidth.as_str() {
+                            panel.set_bandwidth_text(panel_bandwidth);
+                        }
+                        let panel_download = app
+                            .get_download_text()
+                            .trim_start_matches('▼')
+                            .trim()
+                            .to_string();
+                        if panel.get_download_rate_text().as_str() != panel_download.as_str() {
+                            panel.set_download_rate_text(panel_download.into());
+                        }
+                        let panel_upload = app
+                            .get_upload_text()
+                            .trim_start_matches('▲')
+                            .trim()
+                            .to_string();
+                        if panel.get_upload_rate_text().as_str() != panel_upload.as_str() {
+                            panel.set_upload_rate_text(panel_upload.into());
+                        }
                         refresh_tray_protection_state();
                         tray.update(&state.history);
                     }
                 }
+            }
+            let assistant_reset_expired = {
+                let state = state.borrow();
+                app.get_assistant_reset_confirm()
+                    && state.assistant_reset_clicked_at.is_some_and(|at| {
+                        std::time::Instant::now().duration_since(at) > Duration::from_secs(6)
+                    })
+            };
+            if assistant_reset_expired {
+                let mut state = state.borrow_mut();
+                state.assistant_reset_clicked_at = None;
+                app.set_assistant_reset_confirm(false);
+                app.set_assistant_settings_status_text(
+                    "Assistant reset confirmation expired; no assistant data was erased.".into(),
+                );
+            }
+            let assistant_clear_expired = {
+                let state = state.borrow();
+                app.get_assistant_clear_learned_confirm()
+                    && state.assistant_clear_learned_clicked_at.is_some_and(|at| {
+                        std::time::Instant::now().duration_since(at) > Duration::from_secs(6)
+                    })
+            };
+            if assistant_clear_expired {
+                let mut state = state.borrow_mut();
+                state.assistant_clear_learned_clicked_at = None;
+                app.set_assistant_clear_learned_confirm(false);
+                app.set_assistant_settings_status_text(
+                    "Clear learned-data confirmation expired; no assistant data was erased.".into(),
+                );
+            }
+            let assistant_maintenance_day = now_unix().div_euclid(86_400);
+            let assistant_maintenance_due = {
+                let state = state.borrow();
+                state.assistant_maintain_day != assistant_maintenance_day
+            };
+            if assistant_maintenance_due {
+                if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
+                    db.log_event(
+                        "assistant",
+                        &format!("Could not prune assistant local data: {error}"),
+                    );
+                }
+                state.borrow_mut().assistant_maintain_day = assistant_maintenance_day;
+                if app.get_current_tab() == 9 && app.get_settings_category() == 7 {
+                    refresh_assistant_local_data_status(&app, &db);
+                }
+            }
+            let due_assistant_trigger = {
+                let mut state = state.borrow_mut();
+                state
+                    .assistant_throttle
+                    .pending_trigger_if_due(std::time::Instant::now())
+            };
+            if let Some(trigger) = due_assistant_trigger {
+                let mut state = state.borrow_mut();
+                send_assistant_review(&mut state, &assistant_tx, trigger);
             }
         }
     };
@@ -9140,7 +9505,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_ui_wakeup({
         let process_ui_events = Rc::clone(&process_ui_events);
         move || {
+            let profiling = snm_app::profile::phase_enabled();
+            let started = snm_app::profile::start(profiling);
             (process_ui_events.borrow_mut())();
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=ui-drain trigger=event total_us={} frames={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(started),
+                    profile_render_frames_delta()
+                );
+            }
         }
     });
     // Channel events invoke `ui_wakeup` directly. This ten-second timer is only
@@ -9152,7 +9527,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     timer.start(TimerMode::Repeated, Duration::from_secs(10), {
         let process_ui_events = Rc::clone(&process_ui_events);
         move || {
+            let profiling = snm_app::profile::phase_enabled();
+            let started = snm_app::profile::start(profiling);
             (process_ui_events.borrow_mut())();
+            if profiling {
+                eprintln!(
+                    "profile ts_unix_ms={} subject=ui-drain trigger=housekeeping total_us={} frames={}",
+                    snm_app::profile::unix_millis(),
+                    snm_app::profile::micros_since(started),
+                    profile_render_frames_delta()
+                );
+            }
         }
     });
 
@@ -9176,7 +9561,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let mut state = state.borrow_mut();
         render(&app, &mut state, &db, &tray, &tray_panel);
+        queue_assistant_review(
+            &mut state,
+            &assistant_tx,
+            assistant::ui_glue::AssistantReviewTrigger::Startup,
+        );
+        refresh_assistant_panel(&app, &mut state);
     }
+    // Let the first visible startup render and worker startup work reach the
+    // event loop before the one-shot Scorecard resource warm-up. The delay is
+    // fixed and single-shot: it is not a polling loop, and if the Scorecard is
+    // never opened the bounded read-only work simply becomes unused cache warmth.
+    Timer::single_shot(Duration::from_millis(1500), {
+        let scorecard_tx = scorecard_tx.clone();
+        move || {
+            icons::prepare_icon_index_async();
+            submit_scorecard_resource_warmup(&scorecard_tx);
+        }
+    });
     app.show()?;
     // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
     // use it as a reason to keep the event loop alive while every window is hidden.
@@ -9185,470 +9587,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let mut state = state.borrow_mut();
         scorecard::flush_on_exit(&mut state.scorecard_ingest, &db);
+        assistant::baseline::flush_on_exit(&mut state.assistant_baseline_ingest, &db);
+        assistant::network_history::flush_on_exit(
+            &mut state.assistant_network_history_ingest,
+            &db,
+            assistant::network_history::now_unix_ms(),
+        );
+        let _ = state
+            .assistant_daily_counter_ingest
+            .flush(&db, assistant::network_history::now_unix_ms());
+        let _ = assistant::status_history::flush_status_history_now(
+            &db,
+            assistant::status_history::now_unix_ms(),
+        );
     }
     Ok(())
-}
-
-fn notification_pref_default(key: &str) -> Option<bool> {
-    match key {
-        "notify_favorites"
-        | "notify_malware"
-        | "notify_blacklist"
-        | "notify_adblock"
-        | "notify_firewall"
-        | "notify_dns"
-        | "notify_protection"
-        | "notify_connection_timeouts"
-        | "notify_program_changed"
-        | "notify_firewall_rollback"
-        | "notify_connection_waiting"
-        | "notify_list_update_failed"
-        | "notify_adblock_pause" => Some(true),
-        "notify_ads_summary"
-        | "notify_forwarded_device"
-        | "notify_network_devices"
-        | "notify_inbound_blocked"
-        | "notify_hide_names"
-        | "sound_alerts" => Some(false),
-        _ => None,
-    }
-}
-
-fn notification_pref_enabled(db: &Db, key: &str) -> bool {
-    let Some(default) = notification_pref_default(key) else {
-        return false;
-    };
-    let value = db.get_setting(key, if default { "1" } else { "0" });
-    if default { value != "0" } else { value == "1" }
-}
-
-fn network_device_notifications_enabled(db: &Db) -> bool {
-    notification_pref_enabled(db, network::graph::GRAPH_NOTIFY_SETTING)
-        || notification_pref_enabled(db, "notify_forwarded_device")
-}
-
-fn set_network_device_notifications_enabled(db: &Db, enabled: bool) {
-    let value = if enabled { "1" } else { "0" };
-    db.set_setting(network::graph::GRAPH_NOTIFY_SETTING, value);
-    db.set_setting("notify_forwarded_device", value);
-}
-
-fn strip_notification_urls(text: &str) -> String {
-    text.split_whitespace()
-        .map(|word| {
-            let lower = word.to_ascii_lowercase();
-            if lower.contains("http://") || lower.contains("https://") {
-                "[link]"
-            } else {
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn notification_body(db: &Db, message: &str, hidden_message: &str) -> String {
-    if notification_pref_enabled(db, "notify_hide_names") {
-        strip_notification_urls(hidden_message)
-    } else {
-        strip_notification_urls(message)
-    }
-}
-
-fn harmful_domain_notification_key(domain: &str) -> String {
-    format!("adblock-harmful-domain:{domain}")
-}
-
-fn adblock_list_update_failed_key(name: &str) -> String {
-    format!("adblock-list-update-failed:{name}")
-}
-
-fn program_changed_notification_key(process: &str) -> String {
-    format!("program-changed:{process}")
-}
-
-fn firewall_timeout_notification_key(process: &str) -> String {
-    format!("firewall-timeout:{process}")
-}
-
-fn inbound_blocked_notification_key(port: u16) -> String {
-    format!("inbound-blocked:{port}")
-}
-
-fn notify_private(
-    db: &Db,
-    notifier: &Notifier,
-    key: &str,
-    title: &str,
-    message: &str,
-    hidden_message: &str,
-) -> bool {
-    let body = notification_body(db, message, hidden_message);
-    let shown = notifier.notify(key, title, &body);
-    if shown && notification_pref_enabled(db, "sound_alerts") {
-        play_alert_sound();
-    }
-    shown
-}
-
-fn play_alert_sound() {
-    std::thread::spawn(|| {
-        let Some(path) = ensure_alert_sound() else {
-            return;
-        };
-        #[cfg(target_os = "linux")]
-        {
-            for command in ["paplay", "aplay"] {
-                if std::process::Command::new(command)
-                    .arg(&path)
-                    .spawn()
-                    .is_ok()
-                {
-                    return;
-                }
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = std::process::Command::new("afplay").arg(&path).spawn();
-        }
-        #[cfg(target_os = "windows")]
-        {
-            let script = format!(
-                "(New-Object Media.SoundPlayer '{}').PlaySync()",
-                path.to_string_lossy().replace('\'', "''")
-            );
-            let _ = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", &script])
-                .spawn();
-        }
-    });
-}
-
-fn ensure_alert_sound() -> Option<std::path::PathBuf> {
-    let path = crate::db::db_path().parent()?.join("alert.wav");
-    if path.exists() {
-        return Some(path);
-    }
-    let sample_rate = 44_100u32;
-    let duration = sample_rate as usize / 5;
-    let mut samples = Vec::with_capacity(duration * 2);
-    for index in 0..duration {
-        let t = index as f32 / sample_rate as f32;
-        let envelope = (1.0 - index as f32 / duration as f32).min(index as f32 / 900.0);
-        let value = ((2.0 * std::f32::consts::PI * 880.0 * t).sin() * envelope * 10_000.0) as i16;
-        samples.extend_from_slice(&value.to_le_bytes());
-    }
-    let data_len = samples.len() as u32;
-    let mut wav = Vec::with_capacity(44 + samples.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.extend_from_slice(&samples);
-    std::fs::write(&path, wav).ok()?;
-    Some(path)
-}
-
-fn instant_to_unix(instant: std::time::Instant) -> i64 {
-    let now_instant = std::time::Instant::now();
-    let now = now_unix();
-    if instant <= now_instant {
-        now.saturating_sub(now_instant.duration_since(instant).as_secs() as i64)
-    } else {
-        now.saturating_add(instant.duration_since(now_instant).as_secs() as i64)
-    }
-}
-
-fn firewall_prompt_suppressed(environment_suppressed: bool, explicit_review: bool) -> bool {
-    environment_suppressed && !explicit_review
-}
-
-fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", value.replace('"', "\"\""))
-    } else {
-        value.to_string()
-    }
-}
-
-fn csv_row(values: &[String]) -> String {
-    values
-        .iter()
-        .map(|value| csv_escape(value))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn export_csv_report_files(
-    db: &Db,
-    directory: &std::path::Path,
-    zoom_range: Option<(std::time::Instant, std::time::Instant)>,
-) -> String {
-    let retention_secs = history_retention_secs(db);
-    let cutoff = now_unix() - retention_secs;
-    let stamp = now_unix();
-    let zoom_unix = zoom_range.map(|(start, end)| (instant_to_unix(start), instant_to_unix(end)));
-    let suffix = if zoom_unix.is_some() {
-        format!("{stamp}-zoomed")
-    } else {
-        stamp.to_string()
-    };
-    let traffic_path = directory.join(format!("spacenetmon-traffic-{suffix}.csv"));
-    let connections_path = directory.join(format!("spacenetmon-connections-{suffix}.csv"));
-    let events_path = directory.join(format!("spacenetmon-events-{suffix}.csv"));
-    let hourly_path = directory.join(format!("spacenetmon-hourly-longterm-{suffix}.csv"));
-    let flows_path = directory.join(format!("spacenetmon-router-flows-{suffix}.csv"));
-
-    let mut traffic =
-        String::from("timestamp,unix_time,download_bytes_per_second,upload_bytes_per_second\n");
-    for sample in db
-        .traffic_samples_since(cutoff)
-        .into_iter()
-        .filter(|sample| {
-            zoom_unix.is_none_or(|(start, end)| sample.ts >= start && sample.ts <= end)
-        })
-    {
-        traffic.push_str(&csv_row(&[
-            format_ts(sample.ts),
-            sample.ts.to_string(),
-            format!("{:.2}", sample.rx),
-            format!("{:.2}", sample.tx),
-        ]));
-        traffic.push('\n');
-    }
-
-    let mut connections = String::from(
-        "first_seen,last_seen,duration_seconds,application,executable,pid,protocol,local_ip,local_port,remote_host,remote_ip,remote_port,service,service_category,state,is_local\n",
-    );
-    for item in db
-        .connection_activity_since(cutoff)
-        .into_iter()
-        .filter(|item| {
-            zoom_unix.is_none_or(|(start, end)| item.last_seen >= start && item.first_seen <= end)
-        })
-    {
-        let conn = &item.conn;
-        connections.push_str(&csv_row(&[
-            format_ts(item.first_seen),
-            format_ts(item.last_seen),
-            item.last_seen.saturating_sub(item.first_seen).to_string(),
-            conn.app.clone(),
-            conn.exe.clone(),
-            conn.pid.to_string(),
-            conn.proto.clone(),
-            conn.local_ip.clone(),
-            conn.local_port.to_string(),
-            conn.remote_host.clone(),
-            conn.remote_ip.clone(),
-            conn.remote_port.to_string(),
-            conn.service.clone(),
-            conn.service_category.clone(),
-            conn.state.clone(),
-            conn.is_local.to_string(),
-        ]));
-        connections.push('\n');
-    }
-
-    let mut events = String::from("timestamp,unix_time,kind,text\n");
-    for event in db.events(5000) {
-        events.push_str(&csv_row(&[
-            format_ts(event.ts),
-            event.ts.to_string(),
-            event.kind,
-            event.text,
-        ]));
-        events.push('\n');
-    }
-
-    let mut hourly = String::from(
-        "hour_timestamp,unix_time,estimated_download_bytes,estimated_upload_bytes,samples,peak_download_bytes_per_second,peak_upload_bytes_per_second\n",
-    );
-    for row in db.traffic_hourly_since(0) {
-        hourly.push_str(&csv_row(&[
-            format_ts(row.hour),
-            row.hour.to_string(),
-            format!("{:.0}", row.rx_bytes),
-            format!("{:.0}", row.tx_bytes),
-            row.samples.to_string(),
-            format!("{:.2}", row.peak_rx),
-            format!("{:.2}", row.peak_tx),
-        ]));
-        hourly.push('\n');
-    }
-
-    let mut flows = String::from(
-        "timestamp,unix_time,exporter,source_ip,source_port,destination_ip,destination_port,protocol,bytes,packets\n",
-    );
-    for row in db.flow_records_since(cutoff, 20000) {
-        flows.push_str(&csv_row(&[
-            format_ts(row.ts),
-            row.ts.to_string(),
-            row.exporter,
-            row.src_ip,
-            row.src_port.to_string(),
-            row.dst_ip,
-            row.dst_port.to_string(),
-            row.proto,
-            row.bytes.to_string(),
-            row.packets.to_string(),
-        ]));
-        flows.push('\n');
-    }
-
-    let write_results = [
-        std::fs::write(&traffic_path, traffic),
-        std::fs::write(&connections_path, connections),
-        std::fs::write(&events_path, events),
-        std::fs::write(&hourly_path, hourly),
-        std::fs::write(&flows_path, flows),
-    ];
-    if let Some(err) = write_results.into_iter().find_map(|result| result.err()) {
-        return format!("Could not write CSV report: {err}");
-    }
-    format!("CSV report written to {}", directory.display())
-}
-
-fn persist_window_geometry(app: &AppWindow, db: &Db) {
-    let size = app.window().size();
-    let scale = app.window().scale_factor();
-    db.set_setting("window_width", &(size.width as f32 / scale).to_string());
-    db.set_setting("window_height", &(size.height as f32 / scale).to_string());
-}
-
-fn current_platform() -> &'static str {
-    if cfg!(windows) {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "linux"
-    }
-}
-
-fn user_identifiers_from_text(item_key: &str, text: &str) -> Vec<crate::userdb::UserIdentifier> {
-    text.lines()
-        .filter_map(|line| {
-            let (kind, value) = line.split_once('=')?;
-            if matches!(kind, "pid" | "publisher" | "package") || value.trim().is_empty() {
-                return None;
-            }
-            Some(crate::userdb::UserIdentifier {
-                item_key: item_key.to_string(),
-                id_type: kind.to_string(),
-                value: value.trim().to_string(),
-                ..Default::default()
-            })
-        })
-        .collect()
-}
-
-fn scorecard_sort_from_index(index: i32) -> scorecard::ScoreSort {
-    match index {
-        1 => scorecard::ScoreSort::Name,
-        2 => scorecard::ScoreSort::LastSeen,
-        _ => scorecard::ScoreSort::Score,
-    }
-}
-
-fn submit_scorecard_run(
-    tx: &Sender<scorecard::ScorecardRunRequest>,
-    state: &mut AppState,
-    current_tab: i32,
-    window_visible: bool,
-    details_visible: bool,
-    resort: bool,
-) -> bool {
-    if !scorecard::should_request_run_with_notifications(
-        current_tab,
-        window_visible,
-        details_visible,
-        state.scorecard_notifications_enabled,
-    ) {
-        return false;
-    }
-    state.scorecard_run_counter = state.scorecard_run_counter.wrapping_add(1);
-    let now = now_unix();
-    let retention = history_retention_secs_for_index(state.history_index);
-    let live_connections = state
-        .rows
-        .values()
-        .map(|conn| {
-            let (first_seen, last_seen) = state
-                .activity
-                .peek(&conn.key)
-                .map(|activity| {
-                    (
-                        instant_to_unix(activity.first_seen),
-                        instant_to_unix(activity.last_seen),
-                    )
-                })
-                .unwrap_or((now, now));
-            scorecard::LiveScorecardConnection {
-                conn: conn.clone(),
-                first_seen,
-                last_seen,
-            }
-        })
-        .collect();
-    let request = scorecard::ScorecardRunRequest {
-        run_id: state.scorecard_run_counter,
-        cutoff_unix: now.saturating_sub(retention),
-        now_unix: now,
-        live_connections,
-        blacklist: Arc::clone(&state.shared_blacklist_matcher),
-        geo: Arc::clone(&state.geo),
-        resort,
-    };
-    if tx.try_send(request).is_ok() {
-        state.scorecard_in_flight = true;
-        state.scorecard_last_submitted_at = Some(std::time::Instant::now());
-        true
-    } else {
-        false
-    }
-}
-
-fn submit_scorecard_run_if_possible(
-    state: &mut AppState,
-    current_tab: i32,
-    window_visible: bool,
-    details_visible: bool,
-    resort: bool,
-) -> bool {
-    let tx = SCORECARD_REQUEST_TX
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let Some(tx) = tx else { return false };
-    submit_scorecard_run(
-        &tx,
-        state,
-        current_tab,
-        window_visible,
-        details_visible,
-        resort,
-    )
-}
-
-fn detail_rows_from_score(rows: Vec<scorecard::ScoreDetailRow>) -> Vec<DetailRow> {
-    rows.into_iter()
-        .map(|row| {
-            if row.is_section {
-                detail_section(&row.label)
-            } else {
-                detail_row(&row.label, &row.value)
-            }
-        })
-        .collect()
 }
 
 struct ScoreDetailsPresentation {
@@ -9656,2576 +9609,7 @@ struct ScoreDetailsPresentation {
     attention_first: bool,
     score_visible: bool,
     decision: i32,
-}
-
-fn score_details_for_conn(
-    state: &mut AppState,
-    conn: &Connection,
-    current_tab: i32,
-    window_visible: bool,
-) -> ScoreDetailsPresentation {
-    let key = scorecard::item_key_for_connection(conn);
-    let item = key.as_deref().and_then(|key| {
-        state
-            .scorecard_items
-            .iter()
-            .find(|item| item.item_key == key)
-    });
-    let attention_first = item.is_some_and(|item| item.result.attention_score >= 25);
-    let score_visible = item.is_some();
-    let decision = item.map(|item| item.decision).unwrap_or(-1);
-    let missing = item.is_none();
-    let rows = detail_rows_from_score(scorecard::score_detail_rows(
-        item,
-        state.scorecard_learning_enabled,
-    ));
-    if missing && key.is_some() && !state.scorecard_in_flight {
-        submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);
-    }
-    ScoreDetailsPresentation {
-        rows,
-        attention_first,
-        score_visible,
-        decision,
-    }
-}
-
-fn score_details_for_app(
-    state: &mut AppState,
-    conns: &[Connection],
-    current_tab: i32,
-    window_visible: bool,
-) -> Vec<DetailRow> {
-    let app_keys = conns
-        .iter()
-        .filter_map(scorecard::item_key_for_connection)
-        .filter_map(|key| key.split_once('|').map(|(app, _)| app.to_string()))
-        .collect::<HashSet<_>>();
-    let items = state
-        .scorecard_items
-        .iter()
-        .filter(|item| app_keys.contains(&item.app_key))
-        .collect::<Vec<_>>();
-    let missing = items.is_empty();
-    let rows = detail_rows_from_score(scorecard::app_score_rows(
-        &items,
-        state.scorecard_learning_enabled,
-    ));
-    if missing && !app_keys.is_empty() && !state.scorecard_in_flight {
-        submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);
-    }
-    rows
-}
-
-fn scorecard_item_for_connection(
-    state: &AppState,
-    conn: &Connection,
-) -> Option<scorecard::ScoredItem> {
-    let key = scorecard::item_key_for_connection(conn)?;
-    state
-        .scorecard_items
-        .iter()
-        .find(|item| item.item_key == key)
-        .cloned()
-}
-
-fn details_show_scorecard_item(
-    app: &AppWindow,
-    state: &AppState,
-    item: &scorecard::ScoredItem,
-) -> bool {
-    app.get_details_visible()
-        && app.get_details_context_kind().as_str() == "connection"
-        && state.selected_conn_key.as_deref() == Some(item.conn.key.as_str())
-}
-
-fn apply_scorecard_decision(
-    app: &AppWindow,
-    state: &mut AppState,
-    db: &Db,
-    item: &scorecard::ScoredItem,
-    label: u8,
-) -> bool {
-    let changed = scorecard::save_decision(
-        db,
-        &item.item_key,
-        &item.app_key,
-        &item.host_key,
-        label,
-        &item.features,
-        now_unix(),
-    );
-    if !changed {
-        app.set_status_text("Could not store the scorecard decision locally".into());
-        return false;
-    }
-    let new_decision = i32::from(label);
-    if let Some(stored) = state
-        .scorecard_items
-        .iter_mut()
-        .find(|stored| stored.item_key == item.item_key)
-    {
-        stored.decision = new_decision;
-    }
-    if details_show_scorecard_item(app, state, item) {
-        app.set_details_score_decision(new_decision);
-    }
-    let message = if label == 0 {
-        "Marked item as looking fine; rescore is running"
-    } else {
-        "Marked item as suspicious; rescore is running"
-    };
-    app.set_status_text(message.into());
-    submit_scorecard_run_if_possible(
-        state,
-        app.get_current_tab(),
-        app.window().is_visible(),
-        app.get_details_visible(),
-        false,
-    );
-    true
-}
-
-fn undo_scorecard_decision(
-    app: &AppWindow,
-    state: &mut AppState,
-    db: &Db,
-    item: &scorecard::ScoredItem,
-) -> bool {
-    if !scorecard::delete_decision(db, &item.item_key) {
-        app.set_status_text("Could not remove the scorecard decision".into());
-        return false;
-    }
-    if let Some(stored) = state
-        .scorecard_items
-        .iter_mut()
-        .find(|stored| stored.item_key == item.item_key)
-    {
-        stored.decision = -1;
-    }
-    if details_show_scorecard_item(app, state, item) {
-        app.set_details_score_decision(-1);
-    }
-    app.set_status_text("Removed the scorecard decision; rescore is running".into());
-    submit_scorecard_run_if_possible(
-        state,
-        app.get_current_tab(),
-        app.window().is_visible(),
-        app.get_details_visible(),
-        false,
-    );
-    true
-}
-
-fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
-    // The bounded scorecard table is the only tab model the baseline profile
-    // showed as material. Keep scorecard's logical result/cache state intact,
-    // but do not retain a duplicate decoded UI row model while the tab/window
-    // is not visible; rebuilding it from ScoredItem state is bounded.
-    let scorecard_rows_visible =
-        app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
-    if !scorecard_rows_visible {
-        state.scorecard_display_keys.clear();
-        clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
-        app.set_scorecard_more_text("".into());
-        let (low, review, high) = state.scorecard_counts;
-        app.set_scorecard_low_count(low.to_string().into());
-        app.set_scorecard_review_count(review.to_string().into());
-        app.set_scorecard_high_count(high.to_string().into());
-        return;
-    }
-    let mode = if app.get_scorecard_mode_index() == 0 {
-        scorecard::PresentationMode::Applications
-    } else {
-        scorecard::PresentationMode::Destinations
-    };
-    let (rows, total) = scorecard::build_table_rows(
-        &state.scorecard_items,
-        &state.filter,
-        app.get_scorecard_band_filter(),
-        app.get_scorecard_needs_review_only(),
-        mode,
-    );
-    let keys = rows
-        .iter()
-        .map(|row| row.item_key.clone())
-        .collect::<Vec<_>>();
-    state.scorecard_display_keys = keys;
-    let selected_key = state.scorecard_selected_key.clone();
-    let items_by_key = state
-        .scorecard_items
-        .iter()
-        .map(|item| {
-            (
-                item.item_key.clone(),
-                (item.app_name.clone(), item.exe.clone(), item.conn.pid),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let mut ui_rows = Vec::with_capacity(rows.len());
-    for row in rows {
-        let item = items_by_key.get(row.item_key.as_str());
-        let icon = item
-            .map(|(app_name, exe, pid)| icon_for_process_cataloged(state, app_name, exe, *pid))
-            .unwrap_or_else(|| icons::letter_tile_icon(&row.item_key));
-        ui_rows.push(ScoreRow {
-            item_key: row.item_key.clone().into(),
-            score: row.score,
-            band: row.band,
-            app: row.app.into(),
-            destination: row.destination.into(),
-            reason: row.reason.into(),
-            unusual: row.unusual.into(),
-            suggestion: row.suggestion.into(),
-            icon,
-            decided: row.decided,
-            selected: selected_key.as_deref() == Some(row.item_key.as_str()),
-        });
-    }
-    let shown = ui_rows.len();
-    set_model(
-        app,
-        "scorecard_rows",
-        ui_rows,
-        AppWindow::set_scorecard_rows,
-    );
-    app.set_scorecard_more_text(if total > shown {
-        format!("{} more, narrow the filter", total - shown).into()
-    } else {
-        "".into()
-    });
-    let (low, review, high) = state.scorecard_counts;
-    app.set_scorecard_low_count(low.to_string().into());
-    app.set_scorecard_review_count(review.to_string().into());
-    app.set_scorecard_high_count(high.to_string().into());
-}
-
-fn scorecard_item_for_index(state: &AppState, index: i32) -> Option<scorecard::ScoredItem> {
-    let key = state.scorecard_display_keys.get(index as usize)?;
-    state
-        .scorecard_items
-        .iter()
-        .find(|item| &item.item_key == key)
-        .cloned()
-}
-
-fn open_scorecard_item_details(
-    app: &AppWindow,
-    state: &mut AppState,
-    item: &scorecard::ScoredItem,
-) {
-    let conn = item.conn.clone();
-    state.selected_conn_key = Some(conn.key.clone());
-    state.selected_app = Some(conn.app.clone());
-    let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
-    let geo = state.geo.lookup(&conn.remote_ip);
-    let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
-    let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
-    let capture = state
-        .capture_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let measurement = if capture.conn_bytes.contains_key(&conn.key) {
-        "exact packet capture".to_string()
-    } else if capture.status.starts_with("Capture disabled")
-        || capture.status.starts_with("Capture unavailable")
-        || capture.status.starts_with("Capture permission")
-    {
-        format!("socket table only — {}", capture.status)
-    } else {
-        "packet capture active; no packets attributed to this socket yet".to_string()
-    };
-    let active_minutes = capture
-        .conn_minute_activity
-        .peek(&conn.key)
-        .map(|minutes| minutes.len())
-        .unwrap_or(0);
-    drop(capture);
-    let observation = ConnectionObservation {
-        first_seen: format_unix_time(item.first_seen),
-        last_seen: format_unix_time(item.last_seen),
-        active_minutes,
-        measurement,
-    };
-    let score_details = score_details_for_conn(
-        state,
-        &conn,
-        app.get_current_tab(),
-        app.window().is_visible(),
-    );
-    show_connection_details(
-        app,
-        &conn,
-        icon,
-        geo,
-        capture_bytes,
-        capture_metadata,
-        observation,
-        catalog_detail_rows(
-            state,
-            &conn.app,
-            &conn.exe,
-            conn.pid,
-            &conn.remote_host,
-            &observed_hosts_for_conn(state, &conn),
-            conn.remote_port,
-            &conn.proto,
-        ),
-        state.blacklist_matcher.match_entry(&conn),
-        score_details,
-    );
-}
-
-fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
-    if !app.get_details_visible() {
-        return;
-    }
-    if !app.window().is_visible() {
-        state.scorecard_details_refresh_pending = true;
-        return;
-    }
-    match app.get_details_context_kind().as_str() {
-        "connection" => {
-            let Some(key) = state.selected_conn_key.as_ref() else {
-                return;
-            };
-            let Some(conn) = state.rows.get(key).cloned() else {
-                return;
-            };
-            let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
-            let geo = state.geo.lookup(&conn.remote_ip);
-            let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
-            let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
-            show_connection_details(
-                app,
-                &conn,
-                icon,
-                geo,
-                capture_bytes,
-                capture_metadata,
-                connection_observation(state, &conn),
-                catalog_detail_rows(
-                    state,
-                    &conn.app,
-                    &conn.exe,
-                    conn.pid,
-                    &conn.remote_host,
-                    &observed_hosts_for_conn(state, &conn),
-                    conn.remote_port,
-                    &conn.proto,
-                ),
-                state.blacklist_matcher.match_entry(&conn),
-                score_details_for_conn(
-                    state,
-                    &conn,
-                    app.get_current_tab(),
-                    app.window().is_visible(),
-                ),
-            );
-        }
-        "application" => {
-            let Some(app_name) = state.selected_app.clone() else {
-                return;
-            };
-            let icon = icon_for_named_app(state, &app_name);
-            show_app_details(app, state, &app_name, icon);
-        }
-        "network-device" => {
-            let Some(device) = detail_network_device(app, state) else {
-                return;
-            };
-            show_network_device_details(app, state, &device);
-        }
-        _ => {}
-    }
-}
-
-fn process_icon_hints(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> icons::IconLookupHints {
-    let found = lookup_process_catalog_match(state, pid, app_name, exe);
-    let (catalog_icon, category) = found
-        .map(|found| {
-            (
-                Some(found.icon).filter(|icon| !icon.trim().is_empty()),
-                Some(found.category).filter(|category| !category.trim().is_empty()),
-            )
-        })
-        .unwrap_or((None, None));
-    icons::IconLookupHints {
-        catalog_icon,
-        category,
-        service_name: None,
-        preferences: state.icon_preferences,
-    }
-}
-
-fn icon_for_process_cataloged(
-    state: &mut AppState,
-    app_name: &str,
-    exe: &str,
-    pid: u32,
-) -> slint::Image {
-    let hints = process_icon_hints(state, pid, app_name, exe);
-    state
-        .icon_cache
-        .icon_for_process_with_hints(app_name, exe, pid, &hints)
-}
-
-fn icon_for_named_app(state: &mut AppState, app_name: &str) -> slint::Image {
-    let source = state
-        .rows
-        .values()
-        .filter(|conn| conn.app == app_name)
-        .max_by_key(|conn| u8::from(!conn.exe.is_empty()))
-        .map(|conn| (conn.exe.clone(), conn.pid));
-    let (exe, pid) = source.unwrap_or_default();
-    icon_for_process_cataloged(state, app_name, &exe, pid)
-}
-
-fn copy_text_to_clipboard(text: &str) -> bool {
-    !text.is_empty()
-        && arboard::Clipboard::new()
-            .and_then(|mut clipboard| clipboard.set_text(text.to_string()))
-            .is_ok()
-}
-
-fn overview_key(state: &AppState, kind: &str, index: i32) -> Option<String> {
-    state.overview_keys.get(kind)?.get(index as usize).cloned()
-}
-
-fn queue_jump(app: &AppWindow, state: &mut AppState, db: &Db, kind: &str, key: &str, target: &str) {
-    state.selected_overview = Some((kind.to_string(), key.to_string()));
-    state.pending_selection = Some((kind.to_string(), key.to_string(), target.to_string()));
-    if kind == "app" {
-        state.group_index = 0;
-        app.set_group_index(0);
-        db.set_setting("group_index", "0");
-    }
-    state.filter = key.to_string();
-    app.set_filter_text(key.into());
-    db.set_setting("filter", key);
-    app.set_current_tab(if target == "apps" { 2 } else { 1 });
-}
-
-fn apply_pending_selection(state: &mut AppState) {
-    let Some((kind, key, _target)) = state.pending_selection.clone() else {
-        return;
-    };
-    if let Some(conn) = state
-        .rows
-        .values()
-        .find(|conn| selection_matches(conn, &kind, &key))
-    {
-        state.selected_conn_key = Some(conn.key.clone());
-        state.selected_app = Some(conn.app.clone());
-        state.pending_selection = None;
-    }
-}
-
-fn selection_matches(conn: &Connection, kind: &str, key: &str) -> bool {
-    match kind {
-        "app" => conn.app == key,
-        "host" => conn.remote_host == key || conn.remote_ip == key,
-        "service" => conn.remote_port.to_string() == key || conn.service == key,
-        _ => false,
-    }
-}
-
-fn clamp_fraction(value: f32) -> f64 {
-    (value as f64).clamp(0.0, 1.0)
-}
-
-fn clamp_zoom_resolution(
-    domain_start: std::time::Instant,
-    domain_end: std::time::Instant,
-    selected_start: std::time::Instant,
-    selected_end: std::time::Instant,
-) -> (std::time::Instant, std::time::Instant) {
-    let domain_span = domain_end.saturating_duration_since(domain_start);
-    let minimum = Duration::from_secs(35).min(domain_span);
-    if minimum.is_zero() {
-        return (domain_start, domain_end);
-    }
-    let selected_span = selected_end.saturating_duration_since(selected_start);
-    if selected_span >= minimum {
-        return (selected_start, selected_end);
-    }
-    let center = selected_start + selected_span.mul_f64(0.5);
-    let half = minimum.mul_f64(0.5);
-    let mut start = center
-        .checked_sub(half)
-        .unwrap_or(domain_start)
-        .max(domain_start);
-    let mut end = start + minimum;
-    if end > domain_end {
-        end = domain_end;
-        start = end.checked_sub(minimum).unwrap_or(domain_start);
-    }
-    (start, end)
-}
-
-fn clear_chart_selection(app: &AppWindow) {
-    app.set_chart_select_start(0.0);
-    app.set_chart_select_end(-1.0);
-}
-
-fn network_inventory_signature(
-    neighbor_entries: &[network::NeighborEntry],
-    gateways: &[network::GatewayInfo],
-    interfaces: &[models::NetworkInterfaceInfo],
-    mdns_evidence: &[network::MdnsEvidence],
-    active_evidence: &[network::discovery::ActiveEvidence],
-) -> String {
-    use std::fmt::Write;
-    let mut signature = String::new();
-    for neighbor in neighbor_entries {
-        let _ = write!(
-            signature,
-            "n:{}:{}:{}:{};",
-            neighbor.ip, neighbor.mac, neighbor.interface, neighbor.state
-        );
-    }
-    for gateway in gateways {
-        let _ = write!(
-            signature,
-            "g:{}:{}:{};",
-            gateway.address, gateway.interface, gateway.metric
-        );
-    }
-    for interface in interfaces {
-        let _ = write!(
-            signature,
-            "i:{}:{}:{};",
-            interface.name, interface.mac, interface.addresses
-        );
-    }
-    for evidence in mdns_evidence {
-        let _ = write!(
-            signature,
-            "m:{}:{}:{}:{};",
-            evidence.ip,
-            evidence.name,
-            evidence.model,
-            evidence.services.join(",")
-        );
-    }
-    for evidence in active_evidence {
-        let ports = evidence
-            .open_ports
-            .iter()
-            .map(u16::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let _ = write!(
-            signature,
-            "a:{}:{}:{}:{}:{}:{}:{};",
-            evidence.ip,
-            evidence.interface,
-            ports,
-            evidence.tcp_reachable,
-            evidence.icmp_reachable,
-            evidence.ssdp_server,
-            evidence.ssdp_type
-        );
-    }
-    signature
-}
-
-fn update_connection_activity(state: &mut AppState, rows: &HashMap<String, Connection>) {
-    let now = std::time::Instant::now();
-    for conn in rows.values() {
-        if let Some(activity) = state.activity.get_mut(&conn.key) {
-            activity.last_seen = now;
-            activity.conn = conn.clone();
-        } else {
-            state.activity.insert(
-                conn.key.clone(),
-                ConnectionActivity {
-                    first_seen: now,
-                    last_seen: now,
-                    conn: conn.clone(),
-                },
-            );
-        }
-    }
-    let cutoff = std::time::Duration::from_secs(2 * 60 * 60 + 300);
-    state
-        .activity
-        .retain(|_, activity| now.duration_since(activity.last_seen) <= cutoff);
-}
-
-fn connection_active_in_zoom(state: &AppState, conn: &Connection) -> bool {
-    let Some((start, end)) = state.zoom_range else {
-        return true;
-    };
-    let start_unix = instant_to_unix(start);
-    let end_unix = instant_to_unix(end);
-    {
-        let capture = state
-            .capture_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(minutes) = capture.conn_minute_activity.peek(&conn.key) {
-            return minutes.keys().any(|minute| {
-                let minute_start = (*minute * 60) as i64;
-                minute_start <= end_unix && minute_start + 60 >= start_unix
-            });
-        }
-    }
-    state
-        .activity
-        .peek(&conn.key)
-        .is_some_and(|activity| activity.first_seen <= end && activity.last_seen >= start)
-}
-
-fn chart_time_domain(state: &AppState) -> Option<(std::time::Instant, std::time::Instant)> {
-    if let Some(range) = state.zoom_range {
-        return Some(range);
-    }
-    let first = state.history.front()?.at;
-    let last = state.history.back()?.at;
-    (last > first).then_some((first, last))
-}
-
-fn longterm_chart_history(db: &Db, range_index: i32) -> History {
-    let hours = match range_index {
-        1 => 24,
-        2 => 24 * 7,
-        _ => 24 * 30,
-    };
-    let now_ts = now_unix();
-    let cutoff = now_ts - hours * 3600;
-    let now_instant = std::time::Instant::now();
-    let mut history = History::new();
-    for bucket in db.traffic_hourly_since(cutoff) {
-        let age_secs = (now_ts - bucket.hour).max(0) as u64;
-        let Some(at) = now_instant.checked_sub(Duration::from_secs(age_secs)) else {
-            continue;
-        };
-        // Buckets store bytes per hour; show average rates so the shape is
-        // directly comparable to the live per-second chart.
-        history.push_back(crate::chart::TrafficSample {
-            at,
-            rx: bucket.rx_bytes / 3600.0,
-            tx: bucket.tx_bytes / 3600.0,
-        });
-    }
-    history
-}
-
-fn chart_visible_history(state: &AppState) -> Cow<'_, History> {
-    if let Some((start, end)) = state.zoom_range {
-        let mut history = History::new();
-        for sample in state
-            .history
-            .iter()
-            .filter(|sample| sample.at >= start && sample.at <= end)
-        {
-            history.push_back(*sample);
-        }
-        if history.len() == 1
-            && let Some(sample) = history.front().copied()
-        {
-            history.push_back(sample);
-        }
-        Cow::Owned(history)
-    } else {
-        // The unzoomed live chart can render directly from the canonical
-        // bounded ring. Cloning up to ten thousand samples on every UI pass
-        // was pure transient allocator churn.
-        Cow::Borrowed(&state.history)
-    }
-}
-
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
-
-fn history_retention_secs_for_index(index: i32) -> i64 {
-    match index {
-        1 => 24 * 60 * 60,
-        2 => 7 * 24 * 60 * 60,
-        3 => 30 * 24 * 60 * 60,
-        _ => 2 * 60 * 60,
-    }
-}
-
-fn history_retention_secs(db: &Db) -> i64 {
-    let index = db
-        .get_setting("history_index", "0")
-        .parse::<i32>()
-        .unwrap_or(0)
-        .clamp(0, 3);
-    history_retention_secs_for_index(index)
-}
-
-fn instant_from_unix(ts: i64) -> std::time::Instant {
-    let age = now_unix().saturating_sub(ts).max(0) as u64;
-    std::time::Instant::now()
-        .checked_sub(Duration::from_secs(age))
-        .unwrap_or_else(std::time::Instant::now)
-}
-
-fn load_persisted_history(state: &mut AppState, db: &Db) {
-    let retention = history_retention_secs(db);
-    let cutoff = now_unix().saturating_sub(retention);
-    state.history = History::new();
-    // The live in-memory ring is deliberately a two-hour chart cache even
-    // when connection/activity persistence retains weeks of samples. Loading
-    // the whole retained per-second series here only created a startup spike;
-    // the first live push would immediately discard everything older than
-    // the ring window. Long-term chart ranges read hourly buckets on demand.
-    let live_chart_cutoff = now_unix().saturating_sub(2 * 60 * 60 + 300);
-    for sample in db.traffic_samples_since(cutoff.max(live_chart_cutoff)) {
-        state.history.push_back(crate::chart::TrafficSample {
-            rx: sample.rx,
-            tx: sample.tx,
-            at: instant_from_unix(sample.ts),
-        });
-    }
-    state.activity.clear();
-    for item in db.connection_activity_since(cutoff) {
-        state.activity.insert(
-            item.conn.key.clone(),
-            ConnectionActivity {
-                first_seen: instant_from_unix(item.first_seen),
-                last_seen: instant_from_unix(item.last_seen),
-                conn: item.conn,
-            },
-        );
-    }
-}
-
-fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Connection], ts: i64) {
-    let activity = &state.activity;
-    let geo = &state.geo;
-    let capture_state = &state.capture_state;
-    let ingestor = &mut state.scorecard_ingest;
-    let capture_bytes = {
-        let capture = capture_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        connections
-            .iter()
-            .filter_map(|conn| {
-                capture
-                    .conn_bytes
-                    .peek(&conn.key)
-                    .map(|bytes| (conn.key.clone(), bytes.clone()))
-            })
-            .collect::<HashMap<String, crate::capture::ByteCounts>>()
-    };
-    scorecard::ingest(
-        ingestor,
-        db,
-        connections,
-        |key| {
-            activity
-                .peek(key)
-                .map(|item| instant_to_unix(item.first_seen))
-        },
-        Some(&capture_bytes),
-        |ip| {
-            let info = geo.lookup(ip);
-            (info.country_code, info.asn_org)
-        },
-        ts,
-    );
-    scorecard::flush_if_due(ingestor, db);
-}
-
-fn persist_history_if_due(state: &mut AppState, db: &Db) {
-    if state.last_history_persist.elapsed() < Duration::from_secs(5) {
-        return;
-    }
-    let ts = now_unix();
-    let maintenance_day = ts.div_euclid(86_400);
-    if state.scorecard_maintain_day != maintenance_day {
-        scorecard::maintain(db, ts);
-        state.scorecard_maintain_day = maintenance_day;
-    }
-    let retention = history_retention_secs(db);
-    if let Some(sample) = state.history.back() {
-        db.record_traffic_sample(ts, sample.rx, sample.tx, retention);
-    }
-    let connections = state.rows.values().cloned().collect::<Vec<_>>();
-    db.record_connection_activity(&connections, ts, retention);
-    ingest_scorecard_activity(state, db, &connections, ts);
-    state.last_history_persist = std::time::Instant::now();
-}
-
-fn parse_home_location_text(text: &str) -> Option<(f64, f64)> {
-    let parts = text.split(',').map(str::trim).collect::<Vec<_>>();
-    if parts.len() != 2 {
-        return None;
-    }
-    let lat = parts[0].parse::<f64>().ok()?;
-    let lon = parts[1].parse::<f64>().ok()?;
-    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
-}
-
-fn home_location(db: &Db) -> Option<(f64, f64)> {
-    parse_home_location_text(&db.get_setting("home_location", ""))
-}
-
-fn update_intelligence_map(
-    app: &AppWindow,
-    state: &mut AppState,
-    db: &Db,
-    public_connections: &[&Connection],
-    blacklist_matcher: &BlacklistMatcher,
-) {
-    let mut countries: HashMap<String, (usize, bool, String, String)> = HashMap::new();
-    let mut incoming_countries: HashMap<String, bool> = HashMap::new();
-    let mut country_times: HashMap<String, (i64, i64, u64)> = HashMap::new(); // first, last, conn-seconds
-    for conn in public_connections {
-        let geo = state.geo.lookup(&conn.remote_ip);
-        if geo.country_code.is_empty() || crate::map::country_centroid(&geo.country_code).is_none()
-        {
-            continue;
-        }
-        let malicious = blacklist_matcher.match_entry(conn).is_some()
-            || matches!(conn.service_category.as_str(), "trojan" | "worm");
-        let entry = countries
-            .entry(geo.country_code.clone())
-            .or_insert_with(|| (0, false, geo.country_name.clone(), geo.asn_org.clone()));
-        entry.0 += 1;
-        let (first, last) = state
-            .activity
-            .peek(&conn.key)
-            .map(|a| {
-                let now_inst = std::time::Instant::now();
-                let now_ts = now_unix();
-                (
-                    now_ts - now_inst.duration_since(a.first_seen).as_secs() as i64,
-                    now_ts - now_inst.duration_since(a.last_seen).as_secs() as i64,
-                )
-            })
-            .unwrap_or((0, 0));
-        let secs = (last - first).max(1) as u64;
-        let times = country_times
-            .entry(geo.country_code.clone())
-            .or_insert((first, last, 0));
-        if first > 0 {
-            times.0 = if times.0 == 0 {
-                first
-            } else {
-                times.0.min(first)
-            };
-        }
-        times.1 = times.1.max(last);
-        times.2 += secs;
-        entry.1 |= malicious;
-        // Incoming when the local side carries the service port (we are the
-        // server); outgoing when we connect out to a service port.
-        if conn.local_port != 0 && conn.local_port <= 1024 && conn.remote_port >= 1024 {
-            incoming_countries.insert(geo.country_code.clone(), true);
-        }
-        if entry.3.is_empty() && !geo.asn_org.is_empty() {
-            entry.3 = geo.asn_org.clone();
-        }
-    }
-    let mut home = home_location(db);
-    let mut ranked = countries.iter().collect::<Vec<_>>();
-    ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
-    ranked.truncate(24);
-    if home.is_none() {
-        // Without a configured home, anchor arcs at the busiest endpoint so
-        // the direction visualization still reads correctly; the user can set
-        // an exact home location in Settings.
-        home = ranked
-            .first()
-            .and_then(|(code, _)| crate::map::country_centroid(code));
-    }
-    state.map_points = ranked
-        .iter()
-        .filter_map(|(code, (count, malicious, name, asn))| {
-            crate::map::country_centroid(code)?;
-            let mut detail = format!(
-                "{} ({}) — {} public connection{}",
-                if name.is_empty() { code } else { name },
-                code,
-                count,
-                if *count == 1 { "" } else { "s" }
-            );
-            if !asn.is_empty() {
-                detail.push_str(&format!("\nASN: {asn}"));
-            }
-            if *malicious {
-                detail.push_str("\nSecurity: at least one current endpoint matches the local threat/service intelligence.");
-            }
-            detail.push_str("\nPosition: country-level centroid, not an exact city. Click empty ocean to return to the summary.");
-            Some(MapPointInfo { code: (*code).clone(), detail })
-        })
-        .collect();
-    // The endpoint-country table replaced the raster map; no map image is rendered.
-
-    let detail = if let Some(selected_code) = state.selected_map_country.as_deref() {
-        state.map_points
-            .iter()
-            .find(|point| point.code == selected_code)
-            .map(|point| point.detail.clone())
-            .unwrap_or_else(|| "Selected country no longer has enriched public endpoints. Click the map to inspect current endpoints.".to_string())
-    } else if ranked.is_empty() {
-        "No enriched public endpoints yet. Install the GeoIP databases and wait for outbound traffic. Natural Earth map geometry is public domain; positions use country-level centroids.".to_string()
-    } else {
-        let summary = ranked
-            .iter()
-            .take(3)
-            .map(|(code, (count, malicious, name, asn))| {
-                let mut text = format!(
-                    "{} ({}) — {} connection{}",
-                    if name.is_empty() { code } else { name },
-                    code,
-                    count,
-                    if *count == 1 { "" } else { "s" }
-                );
-                if !asn.is_empty() {
-                    text.push_str(&format!(" · {asn}"));
-                }
-                if *malicious {
-                    text.push_str(" · threat match");
-                }
-                text
-            })
-            .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
-        if home.is_some() {
-            format!(
-                "{summary}
-Click a blue endpoint for details. Positions use country-level centroids."
-            )
-        } else {
-            format!(
-                "{summary}
-Click a blue endpoint for details. Positions use country-level centroids, not exact cities."
-            )
-        }
-    };
-    app.set_map_detail_text(detail.clone().into());
-    app.set_map_popover_visible(false);
-
-    let rows = ranked
-        .iter()
-        .take(30)
-        .map(|(code, (count, _malicious, name, asn))| {
-            let country = if name.is_empty() {
-                (*code).clone()
-            } else {
-                format!("{name} ({code})")
-            };
-            let mut sub = format!("{} connection{}", count, if *count == 1 { "" } else { "s" });
-            if !asn.is_empty() {
-                sub.push_str(&format!("  ·  {asn}"));
-            }
-            SimpleRow {
-                key: (*code).clone().into(),
-                name: country.into(),
-                count: sub.into(),
-                detail: "".into(),
-                selected: state.selected_map_country.as_deref() == Some(code.as_str()),
-                ratio: 0.0,
-                icon: icons::globe_icon(),
-                flag_x: flag_coordinates(code).0,
-                flag_y: flag_coordinates(code).1,
-            }
-        })
-        .collect::<Vec<_>>();
-    app.set_map_rows(Rc::new(VecModel::from(rows)).into());
-
-    // New-country anomaly detection: countries never contacted before are
-    // logged as events (first run seeds silently).
-    let current_codes = countries.keys().cloned().collect::<Vec<_>>();
-    let stored_raw = db.get_setting("seen_countries", "");
-    if stored_raw.is_empty() {
-        db.set_setting(
-            "seen_countries",
-            &serde_json::to_string(&current_codes).unwrap_or_default(),
-        );
-    } else if let Ok(mut seen) = serde_json::from_str::<Vec<String>>(&stored_raw) {
-        let mut changed = false;
-        for code in &current_codes {
-            if !seen.contains(code) {
-                let name = countries.get(code).map(|c| c.2.clone()).unwrap_or_default();
-                db.log_event(
-                    "new-country",
-                    &format!(
-                        "New country contacted: {} ({})",
-                        if name.is_empty() {
-                            code.as_str()
-                        } else {
-                            &name
-                        },
-                        code
-                    ),
-                );
-                seen.push(code.clone());
-                changed = true;
-            }
-        }
-        if changed {
-            db.set_setting(
-                "seen_countries",
-                &serde_json::to_string(&seen).unwrap_or_default(),
-            );
-        }
-    }
-
-    // Estimated per-country volume: distribute today's measured bytes by each
-    // country's share of active connection-seconds (honest estimate, not a
-    // measurement — capture mode provides exact per-flow volumes).
-    let midnight = (local_day_start_unix_ms() / 1000) as i64;
-    let today_bytes = db
-        .traffic_hourly_since(midnight)
-        .iter()
-        .map(|h| (h.rx_bytes + h.tx_bytes) as u64)
-        .sum::<u64>();
-    let total_secs = country_times.values().map(|t| t.2).sum::<u64>().max(1);
-    let fmt_time = |ts: i64| -> String {
-        if ts <= 0 {
-            return "—".into();
-        }
-        let offset = local_offset();
-        time::OffsetDateTime::from_unix_timestamp(ts)
-            .ok()
-            .and_then(|d| d.to_offset(offset).format(FMT_LOCAL_HM).ok())
-            .unwrap_or_else(|| "—".into())
-    };
-    let fmt_vol = |bytes: u64| -> String {
-        if bytes >= 1_073_741_824 {
-            format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
-        } else if bytes >= 1_048_576 {
-            format!("{:.1} MB", bytes as f64 / 1_048_576.0)
-        } else if bytes >= 1024 {
-            format!("{:.0} KB", bytes as f64 / 1024.0)
-        } else {
-            format!("{} B", bytes)
-        }
-    };
-    let threat_only = app.get_threat_countries_only();
-    let mut country_rows = ranked
-        .iter()
-        .filter(|(_, (_, malicious, _, _))| !threat_only || *malicious)
-        .map(|(code, (count, malicious, name, asn))| {
-            let incoming = incoming_countries
-                .get(code.as_str())
-                .copied()
-                .unwrap_or(false);
-            let (first, last, secs) = country_times
-                .get(code.as_str())
-                .copied()
-                .unwrap_or((0, 0, 0));
-            let est = today_bytes.saturating_mul(secs) / total_secs;
-            CountryRow {
-                key: (*code).clone().into(),
-                icon: icons::globe_icon(),
-                volume: fmt_vol(est).into(),
-                first_seen: fmt_time(first).into(),
-                last_seen: fmt_time(last).into(),
-                country: if name.is_empty() {
-                    (*code).clone().into()
-                } else {
-                    name.clone().into()
-                },
-                code: (*code).clone().into(),
-                connections: format!("{}", count).into(),
-                asn: if asn.is_empty() {
-                    "—".into()
-                } else {
-                    asn.clone().into()
-                },
-                direction: if incoming {
-                    "incoming".into()
-                } else {
-                    "outgoing".into()
-                },
-                threat: *malicious,
-                selected: state.selected_map_country.as_deref() == Some(code.as_str()),
-                flag_x: {
-                    let idx = crate::flags::flag_index(code);
-                    if idx < 0 {
-                        -1
-                    } else {
-                        (idx % crate::flags::FLAG_COLS) * 24
-                    }
-                },
-                flag_y: {
-                    let idx = crate::flags::flag_index(code);
-                    if idx < 0 {
-                        -1
-                    } else {
-                        (idx / crate::flags::FLAG_COLS) * 18
-                    }
-                },
-            }
-        })
-        .collect::<Vec<_>>();
-
-    // LAN pseudo-row: ties local/private destinations into the same view.
-    let source = visible_source_connections(state);
-    let lan_conns: Vec<_> = source.iter().filter(|c| c.is_local).collect();
-    if !lan_conns.is_empty() {
-        let now_inst = std::time::Instant::now();
-        let now_ts = now_unix();
-        let acts: Vec<_> = lan_conns
-            .iter()
-            .filter_map(|c| state.activity.peek(&c.key))
-            .collect();
-        let first = acts
-            .iter()
-            .map(|a| now_ts - now_inst.duration_since(a.first_seen).as_secs() as i64)
-            .min()
-            .unwrap_or(0);
-        let last = acts
-            .iter()
-            .map(|a| now_ts - now_inst.duration_since(a.last_seen).as_secs() as i64)
-            .max()
-            .unwrap_or(0);
-        country_rows.push(CountryRow {
-            key: "LAN".into(),
-            icon: icons::globe_icon(),
-            flag_x: -1,
-            flag_y: -1,
-            country: "Local network".into(),
-            code: "LAN".into(),
-            connections: format!("{}", lan_conns.len()).into(),
-            asn: "private / LAN destinations".into(),
-            direction: "local".into(),
-            volume: "—".into(),
-            first_seen: fmt_time(first).into(),
-            last_seen: fmt_time(last).into(),
-            threat: false,
-            selected: state.selected_map_country.as_deref() == Some("LAN"),
-        });
-    }
-    app.set_country_rows(Rc::new(VecModel::from(country_rows)).into());
-    app.set_country_filter_text(
-        state
-            .country_filter
-            .as_ref()
-            .map(|c| format!("Country: {}", c))
-            .unwrap_or_default()
-            .into(),
-    );
-}
-
-fn database_size_text() -> String {
-    let path = crate::db::db_path();
-    let mut bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = path.with_file_name(format!(
-            "{}{}",
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("spacenetmon.db"),
-            suffix
-        ));
-        bytes += std::fs::metadata(sidecar)
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-    }
-    let text = fmt_rate(bytes as f64);
-    text.trim_end_matches("/s").trim().to_string()
-}
-
-fn filter_connections_by_interface(
-    conns: Vec<Connection>,
-    state: &AppState,
-    db: &Db,
-) -> Vec<Connection> {
-    let raw = db.get_setting("interface", "*");
-    if raw == "*" || raw.is_empty() {
-        return conns;
-    }
-    // Map each interface address (without CIDR prefix) to its interface name.
-    let mut ip_owner: HashMap<String, String> = HashMap::new();
-    for interface in &state.interfaces {
-        for address in interface.addresses.split(',') {
-            let ip = address.trim().split('/').next().unwrap_or_default();
-            if !ip.is_empty() {
-                ip_owner.insert(ip.to_string(), interface.name.clone());
-            }
-        }
-    }
-    conns
-        .into_iter()
-        .filter(|conn| {
-            let ip = conn.local_ip.trim();
-            // Wildcard-bound listeners span every interface, so interface
-            // filtering cannot meaningfully exclude them.
-            if ip.is_empty() || ip == "0.0.0.0" || ip == "::" {
-                return true;
-            }
-            match ip_owner.get(ip) {
-                Some(name) => crate::collector::interface_is_selected(&raw, name),
-                // Unknown ownership (unusual binds) stays visible rather than
-                // being hidden by a heuristic guess.
-                None => true,
-            }
-        })
-        .collect()
-}
-
-fn visible_source_connections(state: &AppState) -> Vec<Connection> {
-    let country_filter = state.country_filter.clone();
-    let base: Vec<Connection> = if state.zoom_range.is_some() {
-        state
-            .activity
-            .values()
-            .filter(|activity| connection_active_in_zoom(state, &activity.conn))
-            .map(|activity| activity.conn.clone())
-            .collect()
-    } else {
-        state.rows.values().cloned().collect()
-    };
-    if let Some(filter) = country_filter {
-        base.into_iter()
-            .filter(|conn| state.geo.lookup(&conn.remote_ip).country_code == filter)
-            .collect()
-    } else {
-        base
-    }
-}
-
-fn connection_group(state: &AppState, conn: &Connection) -> (String, String, i32) {
-    match state.group_index {
-        1 => {
-            let label = registrable_domain(&conn.remote_host);
-            (format!("domain::{label}"), label, 1)
-        }
-        2 => {
-            let geo = state.geo.lookup(&conn.remote_ip);
-            let label = if conn.is_local {
-                "Local/private networks".to_string()
-            } else if geo.country_code.is_empty() {
-                "Unknown country".to_string()
-            } else if geo.country_name.is_empty() {
-                geo.country_code
-            } else {
-                format!("{} ({})", geo.country_name, geo.country_code)
-            };
-            (format!("country::{label}"), label, 2)
-        }
-        _ => (format!("app::{}", conn.app), conn.app.clone(), 0),
-    }
-}
-
-fn registrable_domain(host: &str) -> String {
-    let host = host.trim_end_matches('.').trim();
-    if host.is_empty() || host == "-" {
-        return "Unknown destination".to_string();
-    }
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return host.to_string();
-    }
-    let labels = host
-        .split('.')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    if labels.len() <= 2 {
-        return host.to_ascii_lowercase();
-    }
-    let common_second_level = matches!(
-        labels[labels.len() - 2],
-        "co" | "com" | "org" | "net" | "ac" | "gov" | "edu"
-    );
-    let take = if labels[labels.len() - 1].len() == 2 && common_second_level && labels.len() >= 3 {
-        3
-    } else {
-        2
-    };
-    labels[labels.len() - take..].join(".").to_ascii_lowercase()
-}
-
-fn decode_embedded_feed(compressed: &[u8]) -> Result<String, String> {
-    use std::io::Read;
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(compressed)
-        .read_to_string(&mut text)
-        .map_err(|err| err.to_string())?;
-    Ok(text)
-}
-
-fn seed_embedded_blacklist_feed(
-    db: &Db,
-    compressed: &[u8],
-    source: &str,
-) -> Result<(bool, usize), String> {
-    use std::io::BufRead;
-
-    const INSERT_BATCH_ROWS: usize = 8192;
-
-    let mut reader = std::io::BufReader::new(flate2::read::GzDecoder::new(compressed));
-    let mut parser = security::IndicatorParser::default();
-    let mut line = String::new();
-    let mut entries = Vec::with_capacity(INSERT_BATCH_ROWS);
-    let mut saw_indicators = false;
-    let mut inserted = 0usize;
-    loop {
-        line.clear();
-        let bytes = reader.read_line(&mut line).map_err(|err| err.to_string())?;
-        if bytes == 0 {
-            break;
-        }
-        parser.parse_line_unduplicated(&line, &mut entries);
-        if entries.len() >= INSERT_BATCH_ROWS {
-            saw_indicators = true;
-            inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
-            entries.clear();
-            std::thread::yield_now();
-        }
-    }
-    if !entries.is_empty() {
-        saw_indicators = true;
-        inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
-    }
-    Ok((saw_indicators, inserted))
-}
-
-fn seed_bundled_default_feeds(db: &Db) -> (Vec<String>, usize) {
-    let mut seeded_feeds = Vec::new();
-    let mut indicator_count = 0;
-    for feed in RECOMMENDED_BLOCKLISTS
-        .iter()
-        .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
-    {
-        let Some(compressed) = feed.bundled else {
-            continue;
-        };
-        match seed_embedded_blacklist_feed(db, compressed, feed.url) {
-            Ok((saw_indicators, inserted)) => {
-                indicator_count += inserted;
-                if !saw_indicators {
-                    db.log_event(
-                        "security",
-                        &format!(
-                            "Bundled {} feed contained no supported indicators",
-                            feed.name
-                        ),
-                    );
-                    continue;
-                }
-                seeded_feeds.push(format!("{} ({})", feed.name, feed.license));
-            }
-            Err(error) => {
-                db.log_event(
-                    "security",
-                    &format!("Could not decode bundled {} feed: {error}", feed.name),
-                );
-            }
-        }
-    }
-    if indicator_count > 0 {
-        db.touch_blacklist_revision();
-    }
-    (seeded_feeds, indicator_count)
-}
-
-fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
-    let entries = parse_indicators(text);
-    if entries.is_empty() {
-        return format!("No supported indicators found in {source}");
-    }
-    let parsed = entries.len();
-    let added = db.add_blacklist_entries(&entries, source);
-    format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
-}
-
-fn parse_indicators_streaming(text: &str) -> impl Iterator<Item = security::ParsedIndicator> + '_ {
-    let mut lines = text.lines();
-    let mut parser = security::IndicatorParser::default();
-    let mut pending = Vec::new();
-    std::iter::from_fn(move || {
-        loop {
-            if let Some(row) = pending.pop() {
-                return Some(row);
-            }
-            let line = lines.next()?;
-            parser.parse_line_unduplicated(line, &mut pending);
-            pending.reverse();
-        }
-    })
-}
-
-fn refresh_blacklist_text(db: &Db, text: &str, source: &str) -> String {
-    let mut entries = parse_indicators_streaming(text).peekable();
-    if entries.peek().is_none() {
-        return format!("No supported indicators found in {source}; existing entries were kept");
-    }
-    let added = db.replace_blacklist_source(entries, source);
-    format!("Updated {added} indicators from {source} ({added} supported entries)")
-}
-
-fn start_blacklist_updates(
-    sources: Vec<String>,
-    security_tx: &crossbeam_channel::Sender<(String, Result<String, String>)>,
-) -> usize {
-    let count = sources.len();
-    if count == 0 {
-        return 0;
-    }
-    let tx = security_tx.clone();
-    std::thread::spawn(move || {
-        for url in sources {
-            let result = snm_app::http::agent(std::time::Duration::from_secs(25))
-                .get(&url)
-                .call()
-                .map_err(|err| err.to_string())
-                .and_then(|response| {
-                    snm_app::http::read_body_to_string(response).map_err(|err| err.to_string())
-                });
-            let _ = tx.send((url, result));
-        }
-    });
-    count
-}
-
-fn blacklist_update_interval(index: i32) -> Option<i64> {
-    match index {
-        1 => Some(60 * 60),
-        2 => Some(24 * 60 * 60),
-        3 => Some(7 * 24 * 60 * 60),
-        _ => None,
-    }
-}
-
-fn maybe_schedule_blacklist_updates(
-    db: &Db,
-    security_tx: &crossbeam_channel::Sender<(String, Result<String, String>)>,
-) {
-    let index = db
-        .get_setting("security_update_index", "2")
-        .parse::<i32>()
-        .unwrap_or(2);
-    let Some(interval) = blacklist_update_interval(index) else {
-        return;
-    };
-    let now = now_unix();
-    let last = db
-        .get_setting("last_blacklist_update", "0")
-        .parse::<i64>()
-        .unwrap_or(0);
-    if now.saturating_sub(last) < interval {
-        return;
-    }
-    let sources = db.blacklist_url_sources();
-    if sources.is_empty() {
-        return;
-    }
-    db.set_setting("last_blacklist_update", &now.to_string());
-    start_blacklist_updates(sources, security_tx);
-}
-
-fn record_ready_blacklist_indicator_hits(
-    state: &AppState,
-    db: &Db,
-    hits: &[snm_core::ThreatIndicatorHit],
-) {
-    if hits.is_empty() {
-        return;
-    }
-    let indicator_rows = Arc::clone(&state.threat_indicator_sources);
-    let mut uses = Vec::new();
-    for hit in hits {
-        if let Some(indicator) = indicator_rows.get(&(hit.kind.clone(), hit.value.clone())) {
-            for id in &indicator.row_ids {
-                uses.push((*id, hit.count, (hit.last_unix_ms / 1000) as i64));
-            }
-        }
-    }
-    db.record_blacklist_indicator_uses(&uses);
-}
-
-fn record_blacklist_indicator_hits(
-    state: &mut AppState,
-    db: &Db,
-    hits: &[snm_core::ThreatIndicatorHit],
-) {
-    if hits.is_empty() {
-        return;
-    }
-    if state.blacklist_loading {
-        state.defer_threat_indicator_hits(hits);
-        return;
-    }
-    record_ready_blacklist_indicator_hits(state, db, hits);
-}
-
-fn flush_pending_blacklist_work(state: &mut AppState, db: &Db, notifier: &Notifier) {
-    if state.blacklist_loading {
-        return;
-    }
-    let hits = std::mem::take(&mut state.pending_threat_indicator_hits);
-    record_ready_blacklist_indicator_hits(state, db, &hits);
-    if state.pending_threat_indicator_hits_dropped > 0 {
-        db.log_event(
-            "security",
-            &format!(
-                "Dropped {} kernel threat-hit attribution updates while the indicator index was loading because the bounded queue was full",
-                state.pending_threat_indicator_hits_dropped
-            ),
-        );
-        state.pending_threat_indicator_hits_dropped = 0;
-    }
-
-    let favorites = db.favorites();
-    let matcher = Arc::clone(&state.blacklist_matcher);
-    while let Some(conn) = state.deferred_connection_alerts.pop_front() {
-        process_connection_alert(state, &conn, &favorites, &matcher, db, notifier);
-    }
-    if state.deferred_connection_alerts_dropped > 0 {
-        db.log_event(
-            "security",
-            &format!(
-                "Dropped {} deferred connection classifications while the indicator index was loading because the bounded queue was full",
-                state.deferred_connection_alerts_dropped
-            ),
-        );
-        state.deferred_connection_alerts_dropped = 0;
-    }
-}
-
-fn process_connection_alert(
-    state: &mut AppState,
-    conn: &Connection,
-    favorites: &[Favorite],
-    blacklist_matcher: &BlacklistMatcher,
-    db: &Db,
-    notifier: &Notifier,
-) {
-    if !conn.remote_ip.is_empty() {
-        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-        state.connection_log.push_front((
-            now_unix(),
-            format!(
-                "{} started {} {}:{} ({}/{})",
-                app_label, conn.proto, conn.remote_host, conn.remote_port, conn.service, conn.state
-            ),
-        ));
-        while state.connection_log.len() > 200 {
-            state.connection_log.pop_back();
-        }
-    }
-    let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-    let mut hits = Vec::new();
-    let mut favorite_hit = false;
-    let mut malware_hit = false;
-    let mut blacklist_hit = false;
-    if favorites
-        .iter()
-        .any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
-    {
-        favorite_hit = true;
-        hits.push(format!("favorite host {}", conn.remote_host));
-    }
-    if favorites
-        .iter()
-        .any(|f| f.kind == "app" && f.value == conn.app)
-    {
-        favorite_hit = true;
-        hits.push(format!("favorite app {}", conn.app));
-    }
-    if matches!(conn.service_category.as_str(), "trojan" | "worm") {
-        malware_hit = true;
-        hits.push(format!(
-            "known {} port {} ({})",
-            conn.service_category, conn.remote_port, conn.service
-        ));
-    }
-    if let Some(indicator) = blacklist_matcher.match_entry(conn) {
-        blacklist_hit = true;
-        db.record_blacklist_use(indicator.id);
-        hits.push(format!(
-            "blacklist match: {} {} ({})",
-            indicator.kind, indicator.value, indicator.source
-        ));
-    }
-    if !hits.is_empty() {
-        let text = format!(
-            "{} -> {}:{} — {}",
-            app_label,
-            conn.remote_host,
-            conn.remote_port,
-            hits.join("; ")
-        );
-        db.log_event("alert", &text);
-        let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
-            || (malware_hit && notification_pref_enabled(db, "notify_malware"))
-            || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
-        let hidden_text = if malware_hit {
-            "A malware-related network destination was detected"
-        } else if blacklist_hit {
-            "A threat-list network destination was detected"
-        } else {
-            "A favorite network destination was detected"
-        };
-        if notify {
-            let _ = notify_private(
-                db,
-                notifier,
-                &conn.key,
-                "Space Net Monitor alert",
-                &text,
-                hidden_text,
-            );
-        }
-    }
-}
-
-fn detect_events(
-    state: &mut AppState,
-    rows: &HashMap<String, Connection>,
-    db: &Db,
-    notifier: &Notifier,
-) {
-    let new_keys: Vec<String> = rows
-        .keys()
-        .filter(|key| !state.known_keys.contains(*key))
-        .cloned()
-        .collect();
-    if state.first_pass {
-        state.known_keys = rows.keys().cloned().collect();
-        state.first_pass = false;
-        return;
-    }
-    if new_keys.is_empty() {
-        // Nothing new to classify; only drop tracking for vanished rows so
-        // favorites/blacklist tables are not re-queried on every snapshot.
-        state.known_keys.retain(|key| rows.contains_key(key));
-        return;
-    }
-    let favorites = db.favorites();
-    let (_blacklists, blacklist_matcher, ..) = state.blacklist_data(db);
-    for key in new_keys.into_iter().take(20) {
-        let Some(conn) = rows.get(&key) else { continue };
-        if state.blacklist_loading {
-            state.defer_connection_alert(conn);
-        } else {
-            process_connection_alert(state, conn, &favorites, &blacklist_matcher, db, notifier);
-        }
-    }
-    state.known_keys = rows.keys().cloned().collect();
-}
-
-fn is_lan_endpoint(ip: &str) -> bool {
-    let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
-        return false;
-    };
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            (v4.is_private() || v4.is_link_local())
-                && !v4.is_loopback()
-                && !v4.is_unspecified()
-                && !v4.is_multicast()
-        }
-        std::net::IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            ((first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80)
-                && !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-        }
-    }
-}
-
-fn interface_selection_set(raw: &str, all_names: &[String]) -> HashSet<String> {
-    if raw == "*" {
-        return all_names.iter().cloned().collect();
-    }
-    raw.lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.to_string())
-        .collect()
-}
-
-fn encode_interface_selection(selected: &HashSet<String>, total_interfaces: usize) -> String {
-    if selected.is_empty() {
-        return "<none>".into();
-    }
-    if total_interfaces > 0 && selected.len() >= total_interfaces {
-        return "*".into();
-    }
-    let mut values = selected.iter().cloned().collect::<Vec<_>>();
-    values.sort();
-    values.join("\n")
-}
-
-fn interface_selection_text(raw: &str) -> String {
-    if raw == "*" {
-        "All interfaces".into()
-    } else if raw == "<none>" {
-        "None".into()
-    } else if raw.is_empty() {
-        "All interfaces".into()
-    } else {
-        let count = raw.lines().filter(|line| !line.is_empty()).count();
-        if count == 1 {
-            raw.lines().next().unwrap_or_default().to_string()
-        } else {
-            format!("{count} interfaces")
-        }
-    }
-}
-
-fn lan_scan_target_summary(interface: &models::NetworkInterfaceInfo) -> (usize, String) {
-    let mut targets = BTreeSet::new();
-    let mut rejections = Vec::new();
-    for part in interface.addresses.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        let (address_text, prefix_text) = part.split_once('/').unwrap_or((part, ""));
-        let Ok(address) = address_text.trim().parse::<std::net::IpAddr>() else {
-            continue;
-        };
-        let prefix = prefix_text.trim().parse::<u8>().unwrap_or(match address {
-            std::net::IpAddr::V4(_) => 24,
-            std::net::IpAddr::V6(_) => 64,
-        });
-        match network::discovery::targets_for_network(&interface.name, address, prefix, 0) {
-            Ok(found) => targets.extend(found.into_iter().map(|target| target.ip)),
-            Err(rejection) => rejections.push(rejection.explanation()),
-        }
-    }
-    let count = targets
-        .len()
-        .min(network::discovery::MAX_TARGETS_PER_INTERFACE);
-    if count == 0 {
-        (
-            0,
-            rejections
-                .first()
-                .copied()
-                .unwrap_or("no directly attached private scan target range")
-                .to_string(),
-        )
-    } else {
-        (
-            count,
-            format!(
-                "{count} bounded target(s); RFC1918/ULA/link-local only, public ranges refused"
-            ),
-        )
-    }
-}
-
-fn network_graph_kind_label(kind: network::DeviceKind) -> &'static str {
-    match kind {
-        network::DeviceKind::Laptop => "laptop",
-        network::DeviceKind::Desktop => "desktop",
-        network::DeviceKind::Phone => "phone",
-        network::DeviceKind::Tablet => "tablet",
-        network::DeviceKind::Tv => "TV",
-        network::DeviceKind::Speaker => "speaker",
-        network::DeviceKind::Printer => "printer",
-        network::DeviceKind::Router => "router",
-        network::DeviceKind::SwitchAccessPoint => "switch/AP",
-        network::DeviceKind::Nas => "NAS",
-        network::DeviceKind::Camera => "camera",
-        network::DeviceKind::GameConsole => "game console",
-        network::DeviceKind::SmartHome => "smart home",
-        network::DeviceKind::ThisComputer => "this computer",
-        network::DeviceKind::Unknown => "unknown",
-    }
-}
-
-fn network_graph_kind_index(kind: Option<network::DeviceKind>) -> i32 {
-    match kind {
-        None => 0,
-        Some(network::DeviceKind::Unknown) => 1,
-        Some(network::DeviceKind::Laptop) => 2,
-        Some(network::DeviceKind::Desktop) => 3,
-        Some(network::DeviceKind::Phone) => 4,
-        Some(network::DeviceKind::Tablet) => 5,
-        Some(network::DeviceKind::Tv) => 6,
-        Some(network::DeviceKind::Speaker) => 7,
-        Some(network::DeviceKind::Printer) => 8,
-        Some(network::DeviceKind::Router) => 9,
-        Some(network::DeviceKind::SwitchAccessPoint) => 10,
-        Some(network::DeviceKind::Nas) => 11,
-        Some(network::DeviceKind::Camera) => 12,
-        Some(network::DeviceKind::GameConsole) => 13,
-        Some(network::DeviceKind::SmartHome) => 14,
-        Some(network::DeviceKind::ThisComputer) => 15,
-    }
-}
-
-fn network_graph_kind_for_index(index: i32) -> Option<network::DeviceKind> {
-    match index {
-        1 => Some(network::DeviceKind::Unknown),
-        2 => Some(network::DeviceKind::Laptop),
-        3 => Some(network::DeviceKind::Desktop),
-        4 => Some(network::DeviceKind::Phone),
-        5 => Some(network::DeviceKind::Tablet),
-        6 => Some(network::DeviceKind::Tv),
-        7 => Some(network::DeviceKind::Speaker),
-        8 => Some(network::DeviceKind::Printer),
-        9 => Some(network::DeviceKind::Router),
-        10 => Some(network::DeviceKind::SwitchAccessPoint),
-        11 => Some(network::DeviceKind::Nas),
-        12 => Some(network::DeviceKind::Camera),
-        13 => Some(network::DeviceKind::GameConsole),
-        14 => Some(network::DeviceKind::SmartHome),
-        15 => Some(network::DeviceKind::ThisComputer),
-        _ => None,
-    }
-}
-
-fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
-    let include_internet = app.get_network_graph_overlay_enabled();
-    let inventory_signature =
-        network::graph::layout_device_signature(&state.network_devices, include_internet);
-    let signature = network::graph::graph_input_signature(
-        &inventory_signature,
-        &state.network_graph_manual_positions,
-        include_internet,
-    );
-    if !network::graph::should_request_layout(
-        app.get_current_tab(),
-        app.window().is_visible(),
-        signature,
-        state.network_graph_layout_applied_signature,
-        state.network_graph_layout_in_flight,
-    ) {
-        return;
-    }
-    let request = network::graph::GraphLayoutRequest {
-        revision: signature,
-        devices: state.network_devices.clone(),
-        manual_positions: state.network_graph_manual_positions.clone(),
-        include_internet,
-    };
-    let sender = NETWORK_GRAPH_LAYOUT_TX
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    if let Some(sender) = sender
-        && sender.try_send(request).is_ok()
-    {
-        state.network_graph_layout_in_flight = true;
-        app.set_network_graph_status_text(
-            "Computing deterministic layout on the worker thread…".into(),
-        );
-    }
-}
-
-fn graph_edge_row(
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-    thickness: f32,
-    kind: i32,
-) -> NetworkGraphEdgeRow {
-    let geometry = network::graph::edge_geometry(x1, y1, x2, y2);
-    NetworkGraphEdgeRow {
-        x1,
-        y1,
-        x2,
-        y2,
-        center_x: geometry.center_x,
-        center_y: geometry.center_y,
-        length: geometry.length.max(1.0),
-        angle: geometry.angle_degrees,
-        thickness,
-        kind,
-    }
-}
-
-fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
-    ensure_network_graph_layout(app, state);
-    let Some(layout) = state.network_graph_layout.clone() else {
-        set_model(
-            app,
-            "network_graph_nodes",
-            Vec::<NetworkGraphNodeRow>::new(),
-            AppWindow::set_network_graph_nodes,
-        );
-        set_model(
-            app,
-            "network_graph_edges",
-            Vec::<NetworkGraphEdgeRow>::new(),
-            AppWindow::set_network_graph_edges,
-        );
-        app.set_network_graph_counts_text("layout pending".into());
-        return;
-    };
-    let devices = state.network_devices.clone();
-    let device_by_id = devices
-        .iter()
-        .map(|device| (device.id.clone(), device.clone()))
-        .collect::<HashMap<_, _>>();
-    let mut rows = Vec::with_capacity(layout.nodes.len());
-    for node in &layout.nodes {
-        if !node.internet && !device_by_id.contains_key(&node.id) {
-            continue;
-        }
-        let (ip, name, kind, confidence, icon) = if node.internet {
-            (
-                "outside".to_string(),
-                "Internet".to_string(),
-                "Internet".to_string(),
-                "".to_string(),
-                icons::internet_node_icon(),
-            )
-        } else if let Some(device) = device_by_id.get(&node.id) {
-            let effective_kind = device.effective_kind();
-            (
-                device
-                    .ipv4_addresses
-                    .first()
-                    .or_else(|| device.ipv6_addresses.first())
-                    .cloned()
-                    .unwrap_or_else(|| "no IP".into()),
-                device.display_name(),
-                network_graph_kind_label(effective_kind).to_string(),
-                if device.user_kind.is_some() {
-                    "user".to_string()
-                } else {
-                    format!("{}%", device.confidence)
-                },
-                icons::network_device_icon(effective_kind),
-            )
-        } else {
-            (
-                "stale".to_string(),
-                node.id.clone(),
-                "unknown".to_string(),
-                "0%".to_string(),
-                icons::network_device_icon(network::DeviceKind::Unknown),
-            )
-        };
-        let row_offline = !node.internet
-            && device_by_id
-                .get(&node.id)
-                .is_some_and(|device| !device.online);
-        let visuals = network::graph::node_visuals(row_offline);
-        rows.push(NetworkGraphNodeRow {
-            key: node.id.clone().into(),
-            ip: ip.into(),
-            name: name.into(),
-            kind_label: kind.into(),
-            confidence: confidence.into(),
-            icon,
-            x: node.x,
-            y: node.y,
-            offline: row_offline,
-            gateway: node.gateway,
-            this_computer: node.this_computer,
-            internet: node.internet,
-            manual: state.network_graph_manual_positions.contains_key(&node.id),
-            selected: state.network_graph_selected_id.as_deref() == Some(node.id.as_str()),
-            visual_opacity: visuals.opacity,
-            corner_radius: visuals.corner_radius,
-            offline_label: visuals.offline_label.into(),
-        });
-    }
-
-    let node_positions = layout
-        .nodes
-        .iter()
-        .filter(|node| node.internet || device_by_id.contains_key(&node.id))
-        .map(|node| {
-            (
-                node.id.clone(),
-                (
-                    node.x,
-                    node.y,
-                    node.gateway,
-                    node.this_computer,
-                    node.internet,
-                ),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let mut edges = Vec::new();
-    let gateway_ids = layout
-        .nodes
-        .iter()
-        .filter(|node| node.gateway)
-        .map(|node| node.id.clone())
-        .collect::<Vec<_>>();
-    let this_position = node_positions.get(network::THIS_COMPUTER_ID).copied();
-    if let Some(gateway_id) = gateway_ids.first()
-        && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
-        && let Some((x2, y2, ..)) = this_position
-    {
-        edges.push(graph_edge_row(x1, y1, x2, y2, 1.0, 0));
-    }
-    for node in &layout.nodes {
-        if node.gateway || node.this_computer || node.internet {
-            continue;
-        }
-        let Some((x2, y2, ..)) = node_positions.get(&node.id).copied() else {
-            continue;
-        };
-        let matching_gateway = gateway_ids.iter().find(|id| {
-            device_by_id
-                .get(*id)
-                .is_some_and(|gateway| gateway.cluster == node.cluster)
-        });
-        let gateway_id = matching_gateway.or_else(|| {
-            if gateway_ids.len() == 1 {
-                gateway_ids.first()
-            } else {
-                None
-            }
-        });
-        if let Some(gateway_id) = gateway_id
-            && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
-        {
-            edges.push(graph_edge_row(x1, y1, x2, y2, 0.8, 0));
-        } else if let Some((x1, y1, ..)) = this_position {
-            // Without a gateway the only honest topology statement is that this
-            // computer observed the device; the UI text explicitly says these
-            // logical lines are not physical wiring.
-            edges.push(graph_edge_row(x1, y1, x2, y2, 0.65, 0));
-        }
-    }
-    if app.get_network_graph_overlay_enabled() {
-        if let Some((internet_x, internet_y, ..)) = node_positions
-            .get(network::graph::INTERNET_NODE_ID)
-            .copied()
-        {
-            let upstream = gateway_ids
-                .first()
-                .and_then(|id| node_positions.get(id).copied())
-                .or(this_position);
-            if let Some((x1, y1, ..)) = upstream {
-                edges.push(graph_edge_row(x1, y1, internet_x, internet_y, 1.25, 1));
-            }
-        }
-        if let Some((this_x, this_y, ..)) = this_position {
-            let capture = state
-                .capture_state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let mut observations = HashMap::<String, (u32, u64)>::new();
-            for conn in state.rows.values() {
-                if conn.remote_ip.is_empty() {
-                    continue;
-                }
-                let bytes = capture
-                    .conn_bytes
-                    .peek(&conn.key)
-                    .map(|bytes| bytes.rx.saturating_add(bytes.tx))
-                    .unwrap_or(0);
-                let entry = observations.entry(conn.remote_ip.clone()).or_default();
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = entry.1.saturating_add(bytes);
-            }
-            drop(capture);
-            let mut device_traffic = BTreeMap::<String, (u32, u64)>::new();
-            for device in &devices {
-                let mut total = (0_u32, 0_u64);
-                for address in device
-                    .ipv4_addresses
-                    .iter()
-                    .chain(device.ipv6_addresses.iter())
-                {
-                    if let Some((connections, bytes)) = observations.get(address) {
-                        total.0 = total.0.saturating_add(*connections);
-                        total.1 = total.1.saturating_add(*bytes);
-                    }
-                }
-                if total.0 > 0 {
-                    device_traffic.insert(device.id.clone(), total);
-                }
-            }
-            for (device_id, (connections, bytes)) in device_traffic {
-                let Some((x2, y2, ..)) = node_positions.get(&device_id).copied() else {
-                    continue;
-                };
-                edges.push(graph_edge_row(
-                    this_x,
-                    this_y,
-                    x2,
-                    y2,
-                    network::graph::traffic_thickness(connections, bytes),
-                    2,
-                ));
-            }
-        }
-    }
-
-    set_model(
-        app,
-        "network_graph_nodes",
-        rows,
-        AppWindow::set_network_graph_nodes,
-    );
-    set_model(
-        app,
-        "network_graph_edges",
-        edges,
-        AppWindow::set_network_graph_edges,
-    );
-    let online = devices.iter().filter(|device| device.online).count();
-    let mut counts = format!(
-        "{} nodes · {} devices · {} online",
-        layout.nodes.len(),
-        devices.len(),
-        online
-    );
-    if layout.truncated_devices > 0 {
-        counts.push_str(&format!(
-            " · {} entries omitted at the 500-node cap",
-            layout.truncated_devices
-        ));
-    }
-    app.set_network_graph_counts_text(counts.into());
-    if !state.network_graph_layout_in_flight {
-        app.set_network_graph_status_text(
-            "Drag nodes to pin positions locally; Auto layout clears pins. Traffic overlay thickness uses exact captured bytes when measured and otherwise only connection-count evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
-                .into(),
-        );
-    }
-}
-
-fn prune_network_graph_manual_positions(
-    positions: &mut BTreeMap<String, network::graph::GraphPosition>,
-    devices: &[network::NetworkDevice],
-) {
-    let valid_count = devices.len().saturating_add(1);
-    let mut valid_ids = HashSet::with_capacity(valid_count);
-    valid_ids.insert(network::graph::INTERNET_NODE_ID);
-    valid_ids.extend(devices.iter().map(|device| device.id.as_str()));
-    positions.retain(|id, _| valid_ids.contains(id.as_str()));
-}
-
-fn persist_network_graph_positions(db: &Db, state: &AppState) {
-    db.set_setting(
-        network::graph::GRAPH_POSITIONS_SETTING,
-        &network::graph::encode_positions(&state.network_graph_manual_positions),
-    );
-}
-
-fn show_internet_node_details(app: &AppWindow) {
-    clear_catalog_panel_state(app);
-    app.set_details_context_kind("internet-node".into());
-    app.set_details_item_key(network::graph::INTERNET_NODE_ID.into());
-    app.set_details_title("Internet".into());
-    app.set_details_subtitle("logical upstream placeholder".into());
-    app.set_details_kind("internet".into());
-    app.set_details_platform("logical".into());
-    app.set_details_stat_left_label("Type".into());
-    app.set_details_stat_left_value("Placeholder".into());
-    app.set_details_stat_right_label("Topology".into());
-    app.set_details_stat_right_value("Not physical".into());
-    set_model(
-        app,
-        "detail_rows",
-        vec![
-            detail_section("Meaning"),
-            detail_row(
-                "Node",
-                "A single logical Internet placeholder shown behind the observed default gateway when the traffic overlay is enabled. It is not a discovered device.",
-            ),
-            detail_row(
-                "Limits",
-                "SpaceNetMon cannot see upstream routers, switches, access-point topology, physical wiring, or other subnets. Only directly attached networks visible to this computer are represented.",
-            ),
-        ],
-        AppWindow::set_detail_rows,
-    );
-    app.set_details_icon(icons::internet_node_icon());
-    app.set_details_visible(true);
-}
-
-fn detail_network_device(app: &AppWindow, state: &AppState) -> Option<network::NetworkDevice> {
-    if app.get_details_context_kind().as_str() != "network-device" {
-        return None;
-    }
-    let id = app.get_details_item_key().to_string();
-    state
-        .network_devices
-        .iter()
-        .find(|device| device.id == id)
-        .cloned()
-}
-
-fn show_network_device_details(
-    app: &AppWindow,
-    _state: &mut AppState,
-    device: &network::NetworkDevice,
-) {
-    let keep_edit_open = app.get_details_context_kind().as_str() == "network-device"
-        && app.get_details_item_key().as_str() == device.id.as_str()
-        && app.get_network_device_edit_open();
-    clear_catalog_panel_state(app);
-    app.set_details_context_kind("network-device".into());
-    app.set_details_item_key(device.id.clone().into());
-    let effective_kind = device.effective_kind();
-    let automatic = format!(
-        "{} · {}% confidence",
-        network_graph_kind_label(device.kind),
-        device.confidence
-    );
-    let user_kind = device
-        .user_kind
-        .map(network_graph_kind_label)
-        .unwrap_or("automatic");
-    let services = if device.mdns_services.is_empty() {
-        "-".to_string()
-    } else {
-        device.mdns_services.join("\n")
-    };
-    let open_ports = if device.open_ports.is_empty() {
-        "none observed by active discovery".to_string()
-    } else {
-        device
-            .open_ports
-            .iter()
-            .map(u16::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let rows = vec![
-        detail_section("Identity"),
-        detail_row("Stable id", &device.id),
-        detail_row("IPv4", &device.ipv4_addresses.join("\n")),
-        detail_row("IPv6", &device.ipv6_addresses.join("\n")),
-        detail_row("MAC", &device.mac),
-        detail_row("Vendor", &device.vendor),
-        detail_row("Hostname", &device.hostname),
-        detail_row("mDNS name", &device.mdns_name),
-        detail_row("mDNS model", &device.mdns_model),
-        detail_row("mDNS services", &services),
-        detail_row("Interface", &device.interface),
-        detail_row("Cluster", &device.cluster),
-        detail_row("Gateway", if device.gateway { "yes" } else { "no" }),
-        detail_section("Type evidence"),
-        detail_row("Automatic guess", &automatic),
-        detail_row("Reason", &device.kind_reason),
-        detail_row(
-            "User label",
-            if device.user_label.trim().is_empty() {
-                "automatic"
-            } else {
-                device.user_label.trim()
-            },
-        ),
-        detail_row("User type", user_kind),
-        detail_row("Open TCP ports", &open_ports),
-        detail_row("SSDP server", &device.ssdp_server),
-        detail_row("SSDP type", &device.ssdp_type),
-        detail_section("Presence and privacy"),
-        detail_row("Online", if device.online { "yes" } else { "no" }),
-        detail_row("First seen", &format_ts(device.first_seen)),
-        detail_row("Last seen", &format_ts(device.last_seen)),
-        detail_row(
-            "Limits",
-            "Visibility is limited to directly attached networks this computer can observe. The graph cannot show physical wiring, switches, access points, or other subnets. Vendor/type evidence is a guess, not proof of identity; MACs can be randomized or spoofed. Device data remains local.",
-        ),
-    ];
-    app.set_details_title(device.display_name().into());
-    app.set_details_subtitle(
-        format!(
-            "{} · {}{}",
-            network_graph_kind_label(effective_kind),
-            if device.online { "online" } else { "offline" },
-            if device.gateway { " · gateway" } else { "" }
-        )
-        .into(),
-    );
-    app.set_details_stat_left_label("Presence".into());
-    app.set_details_stat_left_value(if device.online { "Online" } else { "Offline" }.into());
-    app.set_details_stat_right_label("Type confidence".into());
-    app.set_details_stat_right_value(if device.user_kind.is_some() {
-        "user".into()
-    } else {
-        format!("{}%", device.confidence).into()
-    });
-    app.set_details_kind(network_graph_kind_label(effective_kind).into());
-    app.set_details_platform(if device.online { "online" } else { "offline" }.into());
-    if !keep_edit_open {
-        app.set_network_device_edit_name(device.user_label.clone().into());
-        app.set_network_device_edit_kind_index(network_graph_kind_index(device.user_kind));
-    }
-    app.set_network_device_edit_open(keep_edit_open);
-    app.set_network_device_forwarding_available(app.get_firewall_forwarding_enabled());
-    set_model(
-        app,
-        "network_device_rule_rows",
-        firewall_ui::forwarded_device_rule_rows_for_device(&device.id),
-        AppWindow::set_network_device_rule_rows,
-    );
-    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
-    app.set_details_icon(icons::network_device_icon(effective_kind));
-    app.set_details_visible(true);
-}
-
-fn render_signature(state: &AppState) -> u64 {
-    // Cheap structural hash of everything that can affect the rendered frame.
-    // Rates are quantized so sub-pixel jitter does not force repaints.
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for conn in state.rows.values() {
-        conn.key.hash(&mut hasher);
-        conn.state.hash(&mut hasher);
-        conn.remote_host.hash(&mut hasher);
-    }
-    state.filter.hash(&mut hasher);
-    state.group_index.hash(&mut hasher);
-    state.sort_index.hash(&mut hasher);
-    state.interfaces.len().hash(&mut hasher);
-    state.lan_devices.len().hash(&mut hasher);
-    state.network_devices.len().hash(&mut hasher);
-    state.network_inventory_signature.hash(&mut hasher);
-    let discovery = state.lan_discovery.status();
-    discovery.running.hash(&mut hasher);
-    discovery.probes_done.hash(&mut hasher);
-    discovery.probes_total.hash(&mut hasher);
-    discovery.probes_in_flight.hash(&mut hasher);
-    discovery.last_finished_at.hash(&mut hasher);
-    discovery.text.hash(&mut hasher);
-    state.geo.country_available().hash(&mut hasher);
-    state.geo.asn_available().hash(&mut hasher);
-    state.selected_conn_key.hash(&mut hasher);
-    state.selected_app.hash(&mut hasher);
-    state.selected_map_country.hash(&mut hasher);
-    state.selected_overview.hash(&mut hasher);
-    state.collapsed_apps.len().hash(&mut hasher);
-    state.expanded_apps.len().hash(&mut hasher);
-    state.zoom_range.is_some().hash(&mut hasher);
-    hasher.finish()
-}
-
-fn connection_firewall_rule_matches(rule: &snm_core::FirewallRule, conn: &Connection) -> bool {
-    if !rule.enabled
-        || matches!(rule.direction, snm_core::RuleDirection::Inbound)
-        || rule.remote_host.as_deref().is_some_and(|host| {
-            let host = host.trim();
-            if host.is_empty() || host.eq_ignore_ascii_case("any") || host == conn.remote_ip {
-                false
-            } else if let Ok(network) = host.parse::<ipnet::IpNet>() {
-                conn.remote_ip
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| !network.contains(&ip))
-            } else {
-                true
-            }
-        })
-    {
-        return false;
-    }
-    if let Some(protocol) = rule.protocol.as_deref()
-        && protocol != "any"
-        && protocol != conn.proto
-    {
-        return false;
-    }
-    let mut ports = rule.remote_ports.clone();
-    if let Some(port) = rule.remote_port {
-        ports.push(snm_core::PortRange::single(port));
-    }
-    if !ports.is_empty()
-        && !ports
-            .iter()
-            .any(|range| conn.remote_port >= range.start && conn.remote_port <= range.end)
-    {
-        return false;
-    }
-    rule.program.is_none() && rule.program_sha256.is_none() && rule.user.is_none()
-}
-
-fn selected_detail_connection(
-    app: &AppWindow,
-    state: &Rc<RefCell<AppState>>,
-) -> Option<Connection> {
-    if app.get_details_context_kind().as_str() != "connection" {
-        return None;
-    }
-    let state = state.borrow();
-    let key = state.selected_conn_key.as_ref()?;
-    state.rows.get(key).cloned().or_else(|| {
-        state
-            .scorecard_items
-            .iter()
-            .map(|item| &item.conn)
-            .find(|conn| &conn.key == key)
-            .cloned()
-    })
-}
-
-fn adblock_domain_for_connection(conn: &Connection) -> Option<String> {
-    let host = conn.remote_host.trim().trim_end_matches('.');
-    if host.is_empty() || host == "-" || host.parse::<std::net::IpAddr>().is_ok() {
-        return None;
-    }
-    let domain = crate::identify::normalize_domain(&registrable_domain(host));
-    if domain.is_empty() {
-        None
-    } else {
-        Some(domain)
-    }
-}
-
-fn add_connection_domain_to_adblock(
-    conn: &Connection,
-    tx: crossbeam_channel::Sender<AdblockUiMessage>,
-) -> bool {
-    let Some(domain) = adblock_domain_for_connection(conn) else {
-        let _ = tx.send(AdblockUiMessage::Notice(
-            "This connection does not have a DNS name suitable for domain blocking".into(),
-        ));
-        return false;
-    };
-    std::thread::spawn(move || {
-        let outcome = (|| -> Result<String, String> {
-            let status = adblock_client::status()?;
-            let mut lines = status
-                .personal_block_content
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(ToOwned::to_owned)
-                .collect::<Vec<_>>();
-            let normalized_lines = lines
-                .iter()
-                .map(|line| crate::identify::normalize_domain(line))
-                .collect::<Vec<_>>();
-            if !normalized_lines.iter().any(|line| line == &domain) {
-                lines.push(domain.clone());
-            }
-            adblock_client::set_personal_list(false, lines.join("\n"))?;
-            Ok(format!(
-                "Added {domain} and its subdomains to the personal adblock blocklist"
-            ))
-        })();
-        let message = match outcome {
-            Ok(message) => message,
-            Err(e) => format!("Could not block domain: {e}"),
-        };
-        let _ = tx.send(AdblockUiMessage::Notice(message));
-        let _ = tx.send(AdblockUiMessage::Status(
-            adblock_client::status().map(Box::new),
-        ));
-    });
-    true
-}
-
-fn prepare_firewall_rule_editor_for_connection(app: &AppWindow, conn: &Connection) {
-    app.set_current_tab(7);
-    app.set_firewall_section(1);
-    app.set_firewall_rule_edit_id("".into());
-    app.set_firewall_rule_action_index(1);
-    app.set_firewall_rule_direction_index(0);
-    app.set_firewall_rule_protocol_index(match conn.proto.as_str() {
-        "tcp" => 1,
-        "udp" => 2,
-        _ => 0,
-    });
-    // Seed the numeric destination because it is the fact directly observed
-    // for this connection. The user can deliberately broaden it to a hostname
-    // or wildcard domain in the editor; those forms are correlated through
-    // the local resolver rather than resolved independently by the firewall.
-    app.set_firewall_rule_destination(conn.remote_ip.as_str().into());
-    app.set_firewall_rule_ports(if conn.remote_port == 0 {
-        "".into()
-    } else {
-        conn.remote_port.to_string().into()
-    });
-    app.set_firewall_rule_program(conn.exe.as_str().into());
-    app.set_firewall_rule_program_pinned(!conn.exe.is_empty());
-    app.set_firewall_rule_interface("".into());
-    app.set_firewall_rule_interface_index(0);
-    app.set_firewall_rule_group("User rules".into());
-    app.set_firewall_rule_note(
-        format!(
-            "Created from {} connection to {}:{}",
-            conn.app, conn.remote_ip, conn.remote_port
-        )
-        .into(),
-    );
-    app.set_firewall_rule_priority_high(false);
-    app.set_firewall_rule_lifetime_index(0);
-    app.set_details_visible(false);
-    app.set_status_text(
-        "Firewall rule editor prepared; review scope, action and lifetime, then save".into(),
-    );
-}
-
-fn explain_connection_firewall_decision(
-    conn: &Connection,
-    tx: crossbeam_channel::Sender<FirewallUiMessage>,
-) {
-    let conn = conn.clone();
-    std::thread::spawn(move || {
-        let message = match firewall_client::status() {
-            Ok(status) => {
-                let threat_sources = firewall_ui::last_threat_indicator_sources();
-                if !status.enabled {
-                    format!(
-                        "Firewall decision for {}:{}/{}: enforcement is off; no firewall decision was made",
-                        conn.remote_ip, conn.remote_port, conn.proto
-                    )
-                } else if let Some(event) =
-                    firewall_ui::exact_blocked_event_for_connection(&status, &conn)
-                {
-                    format!(
-                        "Firewall decision for {}:{}/{}: {}. Evidence: {}",
-                        conn.remote_ip,
-                        conn.remote_port,
-                        conn.proto,
-                        firewall_ui::blocked_decision_explanation(&status, event, &threat_sources,),
-                        event.decision_source
-                    )
-                } else if let Some(essential) =
-                    firewall_ui::protected_essential_decision(&status, &conn)
-                {
-                    format!(
-                        "Firewall decision for {}:{}/{}: allowed by {}",
-                        conn.remote_ip, conn.remote_port, conn.proto, essential
-                    )
-                } else {
-                    format!(
-                        "Firewall decision for {}:{}/{}: unknown; no exact recorded enforcement evidence is available for this live socket. The current unmatched-outbound mode is {:?}, but configuration inspection alone cannot prove which rule, list, policy, fallback, or protected essential admitted this flow.",
-                        conn.remote_ip, conn.remote_port, conn.proto, status.mode
-                    )
-                }
-            }
-            Err(e) => format!("Could not explain firewall decision: {e}"),
-        };
-        let _ = tx.send(FirewallUiMessage::Notice(message));
-    });
-}
-
-#[cfg(target_os = "linux")]
-fn interpreter_script_argument(args: &[String]) -> Option<String> {
-    if args.len() < 2 {
-        return None;
-    }
-    for arg in args.iter().skip(1) {
-        if matches!(arg.as_str(), "-m" | "-c" | "-e" | "--eval") {
-            return None;
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        return Some(arg.clone());
-    }
-    None
-}
-
-fn path_looks_interpreted_script(path: &str) -> bool {
-    matches!(
-        std::path::Path::new(path)
-            .extension()
-            .and_then(|ext| ext.to_str()),
-        Some("py" | "pyw" | "js" | "mjs" | "cjs" | "rb" | "pl" | "php" | "lua" | "ps1")
-    )
+    assistant_case_id: String,
 }
 
 struct ObservedProgramIdentity {
@@ -12233,89 +9617,6 @@ struct ObservedProgramIdentity {
     program_sha256: Option<String>,
     script: Option<String>,
     script_sha256: Option<String>,
-}
-
-#[cfg(target_os = "linux")]
-fn observed_program_identity(pid: u32, fallback_exe: &str) -> Option<ObservedProgramIdentity> {
-    if pid == 0 {
-        return None;
-    }
-    let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())?;
-    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let args = bytes
-        .split(|byte| *byte == 0)
-        .filter(|part| !part.is_empty())
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect::<Vec<_>>();
-    let runtime = std::path::Path::new(&exe)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or_default()
-        .trim_end_matches(".exe")
-        .to_ascii_lowercase();
-    let script_candidate = (args.len() >= 2
-        && matches!(
-            runtime.as_str(),
-            "python"
-                | "python3"
-                | "pypy"
-                | "pypy3"
-                | "node"
-                | "nodejs"
-                | "ruby"
-                | "perl"
-                | "php"
-                | "lua"
-                | "deno"
-                | "bun"
-                | "pwsh"
-                | "powershell"
-        ))
-    .then(|| interpreter_script_argument(&args))
-    .flatten();
-    let script = script_candidate.map(|arg| {
-        let path = std::path::PathBuf::from(arg);
-        let absolute = if path.is_absolute() {
-            path
-        } else {
-            std::fs::read_link(format!("/proc/{pid}/cwd"))
-                .unwrap_or_else(|_| std::path::PathBuf::from("/"))
-                .join(path)
-        };
-        std::fs::canonicalize(&absolute)
-            .unwrap_or(absolute)
-            .to_string_lossy()
-            .into_owned()
-    });
-    use sha2::{Digest, Sha256};
-    let program_sha256 = std::fs::read(format!("/proc/{pid}/exe"))
-        .ok()
-        .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)));
-    let script_sha256 = script.as_deref().and_then(|path| {
-        std::fs::read(path)
-            .ok()
-            .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)))
-    });
-    // If procfs is gone or does not match the row anymore, fall back to the
-    // already normalized executable only when it does not look like a script.
-    let looks_script = path_looks_interpreted_script(fallback_exe);
-    if looks_script && script.is_none() {
-        return None;
-    }
-    Some(ObservedProgramIdentity {
-        program: exe,
-        program_sha256,
-        script,
-        script_sha256,
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn observed_program_identity(_pid: u32, _fallback_exe: &str) -> Option<ObservedProgramIdentity> {
-    None
 }
 
 struct FirewallRuleCreationSpec {
@@ -12326,3215 +9627,12 @@ struct FirewallRuleCreationSpec {
     origin: String,
 }
 
-fn firewall_rule_from_connection_creation(
-    conn: &Connection,
-    spec: FirewallRuleCreationSpec,
-    existing_ids: &HashSet<String>,
-    now: u64,
-) -> Result<snm_core::FirewallRule, String> {
-    let FirewallRuleCreationSpec {
-        allow,
-        destination,
-        any_port,
-        lifetime,
-        origin,
-    } = spec;
-    if destination.is_none() && conn.remote_ip.is_empty() {
-        return Err("the connection has no usable observed destination".into());
-    }
-    let mut id = format!("conn-{now:x}");
-    while existing_ids.contains(&id) {
-        id.push('x');
-    }
-    let action = if allow {
-        snm_core::RuleAction::Allow
-    } else {
-        snm_core::RuleAction::Block
-    };
-    let observed_identity = observed_program_identity(conn.pid, &conn.exe);
-    let program = observed_identity
-        .as_ref()
-        .map(|identity| identity.program.clone())
-        .or_else(|| {
-            (!conn.exe.is_empty() && !path_looks_interpreted_script(&conn.exe)).then(|| {
-                std::fs::canonicalize(&conn.exe)
-                    .ok()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| conn.exe.clone())
-            })
-        });
-    let program_sha256 = observed_identity
-        .as_ref()
-        .and_then(|identity| identity.program_sha256.clone())
-        .or_else(|| {
-            program.as_deref().and_then(|path| {
-                use sha2::{Digest, Sha256};
-                std::fs::read(path)
-                    .ok()
-                    .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)))
-            })
-        });
-    let program_script = observed_identity
-        .as_ref()
-        .and_then(|identity| identity.script.clone());
-    let program_script_sha256 = observed_identity
-        .as_ref()
-        .and_then(|identity| identity.script_sha256.clone());
-    Ok(snm_core::FirewallRule {
-        id,
-        enabled: true,
-        action,
-        direction: snm_core::RuleDirection::Outbound,
-        program: program.clone(),
-        program_sha256,
-        program_script,
-        program_script_sha256,
-        remote_host: destination,
-        remote_port: None,
-        remote_ports: (!any_port && conn.remote_port != 0)
-            .then_some(snm_core::PortRange::single(conn.remote_port))
-            .into_iter()
-            .collect(),
-        protocol: matches!(conn.proto.to_ascii_lowercase().as_str(), "tcp" | "udp")
-            .then(|| conn.proto.to_ascii_lowercase()),
-        user: None,
-        interface: None,
-        lifetime,
-        priority: snm_core::RulePriority::Normal,
-        group: "User rules".into(),
-        note: format!(
-            "Created from {origin} for {} to {}:{}{}",
-            conn.app,
-            conn.remote_ip,
-            conn.remote_port,
-            if program.is_some() {
-                "; scoped to the observed executable"
-            } else {
-                "; application identity unavailable, so destination-scoped"
-            }
-        ),
-        created_unix_ms: now,
-        hit_count: 0,
-        lifetime_hit_baseline: 0,
-        last_hit_unix_ms: 0,
-    })
-}
-
-fn spawn_firewall_rule_creation(
-    conn: &Connection,
-    allow: bool,
-    destination: Option<String>,
-    any_port: bool,
-    lifetime: snm_core::RuleLifetime,
-    origin: &str,
-    tx: crossbeam_channel::Sender<FirewallUiMessage>,
-) {
-    let conn = conn.clone();
-    let origin = origin.to_string();
-    std::thread::spawn(move || {
-        let outcome = (|| -> Result<String, String> {
-            let mut status = firewall_client::status()?;
-            let now = epoch_millis();
-            let existing_ids = status
-                .rules
-                .iter()
-                .map(|rule| rule.id.clone())
-                .collect::<HashSet<_>>();
-            let rule = firewall_rule_from_connection_creation(
-                &conn,
-                FirewallRuleCreationSpec {
-                    allow,
-                    destination: destination.clone(),
-                    any_port,
-                    lifetime,
-                    origin: origin.clone(),
-                },
-                &existing_ids,
-                now,
-            )?;
-            status.rules.push(rule);
-            let status = firewall_client::replace_rules(status.rules)?;
-            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
-            Ok(format!(
-                "Firewall {} rule created for {}",
-                if allow { "allow" } else { "block" },
-                destination
-                    .as_deref()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| "any destination".to_string())
-            ))
-        })();
-        let message = match outcome {
-            Ok(message) => message,
-            Err(e) => format!("Could not create firewall rule from connection: {e}"),
-        };
-        let _ = tx.send(FirewallUiMessage::Notice(message));
-    });
-}
-
-fn create_firewall_rule_from_connection(
-    conn: &Connection,
-    allow: bool,
-    tx: crossbeam_channel::Sender<FirewallUiMessage>,
-) {
-    spawn_firewall_rule_creation(
-        conn,
-        allow,
-        Some(conn.remote_ip.clone()),
-        false,
-        snm_core::RuleLifetime::Permanent,
-        "Connections",
-        tx,
-    );
-}
-
-fn truncate_user_text(text: &str, max_chars: usize) -> String {
-    let flattened = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flattened.chars().count() <= max_chars {
-        return flattened;
-    }
-    let mut output = flattened
-        .chars()
-        .take(max_chars.saturating_sub(1))
-        .collect::<String>();
-    output.push('…');
-    output
-}
-
-fn firewall_rule_user_annotation(state: &AppState, rule: &snm_core::FirewallRule) -> String {
-    let mut parts = Vec::new();
-    if let Some(program) = rule
-        .program
-        .as_deref()
-        .filter(|program| !program.is_empty())
-    {
-        let process_name = std::path::Path::new(program)
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or(program);
-        if let Some(found) = lookup_process_catalog_match(state, 0, process_name, program) {
-            parts.push(format!(
-                "application {}",
-                catalog_match_display_name(&found, process_name)
-            ));
-        }
-        let identity = cached_catalog_identity(state, 0, process_name, program);
-        let note = state.userdb.note(&identity.strongest_key());
-        if !note.trim().is_empty() {
-            parts.push(format!(
-                "application note: {}",
-                truncate_user_text(&note, 80)
-            ));
-        }
-    }
-    if let Some(host) = rule.remote_host.as_deref().map(str::trim)
-        && !host.is_empty()
-        && !host.eq_ignore_ascii_case("any")
-        && host.parse::<std::net::IpAddr>().is_err()
-        && !host.contains('/')
-    {
-        let domain = crate::identify::normalize_domain(host);
-        let key = format!("domain:{domain}");
-        let overrides = state.userdb.overrides(&key);
-        let entry = state.userdb.lookup_identifier("domain", &domain);
-        let label = overrides
-            .get("display_name")
-            .cloned()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                entry.as_ref().and_then(|entry| {
-                    let value = if entry.display_name.is_empty() {
-                        entry.name.clone()
-                    } else {
-                        entry.display_name.clone()
-                    };
-                    (!value.trim().is_empty()).then_some(value)
-                })
-            });
-        if let Some(label) = label {
-            parts.push(format!("destination {label}"));
-        }
-        let description = overrides
-            .get("description")
-            .or_else(|| overrides.get("summary"))
-            .cloned()
-            .or_else(|| {
-                entry.as_ref().map(|entry| {
-                    if entry.description.is_empty() {
-                        entry.summary.clone()
-                    } else {
-                        entry.description.clone()
-                    }
-                })
-            })
-            .filter(|value| !value.trim().is_empty());
-        if let Some(description) = description {
-            parts.push(format!(
-                "destination note: {}",
-                truncate_user_text(&description, 90)
-            ));
-        }
-        let note = state.userdb.note(&key);
-        if !note.trim().is_empty() {
-            parts.push(format!("your note: {}", truncate_user_text(&note, 80)));
-        }
-    }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("user catalog: {}", parts.join(" · "))
-    }
-}
-
-fn catalog_match_display_name(found: &CatalogMatch, fallback: &str) -> String {
-    let display = if found.display_name.is_empty() {
-        found.name.as_str()
-    } else {
-        found.display_name.as_str()
-    };
-    if display.trim().is_empty() {
-        fallback.to_string()
-    } else {
-        display.to_string()
-    }
-}
-
-fn catalog_process_display_label(state: &AppState, pid: u32, app_name: &str, exe: &str) -> String {
-    lookup_process_catalog_match(state, pid, app_name, exe)
-        .as_ref()
-        .map(|found| catalog_match_display_name(found, app_name))
-        .unwrap_or_else(|| app_name.to_string())
-}
-
-/// Notification text shows the catalog display name with the technical
-/// process name kept alongside for disambiguation (CAT-11).
-fn catalog_process_notification_label(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> String {
-    let display = catalog_process_display_label(state, pid, app_name, exe);
-    if display == app_name {
-        display
-    } else {
-        format!("{display} ({app_name})")
-    }
-}
-
-/// CAT-10: the adblock query-log "Asked by" cell shows the catalog display
-/// name and category for the asking application when a local catalog match
-/// exists, keeping the technical process name for disambiguation. Name-only
-/// matches are marked so a low-confidence label never reads as verified.
-fn adblock_query_client_label(state: &AppState, query: &snm_core::AdblockQueryLogEntry) -> String {
-    let Some(name) = query.client_process_name.as_deref() else {
-        return "—".into();
-    };
-    let found = lookup_process_catalog_match(
-        state,
-        query.client_pid.unwrap_or_default(),
-        name,
-        query.client_exe.as_deref().unwrap_or_default(),
-    );
-    adblock_client_label_text(found.as_ref(), name)
-}
-
-/// Pure formatting for `adblock_query_client_label` so the label can be
-/// tested without a catalog or user database.
-fn adblock_client_label_text(found: Option<&CatalogMatch>, process_name: &str) -> String {
-    let Some(found) = found else {
-        return process_name.to_string();
-    };
-    let display = catalog_match_display_name(found, process_name);
-    let mut label = if display == process_name {
-        display
-    } else {
-        format!("{display} ({process_name})")
-    };
-    if !found.category.is_empty() {
-        label.push_str(" · ");
-        label.push_str(&found.category);
-    }
-    if found.confidence == "probable" {
-        label.push_str(" · name only");
-    }
-    label
-}
-
-fn catalog_app_display_label(state: &AppState, app_name: &str) -> String {
-    let Some(conn) = state.rows.values().find(|conn| conn.app == app_name) else {
-        return app_name.to_string();
-    };
-    catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe)
-}
-
-fn catalog_prompt_confidence(label: &str, found: &CatalogMatch) -> String {
-    if label == "Application" {
-        if found.confidence == "probable" {
-            "confidence: name only; another program can imitate this name".into()
-        } else if found.confidence == "protected_path" {
-            "confidence: matches the protected system file path; no signature check".into()
-        } else {
-            "confidence: exact service or catalog identifier; no signature check".into()
-        }
-    } else if label == "Destination" {
-        "confidence: offline domain match; not a safety verdict".into()
-    } else {
-        "confidence: port/protocol match".into()
-    }
-}
-
-fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
-    let Some(found) = found else {
-        return format!("{label}: no offline catalog match");
-    };
-    let summary = if found.summary.is_empty() {
-        found.description.clone()
-    } else {
-        found.summary.clone()
-    };
-    let publisher = if found.publisher.is_empty() {
-        "publisher unknown".to_string()
-    } else {
-        found.publisher.clone()
-    };
-    let recommendation = if found.recommendation.is_empty() {
-        "no recommendation".to_string()
-    } else {
-        found.recommendation.clone()
-    };
-    let confidence = catalog_prompt_confidence(label, &found);
-    let display = if found.display_name.is_empty() {
-        found.name.clone()
-    } else {
-        found.display_name.clone()
-    };
-    let overridden = if found.user_overridden {
-        " · name/details edited by you"
-    } else {
-        ""
-    };
-    if label == "Destination" {
-        let shared_infrastructure = found.category.to_lowercase();
-        let infrastructure =
-            if shared_infrastructure.contains("cloud") || shared_infrastructure.contains("cdn") {
-                " · shared cloud/CDN infrastructure can host unrelated content"
-            } else {
-                ""
-            };
-        format!(
-            "{label}: associated with {} — {} · {} · {} · {}{}{}",
-            display, summary, publisher, recommendation, confidence, infrastructure, overridden
-        )
-    } else {
-        format!(
-            "{label}: {} — {} · {} · {} · {}{}",
-            display, summary, publisher, recommendation, confidence, overridden
-        )
-    }
-}
-
-fn append_catalog_prompt_note(base: String, note: &str) -> String {
-    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
-    if note.is_empty() {
-        base
-    } else {
-        format!("{base} · your note: {note}")
-    }
-}
-
-fn catalog_prompt_line_with_note(label: &str, found: Option<CatalogMatch>, note: &str) -> String {
-    append_catalog_prompt_note(catalog_prompt_line(label, found), note)
-}
-
-fn epoch_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
-fn start_tray_command_forwarder(
-    receiver: crossbeam_channel::Receiver<tray::TrayCommand>,
-    panel: slint::Weak<TrayPanel>,
-    menu: slint::Weak<TrayMenu>,
-    app: slint::Weak<AppWindow>,
-    db: Arc<Db>,
-) {
-    std::thread::spawn(move || {
-        while let Ok(command) = receiver.recv() {
-            match command {
-                tray::TrayCommand::TogglePanel {
-                    activation_token,
-                    position,
-                } => {
-                    let panel = panel.clone();
-                    let menu = menu.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(menu) = menu.upgrade() {
-                            hide_tray_menu(&menu);
-                        }
-                        if let Some(panel) = panel.upgrade() {
-                            if panel.window().is_visible() {
-                                hide_tray_panel(&panel);
-                            } else if epoch_millis()
-                                .saturating_sub(LAST_PANEL_FOCUS_CLOSE_MS.load(Ordering::Relaxed))
-                                > 300
-                            {
-                                show_tray_panel(&panel, activation_token.as_deref(), position);
-                            }
-                        }
-                    });
-                }
-                tray::TrayCommand::ShowMenu { position } => {
-                    let menu = menu.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(menu) = menu.upgrade() {
-                            show_tray_menu(&menu, position);
-                        }
-                    });
-                }
-                tray::TrayCommand::HidePanel => {
-                    let panel = panel.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(panel) = panel.upgrade() {
-                            hide_tray_panel(&panel);
-                        }
-                    });
-                }
-                tray::TrayCommand::HideMenu => {
-                    let menu = menu.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(menu) = menu.upgrade() {
-                            hide_tray_menu(&menu);
-                        }
-                    });
-                }
-                tray::TrayCommand::OpenMain
-                | tray::TrayCommand::OpenAdblockTab
-                | tray::TrayCommand::OpenFirewallTab
-                | tray::TrayCommand::OpenScorecardTab
-                | tray::TrayCommand::ToggleAdblock
-                | tray::TrayCommand::PauseAdblock
-                | tray::TrayCommand::UpdateLists
-                | tray::TrayCommand::ToggleFirewall
-                | tray::TrayCommand::CycleFirewallMode
-                | tray::TrayCommand::CycleInputPolicy
-                | tray::TrayCommand::ReviewPending
-                | tray::TrayCommand::ToggleEncryptedDns
-                | tray::TrayCommand::QuitStopProtection => {
-                    let menu = menu.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(menu) = menu.upgrade() {
-                            match command {
-                                tray::TrayCommand::OpenMain => menu.invoke_open_main(),
-                                tray::TrayCommand::OpenAdblockTab => menu.invoke_open_adblock_tab(),
-                                tray::TrayCommand::OpenFirewallTab => {
-                                    menu.invoke_open_firewall_tab()
-                                }
-                                tray::TrayCommand::OpenScorecardTab => {
-                                    menu.invoke_open_scorecard_tab()
-                                }
-                                tray::TrayCommand::ToggleAdblock => menu.invoke_toggle_adblock(),
-                                tray::TrayCommand::PauseAdblock => menu.invoke_pause_adblock(),
-                                tray::TrayCommand::UpdateLists => menu.invoke_update_lists(),
-                                tray::TrayCommand::ToggleFirewall => menu.invoke_toggle_firewall(),
-                                tray::TrayCommand::CycleFirewallMode => {
-                                    menu.invoke_cycle_firewall_mode()
-                                }
-                                tray::TrayCommand::CycleInputPolicy => {
-                                    menu.invoke_cycle_input_policy()
-                                }
-                                tray::TrayCommand::ReviewPending => menu.invoke_review_pending(),
-                                tray::TrayCommand::ToggleEncryptedDns => {
-                                    menu.invoke_toggle_encrypted_dns()
-                                }
-                                tray::TrayCommand::QuitStopProtection => {
-                                    menu.invoke_quit_stop_protection()
-                                }
-                                _ => {}
-                            }
-                        }
-                    });
-                }
-                tray::TrayCommand::Quit => {
-                    let app = app.clone();
-                    let db = Arc::clone(&db);
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(app) = app.upgrade() {
-                            persist_window_geometry(&app, &db);
-                        }
-                        let _ = slint::quit_event_loop();
-                    });
-                }
-            }
-        }
-    });
-}
-
-#[cfg(target_os = "linux")]
-fn configure_x11_popup(window: &slint::Window, window_type: &str) -> Option<u32> {
-    use slint::winit_030::WinitWindowAccessor;
-    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{
-        AtomEnum, ChangeWindowAttributesAux, ConnectionExt, InputFocus, PropMode,
-    };
-    use x11rb::wrapper::ConnectionExt as _;
-
-    let configured = window.with_winit_window(|winit_window| {
-        let Ok(handle) = winit_window.window_handle() else {
-            return None;
-        };
-        let RawWindowHandle::Xlib(xlib) = handle.as_raw() else {
-            return None;
-        };
-        let Ok((conn, _)) = x11rb::connect(None) else {
-            return None;
-        };
-        let window = xlib.window as u32;
-        let values = ChangeWindowAttributesAux::new().override_redirect(1);
-        if conn.change_window_attributes(window, &values).is_err() {
-            return None;
-        }
-        let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, window, x11rb::CURRENT_TIME);
-        let intern = |name: &str| {
-            conn.intern_atom(false, name.as_bytes())
-                .ok()?
-                .reply()
-                .ok()
-                .map(|reply| reply.atom)
-        };
-        if let (Some(type_atom), Some(value_atom)) =
-            (intern("_NET_WM_WINDOW_TYPE"), intern(window_type))
-        {
-            let _ = conn.change_property32(
-                PropMode::REPLACE,
-                window,
-                type_atom,
-                AtomEnum::ATOM,
-                &[value_atom],
-            );
-        }
-        conn.flush().ok().map(|_| window)
-    });
-    match configured {
-        Some(Some(window)) => Some(window),
-        _ => {
-            eprintln!("warning: could not configure X11 popup window behavior before first show");
-            None
-        }
-    }
-}
-
-fn tray_menu_position(
-    anchor: tray::TrayAnchor,
-    scale_factor: f32,
-    scorecard_review_visible: bool,
-) -> (i32, i32) {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let width = 292.0 * scale;
-    let height = tray::tray_menu_height(scorecard_review_visible) * scale;
-    let margin = 4.0 * scale;
-    let icon_half = 8.0 * scale;
-    let mut x = anchor.x - width / 2.0;
-    let lower_half = if let Some((_, screen_y, _, screen_height)) = anchor.screen {
-        anchor.y >= screen_y + screen_height / 2.0
-    } else {
-        anchor.y >= height + margin * 2.0
-    };
-    let mut y = if lower_half {
-        anchor.y - icon_half - height - margin
-    } else {
-        anchor.y + icon_half + margin
-    };
-    if let Some((screen_x, screen_y, screen_width, screen_height)) = anchor.screen {
-        x = x.clamp(
-            screen_x + margin,
-            (screen_x + screen_width - width - margin).max(screen_x + margin),
-        );
-        y = y.clamp(
-            screen_y + margin,
-            (screen_y + screen_height - height - margin).max(screen_y + margin),
-        );
-    }
-    (x.round() as i32, y.round() as i32)
-}
-
-fn show_tray_menu(menu: &TrayMenu, anchor: tray::TrayAnchor) {
-    tray::TRAY_MENU_OPEN.store(true, Ordering::Relaxed);
-    sync_tray_menu_state(menu);
-    let (x, y) = tray_menu_position(
-        anchor,
-        menu.window().scale_factor(),
-        menu.get_scorecard_review_visible(),
-    );
-    menu.window()
-        .set_position(slint::PhysicalPosition::new(x, y));
-    let _ = menu.show();
-    #[cfg(target_os = "linux")]
-    if let Some(window) = configure_x11_popup(menu.window(), "_NET_WM_WINDOW_TYPE_POPUP_MENU") {
-        tray_x11::register_menu_window(window);
-    }
-    menu.window()
-        .set_position(slint::PhysicalPosition::new(x, y));
-    menu.invoke_grab_focus();
-}
-
-fn hide_tray_menu(menu: &TrayMenu) {
-    tray::TRAY_MENU_OPEN.store(false, Ordering::Relaxed);
-    #[cfg(target_os = "linux")]
-    {
-        use slint::winit_030::WinitWindowAccessor;
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Some(Some(xid)) = menu.window().with_winit_window(|window| {
-            window
-                .window_handle()
-                .ok()
-                .and_then(|handle| match handle.as_raw() {
-                    RawWindowHandle::Xlib(xlib) => Some(xlib.window as u32),
-                    _ => None,
-                })
-        }) {
-            tray_x11::clear_menu_window(xid);
-        }
-    }
-    let _ = menu.hide();
-}
-
-fn tray_popover_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32) {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let panel_width = 430.0 * scale;
-    let panel_height = 640.0 * scale;
-    let margin = 6.0 * scale;
-    let icon_half = 8.0 * scale;
-
-    let mut x = anchor.x - panel_width / 2.0;
-    let lower_half = if let Some((_, screen_y, _, screen_height)) = anchor.screen {
-        anchor.y >= screen_y + screen_height / 2.0
-    } else {
-        anchor.y >= panel_height + margin * 2.0
-    };
-    let mut y = if lower_half {
-        anchor.y - icon_half - panel_height - margin
-    } else {
-        anchor.y + icon_half + margin
-    };
-
-    if let Some((screen_x, screen_y, screen_width, screen_height)) = anchor.screen {
-        let min_x = screen_x + margin;
-        let max_x = screen_x + screen_width - panel_width - margin;
-        if min_x <= max_x {
-            x = x.clamp(min_x, max_x);
-        } else {
-            x = screen_x + (screen_width - panel_width).max(0.0) / 2.0;
-        }
-        let min_y = screen_y + margin;
-        let max_y = screen_y + screen_height - panel_height - margin;
-        if min_y <= max_y {
-            y = y.clamp(min_y, max_y);
-        }
-    } else {
-        x = x.max(margin);
-    }
-    (x.round() as i32, y.round() as i32)
-}
-
-fn show_tray_panel(
-    panel: &TrayPanel,
-    activation_token: Option<&str>,
-    position: Option<tray::TrayAnchor>,
-) {
-    tray::TRAY_PANEL_OPEN.store(true, Ordering::Relaxed);
-    // Slint/winit consumes Linux startup activation environment variables while
-    // creating the native window.
-    if let Some(token) = activation_token {
-        unsafe {
-            std::env::set_var("XDG_ACTIVATION_TOKEN", token);
-            std::env::set_var("DESKTOP_STARTUP_ID", token);
-        }
-    }
-    if let Some(anchor) = position {
-        let (x, y) = tray_popover_position(anchor, panel.window().scale_factor());
-        panel
-            .window()
-            .set_position(slint::PhysicalPosition::new(x, y));
-    }
-    // The progress is reset to 0 whenever the panel closes, so setting it to 1
-    // here plays the popover opening animation from a hidden state each time.
-    let _ = panel.show();
-    #[cfg(target_os = "linux")]
-    if let Some(window) = configure_x11_popup(panel.window(), "_NET_WM_WINDOW_TYPE_MENU") {
-        tray_x11::register_panel_window(window);
-    }
-    if let Some(anchor) = position {
-        let (x, y) = tray_popover_position(anchor, panel.window().scale_factor());
-        panel
-            .window()
-            .set_position(slint::PhysicalPosition::new(x, y));
-    }
-    if activation_token.is_some() {
-        // On Wayland the hidden window is recreated asynchronously when the
-        // event loop reaches about_to_wait. Keep the token until that creation
-        // had a chance to consume it; Slint also clears both variables there.
-        slint::Timer::single_shot(Duration::from_millis(250), || unsafe {
-            std::env::remove_var("XDG_ACTIVATION_TOKEN");
-            std::env::remove_var("DESKTOP_STARTUP_ID");
-        });
-    }
-    panel.invoke_grab_focus();
-    panel.set_open_progress(1.0);
-}
-
-fn hide_tray_panel(panel: &TrayPanel) {
-    tray::TRAY_PANEL_OPEN.store(false, Ordering::Relaxed);
-    #[cfg(target_os = "linux")]
-    {
-        use slint::winit_030::WinitWindowAccessor;
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Some(Some(xid)) = panel.window().with_winit_window(|window| {
-            window
-                .window_handle()
-                .ok()
-                .and_then(|handle| match handle.as_raw() {
-                    RawWindowHandle::Xlib(xlib) => Some(xlib.window as u32),
-                    _ => None,
-                })
-        }) {
-            tray_x11::clear_panel_window(xid);
-        }
-    }
-    let _ = panel.hide();
-    // Reset while invisible so the next opening animates from 0 to 1.
-    panel.set_open_progress(0.0);
-}
-
-fn cap_connection_model_rows(conn_rows: &mut Vec<ConnRow>, visible: &mut Vec<VisibleConn>) {
-    if conn_rows.len() <= CONNECTION_MODEL_ROWS {
-        return;
-    }
-    let hidden = conn_rows.len() - (CONNECTION_MODEL_ROWS - 1);
-    conn_rows.truncate(CONNECTION_MODEL_ROWS - 1);
-    visible.truncate(CONNECTION_MODEL_ROWS - 1);
-    conn_rows.push(ConnRow {
-        key: "__spacenetmon_connection_model_overflow__".into(),
-        label: format!("+{hidden} row(s) hidden by the bounded connection model").into(),
-        proto: "".into(),
-        local: "".into(),
-        ip: "".into(),
-        port: "".into(),
-        service: "memory cap".into(),
-        country: "".into(),
-        asn: "".into(),
-        state: format!("first {} rows retained", CONNECTION_MODEL_ROWS - 1).into(),
-        depth: 0,
-        is_group: false,
-        group_kind: -1,
-        expanded: false,
-        count: 0,
-        tone: 2,
-        selected: false,
-        icon: icons::letter_tile_icon("more connections"),
-        category_icon: icons::category_icon("other"),
-    });
-    visible.push(VisibleConn {
-        is_group: false,
-        key: "__spacenetmon_connection_model_overflow__".into(),
-        app: String::new(),
-        group_kind: -1,
-        conn: None,
-    });
-}
-
-fn cap_app_model_rows(app_rows: &mut Vec<AppRow>, visible_entries: &mut Vec<String>) {
-    if app_rows.len() <= APP_MODEL_ROWS {
-        return;
-    }
-    let hidden = app_rows.len() - (APP_MODEL_ROWS - 1);
-    app_rows.truncate(APP_MODEL_ROWS - 1);
-    visible_entries.truncate(APP_MODEL_ROWS - 1);
-    app_rows.push(AppRow {
-        app: format!("+{hidden} row(s) hidden by the bounded application model").into(),
-        conns: "".into(),
-        dests: "".into(),
-        ports: "memory cap".into(),
-        volume: format!("first {} rows retained", APP_MODEL_ROWS - 1).into(),
-        selected: false,
-        icon: icons::letter_tile_icon("more applications"),
-        is_child: false,
-        expandable: false,
-        expanded: false,
-    });
-    visible_entries.push(APP_MODEL_OVERFLOW_ENTRY.into());
-}
-
-fn invalidate_catalog_coverage(shared_state: &Arc<Mutex<CatalogCoverageUiState>>) {
-    shared_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .finished_at = None;
-}
-
-fn refresh_catalog_coverage(
-    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
-    app: slint::Weak<AppWindow>,
-) {
-    let should_start = {
-        let mut coverage = shared_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let due = coverage
-            .finished_at
-            .is_none_or(|finished| finished.elapsed() >= Duration::from_secs(30));
-        if due && !coverage.running {
-            coverage.running = true;
-            true
-        } else {
-            false
-        }
-    };
-    if !should_start {
-        return;
-    }
-    let worker_state = Arc::clone(shared_state);
-    std::thread::spawn(move || {
-        let summary = Db::open().ok().and_then(|report_db| {
-            userdb::UserDb::open().ok().map(|report_userdb| {
-                let report_catalog = catalog::Catalog::load();
-                let groups = report_db.connection_activity_app_groups();
-                let report = catalog_report::build_catalog_report(
-                    groups,
-                    catalog_report::current_platform(),
-                    |app_name, exe, _bundle_id| {
-                        catalog_report::process_has_catalog_information(
-                            &report_catalog,
-                            &report_userdb,
-                            app_name,
-                            exe,
-                        )
-                    },
-                );
-                (report.rows.len(), report.total_apps)
-            })
-        });
-        let mut coverage = worker_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(summary) = summary {
-            coverage.summary = Some(summary);
-        }
-        coverage.finished_at = Some(std::time::Instant::now());
-        coverage.running = false;
-        drop(coverage);
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(app) = app.upgrade() {
-                app.invoke_refresh_ui();
-            }
-        });
-    });
-}
-
-fn catalog_coverage_summary(
-    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
-) -> Option<(usize, usize)> {
-    shared_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .summary
-}
-
-fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
-    apply_pending_selection(state);
-    state.last_render_signature = render_signature(state);
-    let favorites = db.favorites();
-    let (blacklists, blacklist_matcher, blacklist_feed_stats, ..) = state.blacklist_data(db);
-    let query = state.filter.trim().to_lowercase();
-    let source_conns =
-        filter_connections_by_interface(visible_source_connections(state), state, db);
-    let mut groups: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
-    for conn in &source_conns {
-        if !query.is_empty() && !matches_filter(conn, &query) {
-            continue;
-        }
-        let (key, _, _) = connection_group(state, conn);
-        groups.entry(key).or_default().push(conn.clone());
-    }
-
-    let mut conn_rows = Vec::new();
-    let mut visible = Vec::new();
-    let mut total_connections = 0usize;
-    let mut destinations = HashSet::new();
-    let ordering_signature = format!("{}:{}", state.group_index, state.sort_index);
-    if state.ordering_signature != ordering_signature {
-        state.ordering_signature = ordering_signature;
-        state.group_order.clear();
-        state.child_order.clear();
-        state.app_order.clear();
-    }
-
-    let mut grouped_entries = groups.into_iter().collect::<Vec<_>>();
-    grouped_entries.sort_by(
-        |(key_a, conns_a), (key_b, conns_b)| match state.sort_index {
-            1 => group_label(state, key_a, conns_a).cmp(&group_label(state, key_b, conns_b)),
-            2 => conns_b.len().cmp(&conns_a.len()).then_with(|| {
-                group_label(state, key_a, conns_a).cmp(&group_label(state, key_b, conns_b))
-            }),
-            _ => group_last_seen(state, conns_b)
-                .cmp(&group_last_seen(state, conns_a))
-                .then_with(|| {
-                    group_label(state, key_a, conns_a).cmp(&group_label(state, key_b, conns_b))
-                }),
-        },
-    );
-    let current_group_keys = grouped_entries
-        .iter()
-        .map(|(key, _)| key.clone())
-        .collect::<HashSet<_>>();
-    state
-        .group_order
-        .retain(|key| current_group_keys.contains(key));
-    for (key, _) in &grouped_entries {
-        if !state.group_order.contains(key) {
-            state.group_order.push(key.clone());
-        }
-    }
-    state
-        .child_order
-        .retain(|key, _| current_group_keys.contains(key));
-    // Expansion state is useful only while its group still exists. Retiring
-    // stale keys here keeps these UI indexes proportional to the visible
-    // model instead of accumulating ephemeral destinations indefinitely.
-    state
-        .collapsed_apps
-        .retain(|key| current_group_keys.contains(key));
-    let group_positions = state
-        .group_order
-        .iter()
-        .enumerate()
-        .map(|(index, key)| (key.clone(), index))
-        .collect::<HashMap<_, _>>();
-    grouped_entries.sort_by_key(|(key, _)| group_positions.get(key).copied().unwrap_or(usize::MAX));
-
-    for (group_key, mut conns) in grouped_entries {
-        conns.sort_by(|a, b| {
-            if state.sort_index == 1 {
-                a.endpoint_label()
-                    .cmp(&b.endpoint_label())
-                    .then(a.local_port.cmp(&b.local_port))
-            } else {
-                connection_last_seen(state, b)
-                    .cmp(&connection_last_seen(state, a))
-                    .then_with(|| a.endpoint_label().cmp(&b.endpoint_label()))
-            }
-        });
-        let current_child_keys = conns
-            .iter()
-            .map(|conn| conn.key.clone())
-            .collect::<HashSet<_>>();
-        let child_order = state.child_order.entry(group_key.clone()).or_default();
-        child_order.retain(|key| current_child_keys.contains(key));
-        for conn in &conns {
-            if !child_order.contains(&conn.key) {
-                child_order.push(conn.key.clone());
-            }
-        }
-        let child_positions = child_order
-            .iter()
-            .enumerate()
-            .map(|(index, key)| (key.clone(), index))
-            .collect::<HashMap<_, _>>();
-        conns.sort_by_key(|conn| {
-            child_positions
-                .get(&conn.key)
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-        total_connections += conns.len();
-        for conn in &conns {
-            if !conn.remote_ip.is_empty() {
-                destinations.insert(conn.remote_ip.clone());
-            }
-        }
-        let (canonical_key, group_label, group_kind) = connection_group(state, &conns[0]);
-        debug_assert_eq!(canonical_key, group_key);
-        let group_tone = conns
-            .iter()
-            .map(|conn| conn_tone(conn, &favorites, &blacklist_matcher))
-            .max()
-            .unwrap_or(0);
-        let expanded = !state.collapsed_apps.contains(&group_key);
-        let icon_source = conns
-            .iter()
-            .find(|conn| !conn.exe.is_empty())
-            .or_else(|| conns.first());
-        let exe = icon_source.map(|conn| conn.exe.clone()).unwrap_or_default();
-        let icon_pid = icon_source.map(|conn| conn.pid).unwrap_or(0);
-        let icon = if group_kind == 0 {
-            icon_for_process_cataloged(state, &group_label, &exe, icon_pid)
-        } else {
-            // Domain/country groups have no desktop identity of their own; use
-            // the dominant application's icon so rows are visually identifiable.
-            let mut app_freq: HashMap<&str, usize> = HashMap::new();
-            for conn in &conns {
-                *app_freq.entry(conn.app.as_str()).or_default() += 1;
-            }
-            let dominant = app_freq
-                .into_iter()
-                .max_by_key(|(_, count)| *count)
-                .map(|(name, _)| name)
-                .unwrap_or(group_label.as_str());
-            let dominant_conn = conns
-                .iter()
-                .find(|conn| conn.app == dominant && !conn.exe.is_empty())
-                .or_else(|| conns.iter().find(|conn| conn.app == dominant));
-            let dominant_exe = dominant_conn.map(|conn| conn.exe.as_str()).unwrap_or("");
-            let dominant_pid = dominant_conn.map(|conn| conn.pid).unwrap_or(0);
-            icon_for_process_cataloged(state, dominant, dominant_exe, dominant_pid)
-        };
-        let group_category_icon = connection_category_icon(state, &conns[0]);
-        let group_selected = state.selected_app.as_deref() == Some(group_label.as_str())
-            && state.selected_conn_key.is_none();
-        conn_rows.push(ConnRow {
-            key: group_key.clone().into(),
-            label: group_label.clone().into(),
-            proto: "".into(),
-            local: "".into(),
-            ip: "".into(),
-            port: "".into(),
-            service: "".into(),
-            country: "".into(),
-            asn: "".into(),
-            state: "".into(),
-            depth: 0,
-            is_group: true,
-            group_kind,
-            expanded,
-            count: conns.len() as i32,
-            tone: group_tone,
-            selected: group_selected,
-            icon: icon.clone(),
-            category_icon: group_category_icon,
-        });
-        visible.push(VisibleConn {
-            is_group: true,
-            key: group_key.clone(),
-            app: group_label.clone(),
-            group_kind,
-            conn: None,
-        });
-        if expanded {
-            for conn in conns {
-                let key = conn.key.clone();
-                let geo = state.geo.lookup(&conn.remote_ip);
-                let country = if conn.is_local {
-                    "LAN".to_string()
-                } else if geo.country_code.is_empty() {
-                    "—".to_string()
-                } else {
-                    geo.country_code.clone()
-                };
-                let asn = if conn.is_local || geo.asn_org.is_empty() {
-                    "—".to_string()
-                } else {
-                    geo.asn_org.clone()
-                };
-                let row_category_icon = connection_category_icon(state, &conn);
-                let row_icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
-                let row = ConnRow {
-                    key: key.clone().into(),
-                    label: conn.endpoint_label().into(),
-                    proto: conn.proto.clone().into(),
-                    local: conn.local_port.to_string().into(),
-                    ip: conn.remote_ip.clone().into(),
-                    port: if conn.remote_port == 0 {
-                        SharedString::from("")
-                    } else {
-                        conn.remote_port.to_string().into()
-                    },
-                    service: conn.service.clone().into(),
-                    country: country.into(),
-                    asn: asn.into(),
-                    state: conn.state.clone().into(),
-                    depth: 1,
-                    is_group: false,
-                    group_kind: -1,
-                    expanded: false,
-                    count: 0,
-                    tone: conn_tone(&conn, &favorites, &blacklist_matcher),
-                    selected: state.selected_conn_key.as_deref() == Some(key.as_str()),
-                    icon: row_icon,
-                    category_icon: row_category_icon,
-                };
-                conn_rows.push(row);
-                visible.push(VisibleConn {
-                    is_group: false,
-                    key,
-                    app: conn.app.clone(),
-                    group_kind: -1,
-                    conn: Some(conn),
-                });
-            }
-        }
-    }
-    cap_connection_model_rows(&mut conn_rows, &mut visible);
-    state.visible_conns = visible;
-    set_model(app, "conn_rows", conn_rows, AppWindow::set_conn_rows);
-
-    let mut grouped_for_apps: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
-    for conn in &source_conns {
-        if !query.is_empty() && !matches_filter(conn, &query) {
-            continue;
-        }
-        grouped_for_apps
-            .entry(conn.app.clone())
-            .or_default()
-            .push(conn.clone());
-    }
-
-    let mut summaries = Vec::new();
-    let mut top_apps = Vec::new();
-    let mut host_counts: HashMap<String, usize> = HashMap::new();
-    let mut host_ips: HashMap<String, String> = HashMap::new();
-    let mut service_counts: HashMap<(String, String), usize> = HashMap::new();
-    for (app_name, conns) in grouped_for_apps {
-        let dests: HashSet<String> = conns
-            .iter()
-            .filter(|&c| !c.remote_ip.is_empty())
-            .map(|c| c.remote_ip.clone())
-            .collect();
-        let ports: Vec<String> = conns
-            .iter()
-            .filter(|c| c.remote_port != 0)
-            .map(|c| c.remote_port.to_string())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        for conn in &conns {
-            if !conn.remote_host.is_empty() && conn.remote_host != "-" {
-                *host_counts.entry(conn.remote_host.clone()).or_default() += 1;
-                host_ips
-                    .entry(conn.remote_host.clone())
-                    .or_insert_with(|| conn.remote_ip.clone());
-            }
-            let port_key = if conn.remote_port == 0 {
-                String::new()
-            } else {
-                conn.remote_port.to_string()
-            };
-            let service = if conn.service.is_empty() {
-                if conn.remote_port == 0 {
-                    "unidentified".into()
-                } else {
-                    format!("unidentified ({})", conn.remote_port)
-                }
-            } else {
-                format!("{} ({})", conn.service, conn.remote_port)
-            };
-            *service_counts.entry((service, port_key)).or_default() += 1;
-        }
-        top_apps.push((app_name.clone(), conns.len()));
-        let mut ports = ports;
-        ports.sort_by_key(|p| p.parse::<u16>().unwrap_or(0));
-        let exe = conns
-            .iter()
-            .find_map(|conn| (!conn.exe.is_empty()).then(|| conn.exe.clone()))
-            .unwrap_or_default();
-        summaries.push((
-            app_name,
-            conns.len(),
-            dests.len(),
-            ports.join(", "),
-            exe,
-            conns,
-        ));
-    }
-    state.cloud_apps.clear();
-    let mut cloud_groups: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
-    for conn in &source_conns {
-        if !query.is_empty() && !matches_filter(conn, &query) {
-            continue;
-        }
-        if conn.remote_host.is_empty() || conn.remote_host == "-" {
-            continue;
-        }
-        if let Some(found) = cached_domain_lookup(state, &conn.remote_host)
-            && found.kind == "cloud_app"
-            && !found.name.starts_with("category-")
-        {
-            let name = if found.display_name.is_empty() {
-                found.name.clone()
-            } else {
-                found.display_name.clone()
-            };
-            cloud_groups.entry(name).or_default().push(conn.clone());
-        }
-    }
-    for (cloud_name, conns) in cloud_groups {
-        let keys = conns
-            .iter()
-            .map(|conn| conn.key.clone())
-            .collect::<Vec<_>>();
-        state.cloud_apps.insert(cloud_name.clone(), keys);
-        let dests: HashSet<String> = conns
-            .iter()
-            .filter(|conn| !conn.remote_ip.is_empty())
-            .map(|conn| conn.remote_ip.clone())
-            .collect();
-        let mut ports = conns
-            .iter()
-            .filter(|conn| conn.remote_port != 0)
-            .map(|conn| conn.remote_port)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        ports.sort_unstable();
-        let ports = ports
-            .into_iter()
-            .map(|port| port.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        summaries.push((
-            cloud_name,
-            conns.len(),
-            dests.len(),
-            ports,
-            String::new(),
-            conns,
-        ));
-    }
-    summaries.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
-    let current_app_names = summaries
-        .iter()
-        .map(|item| item.0.clone())
-        .collect::<HashSet<_>>();
-    state
-        .app_order
-        .retain(|name| current_app_names.contains(name));
-    state
-        .expanded_apps
-        .retain(|name| current_app_names.contains(name));
-    for item in &summaries {
-        if !state.app_order.contains(&item.0) {
-            state.app_order.push(item.0.clone());
-        }
-    }
-    let app_positions = state
-        .app_order
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.clone(), index))
-        .collect::<HashMap<_, _>>();
-    summaries.sort_by_key(|item| app_positions.get(&item.0).copied().unwrap_or(usize::MAX));
-    let mut app_rows: Vec<AppRow> = Vec::new();
-    let mut visible_app_entries: Vec<String> = Vec::new();
-    for (app_name, conn_count, dests, ports, exe, conns) in summaries {
-        let icon_pid = conns
-            .iter()
-            .find(|conn| !conn.exe.is_empty())
-            .or_else(|| conns.first())
-            .map(|conn| conn.pid)
-            .unwrap_or(0);
-        let icon = icon_for_process_cataloged(state, &app_name, &exe, icon_pid);
-        let capture_bytes = lookup_app_capture_bytes(state, &app_name);
-        let expandable = conn_count > 1;
-        let expanded = expandable && state.expanded_apps.contains(&app_name);
-        app_rows.push(AppRow {
-            app: app_name.clone().into(),
-            conns: conn_count.to_string().into(),
-            dests: dests.to_string().into(),
-            ports: ports.clone().into(),
-            volume: if capture_bytes.rx == 0 && capture_bytes.tx == 0 {
-                "—".into()
-            } else {
-                format!(
-                    "↓{} ↑{}",
-                    fmt_volume(capture_bytes.rx as f64),
-                    fmt_volume(capture_bytes.tx as f64)
-                )
-                .into()
-            },
-            selected: state.selected_app.as_deref() == Some(app_name.as_str()),
-            icon,
-            is_child: false,
-            expandable,
-            expanded,
-        });
-        visible_app_entries.push(app_name.clone());
-        if expanded {
-            for conn in &conns {
-                app_rows.push(AppRow {
-                    app: conn.endpoint_label().into(),
-                    conns: conn.proto.clone().into(),
-                    dests: conn.remote_ip.clone().into(),
-                    ports: format!("{} {}", conn.service, conn.state).into(),
-                    volume: "".into(),
-                    selected: state.selected_conn_key.as_deref() == Some(conn.key.as_str()),
-                    icon: icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid),
-                    is_child: true,
-                    expandable: false,
-                    expanded: false,
-                });
-                visible_app_entries.push(format!("child::{}", conn.key));
-            }
-        }
-    }
-    cap_app_model_rows(&mut app_rows, &mut visible_app_entries);
-    state.visible_apps = visible_app_entries;
-    set_model(app, "app_rows", app_rows, AppWindow::set_app_rows);
-
-    state.overview_keys.clear();
-    top_apps.sort_by_key(|item| std::cmp::Reverse(item.1));
-    let top_app_values = top_apps.into_iter().take(8).collect::<Vec<_>>();
-    state.overview_keys.insert(
-        "app".into(),
-        top_app_values
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect(),
-    );
-    let mut top_app_rows = Vec::new();
-    for (name, count) in &top_app_values {
-        let mut row = simple_row(state, "app", name, name, *count);
-        let icon_conn = source_conns
-            .iter()
-            .find(|conn| conn.app == *name && !conn.exe.is_empty())
-            .or_else(|| source_conns.iter().find(|conn| conn.app == *name));
-        let exe = icon_conn.map(|conn| conn.exe.clone()).unwrap_or_default();
-        row.icon = icon_for_process_cataloged(
-            state,
-            name,
-            &exe,
-            icon_conn.map(|conn| conn.pid).unwrap_or(0),
-        );
-        top_app_rows.push(row);
-    }
-
-    let mut top_hosts = host_counts.into_iter().collect::<Vec<_>>();
-    top_hosts.sort_by_key(|item| std::cmp::Reverse(item.1));
-    let top_host_values = top_hosts.into_iter().take(8).collect::<Vec<_>>();
-    state.overview_keys.insert(
-        "host".into(),
-        top_host_values
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect(),
-    );
-    let mut top_host_rows = Vec::new();
-    for (name, count) in &top_host_values {
-        let mut row = simple_row(state, "host", name, name, *count);
-        if let Some(ip) = host_ips.get(name) {
-            let geo = state.geo.lookup(ip);
-            let (flag_x, flag_y) = flag_coordinates(&geo.country_code);
-            row.flag_x = flag_x;
-            row.flag_y = flag_y;
-        }
-        top_host_rows.push(row);
-    }
-
-    let mut top_services = service_counts.into_iter().collect::<Vec<_>>();
-    top_services.sort_by_key(|item| std::cmp::Reverse(item.1));
-    let top_service_values = top_services.into_iter().take(8).collect::<Vec<_>>();
-    state.overview_keys.insert(
-        "service".into(),
-        top_service_values
-            .iter()
-            .map(|((_, key), _)| {
-                if key.is_empty() {
-                    "unidentified".into()
-                } else {
-                    key.clone()
-                }
-            })
-            .collect(),
-    );
-    let top_service_rows = top_service_values
-        .iter()
-        .map(|((name, key), count)| {
-            let filter_key = if key.is_empty() { "unidentified" } else { key };
-            simple_row(state, "service", filter_key, name, *count)
-        })
-        .collect::<Vec<_>>();
-
-    let panel_top_rows = top_app_rows
-        .iter()
-        .take(4)
-        .map(|row| {
-            let mut row = row.clone();
-            row.name = catalog_app_display_label(state, row.key.as_str()).into();
-            row
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "top_app_rows",
-        top_app_rows,
-        AppWindow::set_top_app_rows,
-    );
-    set_model(
-        app,
-        "top_host_rows",
-        top_host_rows,
-        AppWindow::set_top_host_rows,
-    );
-    set_model(
-        app,
-        "top_service_rows",
-        top_service_rows,
-        AppWindow::set_top_service_rows,
-    );
-
-    if state.selected_favorite_id.is_none()
-        || !favorites
-            .iter()
-            .any(|favorite| Some(favorite.id) == state.selected_favorite_id)
-    {
-        state.selected_favorite_id = favorites.first().map(|favorite| favorite.id);
-    }
-    let mut favorite_rows = Vec::new();
-    let mut favorite_conn_rows = Vec::new();
-    let mut selected_favorite: Option<&Favorite> = None;
-    for favorite in &favorites {
-        let mut matches = state
-            .rows
-            .values()
-            .filter(|conn| favorite_matches(favorite, conn))
-            .cloned()
-            .collect::<Vec<_>>();
-        matches.sort_by(|a, b| {
-            a.app
-                .to_lowercase()
-                .cmp(&b.app.to_lowercase())
-                .then_with(|| {
-                    a.endpoint_label()
-                        .to_lowercase()
-                        .cmp(&b.endpoint_label().to_lowercase())
-                })
-        });
-        let destinations = matches
-            .iter()
-            .map(|conn| {
-                if conn.remote_host.is_empty() || conn.remote_host == "-" {
-                    conn.remote_ip.clone()
-                } else {
-                    conn.remote_host.clone()
-                }
-            })
-            .collect::<HashSet<_>>()
-            .len();
-        let mut ports = matches
-            .iter()
-            .filter(|conn| conn.remote_port != 0)
-            .map(|conn| conn.remote_port)
-            .collect::<Vec<_>>();
-        ports.sort_unstable();
-        ports.dedup();
-        let (rx, tx) = matches.iter().fold((0_u64, 0_u64), |(rx, tx), conn| {
-            let bytes = lookup_connection_capture_bytes(state, &conn.key);
-            (rx + bytes.rx, tx + bytes.tx)
-        });
-        let volume = if rx == 0 && tx == 0 {
-            "—".to_string()
-        } else {
-            format!("↓{} ↑{}", fmt_volume(rx as f64), fmt_volume(tx as f64))
-        };
-        let icon = if favorite.kind == "app" {
-            let icon_conn = matches
-                .iter()
-                .max_by_key(|conn| u8::from(!conn.exe.is_empty()));
-            icon_for_process_cataloged(
-                state,
-                &favorite.value,
-                &icon_conn.map(|conn| conn.exe.clone()).unwrap_or_default(),
-                icon_conn.map(|conn| conn.pid).unwrap_or(0),
-            )
-        } else {
-            let catalog_match = cached_domain_lookup(state, &favorite.value);
-            let category = catalog_match
-                .as_ref()
-                .map(|found| found.category.clone())
-                .filter(|category| !category.trim().is_empty())
-                .unwrap_or_else(|| "domain".into());
-            if let Some(found) = catalog_match
-                && state.icon_preferences.show_brand_logos
-                && !found.icon.trim().is_empty()
-            {
-                icons::catalog_or_category_icon(&found.icon, &category, state.icon_preferences)
-            } else {
-                icons::category_icon(&category)
-            }
-        };
-        let selected = state.selected_favorite_id == Some(favorite.id);
-        if selected {
-            selected_favorite = Some(favorite);
-            for conn in &matches {
-                let geo = state.geo.lookup(&conn.remote_ip);
-                let bytes = lookup_connection_capture_bytes(state, &conn.key);
-                favorite_conn_rows.push(FavoriteConnRow {
-                    key: conn.key.clone().into(),
-                    endpoint: conn.endpoint_label().into(),
-                    app: conn.app.clone().into(),
-                    proto: conn.proto.clone().into(),
-                    ip: conn.remote_ip.clone().into(),
-                    port: if conn.remote_port == 0 {
-                        "".into()
-                    } else {
-                        conn.remote_port.to_string().into()
-                    },
-                    service: conn.service.clone().into(),
-                    country: if conn.is_local {
-                        "LAN".into()
-                    } else if geo.country_code.is_empty() {
-                        "—".into()
-                    } else {
-                        geo.country_code.clone().into()
-                    },
-                    asn: if conn.is_local || geo.asn_org.is_empty() {
-                        "—".into()
-                    } else {
-                        geo.asn_org.clone().into()
-                    },
-                    state: conn.state.clone().into(),
-                    volume: if bytes.rx == 0 && bytes.tx == 0 {
-                        "—".into()
-                    } else {
-                        format!(
-                            "↓{} ↑{}",
-                            fmt_volume(bytes.rx as f64),
-                            fmt_volume(bytes.tx as f64)
-                        )
-                        .into()
-                    },
-                    icon: icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid),
-                });
-            }
-        }
-        favorite_rows.push(FavoriteRow {
-            id: favorite.id as i32,
-            kind: favorite.kind.clone().into(),
-            value: favorite.value.clone().into(),
-            note: favorite.note.clone().into(),
-            icon,
-            connections: matches.len().to_string().into(),
-            destinations: destinations.to_string().into(),
-            ports: if ports.is_empty() {
-                "—".into()
-            } else {
-                ports
-                    .iter()
-                    .take(8)
-                    .map(u16::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-                    .into()
-            },
-            volume: volume.into(),
-            selected,
-        });
-    }
-    if let Some(favorite) = selected_favorite {
-        app.set_favorite_group_title(
-            format!("{}  ·  {} favorite", favorite.value, favorite.kind).into(),
-        );
-        app.set_favorite_group_subtitle("Live matching connections are grouped below; select another favorite above to inspect it.".into());
-    } else {
-        app.set_favorite_group_title("No favorite selected".into());
-        app.set_favorite_group_subtitle(
-            "Add favorites from connection or app context menus.".into(),
-        );
-    }
-    set_model(
-        app,
-        "favorite_rows",
-        favorite_rows,
-        AppWindow::set_favorite_rows,
-    );
-    set_model(
-        app,
-        "favorite_conn_rows",
-        favorite_conn_rows,
-        AppWindow::set_favorite_conn_rows,
-    );
-
-    // Large permissive feeds can contain hundreds of thousands of rows.
-    // They are matched through the compiled in-memory index, but rendering
-    // every row would make the UI itself the expensive part. Individual-row
-    // management is therefore capped; aggregate feed counts remain complete.
-    let blacklist_rows = blacklists
-        .iter()
-        .take(500)
-        .map(|entry| BlacklistRow {
-            id: entry.id as i32,
-            kind: entry.kind.clone().into(),
-            value: entry.value.clone().into(),
-            source: entry.source.clone().into(),
-            enabled: entry.enabled,
-            usage: if entry.usage_count == 0 {
-                "unused".into()
-            } else {
-                format!("{}×", entry.usage_count).into()
-            },
-            last_used: if entry.last_used == 0 {
-                "never".into()
-            } else {
-                format_ts(entry.last_used).into()
-            },
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "blacklist_rows",
-        blacklist_rows,
-        AppWindow::set_blacklist_rows,
-    );
-
-    let security_feed_rows = blacklist_feed_stats
-        .iter()
-        .map(
-            |(source, total, enabled, matches, last_used)| SecurityFeedRow {
-                source: source.clone().into(),
-                indicators: total.to_string().into(),
-                enabled: format!("{enabled}/{total}").into(),
-                matches: matches.to_string().into(),
-                last_used: if *last_used == 0 {
-                    "never".into()
-                } else {
-                    format_short_ts(*last_used).into()
-                },
-            },
-        )
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "security_feed_rows",
-        security_feed_rows,
-        AppWindow::set_security_feed_rows,
-    );
-
-    let security_history_rows = db
-        .events(120)
-        .into_iter()
-        .filter(|event| {
-            event.kind == "alert"
-                && (event.text.contains("blacklist match:")
-                    || event.text.contains("known trojan port")
-                    || event.text.contains("known worm port"))
-        })
-        .take(3)
-        .map(|event| SecurityHistoryRow {
-            time: format_short_ts(event.ts).into(),
-            text: event.text.into(),
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "security_history_rows",
-        security_history_rows,
-        AppWindow::set_security_history_rows,
-    );
-
-    let mut lan_endpoints: BTreeMap<String, (String, usize, HashSet<String>)> = BTreeMap::new();
-    for conn in state
-        .rows
-        .values()
-        .filter(|conn| is_lan_endpoint(&conn.remote_ip))
-    {
-        let entry = lan_endpoints
-            .entry(conn.remote_ip.clone())
-            .or_insert_with(|| (conn.remote_host.clone(), 0, HashSet::new()));
-        entry.1 += 1;
-        entry.2.insert(conn.app.clone());
-    }
-    let lan_rows = lan_endpoints
-        .into_iter()
-        .take(8)
-        .map(|(ip, (host, count, apps))| {
-            let display_host = if host.is_empty() || host == "-" || host == ip {
-                ip.clone()
-            } else {
-                host
-            };
-            let app_text = apps.into_iter().take(2).collect::<Vec<_>>().join(", ");
-            SimpleRow {
-                key: ip.into(),
-                name: display_host.into(),
-                count: format!("{} conn", count).into(),
-                detail: app_text.into(),
-                selected: false,
-                ratio: 0.0,
-                icon: icons::globe_icon(),
-                flag_x: -1,
-                flag_y: -1,
-            }
-        })
-        .collect::<Vec<_>>();
-    set_model(app, "lan_rows", lan_rows, AppWindow::set_lan_rows);
-    let lan_device_rows = state
-        .network_devices
-        .iter()
-        .filter(|device| device.online && device.id != network::THIS_COMPUTER_ID)
-        .map(|device| {
-            let addresses = device
-                .ipv4_addresses
-                .iter()
-                .chain(device.ipv6_addresses.iter())
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let kind_label = device.effective_kind().as_str().replace('_', " ");
-            let kind_text = if device.user_kind.is_some() {
-                format!("{kind_label} (user override)")
-            } else if matches!(device.kind, network::DeviceKind::Unknown) {
-                "type unknown".to_string()
-            } else {
-                format!("{kind_label} ({}% confidence)", device.confidence)
-            };
-            let vendor_text = if device.vendor.is_empty() {
-                "vendor unknown"
-            } else {
-                device.vendor.as_str()
-            };
-            let mut facts = vec![vendor_text.to_string(), kind_text];
-            if device.gateway {
-                facts.push("gateway".into());
-            }
-            if !device.interface.is_empty() {
-                facts.push(device.interface.clone());
-            }
-            if device.user_kind.is_none() && !device.kind_reason.is_empty() {
-                facts.push(device.kind_reason.clone());
-            }
-            if !device.open_ports.is_empty() {
-                facts.push(format!(
-                    "open TCP {}",
-                    device
-                        .open_ports
-                        .iter()
-                        .take(6)
-                        .map(u16::to_string)
-                        .collect::<Vec<_>>()
-                        .join(",")
-                ));
-            }
-            if !device.ssdp_server.is_empty() {
-                facts.push(format!("SSDP {}", device.ssdp_server));
-            }
-            NetworkRow {
-                name: device.display_name().into(),
-                addresses: if addresses.is_empty() {
-                    "no address".into()
-                } else {
-                    addresses.into()
-                },
-                mac: if device.mac.is_empty() {
-                    "unknown".into()
-                } else {
-                    device.mac.clone().into()
-                },
-                mtu: device.interface.clone().into(),
-                speed: device.kind.as_str().into(),
-                rate: facts.join(" · ").into(),
-                selected: false,
-            }
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "lan_device_rows",
-        lan_device_rows,
-        AppWindow::set_lan_device_rows,
-    );
-
-    let selected_interface = db.get_setting("interface", "*");
-    let network_rows = state
-        .interfaces
-        .iter()
-        .map(|interface| NetworkRow {
-            name: interface.name.clone().into(),
-            addresses: if interface.addresses.is_empty() {
-                "no address".into()
-            } else {
-                interface.addresses.clone().into()
-            },
-            mac: interface.mac.clone().into(),
-            mtu: interface.mtu.to_string().into(),
-            speed: interface.speed.clone().into(),
-            rate: format!(
-                "↓ {}  ↑ {}",
-                fmt_rate(interface.rx_rate),
-                fmt_rate(interface.tx_rate)
-            )
-            .into(),
-            selected: collector::interface_is_selected(&selected_interface, &interface.name),
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "network_rows",
-        network_rows,
-        AppWindow::set_network_rows,
-    );
-    let scan_selection = db.get_setting("lan_discovery_interfaces", "");
-    let lan_discovery_interface_rows = state
-        .interfaces
-        .iter()
-        .map(|interface| {
-            let (target_count, target_detail) = lan_scan_target_summary(interface);
-            NetworkRow {
-                name: interface.name.clone().into(),
-                addresses: if interface.addresses.is_empty() {
-                    "no address".into()
-                } else {
-                    interface.addresses.clone().into()
-                },
-                mac: interface.mac.clone().into(),
-                mtu: network::interface_cluster_kind(&interface.name).into(),
-                speed: if target_count == 0 {
-                    "not eligible".into()
-                } else {
-                    format!(
-                        "≤ {} targets",
-                        network::discovery::MAX_TARGETS_PER_INTERFACE
-                    )
-                    .into()
-                },
-                rate: target_detail.into(),
-                selected: network::discovery::scan_interface_enabled(
-                    &scan_selection,
-                    &interface.name,
-                ),
-            }
-        })
-        .collect::<Vec<_>>();
-    set_model(
-        app,
-        "lan_discovery_interface_rows",
-        lan_discovery_interface_rows,
-        AppWindow::set_lan_discovery_interface_rows,
-    );
-    let mut security_match_rows = Vec::new();
-    state.security_match_keys.clear();
-    for conn in &source_conns {
-        let indicator_text;
-        let source_text;
-        if let Some(indicator) = blacklist_matcher.match_entry(conn) {
-            indicator_text = format!("{} {}", indicator.kind, indicator.value);
-            source_text = indicator.source;
-        } else if matches!(conn.service_category.as_str(), "trojan" | "worm") {
-            indicator_text = format!("known {} service port", conn.service_category);
-            source_text = "built-in service database".to_string();
-        } else {
-            continue;
-        }
-        state.security_match_keys.push(conn.key.clone());
-        security_match_rows.push(SecurityMatchRow {
-            key: conn.key.clone().into(),
-            app: conn.app.clone().into(),
-            endpoint: conn.endpoint_label().into(),
-            indicator: indicator_text.into(),
-            source: source_text.into(),
-            service: conn.service.clone().into(),
-        });
-        if security_match_rows.len() >= 200 {
-            break;
-        }
-    }
-    let live_matches = security_match_rows.len();
-    set_model(
-        app,
-        "security_match_rows",
-        security_match_rows,
-        AppWindow::set_security_match_rows,
-    );
-    app.set_security_indicators_loading(state.blacklist_loading);
-    if state.blacklist_loading {
-        app.set_security_indicator_count("loading".into());
-        app.set_security_match_count("loading".into());
-        app.set_security_source_count("loading".into());
-    } else {
-        let indicator_total = blacklist_feed_stats
-            .iter()
-            .map(|(_source, total, _enabled, _matches, _last_used)| *total)
-            .sum::<usize>();
-        app.set_security_indicator_count(indicator_total.to_string().into());
-        app.set_security_match_count(live_matches.to_string().into());
-        app.set_security_source_count(blacklist_feed_stats.len().to_string().into());
-    }
-    app.set_geo_country_status(if state.geo.country_available() {
-        "Ready".into()
-    } else {
-        "Missing".into()
-    });
-    app.set_geo_asn_status(if state.geo.asn_available() {
-        "Ready".into()
-    } else {
-        "Missing".into()
-    });
-    let public_connections = source_conns
-        .iter()
-        .filter(|conn| !conn.is_local && !conn.remote_ip.is_empty())
-        .collect::<Vec<_>>();
-    let enriched_connections = public_connections
-        .iter()
-        .filter(|conn| {
-            let geo = state.geo.lookup(&conn.remote_ip);
-            !geo.country_code.is_empty() || !geo.asn_org.is_empty()
-        })
-        .count();
-    let coverage = if public_connections.is_empty() {
-        0
-    } else {
-        enriched_connections * 100 / public_connections.len()
-    };
-    app.set_geo_coverage(format!("{coverage}%").into());
-    update_intelligence_map(app, state, db, &public_connections, &blacklist_matcher);
-    let (traffic_count, connection_count) = db.history_counts();
-    app.set_history_sample_count(traffic_count.to_string().into());
-    app.set_history_connection_count(connection_count.to_string().into());
-    app.set_history_size_text(database_size_text().into());
-    if app.get_current_tab() == SETTINGS_TAB_ID
-        && app.get_settings_category() == SETTINGS_DATA_STORAGE_CATEGORY
-    {
-        refresh_catalog_coverage(&state.catalog_coverage, app.as_weak());
-    }
-    let (catalog_missing, catalog_seen) =
-        catalog_coverage_summary(&state.catalog_coverage).unwrap_or((0, 0));
-    app.set_catalog_coverage_text(
-        format!("{catalog_missing} of {catalog_seen} apps seen have no catalog information").into(),
-    );
-    let icon_coverage = state.icon_cache.coverage();
-    app.set_icon_coverage_value(
-        format!(
-            "{} platform · {} bundled",
-            icon_coverage.platform, icon_coverage.bundled
-        )
-        .into(),
-    );
-    let fallback_entries = if icon_coverage.fallback_entries.is_empty() {
-        "none".to_string()
-    } else {
-        let shown = icon_coverage
-            .fallback_entries
-            .iter()
-            .take(4)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        if icon_coverage.fallback_entries.len() > 4 {
-            format!(
-                "{shown}, +{} more",
-                icon_coverage.fallback_entries.len() - 4
-            )
-        } else {
-            shown
-        }
-    };
-    app.set_icon_coverage_text(
-        format!(
-            "{} letter fallback · {} pending. Fallback entries: {}.",
-            icon_coverage.letter_fallback, icon_coverage.pending, fallback_entries
-        )
-        .into(),
-    );
-
-    let mut event_rows = state
-        .connection_log
-        .iter()
-        .map(|(ts, text)| EventRow {
-            time: format_ts(*ts).into(),
-            kind: "connection".into(),
-            text: text.clone().into(),
-        })
-        .collect::<Vec<_>>();
-    event_rows.extend(db.events(300).into_iter().map(|event| EventRow {
-        time: format_ts(event.ts).into(),
-        kind: event.kind.into(),
-        text: event.text.into(),
-    }));
-    event_rows.sort_by(|a, b| b.time.cmp(&a.time));
-    event_rows.truncate(350);
-    let panel_event_rows = event_rows.iter().take(3).cloned().collect::<Vec<_>>();
-    set_model(app, "event_rows", event_rows, AppWindow::set_event_rows);
-
-    let chart_range_index = db
-        .get_setting("chart_range_index", "0")
-        .parse::<i32>()
-        .unwrap_or(0)
-        .clamp(0, 3);
-    let chart_history = if chart_range_index > 0 {
-        Cow::Owned(longterm_chart_history(db, chart_range_index))
-    } else {
-        chart_visible_history(state)
-    };
-    let max_rate = chart_history
-        .iter()
-        .map(|sample| sample.rx.max(sample.tx))
-        .fold(1.0_f64, f64::max);
-    app.set_chart_max_text(fmt_rate(max_rate).into());
-    app.set_chart_mid_text(fmt_rate(max_rate / 2.0).into());
-    let (rx_total, tx_total) = traffic_volume_totals(&chart_history);
-    app.set_chart_totals_text(
-        format!(
-            "total ↓ {}  ↑ {}",
-            fmt_volume(rx_total),
-            fmt_volume(tx_total)
-        )
-        .into(),
-    );
-    app.set_zoom_active(state.zoom_range.is_some());
-    if let Some((start, end)) = state.zoom_range {
-        app.set_zoom_text(format!(
-            "Time filter active: {} – {}. Showing capture-minute activity where packet capture is available, otherwise socket-lifetime observations.",
-            format_instant_clock(start),
-            format_instant_clock(end)
-        ).into());
-    } else {
-        app.set_zoom_text("".into());
-    }
-    app.set_chart_range_index(chart_range_index);
-    app.set_stats_scope_text(if chart_range_index > 0 {
-        format!("Long-term hourly averages · {} — connection statistics still reflect the live snapshot", match chart_range_index { 1 => "last 24 hours", 2 => "last 7 days", _ => "last 30 days" }).into()
-    } else if state.zoom_range.is_some() {
-        "Statistics are filtered to the selected chart period".into()
-    } else {
-        "Statistics reflect the current socket snapshot; zoom the chart for a historical period".into()
-    });
-    if chart_range_index > 0 {
-        if let (Some(first), Some(last)) = (chart_history.front(), chart_history.back()) {
-            if last.at > first.at {
-                let span = last.at.duration_since(first.at);
-                app.set_chart_time_left(format_instant_clock(first.at).into());
-                app.set_chart_time_mid(format_instant_clock(first.at + span / 2).into());
-                app.set_chart_time_right(format_instant_clock(last.at).into());
-            }
-        } else {
-            app.set_chart_time_left("".into());
-            app.set_chart_time_mid("no long-term data yet".into());
-            app.set_chart_time_right("".into());
-        }
-    } else {
-        update_time_axis(app, state);
-    }
-
-    let chart = render_chart(&chart_history, app.get_dark_theme());
-    app.set_chart_image(chart.clone());
-    panel.set_chart_image(chart);
-    {
-        let (hours, rx_bytes, tx_bytes, oldest) = db.traffic_hourly_summary();
-        app.set_history_hourly_count(hours.to_string().into());
-        app.set_longterm_stats_text(if hours == 0 {
-            "Long-term hourly statistics start accumulating after samples are recorded.".into()
-        } else {
-            format!(
-                "{} hourly buckets since {} · estimated ↓ {} ↑ {} · retained for about 400 days independent of raw-history retention",
-                hours,
-                format_ts(oldest),
-                fmt_volume(rx_bytes),
-                fmt_volume(tx_bytes)
-            ).into()
-        });
-    }
-    {
-        let flow = state
-            .flow_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (stored_records, stored_bytes, stored_packets) = db.flow_summary();
-        app.set_flow_status_text(flow.status.clone().into());
-        app.set_flow_stats_text(format!(
-            "{} datagrams · {} decoded records · {} stored router flows · {} bytes · {} packets",
-            flow.datagrams,
-            flow.records,
-            stored_records,
-            fmt_volume(stored_bytes as f64),
-            stored_packets
-        ).into());
-        app.set_flow_recent_text(
-            flow.recent
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into(),
-        );
-    }
-    {
-        let capture = state
-            .capture_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        app.set_capture_status_text(capture.status.clone().into());
-        let mut capture_stats = format!(
-            "{} packets · {} attributed · {} passive DNS answers · {}",
-            capture.packets,
-            capture.matched_packets,
-            capture.dns_answers,
-            if capture.library_version.is_empty() {
-                "capture library not loaded".to_string()
-            } else {
-                capture.library_version.clone()
-            }
-        );
-        if capture.kernel_stats_available {
-            capture_stats.push_str(&format!(
-                " · pcap {} received / {} dropped / {} interface-dropped",
-                capture.kernel_received, capture.kernel_dropped, capture.kernel_interface_dropped
-            ));
-        }
-        app.set_capture_stats_text(capture_stats.into());
-    }
-    {
-        let discovery = state.lan_discovery.status();
-        app.set_lan_discovery_status_text(discovery.text.clone().into());
-        app.set_lan_discovery_progress_text(
-            if discovery.running {
-                format!(
-                    "running · {}/{} probes · {} in flight · {} targets · caps {} in flight/{} per second",
-                    discovery.probes_done,
-                    discovery.probes_total,
-                    discovery.probes_in_flight,
-                    discovery.targets,
-                    network::discovery::MAX_PROBES_IN_FLIGHT,
-                    network::discovery::MAX_PROBES_PER_SECOND
-                )
-            } else if discovery.last_finished_at > 0 {
-                format!(
-                    "not running · last scan {} · {} targets · {} probes",
-                    format_ts(discovery.last_finished_at),
-                    discovery.targets,
-                    discovery.probes_total
-                )
-            } else {
-                "not running · passive neighbour table and mDNS remain the default".to_string()
-            }
-            .into(),
-        );
-    }
-    let mut status = format!(
-        "{} connections · {} apps · {} destinations",
-        total_connections,
-        count_app_names(&source_conns, &query),
-        destinations.len()
-    );
-    if state.catalog_loading {
-        status.push_str(" · offline catalog validating");
-    }
-    app.set_status_text(status.as_str().into());
-    panel.set_status_text(status.as_str().into());
-    panel.set_bandwidth_text(app.get_bandwidth_text());
-    panel.set_download_rate_text(
-        app.get_download_text()
-            .trim_start_matches('▼')
-            .trim()
-            .into(),
-    );
-    panel.set_upload_rate_text(app.get_upload_text().trim_start_matches('▲').trim().into());
-    let max_top_count = panel_top_rows
-        .iter()
-        .filter_map(|row| row.count.parse::<f32>().ok())
-        .fold(0.0f32, f32::max);
-    let panel_rows_with_bars = panel_top_rows
-        .iter()
-        .map(|row| {
-            let mut row = row.clone();
-            let count = row.count.parse::<f32>().unwrap_or(0.0);
-            row.ratio = if max_top_count > 0.0 {
-                count / max_top_count
-            } else {
-                0.0
-            };
-            row
-        })
-        .collect::<Vec<_>>();
-    panel.set_top_rows(ModelRc::new(VecModel::from(panel_rows_with_bars)));
-    panel.set_event_rows(ModelRc::new(VecModel::from(panel_event_rows)));
-    panel.set_insight_connections(total_connections.to_string().into());
-    panel.set_insight_threats(live_matches.to_string().into());
-    {
-        let (_, rx_bytes, tx_bytes, _) = db.traffic_hourly_summary();
-        panel.set_insight_volume(
-            format!("↓{} ↑{}", fmt_volume(rx_bytes), fmt_volume(tx_bytes)).into(),
-        );
-    }
-
-    if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
-        update_network_graph_model(app, state);
-    }
-    refresh_scorecard_table(app, state);
-    apply_tray_panel_protection(panel, state);
-    refresh_tray_protection_state();
-    tray.update(&state.history);
-}
-
-fn simple_row(state: &AppState, kind: &str, key: &str, name: &str, count: usize) -> SimpleRow {
-    SimpleRow {
-        key: key.into(),
-        name: name.into(),
-        count: count.to_string().into(),
-        detail: "".into(),
-        selected: state
-            .selected_overview
-            .as_ref()
-            .is_some_and(|(k, v)| k == kind && v == key),
-        ratio: 0.0,
-        icon: if matches!(kind, "host" | "country") {
-            icons::globe_icon()
-        } else {
-            icons::letter_tile_icon(name)
-        },
-        flag_x: -1,
-        flag_y: -1,
-    }
-}
-
-fn flag_coordinates(code: &str) -> (i32, i32) {
-    let index = crate::flags::flag_index(code);
-    if index < 0 {
-        (-1, -1)
-    } else {
-        (
-            (index % crate::flags::FLAG_COLS) * 24,
-            (index / crate::flags::FLAG_COLS) * 18,
-        )
-    }
-}
-
-fn traffic_volume_totals(history: &History) -> (f64, f64) {
-    let mut rx = 0.0;
-    let mut tx = 0.0;
-    for pair in history.iter().collect::<Vec<_>>().windows(2) {
-        let dt = pair[1]
-            .at
-            .saturating_duration_since(pair[0].at)
-            .as_secs_f64();
-        rx += (pair[0].rx + pair[1].rx) * 0.5 * dt;
-        tx += (pair[0].tx + pair[1].tx) * 0.5 * dt;
-    }
-    (rx, tx)
-}
-
-fn fmt_volume(bytes: f64) -> String {
-    fmt_rate(bytes).trim_end_matches("/s").trim().to_string()
-}
-
-fn update_time_axis(app: &AppWindow, state: &AppState) {
-    let Some((start, end)) = chart_time_domain(state) else {
-        app.set_chart_time_left("now".into());
-        app.set_chart_time_mid("now".into());
-        app.set_chart_time_right("now".into());
-        return;
-    };
-    let span = end.saturating_duration_since(start);
-    app.set_chart_time_left(format_instant_clock(start).into());
-    app.set_chart_time_mid(format_instant_clock(start + span / 2).into());
-    app.set_chart_time_right(format_instant_clock(end).into());
-}
-
-fn format_instant_clock(instant: std::time::Instant) -> String {
-    let now_instant = std::time::Instant::now();
-    let now_system = std::time::SystemTime::now();
-    let system_time = if instant <= now_instant {
-        now_system
-            .checked_sub(now_instant.duration_since(instant))
-            .unwrap_or(now_system)
-    } else {
-        now_system
-            .checked_add(instant.duration_since(now_instant))
-            .unwrap_or(now_system)
-    };
-    let datetime = time::OffsetDateTime::from(system_time).to_offset(local_offset());
-    datetime.format(FMT_LOCAL_HMS).unwrap_or_default()
-}
-
-fn format_duration(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    if seconds >= 120 {
-        format!("{} min", seconds / 60)
-    } else if seconds >= 60 {
-        "1 min".into()
-    } else {
-        format!("{seconds} s")
-    }
-}
-
-fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
-    clear_catalog_panel_state(app);
-    let (title, subtitle, rows) = match tab {
-        1 => (
-            "Connections help",
-            "Live and time-filtered network activity",
-            vec![
-                detail_section("What you are seeing"),
-                detail_row(
-                    "Rows",
-                    "Applications or groups expand into individual sockets. Red means a blacklist or known malware/worm-port match, yellow a favorite, and green a local/private endpoint. The small corner glyph is an offline category hint resolved at display time from the local catalog/domain/port data; it never uses the daemon, DNS path, or network.",
-                ),
-                detail_row(
-                    "Grouping",
-                    "Use Group in the toolbar to group by application, registrable domain, or country. Country grouping uses the offline GeoIP database.",
-                ),
-                detail_row(
-                    "Time zoom",
-                    "Drag on the Overview chart to select a period. This view then shows sockets observed during that period. Reset zoom from the chart header.",
-                ),
-                detail_row(
-                    "Memory cap",
-                    "At most 2,048 table rows are kept in the live UI model; extreme connection bursts end in an explicit overflow row rather than unbounded UI memory growth. Counts and totals still reflect all visible sockets.",
-                ),
-                detail_row(
-                    "Search tokens",
-                    "Combine plain text with tokens such as app:firefox host:example.com port:443 proto:tcp service:https pid:1234 lan:true. Tokens are ANDed.",
-                ),
-                detail_section("Actions"),
-                detail_row(
-                    "Right-click",
-                    "Open details, expand/collapse a group, or add the app/host to Favorites.",
-                ),
-                detail_row(
-                    "Column widths",
-                    "Drag the thin vertical dividers in the table header to resize columns. Escape closes this panel.",
-                ),
-            ],
-        ),
-        2 => (
-            "Apps help",
-            "Application-oriented activity summary",
-            vec![
-                detail_section("Purpose"),
-                detail_row(
-                    "Applications",
-                    "Rows aggregate sockets by normalized executable or script. Parent/child attribution can appear as 'parent via helper'.",
-                ),
-                detail_row(
-                    "Icons",
-                    "Icons are resolved locally in this order: the installed operating-system/desktop-entry/bundle icon, a bundled catalog brand mark when one exists and brand logos are enabled, a category or process-type glyph, then a colored letter tile. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. Settings → Data & storage can prefer built-in icons for a uniform look or hide third-party brand logos. Runtime icon resolution never uses the network; run `spacenetmon --icon-report` or open Settings → Data & storage for coverage and fallback details. Brand marks remain trademarks of their owners and only identify the software being run.",
-                ),
-                detail_row(
-                    "Memory cap",
-                    "At most 1,024 application-table rows are kept in the live UI model; extreme expansion ends in an explicit overflow row rather than unbounded UI memory growth.",
-                ),
-                detail_section("Actions"),
-                detail_row(
-                    "Right-click",
-                    "Open details, jump to matching connections, or add the application to Favorites.",
-                ),
-                detail_row(
-                    "Column widths",
-                    "Drag the thin vertical dividers in the table header to resize columns. Escape closes this panel.",
-                ),
-            ],
-        ),
-        3 => (
-            "Favorites help",
-            "Things you want to notice quickly",
-            vec![
-                detail_section("Purpose"),
-                detail_row(
-                    "Favorites",
-                    "Favorite applications and hosts are highlighted yellow and generate events when new matching connections appear.",
-                ),
-                detail_row(
-                    "Manage",
-                    "Add favorites from connection/app context menus. Remove them here when no longer needed.",
-                ),
-            ],
-        ),
-        4 => (
-            "Intelligence help",
-            "Offline GeoIP, ASN, and endpoint context",
-            vec![
-                detail_section("Databases"),
-                detail_row(
-                    "DB-IP Lite",
-                    "Country: https://db-ip.com/db/download/ip-to-country-lite
-ASN: https://db-ip.com/db/download/ip-to-asn-lite",
-                ),
-                detail_row(
-                    "MaxMind",
-                    "GeoLite2 country/ASN databases: https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/",
-                ),
-                detail_row(
-                    "Privacy",
-                    "Lookups are offline MMDB reads. Destination addresses are not sent to a remote GeoIP service.",
-                ),
-                detail_section("Interpretation"),
-                detail_row(
-                    "ASN",
-                    "The ASN identifies the network operator, not necessarily the application owner. CDN and cloud addresses often show the provider.",
-                ),
-                detail_row(
-                    "Names",
-                    "Without packet capture, hostnames come from validated reverse DNS. Passive DNS accuracy requires capture mode.",
-                ),
-                detail_section("Local devices"),
-                detail_row(
-                    "Passive inventory",
-                    "Passive LAN device evidence comes from the operating-system neighbour table, local interfaces/routes, and passively received mDNS. Optional consent-gated active discovery can add local ICMP/TCP/SSDP evidence from private directly attached ranges. The embedded IEEE registry can label a unicast MAC vendor offline; locally administered or randomized MACs are shown as private addresses rather than assigned to a vendor. Device-type guesses use local gateway/mDNS/hostname/vendor/open-port evidence, carry confidence and a reason, and are advisory rather than proof of identity. No MAC address, hostname, open-port, or device evidence is sent to a cloud lookup.",
-                ),
-            ],
-        ),
-        5 => (
-            "Security help",
-            "Local threat-indicator matching",
-            vec![
-                detail_section("Recommended feeds"),
-                detail_row(
-                    "Bundled offline starter",
-                    "Phishing.Database active domains (MIT) is imported once even without network access, then refreshed from upstream. Botnet/IP reputation feeds are manual user choices while their terms are unresolved.",
-                ),
-                detail_row(
-                    "Restricted feeds",
-                    "OpenPhish, Feodo Tracker, Phishunt, and derived botnet/phishing aggregates are not used automatically because their upstream terms are not permissive enough for default use. If you add such a feed by URL yourself, you are responsible for reviewing its terms; downloads contain indicator lists only and connection data is never uploaded.",
-                ),
-                detail_row(
-                    "Attribution",
-                    "Bundled-feed licence and attribution notes are in assets/adblock-lists/NOTICES.md. Connection data is never uploaded to feed providers.",
-                ),
-                detail_section("Supported formats"),
-                detail_row(
-                    "Formats",
-                    "One domain per line, hosts-file entries, plain IPv4/IPv6 addresses, CIDR ranges, IP:port pairs, and URLs whose host should be extracted.",
-                ),
-                detail_row(
-                    "Matching",
-                    "All matching is local. Connection data is never uploaded to the feed provider.",
-                ),
-                detail_row(
-                    "Firewall enforcement",
-                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets, macOS pf tables, or bounded Windows WFP filters for local outbound, inbound, and routed/forwarded traffic. High-priority user exceptions apply to host output first; user inbound rules are inbound exceptions; the Routed exceptions field exempts only forwarded traffic from listed `network [| if=<interface>] [| mac=<on-link MAC>]` sources from threat drops and never weakens local enforcement or the forwarding policy. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established local connections on Linux/Windows, and detailed per-indicator blocked-history event rows on Windows/macOS remain explicit limitations; Windows/macOS hit/use-count attribution itself is compile-checked but not runtime-validated. Personal adblock allows are explicit exceptions.",
-                ),
-                detail_row(
-                    "Updates",
-                    "URL lists can be refreshed manually or automatically hourly, daily, or weekly. A successful refresh replaces that source's previous entries, and usage count/last-used columns show which indicators actually matched.",
-                ),
-                detail_section("Important"),
-                detail_row(
-                    "Meaning",
-                    "A match is a reason to inspect, not proof that your system is compromised. Review the process, destination, and source before acting.",
-                ),
-            ],
-        ),
-        9 => (
-            "Settings help",
-            "General, network, threat-intelligence, and data preferences",
-            vec![
-                detail_section("General"),
-                detail_row(
-                    "Alerts",
-                    "Choose which security, adblock, firewall and protection event categories create local notifications. Repeated notifications are grouped by event and silenced for five minutes; alert text never includes full URLs, and Hide names replaces application, host and endpoint details with generic text. Sound alerts can be tested without sending data anywhere.",
-                ),
-                detail_row(
-                    "Attribution",
-                    "Process aliases, runtime script rules, and helper-process rules control how executable names are grouped and displayed.",
-                ),
-                detail_section("Network"),
-                detail_row(
-                    "Interfaces",
-                    "Select any combination of network adapters. Interface selection affects both bandwidth history and optional packet capture.",
-                ),
-                detail_row(
-                    "Packet capture",
-                    "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal. Packet waiting uses operating-system capture events where libpcap/Npcap supports them and otherwise an explicit bounded-timeout fallback. Receive/drop counters are libpcap-reported values; interface-drop counters can be zero on platforms that do not expose them.",
-                ),
-                detail_row(
-                    "LAN device discovery",
-                    "Passive neighbour-table and mDNS discovery is the default. Active discovery is off until you accept the first-use consent warning, never targets public ranges, is limited to directly attached private /24-equivalent ranges, and can be controlled per interface with Scan now and Stop. ICMP evidence is IPv4-only and depends on OS support; TCP and SSDP evidence remain local. Offline-device retention, export, and clear controls are in the same panel.",
-                ),
-                detail_row(
-                    "Flow collector",
-                    "The optional UDP listener accepts NetFlow v5/v9 or IPFIX records from routers on the configured local port.",
-                ),
-                detail_section("Threat intelligence"),
-                detail_row(
-                    "GeoIP and ASN",
-                    "Download or import offline MMDB databases here. Enrichment is performed locally and endpoint addresses are never sent to a lookup service.",
-                ),
-                detail_row(
-                    "Feeds",
-                    "Default redistributable feeds are seeded offline once. The first upstream refresh follows the configured automatic-update schedule rather than running concurrently with that seed; manual refresh remains available. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
-                ),
-                detail_section("Data and storage"),
-                detail_row(
-                    "Retention",
-                    "Choose how long traffic-rate samples and connection lifetimes remain available. Older rows are pruned automatically.",
-                ),
-                detail_row(
-                    "Backup",
-                    "JSON export/import preserves history. User-catalog export/import contains only notes, overrides, custom descriptions, and local cached text.",
-                ),
-                detail_row(
-                    "Catalog",
-                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution. The catalog coverage line counts observed applications with no catalog information; Export list writes that local tab-separated report where you choose, without executable paths, and never uploads it. `spacenetmon --catalog-report` prints the same report, with optional home-redacted paths when `--include-paths` is added. For uncatalogued applications only, local desktop-entry, Info.plist, or Windows version-resource text may fill the report's metadata_name/metadata_publisher columns and the details/prompt fallback section. That text is sanitized offline informational metadata, never a trust or enforcement decision; catalog entries and your edits always take precedence.",
-                ),
-                detail_row(
-                    "Icon coverage",
-                    "The Icon coverage metric counts current platform, bundled, letter-fallback, and pending entries in the bounded icon cache and names a bounded sample of applications that have used letter fallback. `spacenetmon --icon-report` prints the same coverage plus pack size/counts without starting the GUI. Icons come from local platform files or the embedded offline pack; no network access is used at runtime. The adjacent icon settings are stored locally: Prefer built-in icons tries bundled catalog/category artwork first for a uniform look, while turning Show brand logos off skips third-party brand marks and uses glyphs only. Either change clears the decoded-icon cache and refreshes rows immediately.",
-                ),
-                detail_row(
-                    "Clear history",
-                    "Deletes retained traffic and connection history. Settings, favorites, services, threat indicators, and user-catalog data are not removed.",
-                ),
-            ],
-        ),
-        6 => (
-            "Adblock help",
-            "Local DNS filtering, encrypted DNS, and query inspection",
-            vec![
-                detail_section("How filtering works"),
-                detail_row(
-                    "Local resolver",
-                    "The privileged spacenetmond service compiles enabled lists and answers DNS locally. Filtering decisions stay on this machine; list downloads contain only blocklist data, never your query log.",
-                ),
-                detail_row(
-                    "Test domain",
-                    "Use the test field to check whether a domain is blocked, allowed by a personal exception, or passed through. The result names the matching list or pattern when known.",
-                ),
-                detail_row(
-                    "Query log",
-                    "Rows show the queried name plus its offline catalog name/category when known (\"Known as\") and the asking application (\"Asked by\"): catalog display name when the local catalog knows the process, otherwise the raw process name. The small row glyph is the offline category glyph for the domain. Client attribution is best-effort — on Linux the daemon maps the client's loopback socket to a process; other platforms record the loopback address only. Names come only from the bundled offline catalog and your local user database; no catalog lookup uses the network or the DNS path.",
-                ),
-                detail_row(
-                    "Pause",
-                    "Pausing is temporary and visible. Personal allow entries take precedence over block entries; exact matches win before broader parent-domain matches.",
-                ),
-                detail_section("Lists"),
-                detail_row(
-                    "Bundled defaults",
-                    "StevenBlack unified hosts and Phishing.Database ship as small compressed starter snapshots for offline first use, then refresh from upstream. Their licence texts are in assets/adblock-lists/NOTICES.md.",
-                ),
-                detail_row(
-                    "Community catalog",
-                    "Suggested lists are grouped by purpose and are downloaded directly from their upstream only after you choose Add. Review the licence/terms shown in each row.",
-                ),
-                detail_row(
-                    "Personal lists",
-                    "The personal block and allow lists accept one domain or wildcard-style suffix per line. Import replaces only that personal list; it does not remove URL-installed lists.",
-                ),
-                detail_section("Encrypted DNS"),
-                detail_row(
-                    "Providers",
-                    "Cloudflare and Quad9 presets use verified DNS-over-TLS or DNS-over-HTTPS. The chosen provider can see the lookups sent to it; custom primary and secondary resolvers are supported.",
-                ),
-                detail_row(
-                    "Fallback",
-                    "There is no silent plaintext fallback. Plain fallback is a separate explicit setting; local/corporate exceptions can use the network resolver without counting as fallback.",
-                ),
-                detail_row(
-                    "Manual test",
-                    "Test sends a bounded example.com probe through the daemon's configured resolver path. The persistent result line reports success, failure, latency, explicit plaintext fallback, or an honest skip during captive-portal mode or for a configured exception.",
-                ),
-                detail_row(
-                    "Captive portal",
-                    "The captive-portal action temporarily uses network DNS for five minutes so a sign-in page can load, then encrypted operation resumes.",
-                ),
-                detail_section("Limits"),
-                detail_row(
-                    "DNS-only filtering",
-                    "DNS blocking cannot remove advertisements served from the same domain as wanted content. Applications using their own encrypted DNS can bypass it unless the optional DNS-bypass protection (Resolver options in this tab or Firewall → Encrypted DNS) is enabled; that Linux-only firewall feature refuses external DNS on ports 53/853 and well-known public DoH endpoints while the local resolver owns system DNS.",
-                ),
-            ],
-        ),
-        7 => (
-            "Firewall help",
-            "Overview, outbound rules, inbound services, and generated system ruleset",
-            vec![
-                detail_section("Internal sections"),
-                detail_row(
-                    "Overview",
-                    "Shows daemon and backend state and contains the enforcement switch, Refresh and confirmed Disable-all actions, inbound policy, outbound mode, prompt timeout, daemon-down fail-open behavior, remote-access acknowledgement, and timed Apply/Revert buttons when a rollback is pending.",
-                ),
-                detail_row(
-                    "Rules",
-                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, catalog-service expansion, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
-                ),
-                detail_row(
-                    "Inbound",
-                    "Controls intentional service exposure: SSH/HTTP/HTTPS/mDNS/SMB/KDE Connect/ping presets, custom services, explicit anyone-exposure confirmation, and the discovered TCP listeners/UDP endpoints that can be converted into LAN-scoped allow entries. Service row glyphs are offline category icons derived at display time from the local port catalog when possible.",
-                ),
-                detail_row(
-                    "Encrypted DNS",
-                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists. The test result remains visible below the status instead of disappearing as a transient notification. The panel also contains the opt-in Linux DNS-bypass protection that refuses remote DNS on ports 53/853 and bounded well-known public DoH endpoints while the daemon resolver owns system DNS. DNS-over-QUIC is not implemented yet.",
-                ),
-                detail_row(
-                    "Forwarding",
-                    "Router-style forwarding is separate from normal outbound protection and off by default. Zones group router interfaces for kernel packet/byte counters and bounded recent per-device talker visibility. The optional LAN DNS service (off by default) answers DNS only on the exact configured interface address and only for configured client subnets. It shares adblock filtering while adblock is on, threat-domain blocking only while firewall enforcement is on, and the encrypted-DNS exception/captive-portal pipeline; clients using their own encrypted DNS are not covered. It never falls back to a broader listener, does not redirect port 53, and does not punch a hole through a restrictive inbound policy. Newly seen forwarded-device observations can raise the optional New LAN device notification; IP/MAC addresses are spoofable network identifiers, never proof of physical device identity.",
-                ),
-                detail_row(
-                    "TLS inspection and LAN proxy",
-                    "TLS inspection uses a local CA and is scoped to configured domains/applications. The optional LAN explicit CONNECT proxy is not transparent interception: clients must explicitly configure one displayed interface-address endpoint. It is off by default, requires its exposure acknowledgement, binds only exact private interface addresses, accepts only configured private source IPs/CIDRs before CONNECT, and remote clients never match local application scopes. Linux adds exact-endpoint nftables input drops for non-ACL sources as defense in depth; Windows/macOS currently rely on the exact bind plus daemon ACL. Copy endpoints for client setup; install the exported CA on a client only when inspected rather than passed-through/failed TLS is wanted. The separate UDP/443 fallback option makes configured LAN proxy sources fall back from QUIC to TCP through Linux nftables forward rules only; Windows/macOS currently store that fallback unenforced.",
-                ),
-                detail_row(
-                    "System ruleset",
-                    "Shows the read-only generated project-owned kernel objects and provides Copy for audit. Counters and live kernel state may differ from this template.",
-                ),
-                detail_section("Backend and isolation"),
-                detail_row(
-                    "Daemon required",
-                    "Firewall changes are applied by the privileged spacenetmond service. Install it from the protection-service prompt; the GUI itself does not modify kernel firewall state.",
-                ),
-                detail_row(
-                    "Linux nftables",
-                    "Linux uses only the project-owned table inet spacenetmon. SpaceNetMon never runs flush ruleset and does not edit ufw, firewalld, Docker, or other tables. A block in one of those external tables can still make traffic fail.",
-                ),
-                detail_section("Inbound control"),
-                detail_row(
-                    "Input policy",
-                    "The policy selector is in Overview. Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, DHCP client traffic, required IPv6 ICMP, and verified resolver upstreams remain allowed as protected essentials.",
-                ),
-                detail_row(
-                    "Service scope",
-                    "Presets and quick listener rules are LAN-scoped by default and cover IPv4 plus IPv6. Keep LAN selected unless wider exposure is intentional; Anyone requires its explicit confirmation box.",
-                ),
-                detail_row(
-                    "Listening endpoints",
-                    "TCP rows in Inbound are exact listeners. UDP rows are open local endpoints because UDP has no kernel LISTEN state. Allow inbound creates a LAN-scoped service rule.",
-                ),
-                detail_section("Outbound rules and prompts"),
-                detail_row(
-                    "Outbound mode",
-                    "The mode selector is in Overview. Silent allow permits unmatched outbound traffic, Silent deny blocks it, and Ask holds new outbound TCP/UDP connections in NFQUEUE until a prompt decision or timeout.",
-                ),
-                detail_row(
-                    "Ask-mode offer review",
-                    "Selecting Ask opens a bounded review of recent outbound destinations. Offers are never preselected or allowed automatically; ticked entries create exact IP/port/protocol allows before the mode change. Application scope is used only after live process identity is revalidated, otherwise the offer is explicitly destination-only. Cancel leaves the previous mode unchanged and starts no safe-apply change.",
-                ),
-                detail_row(
-                    "Timeout and queue",
-                    "Prompt timeout is configurable from 15 seconds to 5 minutes in Overview. Pending packets and prompts are bounded; overflow uses the safe fallback action and is recorded in Events.",
-                ),
-                detail_row(
-                    "Decision explanations",
-                    "The prompt detail, connection Decided by row, Firewall Why expansion, Events text, and notifications use the same decision taxonomy. Recorded decisions name the exact rule/group, synchronized list, mode default, input policy, fallback, or protected Essentials accept when that evidence exists. Configuration is never guessed as proof; when kernel or resolver evidence is missing, the text explicitly says unknown/unavailable. Ordinary successful allows often have no exact per-connection kernel evidence.",
-                ),
-                detail_row(
-                    "Full-screen / do-not-disturb",
-                    "When the desktop reports full-screen or do-not-disturb, the prompt window stays hidden, the connection remains queued, and the tray icon gains a red badge plus a waiting-decision tooltip/notification. Detection is desktop-dependent best effort; unsupported platforms fall back to the normal prompt.",
-                ),
-                detail_section("Safe apply"),
-                detail_row(
-                    "Thirty-second rollback",
-                    "Restrictive manual firewall rule, policy, inbound-service, and forwarding changes are first applied with a daemon-owned rollback timer. Use Confirm apply in Overview while the countdown is visible; otherwise the previous configuration returns even if the GUI closes. Opt-in synchronized threat-list revisions are derived policy and do not create a new rollback countdown for every feed refresh.",
-                ),
-                detail_row(
-                    "Remote access",
-                    "The app looks for active SSH, RDP, and VNC sessions before restrictive inbound changes. Tick the acknowledgement in Overview only after confirming an alternative management path.",
-                ),
-                detail_row(
-                    "Forwarded device rules",
-                    "Device rules can allow, block, or reject traffic from, to, or in both directions for another LAN client. Linux can use MAC or IP identity and follows DHCP/neighbor-address changes for MAC destination rules through dynamic nftables sets. MAC identity is still spoofable network-layer evidence, not physical-device proof; randomized or shared-MAC warnings must not be ignored. macOS supports IP-based device rules but not routed MAC matching. Windows supports IP plus interface scopes only; forwarded rules cannot use MACs, ports, or true reject semantics because the WFP forwarding layers do not expose those controls. Unsupported forms are refused rather than broadened.",
-                ),
-                detail_section("Not finished yet"),
-                detail_row(
-                    "Phase boundary",
-                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, numeric threat-indicator outbound blocks, and opt-in DNS-bypass rejects on ports 53/853 are implemented with backend-specific granularity; on macOS pf label hit counters, Once rules, table-based threat enforcement, and per-entry threat-hit attribution are compile-checked but not runtime-validated. Windows classification-drop threat-hit attribution is also compile-checked but not runtime-validated, while Windows rule hit counters, lifetime backends, and DNS-bypass enforcement remain unsupported. Transparent forwarded-device TLS inspection is Linux-only: Windows forwarding-path transparent redirection needs a kernel callout driver that SpaceNetMon does not install, and macOS pf cannot preserve MAC pins or provide a public bounded original-destination lookup for redirected routed TCP. The cross-platform alternative is explicit LAN CONNECT proxy configuration, not transparent interception. Complete per-application kernel enforcement and hostname correlation for clients still bypassing the daemon resolver (VPN/relay tunnels, unenforced platforms) or using pass-through TLS and direct-IP traffic remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
-                ),
-            ],
-        ),
-        11 => (
-            "Network graph help",
-            "Local device topology and traffic overlay",
-            vec![
-                detail_section("What you are seeing"),
-                detail_row(
-                    "Nodes",
-                    "This computer, discovered local devices, gateways, and optionally one logical Internet placeholder. IP is above the device icon and the best local name is below it. Offline nodes are dimmed, use a sharper card shape, and carry an explicit offline text badge rather than relying on color alone.",
-                ),
-                detail_row(
-                    "Logical lines",
-                    "Plain lines group devices behind the observed default gateway or, when no gateway is visible, behind this computer. They are logical visibility links, not physical wiring. The optional thicker overlay lines are current traffic from this computer to devices; thickness uses exact captured bytes when measured and otherwise bounded connection-count evidence.",
-                ),
-                detail_section("Layout and interaction"),
-                detail_row(
-                    "Worker layout",
-                    "Automatic placement is deterministic and computed on a worker thread. Drag nodes to pin positions locally; Auto layout clears pins and Fit frames the current graph. Pan with the canvas background, zoom with the −/+ buttons, and at most 500 nodes are shown.",
-                ),
-                detail_row(
-                    "Node details",
-                    "Click a device for addresses, vendor, host/mDNS evidence, type confidence and actions to rename, override type, copy IP/MAC, show matching connections, open the forwarded-device rule editor with device/interface/direction prefilled when forwarding is enabled, or forget the local record. When forwarding is off the rule actions remain visible but disabled next to a direct hint.",
-                ),
-                detail_section("Honest limits"),
-                detail_row(
-                    "Visibility",
-                    "Only networks directly attached to and visible from this computer are represented. SpaceNetMon cannot infer physical wiring, switches, access-point topology, upstream router topology, or devices on other subnets. Type labels are evidence-based guesses, not proof of identity; MAC addresses can be randomized or spoofed.",
-                ),
-                detail_row(
-                    "Resource use",
-                    "Automatic row data refreshes are collector-driven at most once per second while the tab is visible. There is no continuous animation and hidden tabs do not run graph layout/update timers. Interactive drags update the existing Slint elements directly and persist positions only when released.",
-                ),
-                detail_row(
-                    "Device notifications",
-                    "New-device notifications are optional and off by default. When enabled, the first inventory observed while it is on establishes a baseline; later first sightings create a local Events row. Passive graph and Linux forwarded-path observations share one cooldown-deduplicated notification, so one device does not produce duplicate noise.",
-                ),
-                detail_row(
-                    "Privacy and retention",
-                    "Vendor lookup, icons, type inference, positions, labels, and scan evidence are local-only; no cloud lookup or network access is used for device identity or icons. Offline devices are removed after the configured retention period, with local JSON export and clear controls. Clearing application data removes these retained rows.",
-                ),
-            ],
-        ),
-        10 => (
-            "Scorecard help",
-            "Local advisory scoring for application-destination activity",
-            detail_rows_from_score(scorecard::scorecard_help_rows()),
-        ),
-        8 => (
-            "Events help",
-            "Persistent audit and alert log",
-            vec![
-                detail_section("What appears here"),
-                detail_row(
-                    "Events",
-                    "Firewall/adblock decisions with exact available evidence, blacklist matches, favorite activity, known malware/worm-port hits, intelligence imports, GeoIP updates, and application lifecycle messages.",
-                ),
-                detail_row(
-                    "Empty log",
-                    "An empty Events tab can be normal on a clean first run before any alert or import has happened.",
-                ),
-            ],
-        ),
-        _ => (
-            "Overview help",
-            "System traffic and top activity",
-            vec![
-                detail_section("Chart"),
-                detail_row(
-                    "Series",
-                    "Blue is download and green is upload. Drag horizontally across the chart to zoom into a time range; very small selections are expanded to the sampling resolution. Use Reset zoom to return.",
-                ),
-                detail_row(
-                    "Time filter",
-                    "Zooming filters application, destination, service, and connection summaries to sockets observed in the selected period. Exact per-connection bytes require capture mode.",
-                ),
-                detail_section("Top lists"),
-                detail_row(
-                    "Interaction",
-                    "Click a row to select it. Right-click to jump to the Connections or Apps view with a matching filter.",
-                ),
-            ],
-        ),
-    };
-    app.set_details_title(title.into());
-    app.set_details_subtitle(subtitle.into());
-    app.set_details_stat_left_label("Help".into());
-    app.set_details_stat_left_value("Contextual".into());
-    app.set_details_stat_right_label("Privacy".into());
-    app.set_details_stat_right_value("Local-first".into());
-    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
-    app.set_details_icon(icon);
-    app.set_details_visible(true);
-}
-
 #[derive(Clone, Default)]
 struct ConnectionObservation {
     first_seen: String,
     last_seen: String,
     active_minutes: usize,
     measurement: String,
-}
-
-fn format_unix_time(ts: i64) -> String {
-    if ts <= 0 {
-        return "—".into();
-    }
-    let offset = local_offset();
-    time::OffsetDateTime::from_unix_timestamp(ts)
-        .ok()
-        .and_then(|dt| dt.to_offset(offset).format(FMT_LOCAL_FULL).ok())
-        .unwrap_or_else(|| "—".into())
-}
-
-fn connection_observation(state: &AppState, conn: &Connection) -> ConnectionObservation {
-    let (first_seen, last_seen) = state
-        .activity
-        .peek(&conn.key)
-        .map(|activity| {
-            (
-                format_unix_time(instant_to_unix(activity.first_seen)),
-                format_unix_time(instant_to_unix(activity.last_seen)),
-            )
-        })
-        .unwrap_or_else(|| ("—".into(), "—".into()));
-    let capture = state
-        .capture_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let exact = capture.conn_bytes.contains_key(&conn.key);
-    let active_minutes = capture
-        .conn_minute_activity
-        .peek(&conn.key)
-        .map(|minutes| minutes.len())
-        .unwrap_or(0);
-    let measurement = if exact {
-        "exact packet capture".to_string()
-    } else if capture.status.starts_with("Capture disabled")
-        || capture.status.starts_with("Capture unavailable")
-        || capture.status.starts_with("Capture permission")
-    {
-        format!("socket table only — {}", capture.status)
-    } else {
-        "packet capture active; no packets attributed to this socket yet".to_string()
-    };
-    ConnectionObservation {
-        first_seen,
-        last_seen,
-        active_minutes,
-        measurement,
-    }
-}
-
-fn lookup_connection_capture_bytes(state: &AppState, key: &str) -> crate::capture::ByteCounts {
-    state
-        .capture_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .conn_bytes
-        .peek(key)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch> {
-    let normalized = crate::identify::normalize_domain(host);
-    if normalized.is_empty() || normalized == "-" {
-        return None;
-    }
-    if let Some(cached) = state.domain_catalog_cache.get_cloned(&normalized) {
-        return cached;
-    }
-    let found = state.catalog.lookup_domain(&normalized);
-    // Catalog lookups are negative-cache heavy because most destinations are
-    // unknown. Incremental LRU eviction keeps hot names resident without the
-    // periodic hit-loss caused by clearing the whole cache.
-    state.domain_catalog_cache.insert(normalized, found.clone());
-    found
-}
-
-fn connection_category_icon(state: &mut AppState, conn: &Connection) -> slint::Image {
-    let mut catalog_match = if conn.remote_host.is_empty() || conn.remote_host == "-" {
-        None
-    } else {
-        cached_domain_lookup(state, &conn.remote_host)
-    };
-    let mut category = catalog_match
-        .as_ref()
-        .map(|found| found.category.clone())
-        .filter(|category| !category.trim().is_empty());
-    if category.is_none() && conn.remote_port != 0 {
-        catalog_match = lookup_port_catalog_match(state, conn.remote_port, &conn.proto);
-        category = catalog_match
-            .as_ref()
-            .map(|found| found.category.clone())
-            .filter(|category| !category.trim().is_empty());
-    }
-    if category.is_none() && !conn.service_category.trim().is_empty() {
-        category = Some(conn.service_category.clone());
-    }
-    let category = category.unwrap_or_else(|| {
-        if conn.is_local {
-            "local".into()
-        } else if !conn.remote_host.is_empty() && conn.remote_host != "-" {
-            "domain".into()
-        } else if !conn.service.trim().is_empty() {
-            "service".into()
-        } else {
-            "unknown".into()
-        }
-    });
-    if let Some(found) = catalog_match
-        && state.icon_preferences.show_brand_logos
-        && !found.icon.trim().is_empty()
-    {
-        return icons::catalog_or_category_icon(&found.icon, &category, state.icon_preferences);
-    }
-    icons::category_icon(&category)
-}
-
-fn lookup_app_capture_bytes(state: &AppState, app_name: &str) -> crate::capture::ByteCounts {
-    state
-        .capture_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .app_bytes
-        .get(app_name)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn lookup_connection_capture_metadata(state: &AppState, key: &str) -> crate::capture::FlowMetadata {
-    state
-        .capture_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .conn_metadata
-        .peek(key)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn identity_cache_key(full: bool, pid: u32, exe: &str) -> String {
-    format!(
-        "{}:{pid}:{}",
-        if full { "full" } else { "fast" },
-        exe.trim()
-    )
-}
-
-fn cached_identity_fast(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> crate::identify::ItemIdentity {
-    let exe = exe.trim();
-    let key = identity_cache_key(false, pid, exe);
-    if pid == 0 && exe.is_empty() {
-        return crate::identify::collect_identity_fast(pid, app_name, exe);
-    }
-    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&key) {
-        return identity;
-    }
-    let identity = crate::identify::collect_identity_fast(pid, app_name, exe);
-    // Process IDs and executable paths churn on long-running systems. Identity
-    // data is only a lookup accelerator, so incremental LRU eviction keeps it
-    // bounded without dropping every warm process entry at once.
-    state
-        .identity_cache
-        .borrow_mut()
-        .insert(key, identity.clone());
-    identity
-}
-
-fn schedule_full_identity(state: &AppState, pid: u32, app_name: &str, exe: &str) {
-    let exe = exe.trim();
-    if exe.is_empty() {
-        return;
-    }
-    let key = identity_cache_key(true, pid, exe);
-    if state.identity_cache.borrow_mut().get_cloned(&key).is_some() {
-        return;
-    }
-    let tx = IDENTITY_REQUEST_TX
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let Some(tx) = tx else { return };
-    if !state
-        .identity_full_inflight
-        .borrow_mut()
-        .insert(key.clone())
-    {
-        return;
-    }
-    let request = IdentityResolutionRequest {
-        key,
-        pid,
-        app_name: app_name.to_string(),
-        exe: exe.to_string(),
-    };
-    if tx.try_send(request).is_err() {
-        state
-            .identity_full_inflight
-            .borrow_mut()
-            .remove(&identity_cache_key(true, pid, exe));
-    }
-}
-
-fn cached_detail_identity(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> crate::identify::ItemIdentity {
-    let key = identity_cache_key(true, pid, exe);
-    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&key) {
-        return identity;
-    }
-    schedule_full_identity(state, pid, app_name, exe);
-    cached_identity_fast(state, pid, app_name, exe)
-}
-
-fn cached_catalog_identity(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> crate::identify::ItemIdentity {
-    let full_key = identity_cache_key(true, pid, exe.trim());
-    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&full_key) {
-        return identity;
-    }
-    cached_identity_fast(state, pid, app_name, exe)
-}
-
-fn lookup_process_catalog_match(
-    state: &AppState,
-    pid: u32,
-    app_name: &str,
-    exe: &str,
-) -> Option<CatalogMatch> {
-    let identity = cached_catalog_identity(state, pid, app_name, exe);
-    if let Some((entry, confidence)) =
-        crate::catalog::find_user_match_with_confidence(&state.userdb, &identity)
-    {
-        let mut found = crate::catalog::user_entry_as_match(&entry);
-        found.confidence = confidence.into();
-        return Some(found);
-    }
-    let item_key = identity.strongest_key();
-    let key = format!(
-        "{}|exe_path={}|enriched={}",
-        item_key, identity.exe_path, identity.enriched
-    );
-    let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
-    let found = if let Some(cached) = cached {
-        cached
-    } else {
-        let found =
-            crate::catalog::lookup_process_catalog_only(&state.catalog, &identity, app_name, exe);
-        state
-            .process_catalog_cache
-            .borrow_mut()
-            .insert(key.clone(), found.clone());
-        found
-    };
-    let mut found = found?;
-    let overrides = state.userdb.overrides(&item_key);
-    if let Some(value) = overrides.get("display_name") {
-        found.display_name = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("summary") {
-        found.summary = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("description") {
-        found.description = value.clone();
-        found.user_overridden = true;
-    }
-    if let Some(value) = overrides.get("category") {
-        found.category = value.clone();
-        found.user_overridden = true;
-    }
-    Some(found)
-}
-
-fn schedule_metadata_lookup(state: &AppState, exe: &str) {
-    let exe = exe.trim();
-    if exe.is_empty() || !std::path::Path::new(exe).is_absolute() {
-        return;
-    }
-    let now = std::time::Instant::now();
-    {
-        let mut requests = state.metadata_request_states.borrow_mut();
-        if let Some(existing) = requests.get(exe) {
-            let retry_after = if existing.completed {
-                METADATA_COMPLETED_RETRY
-            } else {
-                METADATA_PENDING_RETRY
-            };
-            if existing.requested_at.elapsed() < retry_after {
-                return;
-            }
-        }
-        let submitter = METADATA_SUBMITTER
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        let Some(submitter) = submitter else {
-            return;
-        };
-        match submitter.submit(exe) {
-            app_metadata::MetadataSubmitOutcome::Queued
-            | app_metadata::MetadataSubmitOutcome::Duplicate => {
-                requests.insert(
-                    exe.to_string(),
-                    MetadataUiRequestState {
-                        completed: false,
-                        requested_at: now,
-                    },
-                );
-            }
-            app_metadata::MetadataSubmitOutcome::Full
-            | app_metadata::MetadataSubmitOutcome::InvalidPath => {}
-        }
-    }
-}
-
-fn uncataloged_process_metadata(state: &AppState, exe: &str) -> Option<app_metadata::AppMetadata> {
-    let exe = exe.trim();
-    if exe.is_empty() {
-        return None;
-    }
-    schedule_metadata_lookup(state, exe);
-    app_metadata::cached_metadata_for_path(exe).flatten()
-}
-
-fn firewall_prompt_metadata_line(metadata: &app_metadata::AppMetadata) -> String {
-    let publisher = if metadata.publisher.is_empty() {
-        "publisher unknown"
-    } else {
-        metadata.publisher.as_str()
-    };
-    format!(
-        "Application: not in the offline catalog · from the app itself: {}, {}",
-        metadata.display_name, publisher
-    )
-}
-
-fn firewall_prompt_metadata_fallback(
-    state: &AppState,
-    process_key: &str,
-    exe: &str,
-    process_has_catalog_match: bool,
-) -> Option<String> {
-    let exe = exe.trim();
-    if exe.is_empty()
-        || process_has_catalog_match
-        || !state.userdb.overrides(process_key).is_empty()
-    {
-        return None;
-    }
-    uncataloged_process_metadata(state, exe)
-        .filter(|metadata| !metadata.display_name.is_empty())
-        .map(|metadata| firewall_prompt_metadata_line(&metadata))
-}
-
-fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
-    let key = format!("{port}/{}", protocol.to_lowercase());
-    if let Some(cached) = state.port_catalog_cache.borrow_mut().get_cloned(&key) {
-        return cached;
-    }
-    let found = state.catalog.lookup_port(port, protocol);
-    state
-        .port_catalog_cache
-        .borrow_mut()
-        .insert(key, found.clone());
-    found
-}
-
-fn observed_hosts_for_conn(state: &AppState, selected: &Connection) -> Vec<String> {
-    let mut hosts = state
-        .rows
-        .values()
-        .filter(|conn| conn.pid == selected.pid && conn.app == selected.app)
-        .map(|conn| conn.remote_host.clone())
-        .filter(|host| !host.is_empty() && host != "-")
-        .collect::<Vec<_>>();
-    if hosts.is_empty() && !selected.remote_host.is_empty() && selected.remote_host != "-" {
-        hosts.push(selected.remote_host.clone());
-    }
-    hosts.sort();
-    hosts.dedup();
-    hosts
 }
 
 #[derive(Clone, Default)]
@@ -15553,2218 +9651,11 @@ struct CatalogPresentation {
     platform: String,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn catalog_detail_rows(
-    state: &AppState,
-    app_name: &str,
-    exe: &str,
-    pid: u32,
-    host: &str,
-    seen_hosts: &[String],
-    remote_port: u16,
-    proto: &str,
-) -> CatalogPresentation {
-    let cloud_only = exe.is_empty() && !host.trim().is_empty() && host != "-";
-    let identity = if cloud_only {
-        cached_identity_fast(state, pid, app_name, exe)
-    } else {
-        cached_detail_identity(state, pid, app_name, exe)
-    };
-    let item_key = if cloud_only {
-        format!("domain:{}", crate::identify::normalize_domain(host))
-    } else {
-        identity.strongest_key()
-    };
-    let identifiers = if cloud_only {
-        format!(
-            "domain={}
-{}",
-            crate::identify::normalize_domain(host),
-            identity.identifiers_text()
-        )
-    } else {
-        identity.identifiers_text()
-    };
-    let note = state.userdb.note(&item_key);
-    let overrides = state.userdb.overrides(&item_key);
-    let mut presentation = CatalogPresentation {
-        item_key: item_key.clone(),
-        identifiers,
-        note,
-        has_overrides: !overrides.is_empty(),
-        edit_display_name: overrides.get("display_name").cloned().unwrap_or_default(),
-        edit_category: overrides.get("category").cloned().unwrap_or_default(),
-        edit_summary: overrides.get("summary").cloned().unwrap_or_default(),
-        edit_description: overrides.get("description").cloned().unwrap_or_default(),
-        ..Default::default()
-    };
-    let rows = &mut presentation.rows;
-
-    if state.catalog.status != "ready" {
-        rows.push(detail_section("Catalog status"));
-        rows.push(detail_row(
-            "Offline catalog",
-            &format!("Limited matching ({})", state.catalog.status),
-        ));
-    }
-
-    let user_match = if cloud_only {
-        state
-            .userdb
-            .lookup_identifier("domain", &crate::identify::normalize_domain(host))
-    } else {
-        crate::catalog::find_user_match(&state.userdb, &identity)
-    };
-    let mut matches = Vec::new();
-    let mut user_source = false;
-    if let Some(entry) = user_match {
-        matches.push(crate::catalog::user_entry_as_match(&entry));
-        user_source = true;
-    } else {
-        let bundle_id = crate::catalog::identity_catalog_bundle_id(&identity);
-        if let Some(found) = (!identity.exe_path.is_empty())
-            .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
-            .flatten()
-        {
-            matches.push(found);
-        } else if let Some(found) = bundle_id
-            .as_deref()
-            .and_then(|value| state.catalog.lookup_bundle_id_name_only(value))
-        {
-            matches.push(found);
-        } else if !identity.signing_identity.is_empty()
-            && let Some(found) = state
-                .catalog
-                .lookup_bundle_id_name_only(&identity.signing_identity)
-        {
-            matches.push(found);
-        }
-        if matches.is_empty() {
-            for (kind, value) in &identity.service_identifiers {
-                if kind == "bundle_id" {
-                    continue;
-                }
-                let mut all = state.catalog.lookup_service_identifier_all(kind, value);
-                if let Some(mut first) = all.first().cloned() {
-                    first.alternative_descriptions = all.len().saturating_sub(1);
-                    first.alternative_text = all
-                        .iter()
-                        .skip(1)
-                        .take(5)
-                        .map(|item| {
-                            let text = if item.description.is_empty() {
-                                item.summary.clone()
-                            } else {
-                                item.description.clone()
-                            };
-                            format!("{}: {}", item.source_label, text)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    all.clear();
-                    if !matches
-                        .iter()
-                        .any(|existing: &CatalogMatch| existing.name == first.name)
-                    {
-                        matches.push(first);
-                    }
-                }
-            }
-        }
-        if matches.is_empty()
-            && let Some(found) =
-                state
-                    .catalog
-                    .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref())
-        {
-            matches.push(found);
-        }
-        if matches.is_empty()
-            && !host.trim().is_empty()
-            && host != "-"
-            && let Some(found) = state.catalog.lookup_domain(host)
-        {
-            matches.push(found);
-        }
-    }
-
-    let metadata_fallback = if !cloud_only && matches.is_empty() && overrides.is_empty() {
-        uncataloged_process_metadata(state, exe)
-    } else {
-        None
-    };
-
-    presentation.has_match = !matches.is_empty();
-    if let Some(first) = matches.first() {
-        presentation.kind = first.kind.replace('_', " ");
-        presentation.platform = first.platform.clone();
-    } else {
-        presentation.kind = "process".into();
-        presentation.platform = current_platform().into();
-    }
-    let has_signature_warning = identity.enriched
-        && matches.iter().any(|found| {
-            (((cfg!(windows) && found.publisher == "Microsoft")
-                || (cfg!(target_os = "macos") && found.publisher == "Apple"))
-                && identity.publisher.is_empty())
-                || (!found.publisher.is_empty()
-                    && !identity.publisher.is_empty()
-                    && !identity
-                        .publisher
-                        .to_lowercase()
-                        .contains(&found.publisher.to_lowercase()))
-        });
-    if identity.unexpected_location || has_signature_warning {
-        rows.push(detail_section("Warnings"));
-    }
-    if identity.unexpected_location {
-        rows.push(detail_row(
-            "Unexpected location",
-            "This executable is not in the usual operating-system location",
-        ));
-    }
-    for found in &matches {
-        let vendor_signed_platform = (cfg!(windows) && found.publisher == "Microsoft")
-            || (cfg!(target_os = "macos") && found.publisher == "Apple");
-        if identity.enriched && vendor_signed_platform && identity.publisher.is_empty() {
-            rows.push(detail_row(
-                "Signature warning",
-                "Signature missing, invalid, or unavailable for a vendor system binary",
-            ));
-        } else if identity.enriched
-            && !found.publisher.is_empty()
-            && !identity.publisher.is_empty()
-            && !identity
-                .publisher
-                .to_lowercase()
-                .contains(&found.publisher.to_lowercase())
-        {
-            rows.push(detail_row(
-                "Publisher warning",
-                &format!(
-                    "Catalog expects {}; this item reports {}",
-                    found.publisher, identity.publisher
-                ),
-            ));
-        }
-    }
-
-    if matches.is_empty() {
-        let port_only = remote_port != 0 && state.catalog.lookup_port(remote_port, proto).is_some();
-        if !port_only {
-            rows.push(detail_section("About this item"));
-            rows.push(detail_row("Catalog", "No description in the catalog"));
-        }
-        append_local_system_rows(state, rows, &identity);
-    } else {
-        let multiple_services = matches.len() > 1;
-        for found in &matches {
-            rows.push(detail_section(if multiple_services {
-                "About this service"
-            } else {
-                "About this item"
-            }));
-            append_match_rows(state, rows, found, &overrides, user_source);
-        }
-    }
-
-    if let Some(metadata) = metadata_fallback.as_ref() {
-        append_metadata_detail_rows(rows, metadata);
-    }
-
-    append_network_rows(state, rows, &matches, host, seen_hosts, remote_port, proto);
-
-    if !matches.is_empty() || remote_port != 0 {
-        rows.push(detail_section("Source and licence"));
-        let mut attributions = Vec::new();
-        for found in &matches {
-            if !found.source_label.trim().is_empty() && !attributions.contains(&found.source_label)
-            {
-                attributions.push(found.source_label.clone());
-            }
-        }
-        if attributions.is_empty() {
-            attributions.push("User entry".to_string());
-        }
-        if remote_port != 0
-            && let Some(port) = state.catalog.lookup_port(remote_port, proto)
-            && !attributions.contains(&port.source_label)
-        {
-            attributions.push(format!("Ports: {}", port.source_label));
-        }
-        rows.push(detail_row("Information", &attributions.join("\n")));
-    }
-    presentation
-}
-
-fn append_metadata_detail_rows(rows: &mut Vec<DetailRow>, metadata: &app_metadata::AppMetadata) {
-    rows.push(detail_section("About this app (from the app itself)"));
-    if !metadata.display_name.is_empty() {
-        rows.push(detail_row("Name (not verified)", &metadata.display_name));
-    }
-    if !metadata.publisher.is_empty() {
-        rows.push(detail_row("Publisher (not verified)", &metadata.publisher));
-    }
-    if !metadata.version.is_empty() {
-        rows.push(detail_row("Version (not verified)", &metadata.version));
-    }
-    if !metadata.description.is_empty() {
-        rows.push(detail_row(
-            "Description (not verified)",
-            &metadata.description,
-        ));
-    }
-    if !metadata.copyright.is_empty() {
-        rows.push(detail_row("Copyright (not verified)", &metadata.copyright));
-    }
-    rows.push(detail_row(
-        "Category hint (not verified)",
-        &metadata.category_hint,
-    ));
-    rows.push(detail_row(
-        "Source (not verified)",
-        metadata_origin_label(metadata.origin),
-    ));
-}
-
-fn metadata_origin_label(origin: app_metadata::AppMetadataOrigin) -> &'static str {
-    match origin {
-        app_metadata::AppMetadataOrigin::MacosPlist => "macOS Info.plist",
-        app_metadata::AppMetadataOrigin::WindowsVersionInfo => "Windows version resource",
-        app_metadata::AppMetadataOrigin::LinuxDesktop => "Linux desktop entry",
-    }
-}
-
-fn append_match_rows(
-    state: &AppState,
-    rows: &mut Vec<DetailRow>,
-    found: &CatalogMatch,
-    overrides: &std::collections::HashMap<String, String>,
-    user_source: bool,
-) {
-    if found.confidence == "probable" {
-        rows.push(detail_row("Match confidence", "Matched by file name only"));
-    }
-    let value_for = |field: &str, original: &str| {
-        overrides
-            .get(field)
-            .cloned()
-            .unwrap_or_else(|| original.to_string())
-    };
-    let edited = |field: &str| {
-        if overrides.contains_key(field) {
-            " (edited by you)"
-        } else {
-            ""
-        }
-    };
-    let display_name = value_for(
-        "display_name",
-        if found.display_name.is_empty() {
-            &found.name
-        } else {
-            &found.display_name
-        },
-    );
-    rows.push(detail_row(
-        &format!("Display name{}", edited("display_name")),
-        &display_name,
-    ));
-    rows.push(detail_row("Identifier", &found.name));
-    let summary = value_for("summary", &found.summary);
-    if !summary.trim().is_empty() {
-        rows.push(detail_row(
-            &format!("Summary{}", edited("summary")),
-            &summary,
-        ));
-    }
-    let description = value_for("description", &found.description);
-    if !description.trim().is_empty() && description != summary {
-        rows.push(detail_row(
-            &format!("Description{}", edited("description")),
-            &description,
-        ));
-    }
-    if !found.publisher.is_empty() {
-        rows.push(detail_row("Publisher", &found.publisher));
-    }
-    let category = value_for("category", &found.category);
-    if !category.trim().is_empty() {
-        rows.push(detail_row(
-            &format!("Category{}", edited("category")),
-            &category,
-        ));
-    }
-    if !found.kind.is_empty() {
-        rows.push(detail_row("Item kind", &found.kind.replace('_', " ")));
-    }
-    if !found.os_versions.is_empty() {
-        rows.push(detail_row("Applies to", &found.os_versions));
-    }
-    if !found.default_startup.is_empty() {
-        rows.push(detail_row("Default startup", &found.default_startup));
-    }
-    if !found.recommendation.is_empty() {
-        rows.push(detail_row(
-            "Vendor recommendation",
-            &format!(
-                "{}: {}",
-                found.source_label.split(',').next().unwrap_or("Vendor"),
-                found.recommendation
-            ),
-        ));
-    }
-    if found.alternative_descriptions != 0 {
-        rows.push(detail_row(
-            "Other descriptions",
-            &format!(
-                "{} additional source description(s):\n{}",
-                found.alternative_descriptions, found.alternative_text
-            ),
-        ));
-    }
-    if !found.homepage_url.is_empty() {
-        rows.push(detail_link_row(
-            "Homepage",
-            &found.homepage_url,
-            &found.homepage_url,
-        ));
-    }
-    let hosted_by = state.catalog.related_names(&found.name, "hosted_by");
-    if !hosted_by.is_empty() {
-        rows.push(detail_row("Hosted in / related", &hosted_by.join("\n")));
-    }
-    if !user_source {
-        rows.push(detail_link_row(
-            "Source",
-            &found.source_label,
-            &found.source_url,
-        ));
-        rows.push(detail_row("Licence", &found.licence));
-        if !found.attribution.is_empty() {
-            rows.push(detail_row("Attribution", &found.attribution));
-        }
-    }
-}
-
-fn append_local_system_rows(
-    state: &AppState,
-    rows: &mut Vec<DetailRow>,
-    identity: &crate::identify::ItemIdentity,
-) {
-    if identity.service_identifiers.is_empty() && identity.exe_name.is_empty() {
-        return;
-    }
-    let key = identity.strongest_key();
-    let cached_local = state.userdb.local_cache(&key);
-    let systemd_description = if identity.system_description.is_empty() {
-        cached_local
-            .as_ref()
-            .map(|(value, _)| value.clone())
-            .unwrap_or_default()
-    } else {
-        identity.system_description.clone()
-    };
-    let man_summary = if identity.manual_summary.is_empty() {
-        cached_local
-            .as_ref()
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default()
-    } else {
-        identity.manual_summary.clone()
-    };
-    if identity.enriched
-        && cached_local.is_none()
-        && (!systemd_description.is_empty() || !man_summary.is_empty())
-    {
-        state
-            .userdb
-            .cache_local(&key, &systemd_description, &man_summary);
-    }
-    if systemd_description.is_empty()
-        && man_summary.is_empty()
-        && identity.package_summary.is_empty()
-        && identity.desktop_comment.is_empty()
-        && identity.desktop_name.is_empty()
-        && identity.service_descriptions.is_empty()
-        && identity.service_documentation.is_empty()
-        && identity.service_file.is_empty()
-        && identity.package.is_empty()
-        && identity.signing_identity.is_empty()
-    {
-        return;
-    }
-    rows.push(detail_section("From this system"));
-    if let Some((kind, unit)) = identity.service_identifiers.first() {
-        rows.push(detail_row(
-            if kind == "systemd_unit" {
-                "systemd unit"
-            } else {
-                "Service"
-            },
-            unit,
-        ));
-        if kind == "systemd_unit" {
-            if !identity.service_documentation.is_empty() {
-                rows.push(detail_row("Documentation", &identity.service_documentation));
-            }
-            if !identity.service_file.is_empty() {
-                rows.push(detail_row("Unit file", &identity.service_file));
-            }
-        }
-    }
-    if !identity.desktop_name.is_empty() {
-        rows.push(detail_row("Desktop application", &identity.desktop_name));
-    }
-    if !identity.desktop_comment.is_empty() {
-        rows.push(detail_row(
-            "Application description",
-            &identity.desktop_comment,
-        ));
-    }
-    if !identity.package_summary.is_empty() && identity.package_summary != identity.desktop_comment
-    {
-        rows.push(detail_row("Package description", &identity.package_summary));
-    }
-    if !systemd_description.is_empty() {
-        rows.push(detail_row("Unit description", &systemd_description));
-    }
-    for (service, description) in &identity.service_descriptions {
-        rows.push(detail_row(&format!("{service} description"), description));
-    }
-    if !man_summary.is_empty() {
-        rows.push(detail_row("Manual page", &man_summary));
-    }
-    if !identity.package.is_empty() {
-        rows.push(detail_row("Package", &identity.package));
-    }
-    if !identity.signing_identity.is_empty() {
-        rows.push(detail_row("Signing identity", &identity.signing_identity));
-    }
-}
-
-fn append_network_rows(
-    state: &AppState,
-    rows: &mut Vec<DetailRow>,
-    matches: &[CatalogMatch],
-    host: &str,
-    seen_hosts: &[String],
-    remote_port: u16,
-    proto: &str,
-) {
-    let host_normalized = crate::identify::normalize_domain(host);
-    let mut known_domains = Vec::<String>::new();
-    for found in matches {
-        for domain in state.catalog.domains_for_entry(&found.name) {
-            if !known_domains.contains(&domain) {
-                known_domains.push(domain);
-            }
-        }
-    }
-    if !known_domains.is_empty() || (!host_normalized.is_empty() && host_normalized != "-") {
-        rows.push(detail_section("Network details"));
-    }
-    if !known_domains.is_empty() {
-        let normalized_seen = seen_hosts
-            .iter()
-            .map(|host| crate::identify::normalize_domain(host))
-            .filter(|host| !host.is_empty() && host != "-")
-            .collect::<Vec<_>>();
-        let text = known_domains
-            .iter()
-            .take(12)
-            .map(|domain| {
-                if normalized_seen
-                    .iter()
-                    .any(|seen| seen == domain || seen.ends_with(&format!(".{domain}")))
-                {
-                    format!("{domain} (seen this session)")
-                } else {
-                    domain.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        rows.push(detail_row("Known domains", &text));
-        let mut unknown = Vec::new();
-        for seen in normalized_seen
-            .iter()
-            .filter(|seen| *seen != &host_normalized || host_normalized.is_empty())
-        {
-            if seen.is_empty() || seen == "-" {
-                continue;
-            }
-            let belongs_to_known = known_domains
-                .iter()
-                .any(|domain| seen == domain || seen.ends_with(&format!(".{domain}")));
-            if !belongs_to_known
-                && !unknown
-                    .iter()
-                    .any(|(existing, _): &(String, String)| existing == seen)
-            {
-                let label = if let Some(other) = state.catalog.lookup_domain(seen) {
-                    format!(
-                        "{seen} belongs to {}",
-                        if other.display_name.is_empty() {
-                            other.name
-                        } else {
-                            other.display_name
-                        }
-                    )
-                } else {
-                    seen.clone()
-                };
-                unknown.push((seen.clone(), label));
-            }
-        }
-        if !host_normalized.is_empty() && host_normalized != "-" {
-            let belongs_to_known = known_domains.iter().any(|domain| {
-                host_normalized == *domain || host_normalized.ends_with(&format!(".{domain}"))
-            });
-            if !belongs_to_known
-                && !unknown
-                    .iter()
-                    .any(|(existing, _)| existing == &host_normalized)
-            {
-                let label = if let Some(other) = state.catalog.lookup_domain(&host_normalized) {
-                    format!(
-                        "{host_normalized} belongs to {}",
-                        if other.display_name.is_empty() {
-                            other.name
-                        } else {
-                            other.display_name
-                        }
-                    )
-                } else {
-                    host_normalized.clone()
-                };
-                unknown.push((host_normalized.clone(), label));
-            }
-        }
-        if !unknown.is_empty() {
-            rows.push(detail_row(
-                "Not in catalog entry",
-                &unknown
-                    .into_iter()
-                    .take(8)
-                    .map(|(_, label)| label)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ));
-        }
-    }
-    if remote_port != 0
-        && let Some(port) = state.catalog.lookup_port(remote_port, proto)
-    {
-        rows.push(detail_section("Port information"));
-        rows.push(detail_row(
-            "IANA service",
-            &format!(
-                "{}/{} — {}",
-                remote_port,
-                proto.to_lowercase(),
-                if port.display_name.is_empty() {
-                    port.name.clone()
-                } else {
-                    port.display_name.clone()
-                }
-            ),
-        ));
-        if !port.summary.is_empty() {
-            rows.push(detail_row("Description", &port.summary));
-        }
-        if !port.description.is_empty() && port.description != port.summary {
-            rows.push(detail_row("Details", &port.description));
-        }
-        rows.push(detail_link_row(
-            "Source",
-            &port.source_label,
-            &port.source_url,
-        ));
-    }
-}
-
-fn set_catalog_panel_state(
-    app: &AppWindow,
-    catalog_rows: &CatalogPresentation,
-    context_kind: &str,
-) {
-    app.set_details_item_key(catalog_rows.item_key.clone().into());
-    app.set_details_identifiers(catalog_rows.identifiers.clone().into());
-    app.set_details_note(catalog_rows.note.clone().into());
-    app.set_details_has_match(catalog_rows.has_match);
-    app.set_details_has_overrides(catalog_rows.has_overrides);
-    app.set_details_context_kind(context_kind.into());
-    app.set_details_kind(catalog_rows.kind.clone().into());
-    app.set_details_platform(catalog_rows.platform.clone().into());
-    app.set_details_edit_display_name(catalog_rows.edit_display_name.clone().into());
-    app.set_details_edit_category(catalog_rows.edit_category.clone().into());
-    app.set_details_edit_summary(catalog_rows.edit_summary.clone().into());
-    app.set_details_edit_description(catalog_rows.edit_description.clone().into());
-    app.set_details_custom_display_name("".into());
-    app.set_details_custom_summary("".into());
-    app.set_details_custom_description("".into());
-}
-
-fn clear_catalog_panel_state(app: &AppWindow) {
-    app.set_details_item_key("".into());
-    app.set_details_identifiers("".into());
-    app.set_details_note("".into());
-    app.set_details_has_match(false);
-    app.set_details_has_overrides(false);
-    app.set_details_context_kind("".into());
-    app.set_details_protection_visible(false);
-    app.set_details_protection_verdict("".into());
-    app.set_details_score_visible(false);
-    app.set_details_score_decision(-1);
-    app.set_details_show_domain_action(false);
-    app.set_details_rule_choice_open(false);
-    app.set_details_kind("".into());
-    app.set_details_platform("".into());
-    app.set_details_edit_open(false);
-    app.set_network_device_edit_open(false);
-    app.set_network_device_forwarding_available(false);
-}
-
-/// Correlate a socket-table row with a recorded daemon TLS decision. The
-/// daemon keys records by canonical remote `ip:port` when it knows it and by
-/// CONNECT/SNI host otherwise.
-fn tls_flow_decision_matches(conn: &Connection, flow: &snm_core::TlsFlowDecision) -> bool {
-    if !flow.remote.is_empty()
-        && let Ok(addr) = flow.remote.parse::<std::net::SocketAddr>()
-    {
-        return conn.remote_port == addr.port() && conn.remote_ip == addr.ip().to_string();
-    }
-    !flow.host.is_empty()
-        && conn.remote_port == flow.port
-        && crate::identify::normalize_domain(&conn.remote_host) == flow.host
-}
-
-/// Real per-connection TLS inspection state for the detail sidebar. Only
-/// decisions recorded by the daemon are reported as inspected/blocked/passed
-/// through; everything else is an honest scope/platform/unknown statement.
-fn connection_tls_text(conn: &Connection, status: Option<&TlsInspectionStatus>) -> String {
-    let Some(status) = status else {
-        return "Unknown — TLS inspection status is unavailable".into();
-    };
-    if !status.implementation_available {
-        return "Unavailable — the connected daemon was built without TLS inspection".into();
-    }
-    if !status.enabled {
-        return "Not inspected — TLS inspection is off".into();
-    }
-    if conn.proto.eq_ignore_ascii_case("udp") {
-        return if status.config.quic_mode == snm_core::TlsQuicMode::Block {
-            "Not decrypted — the scoped QUIC/HTTP3 gate only reads the Initial SNI; UDP payloads are never intercepted"
-                .into()
-        } else {
-            "Not inspected — TLS inspection applies to TCP only".into()
-        };
-    }
-    if conn.remote_port == 0 || conn.remote_ip.is_empty() {
-        return "Not inspected — no remote endpoint (listener or unconnected socket)".into();
-    }
-    if !status.proxy_running {
-        return "Not inspected — TLS inspection is enabled but the proxy is not running".into();
-    }
-    if let Some(flow) = status
-        .recent_flows
-        .iter()
-        .find(|flow| tls_flow_decision_matches(conn, flow))
-    {
-        return match flow.state.as_str() {
-            "inspected" => {
-                if flow.detail.is_empty() {
-                    "Inspected by Space Net Monitor".into()
-                } else {
-                    format!("Inspected by Space Net Monitor ({})", flow.detail)
-                }
-            }
-            "blocked" => {
-                if flow.detail.is_empty() {
-                    "Blocked by TLS inspection".into()
-                } else {
-                    format!("Blocked — {}", flow.detail)
-                }
-            }
-            _ => {
-                if flow.detail.is_empty() {
-                    "Passed through uninspected".into()
-                } else {
-                    format!("Passed through — {}", flow.detail)
-                }
-            }
-        };
-    }
-    // No recorded decision: report what the configured scope says, marked
-    // clearly as configuration rather than an observed outcome.
-    let normalized = crate::identify::normalize_domain(&conn.remote_host);
-    let host = if normalized.is_empty() || normalized == "-" {
-        conn.remote_ip.clone()
-    } else {
-        normalized
-    };
-    let application = (!conn.exe.is_empty()).then(|| snm_core::TlsApplicationIdentity {
-        executable_path: conn.exe.clone(),
-        ..Default::default()
-    });
-    let action = snm_core::tls_scope_action(
-        &status.config,
-        &host,
-        conn.remote_port,
-        application.as_ref(),
-    );
-    match action {
-        snm_core::TlsInspectionAction::Block => {
-            "Not inspected — a block-scope TLS entry covers this destination; no decision was recorded"
-                .into()
-        }
-        snm_core::TlsInspectionAction::Inspect => {
-            if snm_core::tls_never_intercept_matches(
-                &host,
-                &status.config.effective_never_intercept(),
-            ) {
-                "Passed through — never-intercept list".into()
-            } else if !cfg!(target_os = "linux") {
-                "In inspect scope — transparent redirection is unsupported on this platform; only explicit CONNECT-proxy connections are inspected"
-                    .into()
-            } else if !status.transparent_active {
-                "In inspect scope — no recorded decision; only explicit CONNECT-proxy connections are inspected"
-                    .into()
-            } else {
-                "In inspect scope — no recorded decision (flow may predate tracking or use another path)"
-                    .into()
-            }
-        }
-        snm_core::TlsInspectionAction::PassThrough => {
-            "Not in TLS inspection scope — pass-through".into()
-        }
-    }
-}
-
-fn connection_protection_rows(
-    conn: &Connection,
-    security_indicator: Option<&crate::security::BlacklistMatch>,
-) -> Vec<DetailRow> {
-    let mut rows = vec![detail_section("Protection")];
-    let firewall = firewall_ui::last_firewall_status();
-    let adblock = LAST_ADBLOCK_STATUS
-        .lock()
-        .ok()
-        .and_then(|cached| cached.clone());
-    let normalized_host = crate::identify::normalize_domain(&conn.remote_host);
-    let dns_query = adblock.as_ref().and_then(|status| {
-        if normalized_host.is_empty() || normalized_host == "-" {
-            None
-        } else {
-            status
-                .recent_queries
-                .iter()
-                .rev()
-                .find(|query| crate::identify::normalize_domain(&query.name) == normalized_host)
-        }
-    });
-    let dns_blocked = dns_query.is_some_and(|query| query.result == "blocked");
-
-    let mut verdict = "Not enforced".to_string();
-    let mut decided_by = "No enforcement decision is available".to_string();
-    let mut rule_count = 0_usize;
-    let mut blocked_attempts = 0_u64;
-    let mut last_blocked_unix_ms = 0_u64;
-
-    if let Some(status) = firewall.as_ref() {
-        blocked_attempts = status
-            .blocked
-            .iter()
-            .filter(|event| {
-                event.destination == conn.remote_ip
-                    && (conn.remote_port == 0 || event.destination_port == Some(conn.remote_port))
-            })
-            .map(|event| {
-                last_blocked_unix_ms = last_blocked_unix_ms.max(event.time_unix_ms);
-                u64::from(event.count)
-            })
-            .sum();
-        if !status.enabled {
-            verdict = "Not enforced".into();
-            decided_by = "Firewall enforcement is off".into();
-        } else {
-            let enabled_groups = status
-                .rule_groups
-                .iter()
-                .filter(|group| group.enabled)
-                .map(|group| group.name.clone())
-                .collect::<HashSet<_>>();
-            rule_count = status
-                .rules
-                .iter()
-                .filter(|rule| enabled_groups.contains(&rule.group))
-                .filter(|rule| connection_firewall_rule_matches(rule, conn))
-                .count();
-            let threat_sources = firewall_ui::last_threat_indicator_sources();
-            if let Some(event) = firewall_ui::exact_blocked_event_for_connection(status, conn) {
-                verdict = "Blocked".into();
-                decided_by =
-                    firewall_ui::blocked_decision_explanation(status, event, &threat_sources);
-            } else if let Some(essential) = firewall_ui::protected_essential_decision(status, conn)
-            {
-                verdict = "Allowed".into();
-                decided_by = essential;
-            } else {
-                verdict = if status.active {
-                    "Allowed"
-                } else {
-                    "Not enforced"
-                }
-                .into();
-                decided_by = format!(
-                    "unknown; no exact enforcement decision evidence is available for this live socket. Compatible configured rule(s): {rule_count}, but configuration alone is not decision evidence"
-                );
-            }
-        }
-    }
-
-    if dns_blocked {
-        verdict = "Blocked".into();
-        if let Some(query) = dns_query {
-            decided_by = query
-                .list_id
-                .and_then(|id| {
-                    adblock.as_ref().and_then(|status| {
-                        status
-                            .lists
-                            .iter()
-                            .find(|list| list.list_id == id)
-                            .map(|list| {
-                                format!(
-                                    "adblock DNS block by list \"{}\" ({}){}",
-                                    list.name,
-                                    list.category,
-                                    query
-                                        .matched_pattern
-                                        .as_ref()
-                                        .map(|pattern| format!(", matched pattern {pattern}"))
-                                        .unwrap_or_default()
-                                )
-                            })
-                    })
-                })
-                .unwrap_or_else(|| {
-                    "adblock DNS block (exact list unavailable in the resolver evidence)".into()
-                });
-        } else {
-            decided_by = "adblock DNS block (no exact resolver query evidence is available)".into();
-        }
-    }
-    if security_indicator.is_some() && matches!(verdict.as_str(), "Allowed" | "Not enforced") {
-        verdict = "Listed".into();
-    }
-
-    rows.push(detail_row("Verdict", &verdict));
-    rows.push(detail_row("Path", "Local"));
-    rows.push(detail_row(
-        "TLS",
-        &connection_tls_text(conn, firewall_ui::last_tls_status().as_ref()),
-    ));
-    rows.push(detail_row("Decided by", &decided_by));
-    let mut listed_entries = Vec::new();
-    if let Some(query) = dns_query {
-        let category = query
-            .list_id
-            .and_then(|list_id| {
-                adblock.as_ref().and_then(|status| {
-                    status
-                        .lists
-                        .iter()
-                        .find(|list| list.list_id == list_id)
-                        .map(|list| list.category.as_str())
-                })
-            })
-            .unwrap_or("adblock");
-        let listed = match (&query.matched_pattern, query.list_id) {
-            (Some(pattern), Some(list)) => {
-                format!("{pattern} in adblock list {list} ({category})")
-            }
-            (Some(pattern), None) => format!("{pattern} in adblock data ({category})"),
-            (None, Some(list)) => format!("adblock list {list} ({category})"),
-            _ => "no adblock list match".into(),
-        };
-        listed_entries.push(listed);
-    }
-    if let Some(indicator) = security_indicator {
-        let source_lower = indicator.source.to_lowercase();
-        let category = if source_lower.contains("phish") {
-            "phishing"
-        } else if source_lower.contains("malware") || source_lower.contains("feodo") {
-            "malware"
-        } else if source_lower.contains("track") {
-            "tracker"
-        } else if source_lower.contains("ad") {
-            "ad"
-        } else {
-            "threat intelligence"
-        };
-        listed_entries.push(format!(
-            "{} {} in {} ({category})",
-            indicator.kind, indicator.value, indicator.source
-        ));
-    }
-    if !listed_entries.is_empty() {
-        rows.push(detail_row("Listed in", &listed_entries.join("\n")));
-    }
-    rows.push(detail_link_row(
-        "Rules for this destination",
-        &rule_count.to_string(),
-        "spacenetmon://firewall/rules/destination",
-    ));
-    rows.push(detail_row("Direction", "Outbound"));
-    let blocked_text = if blocked_attempts == 0 {
-        "0".into()
-    } else {
-        format!(
-            "{} · last {}",
-            blocked_attempts,
-            format_unix_time((last_blocked_unix_ms / 1000) as i64)
-        )
-    };
-    rows.push(detail_row("Blocked attempts", &blocked_text));
-    let dns_text = if let Some(query) = dns_query {
-        let upstream = adblock
-            .as_ref()
-            .map(|status| {
-                if status.encrypted_dns.enabled {
-                    format!(
-                        "; encrypted DNS {} via {}",
-                        status.encrypted_dns_status.last_protocol,
-                        if status.encrypted_dns_status.last_server.is_empty() {
-                            "configured upstream"
-                        } else {
-                            status.encrypted_dns_status.last_server.as_str()
-                        }
-                    )
-                } else {
-                    "; plaintext upstream".into()
-                }
-            })
-            .unwrap_or_default();
-        format!("{} by the local resolver{upstream}", query.result)
-    } else {
-        "No recent local resolver log entry for this name".into()
-    };
-    rows.push(detail_row("DNS", &dns_text));
-    if let Ok(prompts) = LAST_FIREWALL_PROMPTS.lock()
-        && let Some(prompt) = prompts.iter().find(|prompt| {
-            (prompt.destination == conn.remote_ip || prompt.destination == conn.remote_host)
-                && (conn.remote_port == 0 || prompt.destination_port == Some(conn.remote_port))
-                && prompt.protocol == conn.proto
-        })
-    {
-        let remaining = prompt.expires_unix_ms.saturating_sub(epoch_millis()) / 1000;
-        rows.push(detail_row(
-            "Waiting",
-            &format!("firewall prompt; {remaining}s before fallback"),
-        ));
-    }
-    rows
-}
-
-fn detail_row_value(rows: &[DetailRow], label: &str) -> String {
-    rows.iter()
-        .find(|row| !row.is_section && row.label.as_str() == label)
-        .map(|row| row.value.to_string().replace('\n', " "))
-        .unwrap_or_default()
-}
-
-fn firewall_rule_matches_application(
-    rule: &snm_core::FirewallRule,
-    app_name: &str,
-    executables: &[String],
-) -> bool {
-    let Some(program) = rule.program.as_deref() else {
-        return false;
-    };
-    let program_name = std::path::Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(program);
-    executables.iter().any(|exe| exe == program)
-        || program_name.eq_ignore_ascii_case(app_name)
-        || program.eq_ignore_ascii_case(app_name)
-}
-
-fn sha256_file_text(path: &str) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).ok()?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Some(snm_core::hex_lower(hasher.finalize()))
-}
-
-fn inbound_service_allows_port(
-    service: &snm_core::InboundService,
-    port: u16,
-    protocol: &str,
-) -> bool {
-    service.enabled
-        && (service.protocol == protocol
-            || service.protocol == "tcp_udp" && matches!(protocol, "tcp" | "udp"))
-        && service
-            .ports
-            .iter()
-            .any(|range| range.start <= port && port <= range.end)
-}
-
-fn app_protection_rows(conns: &[Connection]) -> (Vec<DetailRow>, String) {
-    let app_name = conns
-        .first()
-        .map(|conn| conn.app.as_str())
-        .unwrap_or_default();
-    let mut executables = conns
-        .iter()
-        .map(|conn| conn.exe.clone())
-        .filter(|exe| !exe.is_empty())
-        .collect::<Vec<_>>();
-    executables.sort();
-    executables.dedup();
-    let pids = conns
-        .iter()
-        .map(|conn| conn.pid)
-        .filter(|pid| *pid != 0)
-        .collect::<HashSet<_>>();
-
-    // Preserve the per-endpoint aggregate verdict for the header badge. The
-    // rows themselves follow the application-specific requirement layout.
-    let per_connection = conns
-        .iter()
-        .map(|conn| connection_protection_rows(conn, None))
-        .collect::<Vec<_>>();
-    let mut verdict_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for rows in &per_connection {
-        let verdict = detail_row_value(rows, "Verdict");
-        if !verdict.is_empty() {
-            *verdict_counts.entry(verdict).or_insert(0) += 1;
-        }
-    }
-    let badge = if verdict_counts.contains_key("Blocked") {
-        "Blocked"
-    } else if verdict_counts.contains_key("Ask") {
-        "Ask"
-    } else if verdict_counts.contains_key("Allowed") {
-        "Allowed"
-    } else {
-        "Not enforced"
-    }
-    .to_string();
-
-    let firewall = firewall_ui::last_firewall_status();
-    let (rule_total, rule_enabled) = firewall
-        .as_ref()
-        .map(|status| {
-            let matching = status
-                .rules
-                .iter()
-                .filter(|rule| firewall_rule_matches_application(rule, app_name, &executables))
-                .collect::<Vec<_>>();
-            (
-                matching.len(),
-                matching.iter().filter(|rule| rule.enabled).count(),
-            )
-        })
-        .unwrap_or((0, 0));
-
-    let listen_sockets = LAST_FIREWALL_LISTEN_SOCKETS
-        .lock()
-        .map(|sockets| {
-            sockets
-                .iter()
-                .filter(|socket| {
-                    pids.contains(&socket.pid)
-                        || socket.process_name == app_name
-                        || executables.iter().any(|exe| exe == &socket.process_path)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let inbound_text = if listen_sockets.is_empty() {
-        "No listening ports observed for this application".to_string()
-    } else if let Some(status) = firewall.as_ref() {
-        let mut lines = listen_sockets
-            .iter()
-            .take(8)
-            .map(|socket| {
-                let Some((protocol, port_text)) = socket.key.split_once(':') else {
-                    return format!("{} · policy unknown", socket.endpoint);
-                };
-                let Ok(port) = port_text.parse::<u16>() else {
-                    return format!("{} · policy unknown", socket.endpoint);
-                };
-                let allowed = if status.input_policy == "allow_all" {
-                    true
-                } else {
-                    status
-                        .inbound_services
-                        .iter()
-                        .any(|service| inbound_service_allows_port(service, port, protocol))
-                };
-                format!(
-                    "{} · {} by input policy{}",
-                    socket.endpoint,
-                    if allowed { "allowed" } else { "not allowed" },
-                    if allowed { "" } else { "; use Allow inbound" }
-                )
-            })
-            .collect::<Vec<_>>();
-        if listen_sockets.len() > 8 {
-            lines.push(format!("… {} more", listen_sockets.len() - 8));
-        }
-        lines.join("\n")
-    } else {
-        "Firewall daemon unavailable; inbound policy cannot be evaluated".to_string()
-    };
-
-    let today_start = (epoch_millis() / 86_400_000) * 86_400_000;
-    let mut recent_blocked = firewall
-        .as_ref()
-        .map(|status| {
-            status
-                .blocked
-                .iter()
-                .filter(|event| {
-                    event.process_name == app_name
-                        || event
-                            .process_path
-                            .as_ref()
-                            .is_some_and(|path| executables.iter().any(|exe| exe == path))
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    recent_blocked.sort_by_key(|event| event.time_unix_ms);
-    recent_blocked.reverse();
-    let blocked_today_count = recent_blocked
-        .iter()
-        .filter(|event| event.time_unix_ms >= today_start)
-        .map(|event| u64::from(event.count))
-        .sum::<u64>();
-    let blocked_today = format!(
-        "{blocked_today_count} outbound block(s); DNS blocks cannot currently be attributed to an application"
-    );
-
-    let executable_pin = firewall
-        .as_ref()
-        .map(|status| {
-            let pinned = status
-                .rules
-                .iter()
-                .filter(|rule| firewall_rule_matches_application(rule, app_name, &executables))
-                .filter_map(|rule| rule.program_sha256.as_deref())
-                .collect::<Vec<_>>();
-            if pinned.is_empty() {
-                "not pinned".to_string()
-            } else if let Some(hash) = executables.first().and_then(|exe| sha256_file_text(exe)) {
-                if pinned.iter().any(|pinned| *pinned == hash) {
-                    "unchanged".to_string()
-                } else {
-                    "changed since the pinned rule was created".to_string()
-                }
-            } else {
-                "pinned, but the current executable hash is unavailable".to_string()
-            }
-        })
-        .unwrap_or_else(|| "unknown; firewall daemon unavailable".to_string());
-
-    let recent_decisions = if recent_blocked.is_empty() {
-        "No recorded decisions yet; successful allows are not currently kept as decision history"
-            .to_string()
-    } else {
-        let threat_sources = firewall_ui::last_threat_indicator_sources();
-        recent_blocked
-            .iter()
-            .take(5)
-            .map(|event| {
-                format!(
-                    "{} · blocked · {}:{} {} · decided by {}",
-                    format_unix_time((event.time_unix_ms / 1000) as i64),
-                    event.destination,
-                    event.destination_port.unwrap_or(0),
-                    event.protocol,
-                    firewall
-                        .as_ref()
-                        .map(|status| {
-                            firewall_ui::blocked_decision_explanation(
-                                status,
-                                event,
-                                &threat_sources,
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            "unknown; firewall status is unavailable".to_string()
-                        }),
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    let inbound_allow_key = firewall.as_ref().and_then(|status| {
-        listen_sockets.iter().find_map(|socket| {
-            let (protocol, port_text) = socket.key.split_once(':')?;
-            let port = port_text.parse::<u16>().ok()?;
-            let allowed = if status.input_policy == "allow_all" {
-                true
-            } else {
-                status
-                    .inbound_services
-                    .iter()
-                    .any(|service| inbound_service_allows_port(service, port, protocol))
-            };
-            (!allowed).then(|| socket.key.clone())
-        })
-    });
-    let inbound_row = if let Some(key) = inbound_allow_key {
-        let mut row = detail_link_row(
-            "Inbound",
-            &inbound_text,
-            &format!("spacenetmon://firewall/inbound/allow/{key}"),
-        );
-        row.action_label = "allow".into();
-        row
-    } else {
-        detail_row("Inbound", &inbound_text)
-    };
-    let rows = vec![
-        detail_section("Protection"),
-        detail_link_row(
-            "Rules",
-            &if firewall.is_some() {
-                format!(
-                    "{rule_enabled} enabled / {rule_total} total application-scoped rules; destination-only rules are not counted"
-                )
-            } else {
-                "unknown; firewall daemon unavailable".into()
-            },
-            "spacenetmon://firewall/rules/application",
-        ),
-        inbound_row,
-        detail_row("Blocked today", &blocked_today),
-        detail_row("Executable pin", &executable_pin),
-        detail_row("Recent decisions", &recent_decisions),
-    ];
-    (rows, badge)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn show_connection_details(
-    app: &AppWindow,
-    conn: &Connection,
-    icon: slint::Image,
-    geo: crate::geo::GeoInfo,
-    capture_bytes: crate::capture::ByteCounts,
-    capture_metadata: crate::capture::FlowMetadata,
-    observation: ConnectionObservation,
-    catalog_rows: CatalogPresentation,
-    security_indicator: Option<crate::security::BlacklistMatch>,
-    score_details: ScoreDetailsPresentation,
-) {
-    let scope = if conn.is_local {
-        "local/private network"
-    } else {
-        "remote/public network"
-    };
-    let service = if conn.service.is_empty() {
-        "unidentified".to_string()
-    } else {
-        conn.service.clone()
-    };
-    let mut rows = vec![
-        detail_section("Process"),
-        detail_row("Application", &conn.app),
-        detail_row("PID", &conn.pid.to_string()),
-        detail_row("Executable", &conn.exe),
-    ];
-    set_catalog_panel_state(app, &catalog_rows, "connection");
-    rows.extend(vec![
-        detail_section("Connection"),
-        detail_row("Protocol", &conn.proto),
-        detail_row("State", &conn.state),
-        detail_row("Local", &format!("{}:{}", conn.local_ip, conn.local_port)),
-        detail_row("First seen", &observation.first_seen),
-        detail_row("Last seen", &observation.last_seen),
-        detail_section("Remote endpoint"),
-        detail_row("Hostname", &conn.remote_host),
-        detail_row("IP address", &conn.remote_ip),
-        detail_row(
-            "Country",
-            format!("{} {}", geo.country_code, geo.country_name).trim(),
-        ),
-        detail_row("ASN", &geo.asn_org),
-        detail_row("Port", &conn.remote_port.to_string()),
-        detail_section("Service"),
-        detail_row("Name", &service),
-        detail_row("Category", &conn.service_category),
-        detail_row("Network scope", scope),
-        detail_section("Captured network data"),
-        detail_row("Measurement", &observation.measurement),
-        detail_row(
-            "Download",
-            &if observation.measurement.starts_with("socket table only") {
-                "not measured".to_string()
-            } else {
-                fmt_volume(capture_bytes.rx as f64)
-            },
-        ),
-        detail_row(
-            "Upload",
-            &if observation.measurement.starts_with("socket table only") {
-                "not measured".to_string()
-            } else {
-                fmt_volume(capture_bytes.tx as f64)
-            },
-        ),
-        detail_row("Capture minutes", &observation.active_minutes.to_string()),
-    ]);
-    let score_attention_first = score_details.attention_first;
-    let score_row_count = score_details.rows.len();
-    app.set_details_score_visible(score_details.score_visible);
-    app.set_details_score_decision(score_details.decision);
-    if score_attention_first {
-        rows.splice(0..0, score_details.rows.clone());
-    } else if let Some(position) = rows
-        .iter()
-        .position(|row| row.is_section && row.label.as_str() == "Captured network data")
-    {
-        rows.splice(position..position, score_details.rows.clone());
-    } else {
-        rows.extend(score_details.rows.clone());
-    }
-    let protection_rows = connection_protection_rows(conn, security_indicator.as_ref());
-    let protection_verdict = protection_rows
-        .iter()
-        .find(|row| !row.is_section && row.label.as_str() == "Verdict")
-        .map(|row| row.value.to_string())
-        .unwrap_or_default();
-    app.set_details_protection_visible(cfg!(any(target_os = "linux", target_os = "windows")));
-    app.set_details_protection_verdict(protection_verdict.clone().into());
-    app.set_details_show_domain_action(
-        !conn.remote_host.is_empty()
-            && conn.remote_host != "-"
-            && conn.remote_host.parse::<std::net::IpAddr>().is_err(),
-    );
-    let protection_first = matches!(protection_verdict.as_str(), "Blocked" | "Listed");
-    if protection_first {
-        if score_attention_first {
-            rows.splice(score_row_count..score_row_count, protection_rows);
-        } else {
-            rows.splice(0..0, protection_rows);
-        }
-    } else if let Some(position) = rows
-        .iter()
-        .position(|row| row.is_section && row.label.as_str() == "Captured network data")
-    {
-        rows.splice(position..position, protection_rows);
-    } else {
-        rows.extend(protection_rows);
-    }
-    if !capture_metadata.tls_sni.is_empty()
-        || !capture_metadata.http_host.is_empty()
-        || !capture_metadata.user_agent.is_empty()
-    {
-        rows.push(detail_section("Observed connection metadata"));
-        rows.push(detail_row("TLS server name", &capture_metadata.tls_sni));
-        rows.push(detail_row("HTTP host", &capture_metadata.http_host));
-        rows.push(detail_row("User-Agent", &capture_metadata.user_agent));
-    }
-    rows.extend(catalog_rows.rows);
-    app.set_details_title(conn.app.clone().into());
-    app.set_details_subtitle(conn.endpoint_label().into());
-    app.set_details_stat_left_label("Protocol".into());
-    app.set_details_stat_left_value(conn.proto.clone().into());
-    app.set_details_stat_right_label("State".into());
-    app.set_details_stat_right_value(conn.state.clone().into());
-    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
-    app.set_details_icon(icon);
-    app.set_details_visible(true);
-}
-
-fn compact_middle_text(value: &str, max_chars: usize) -> String {
-    let chars = value.chars().collect::<Vec<_>>();
-    if chars.len() <= max_chars || max_chars < 8 {
-        return value.to_string();
-    }
-    let left = (max_chars - 1) / 2;
-    let right = max_chars - 1 - left;
-    format!(
-        "{}…{}",
-        chars[..left].iter().collect::<String>(),
-        chars[chars.len() - right..].iter().collect::<String>()
-    )
-}
-
-fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon: slint::Image) {
-    let conns = if let Some(keys) = state.cloud_apps.get(app_name) {
-        keys.iter()
-            .filter_map(|key| state.rows.get(key).cloned())
-            .collect::<Vec<_>>()
-    } else {
-        state
-            .rows
-            .values()
-            .filter(|conn| conn.app == app_name)
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let mut pids = conns
-        .iter()
-        .map(|conn| conn.pid)
-        .filter(|pid| *pid != 0)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    pids.sort_unstable();
-    let pids = pids
-        .into_iter()
-        .map(|pid| pid.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let exes = conns
-        .iter()
-        .map(|conn| conn.exe.as_str())
-        .filter(|exe| !exe.is_empty())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join("\n");
-    let destinations_vec = conns
-        .iter()
-        .filter(|conn| !conn.remote_ip.is_empty())
-        .map(|conn| format!("{} ({})", conn.remote_host, conn.remote_ip))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .take(12)
-        .collect::<Vec<_>>();
-    let destinations = destinations_vec.join("\n");
-    let mut port_numbers = conns
-        .iter()
-        .filter(|conn| conn.remote_port != 0)
-        .map(|conn| conn.remote_port)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    port_numbers.sort_unstable();
-    let ports = port_numbers
-        .into_iter()
-        .map(|port| port.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let services = conns
-        .iter()
-        .filter(|conn| !conn.service.is_empty())
-        .map(|conn| conn.service.as_str())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let executable = exes.lines().next().unwrap_or("");
-    let (exact_flows, active_capture_minutes, tls_names, http_hosts, user_agents, capture_status) = {
-        let capture = state
-            .capture_state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut tls_names = Vec::new();
-        let mut http_hosts = Vec::new();
-        let mut user_agents = Vec::new();
-        let mut exact_flows = 0usize;
-        let mut active_capture_minutes = 0usize;
-        for conn in &conns {
-            exact_flows += usize::from(capture.conn_bytes.contains_key(&conn.key));
-            active_capture_minutes += capture
-                .conn_minute_activity
-                .peek(&conn.key)
-                .map(|minutes| minutes.len())
-                .unwrap_or(0);
-            if let Some(metadata) = capture.conn_metadata.peek(&conn.key) {
-                for (target, value) in [
-                    (&mut tls_names, &metadata.tls_sni),
-                    (&mut http_hosts, &metadata.http_host),
-                    (&mut user_agents, &metadata.user_agent),
-                ] {
-                    if !value.is_empty() && !target.contains(value) {
-                        target.push(value.clone());
-                    }
-                }
-            }
-        }
-        tls_names.sort();
-        http_hosts.sort();
-        user_agents.sort();
-        (
-            exact_flows,
-            active_capture_minutes,
-            tls_names,
-            http_hosts,
-            user_agents,
-            capture.status.clone(),
-        )
-    };
-    let mut local_endpoints = conns
-        .iter()
-        .filter(|conn| conn.local_port != 0)
-        .map(|conn| format!("{}:{}", conn.local_ip, conn.local_port))
-        .collect::<Vec<_>>();
-    local_endpoints.sort();
-    local_endpoints.dedup();
-    let mut states = conns
-        .iter()
-        .map(|conn| conn.state.clone())
-        .filter(|state| !state.is_empty())
-        .collect::<Vec<_>>();
-    states.sort();
-    states.dedup();
-    let activity_times = conns
-        .iter()
-        .filter_map(|conn| state.activity.peek(&conn.key))
-        .flat_map(|activity| {
-            [
-                instant_to_unix(activity.first_seen),
-                instant_to_unix(activity.last_seen),
-            ]
-        })
-        .collect::<Vec<_>>();
-    let first_seen = activity_times.iter().min().copied().unwrap_or(0);
-    let last_seen = activity_times.iter().max().copied().unwrap_or(0);
-    let mut rows = vec![
-        detail_section("Process"),
-        detail_row("Application", app_name),
-        detail_row("Connections", &conns.len().to_string()),
-        detail_row("PIDs", &pids),
-        detail_row("Executable", &exes),
-        detail_section("Endpoints"),
-        detail_row("Destinations", &destinations),
-        detail_row("Remote ports", &ports),
-        detail_row(
-            "Local endpoints",
-            &local_endpoints
-                .iter()
-                .take(10)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-        detail_row("Connection states", &states.join(", ")),
-        detail_section("Services"),
-        detail_row("Names", &services),
-    ];
-    rows.extend(score_details_for_app(
-        state,
-        &conns,
-        app.get_current_tab(),
-        app.window().is_visible(),
-    ));
-    let (app_protection_rows, app_protection_verdict) = app_protection_rows(&conns);
-    if let Some(position) = rows
-        .iter()
-        .position(|row| row.is_section && row.label.as_str() == "Endpoints")
-    {
-        rows.splice(position..position, app_protection_rows);
-    } else {
-        rows.extend(app_protection_rows);
-    }
-    rows.push(detail_section("Captured network data"));
-    rows.push(detail_row(
-        "Measurement",
-        &if exact_flows == 0 {
-            "socket table only; exact per-flow byte volumes are unavailable".to_string()
-        } else {
-            format!(
-                "exact packet capture for {exact_flows} of {} observed sockets",
-                conns.len()
-            )
-        },
-    ));
-    if exact_flows == 0 && !capture_status.is_empty() {
-        rows.push(detail_row("Capture status", &capture_status));
-    }
-    let app_capture_bytes = lookup_app_capture_bytes(state, app_name);
-    rows.push(detail_row(
-        "Download",
-        &if exact_flows == 0 {
-            "not measured".to_string()
-        } else {
-            fmt_volume(app_capture_bytes.rx as f64)
-        },
-    ));
-    rows.push(detail_row(
-        "Upload",
-        &if exact_flows == 0 {
-            "not measured".to_string()
-        } else {
-            fmt_volume(app_capture_bytes.tx as f64)
-        },
-    ));
-    rows.push(detail_row(
-        "Capture minutes",
-        &active_capture_minutes.to_string(),
-    ));
-    rows.push(detail_row("First seen", &format_unix_time(first_seen)));
-    rows.push(detail_row("Last seen", &format_unix_time(last_seen)));
-    if !tls_names.is_empty() {
-        rows.push(detail_row(
-            "TLS server names",
-            &tls_names
-                .into_iter()
-                .take(10)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ));
-    }
-    if !http_hosts.is_empty() {
-        rows.push(detail_row(
-            "HTTP hosts",
-            &http_hosts
-                .into_iter()
-                .take(10)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ));
-    }
-    if !user_agents.is_empty() {
-        rows.push(detail_row(
-            "User agents",
-            &user_agents
-                .into_iter()
-                .take(5)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ));
-    }
-    if let Some(conn) = conns.first() {
-        let cloud_item = state.cloud_apps.contains_key(app_name);
-        let seen_hosts = conns
-            .iter()
-            .map(|item| item.remote_host.clone())
-            .filter(|host| !host.is_empty() && host != "-")
-            .collect::<Vec<_>>();
-        let mut catalog_rows = if cloud_item {
-            catalog_detail_rows(
-                state,
-                app_name,
-                "",
-                0,
-                &conn.remote_host,
-                &seen_hosts,
-                conn.remote_port,
-                &conn.proto,
-            )
-        } else {
-            catalog_detail_rows(state, app_name, &conn.exe, conn.pid, "", &seen_hosts, 0, "")
-        };
-        let mut seen_ports = HashSet::new();
-        let mut port_lines = Vec::new();
-        for item in &conns {
-            if item.remote_port == 0
-                || !seen_ports.insert((item.remote_port, item.proto.to_lowercase()))
-            {
-                continue;
-            }
-            if let Some(port) = state.catalog.lookup_port(item.remote_port, &item.proto) {
-                let name = if port.display_name.is_empty() {
-                    port.name.clone()
-                } else {
-                    port.display_name.clone()
-                };
-                port_lines.push(format!(
-                    "{}/{} — {}: {}",
-                    item.remote_port,
-                    item.proto.to_lowercase(),
-                    name,
-                    port.summary
-                ));
-            }
-        }
-        if !port_lines.is_empty() {
-            catalog_rows.rows.push(detail_section("Port information"));
-            catalog_rows
-                .rows
-                .push(detail_row("IANA services", &port_lines.join("\n")));
-        }
-        set_catalog_panel_state(app, &catalog_rows, "application");
-        rows.extend(catalog_rows.rows);
-    }
-    app.set_details_title(app_name.into());
-    app.set_details_subtitle(if executable.is_empty() {
-        "Application activity".into()
-    } else {
-        compact_middle_text(executable, 58).into()
-    });
-    app.set_details_stat_left_label("Connections".into());
-    app.set_details_stat_left_value(conns.len().to_string().into());
-    app.set_details_stat_right_label("Destinations".into());
-    app.set_details_stat_right_value(destinations_vec.len().to_string().into());
-    app.set_details_protection_verdict(app_protection_verdict.into());
-    app.set_details_score_visible(false);
-    app.set_details_score_decision(-1);
-    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
-    app.set_details_icon(icon);
-    app.set_details_visible(true);
-}
-
-fn show_group_details(
-    app: &AppWindow,
-    state: &AppState,
-    group_key: &str,
-    group_label: &str,
-    group_kind: i32,
-    icon: slint::Image,
-) {
-    clear_catalog_panel_state(app);
-    let kind_name = if group_kind == 1 { "Domain" } else { "Country" };
-    let conns = visible_source_connections(state)
-        .into_iter()
-        .filter(|conn| connection_group(state, conn).0 == group_key)
-        .collect::<Vec<_>>();
-    let apps = conns
-        .iter()
-        .map(|conn| conn.app.as_str())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let destinations = conns
-        .iter()
-        .filter(|conn| !conn.remote_ip.is_empty())
-        .map(|conn| format!("{} ({})", conn.remote_host, conn.remote_ip))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .take(12)
-        .collect::<Vec<_>>()
-        .join(
-            "
-",
-        );
-    let countries = conns
-        .iter()
-        .filter_map(|conn| {
-            let geo = state.geo.lookup(&conn.remote_ip);
-            (!geo.country_code.is_empty())
-                .then(|| format!("{} {}", geo.country_code, geo.country_name))
-        })
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = vec![
-        detail_section(kind_name),
-        detail_row("Group", group_label),
-        detail_row("Connections", &conns.len().to_string()),
-        detail_section("Applications"),
-        detail_row("Applications", &apps),
-        detail_section("Endpoints"),
-        detail_row("Destinations", &destinations),
-        detail_row("Countries", &countries),
-    ];
-    app.set_details_title(group_label.into());
-    app.set_details_subtitle(format!("Connections grouped by {}", kind_name.to_lowercase()).into());
-    app.set_details_stat_left_label("Connections".into());
-    app.set_details_stat_left_value(conns.len().to_string().into());
-    app.set_details_stat_right_label("Applications".into());
-    app.set_details_stat_right_value(
-        apps.split(", ")
-            .filter(|value| !value.is_empty())
-            .count()
-            .to_string()
-            .into(),
-    );
-    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
-    app.set_details_icon(icon);
-    app.set_details_visible(true);
-}
-
-fn detail_section(label: &str) -> DetailRow {
-    DetailRow {
-        is_section: true,
-        label: label.into(),
-        value: "".into(),
-        lines: 1,
-        action_url: "".into(),
-        action_label: "open".into(),
-    }
-}
-
-fn detail_row(label: &str, value: &str) -> DetailRow {
-    let value = if value.trim().is_empty() {
-        "-"
-    } else {
-        value.trim()
-    };
-    let wrapped = wrap_detail_value(value, 42);
-    let lines = wrapped.lines().count().max(1) as i32;
-    DetailRow {
-        is_section: false,
-        label: label.into(),
-        value: wrapped.into(),
-        lines,
-        action_url: "".into(),
-        action_label: "open".into(),
-    }
-}
-
-fn detail_link_row(label: &str, value: &str, url: &str) -> DetailRow {
-    let mut row = detail_row(label, value);
-    row.action_url = url.into();
-    row
-}
-
-fn wrap_detail_value(value: &str, width: usize) -> String {
-    fn wrap_long_word(word: &str, width: usize) -> Vec<String> {
-        word.chars()
-            .collect::<Vec<_>>()
-            .chunks(width)
-            .map(|chunk| chunk.iter().collect())
-            .collect()
-    }
-    value
-        .lines()
-        .flat_map(|line| {
-            let mut output = Vec::new();
-            let mut current = String::new();
-            for word in line.split_whitespace() {
-                let words = if word.chars().count() > width {
-                    wrap_long_word(word, width)
-                } else {
-                    vec![word.to_string()]
-                };
-                for part in words {
-                    if part.chars().count() > width {
-                        if !current.is_empty() {
-                            output.push(std::mem::take(&mut current));
-                        }
-                        output.push(part);
-                        continue;
-                    }
-                    let candidate_len = if current.is_empty() {
-                        part.chars().count()
-                    } else {
-                        current.chars().count() + 1 + part.chars().count()
-                    };
-                    if candidate_len > width && !current.is_empty() {
-                        output.push(std::mem::take(&mut current));
-                    }
-                    if !current.is_empty() {
-                        current.push(' ');
-                    }
-                    current.push_str(&part);
-                }
-            }
-            if !current.is_empty() || output.is_empty() {
-                output.push(current);
-            }
-            output
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 type ModelCacheMap =
     std::collections::HashMap<(std::any::TypeId, &'static str), std::rc::Rc<dyn std::any::Any>>;
 
 thread_local! {
     static MODEL_CACHE: std::cell::RefCell<ModelCacheMap> = std::cell::RefCell::new(ModelCacheMap::new());
-}
-
-/// Per-row diffing model sync: keeps a persistent VecModel per call site and
-/// mutates only rows that changed, so Slint re-layouts/repaints minimally
-/// instead of rebuilding entire lists on every refresh.
-fn set_model<T, F>(app: &AppWindow, key: &'static str, rows: Vec<T>, setter: F)
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-    F: FnOnce(&AppWindow, ModelRc<T>),
-{
-    let model = MODEL_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let entry = cache
-            .entry((std::any::TypeId::of::<T>(), key))
-            .or_insert_with(|| Rc::new(Rc::new(VecModel::<T>::default())) as Rc<dyn std::any::Any>);
-        entry.downcast_ref::<Rc<VecModel<T>>>().unwrap().clone()
-    });
-    let row_count = rows.len();
-    for (index, row) in rows.into_iter().enumerate() {
-        if index < model.row_count() {
-            let changed = model.row_data(index).as_ref() != Some(&row);
-            if changed {
-                model.set_row_data(index, row);
-            }
-        } else {
-            model.push(row);
-        }
-    }
-    while model.row_count() > row_count {
-        model.remove(model.row_count() - 1);
-    }
-    setter(app, ModelRc::from(model));
-}
-
-fn cached_vec_model<T>(key: &'static str) -> Option<Rc<VecModel<T>>>
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-{
-    MODEL_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .get(&(std::any::TypeId::of::<T>(), key))
-            .and_then(|entry| entry.downcast_ref::<Rc<VecModel<T>>>())
-            .cloned()
-    })
-}
-
-/// Replace one persistent row model with a newly allocated empty model. The
-/// diffing cache intentionally keeps Vec capacity for normal visible refreshes;
-/// hidden-window release must instead drop that capacity and every row object.
-fn replace_cached_vec_model<T>(key: &'static str) -> Rc<VecModel<T>>
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-{
-    let model = Rc::new(VecModel::<T>::default());
-    MODEL_CACHE.with(|cache| {
-        cache.borrow_mut().insert(
-            (std::any::TypeId::of::<T>(), key),
-            Rc::new(Rc::clone(&model)) as Rc<dyn std::any::Any>,
-        );
-    });
-    model
-}
-
-fn clear_model_inner<T, F>(app: &AppWindow, key: &'static str, setter: F, force: bool)
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-    F: FnOnce(&AppWindow, ModelRc<T>),
-{
-    let has_rows = cached_vec_model::<T>(key).is_some_and(|model| model.row_count() > 0);
-    if !force && !has_rows {
-        return;
-    }
-    let model = replace_cached_vec_model::<T>(key);
-    setter(app, ModelRc::from(model));
-}
-
-fn clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-    F: FnOnce(&AppWindow, ModelRc<T>),
-{
-    clear_model_inner(app, key, setter, false);
-}
-
-/// Force replacement even when the visible row count is already zero: VecModel
-/// removal during ordinary refreshes can retain spare Vec capacity. Hidden
-/// release runs only once per hide transition, so this does not create churn.
-fn force_clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
-where
-    T: Clone + PartialEq + std::fmt::Debug + 'static,
-    F: FnOnce(&AppWindow, ModelRc<T>),
-{
-    clear_model_inner(app, key, setter, true);
-}
-
-/// Hidden windows do not need tabular row data. Rebuilding these bounded models
-/// from the already retained collector snapshot is much cheaper than keeping
-/// every hidden tab's rows, decoded row strings, and Vec spare capacity resident
-/// indefinitely. Logical state (selection, scorecard results, matcher/catalog
-/// snapshots, capture/history state) deliberately remains intact.
-fn release_hidden_window_models(app: &AppWindow) {
-    force_clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
-    force_clear_model(
-        app,
-        "network_graph_nodes",
-        AppWindow::set_network_graph_nodes,
-    );
-    force_clear_model(
-        app,
-        "network_graph_edges",
-        AppWindow::set_network_graph_edges,
-    );
-    force_clear_model(
-        app,
-        "network_device_rule_rows",
-        AppWindow::set_network_device_rule_rows,
-    );
-    force_clear_model(app, "detail_rows", AppWindow::set_detail_rows);
-    force_clear_model(app, "conn_rows", AppWindow::set_conn_rows);
-    force_clear_model(app, "app_rows", AppWindow::set_app_rows);
-    force_clear_model(app, "top_app_rows", AppWindow::set_top_app_rows);
-    force_clear_model(app, "top_host_rows", AppWindow::set_top_host_rows);
-    force_clear_model(app, "top_service_rows", AppWindow::set_top_service_rows);
-    force_clear_model(app, "favorite_rows", AppWindow::set_favorite_rows);
-    force_clear_model(app, "favorite_conn_rows", AppWindow::set_favorite_conn_rows);
-    force_clear_model(app, "blacklist_rows", AppWindow::set_blacklist_rows);
-    force_clear_model(app, "security_feed_rows", AppWindow::set_security_feed_rows);
-    force_clear_model(
-        app,
-        "security_history_rows",
-        AppWindow::set_security_history_rows,
-    );
-    force_clear_model(app, "lan_rows", AppWindow::set_lan_rows);
-    force_clear_model(app, "lan_device_rows", AppWindow::set_lan_device_rows);
-    force_clear_model(app, "network_rows", AppWindow::set_network_rows);
-    force_clear_model(
-        app,
-        "lan_discovery_interface_rows",
-        AppWindow::set_lan_discovery_interface_rows,
-    );
-    force_clear_model(
-        app,
-        "security_match_rows",
-        AppWindow::set_security_match_rows,
-    );
-    force_clear_model(app, "event_rows", AppWindow::set_event_rows);
-    #[cfg(target_os = "linux")]
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
-fn host_filter_matches(conn: &Connection, value: &str) -> bool {
-    if conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value) {
-        return true;
-    }
-    if !value.contains('/') {
-        return false;
-    }
-    let Ok(network) = value.parse::<ipnet::IpNet>() else {
-        return false;
-    };
-    let Ok(address) = conn.remote_ip.parse::<std::net::IpAddr>() else {
-        return false;
-    };
-    network.contains(&address)
-}
-
-fn matches_filter(conn: &Connection, query: &str) -> bool {
-    query.split_whitespace().all(|token| {
-        let token = token.to_lowercase();
-        let Some((field, value)) = token.split_once(':') else {
-            return conn.app.to_lowercase().contains(&token)
-                || conn.remote_host.to_lowercase().contains(&token)
-                || conn.remote_ip.to_lowercase().contains(&token)
-                || conn.remote_port.to_string().contains(&token)
-                || conn.local_port.to_string().contains(&token)
-                || conn.proto.to_lowercase().contains(&token)
-                || conn.state.to_lowercase().contains(&token)
-                || conn.service.to_lowercase().contains(&token)
-                || conn.exe.to_lowercase().contains(&token);
-        };
-        if value.is_empty() {
-            return true;
-        }
-        match field {
-            "app" | "process" => {
-                conn.app.to_lowercase().contains(value) || scorecard::app_key(conn).contains(value)
-            }
-            "host" | "domain" | "server" => host_filter_matches(conn, value),
-            "ip" | "address" => conn.remote_ip.contains(value) || conn.local_ip.contains(value),
-            "remote" => {
-                conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value)
-            }
-            "port" => conn.remote_port.to_string() == value || conn.local_port.to_string() == value,
-            "rport" | "remoteport" => conn.remote_port.to_string() == value,
-            "lport" | "localport" => conn.local_port.to_string() == value,
-            "proto" | "protocol" => conn.proto.to_lowercase() == value,
-            "state" => conn.state.to_lowercase().contains(value),
-            "service" => conn.service.to_lowercase().contains(value),
-            "path" | "exe" | "executable" => conn.exe.to_lowercase().contains(value),
-            "pid" => conn.pid.to_string() == value,
-            "lan" | "local" => matches!(value, "1" | "yes" | "true") == conn.is_local,
-            _ => {
-                conn.app.to_lowercase().contains(&token)
-                    || conn.remote_host.to_lowercase().contains(&token)
-                    || conn.remote_ip.contains(&token)
-                    || conn.exe.to_lowercase().contains(&token)
-            }
-        }
-    })
-}
-
-fn favorite_matches(favorite: &Favorite, conn: &Connection) -> bool {
-    match favorite.kind.as_str() {
-        "app" => conn.app == favorite.value,
-        "host" => conn.remote_host == favorite.value || conn.remote_ip == favorite.value,
-        _ => false,
-    }
-}
-
-fn conn_tone(
-    conn: &Connection,
-    favorites: &[Favorite],
-    blacklist_matcher: &BlacklistMatcher,
-) -> i32 {
-    if matches!(conn.service_category.as_str(), "trojan" | "worm")
-        || blacklist_matcher.match_entry(conn).is_some()
-    {
-        1
-    } else if favorites.iter().any(|f| {
-        (f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
-            || (f.kind == "app" && f.value == conn.app)
-    }) {
-        2
-    } else if conn.is_local {
-        3
-    } else {
-        0
-    }
-}
-
-fn group_label(state: &AppState, fallback_key: &str, conns: &[Connection]) -> String {
-    conns
-        .first()
-        .map(|conn| connection_group(state, conn).1)
-        .unwrap_or_else(|| fallback_key.to_string())
-}
-
-fn connection_last_seen(state: &AppState, conn: &Connection) -> std::time::Instant {
-    state
-        .activity
-        .peek(&conn.key)
-        .map(|activity| activity.last_seen)
-        .unwrap_or_else(std::time::Instant::now)
-}
-
-fn group_last_seen(state: &AppState, conns: &[Connection]) -> std::time::Instant {
-    conns
-        .iter()
-        .map(|conn| connection_last_seen(state, conn))
-        .max()
-        .unwrap_or_else(std::time::Instant::now)
-}
-
-fn count_app_names(rows: &[Connection], query: &str) -> usize {
-    rows.iter()
-        .filter(|conn| query.is_empty() || matches_filter(conn, query))
-        .map(|conn| conn.app.as_str())
-        .collect::<HashSet<_>>()
-        .len()
-}
-
-fn format_short_ts(ts: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(ts)
-        .ok()
-        .and_then(|dt| dt.format(FMT_UTC_SHORT).ok())
-        .unwrap_or_else(|| ts.to_string())
-}
-
-fn format_ts(ts: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(ts)
-        .ok()
-        .and_then(|dt| dt.format(FMT_UTC_FULL).ok())
-        .unwrap_or_else(|| ts.to_string())
 }
 
 #[cfg(test)]
@@ -17816,6 +9707,62 @@ mod tests {
             personal_block_content: String::new(),
             last_error: None,
         }
+    }
+
+    #[test]
+    fn dt29_protection_checklist_golden_slint_property_values() {
+        let firewall = snm_core::FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            threat_firewall_enabled: true,
+            threat_firewall_active: true,
+            threat_firewall_indicators: 1,
+            ..Default::default()
+        };
+        let adblock = encrypted_status_for_test(
+            EncryptedDnsConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            snm_core::EncryptedDnsRuntimeStatus {
+                active: true,
+                ..Default::default()
+            },
+        );
+        let tls = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        });
+        let rows =
+            assistant::evaluate_protection_checklist(Some(&firewall), Some(&adblock), Some(&tls));
+        let ui_rows = assistant_protection_ui_rows(&rows);
+        let mut actual = format!(
+            "title_key={}\ntitle={}\n",
+            assistant::protection_checklist::TITLE_KEY,
+            assistant::checklist_text(assistant::protection_checklist::TITLE_KEY)
+                .expect("checklist title is registered")
+        );
+        for (index, row) in ui_rows.iter().enumerate() {
+            actual.push_str(&format!(
+                "row={}\nrow_key={}\nlabel_key={}\nlabel={}\nstate_key={}\nstate={}\nstate_rank={}\naction_key={}\naction={}\nnavigation={}\n",
+                index + 1,
+                row.row_key,
+                row.label_key,
+                row.label,
+                row.state_key,
+                row.state_label,
+                row.state_rank,
+                row.action_key,
+                row.action_label,
+                row.navigation_key,
+            ));
+        }
+        assert_eq!(
+            actual,
+            include_str!("../../../.devin/dt29-protection-checklist-golden.txt")
+        );
     }
 
     #[test]
@@ -18803,6 +10750,35 @@ mod tests {
         assert!(rule.program_script.is_none());
     }
     #[test]
+    fn score_detail_history_models_cap_at_thirty_and_scale_heights() {
+        let mut history = (0..30)
+            .map(|day| scorecard::ScoreHistoryPoint {
+                day,
+                score: 0,
+                band: scorecard::ScoreBand::Low,
+            })
+            .collect::<Vec<_>>();
+        history.push(scorecard::ScoreHistoryPoint {
+            day: 30,
+            score: 100,
+            band: scorecard::ScoreBand::HighAttention,
+        });
+        let rows = detail_rows_from_score(vec![scorecard::ScoreDetailRow {
+            is_section: false,
+            label: "Trend".into(),
+            value: "Score 0 to 100. High attention since 2025-12-20.".into(),
+            history,
+        }]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].history_heights.row_count(), 30);
+        assert_eq!(rows[0].history_bands.row_count(), 30);
+        assert_eq!(rows[0].history_heights.row_data(0), Some(3));
+        assert_eq!(rows[0].history_heights.row_data(29), Some(32));
+        assert_eq!(rows[0].history_bands.row_data(0), Some(0));
+        assert_eq!(rows[0].history_bands.row_data(29), Some(2));
+    }
+
+    #[test]
     fn blacklist_snapshot_compile_produces_matcher_stats_and_hit_index() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         assert_eq!(
@@ -18838,6 +10814,61 @@ mod tests {
             .expect("canonical ip hit row is indexed");
         assert_eq!(indicator.row_ids.len(), 1);
         assert_eq!(indicator.sources.len(), 1);
+    }
+
+    #[test]
+    fn pf09_chart_image_comparison_uses_pixels_not_allocation_identity() {
+        let history = (0..5)
+            .map(|_| chart::TrafficSample {
+                rx: 0.0,
+                tx: 0.0,
+                at: std::time::Instant::now(),
+            })
+            .collect::<History>();
+        let first = render_chart(&history, true);
+        let second = render_chart(&history, true);
+        assert!(chart_images_equal(&first, &second));
+
+        let mut changed = history.clone();
+        changed[2].rx = 10_000.0;
+        assert!(!chart_images_equal(&first, &render_chart(&changed, true)));
+    }
+
+    #[test]
+    fn pf09_uniform_chart_input_has_length_independent_visual_signature() {
+        fn history(len: usize, rx: f64) -> History {
+            (0..len)
+                .map(|_| chart::TrafficSample {
+                    rx,
+                    tx: 0.0,
+                    at: std::time::Instant::now(),
+                })
+                .collect()
+        }
+
+        assert_eq!(
+            chart_visual_signature(&history(2, 0.0), true),
+            chart_visual_signature(&history(20, 0.0), true)
+        );
+        assert_ne!(
+            chart_visual_signature(&history(20, 0.0), true),
+            chart_visual_signature(&history(20, 1.0), true)
+        );
+        assert_ne!(
+            chart_visual_signature(&history(20, 0.0), true),
+            chart_visual_signature(&history(20, 0.0), false)
+        );
+
+        let mut varied = history(20, 0.0);
+        varied[10].rx = 20.0;
+        assert_ne!(
+            chart_visual_signature(&varied, true),
+            chart_visual_signature(&history(20, 0.0), true)
+        );
+        assert_eq!(
+            chart_visual_signature(&History::new(), true),
+            chart_visual_signature(&history(1, 100.0), true)
+        );
     }
 
     #[test]

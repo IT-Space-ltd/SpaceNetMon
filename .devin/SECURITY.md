@@ -1,6 +1,6 @@
 # Security gate
 
-Date: 2026-12-19T17:15:57Z
+Date: 2026-12-24T06:19:07Z
 
 - cargo audit with warnings denied
 - cargo deny license/advisory/ban/source checks
@@ -13,7 +13,7 @@ Date: 2026-12-19T17:15:57Z
 - cargo audit exited zero without emitting vulnerability or unsoundness
   advisories; the only remaining advisories are transitive-only
   'unmaintained' notices, each individually justified in .cargo/audit.toml
-  (chrono, paste, pin-utils, bincode, ttf-parser, zvariant, zbus_names,
+  (chrono, pin-utils, bincode, ttf-parser, zvariant, zbus_names,
   zvariant_derive).
 - Tool divergence: cargo-audit flags bincode 2.0.1 under RUSTSEC-2025-0141
   (patched = [] covers all versions) while cargo-deny's matching does not
@@ -29,21 +29,13 @@ Date: 2026-12-19T17:15:57Z
 ```text
 == cargo audit --deny warnings ==
     Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
-      Loaded 1663 security advisories (from /home/szefi/.cargo/advisory-db)
+      Loaded 1691 security advisories (from /home/szefi/.cargo/advisory-db)
     Updating crates.io index
     Scanning Cargo.lock for vulnerabilities (717 crate dependencies)
 rc=0
 == cargo deny check ==
-warning[advisory-not-detected]: advisory was not encountered
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/deny.toml:12:13
-   │
-12 │     { id = "RUSTSEC-2024-0436", reason = "paste unmaintained: only via netlink-packet-utils 0.5.2 pinned by netstat2 0.11.2 (latest); macro-only crate" },
-   │             ━━━━━━━━━━━━━━━━━             ──────────────────────────────────────────────────────────────────────────────────────────────────────────── ignore reason
-   │             │
-   │             no crate matched advisory criteria
-
 warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:47:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:47:1
    │
 47 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
 48 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
@@ -477,7 +469,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      └── zbus v6.7.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'block2'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:50:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:50:1
    │
 50 │ ╭ block2 0.5.1 registry+https://github.com/rust-lang/crates.io-index
 51 │ │ block2 0.6.2 registry+https://github.com/rust-lang/crates.io-index
@@ -626,7 +618,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'calloop'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:60:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:60:1
    │
 60 │ ╭ calloop 0.13.0 registry+https://github.com/rust-lang/crates.io-index
 61 │ │ calloop 0.14.5 registry+https://github.com/rust-lang/crates.io-index
@@ -665,7 +657,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop'
      └── smithay-client-toolkit v0.20.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'calloop-wayland-source'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:62:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:62:1
    │
 62 │ ╭ calloop-wayland-source 0.3.0 registry+https://github.com/rust-lang/crates.io-index
 63 │ │ calloop-wayland-source 0.4.2 registry+https://github.com/rust-lang/crates.io-index
@@ -699,7 +691,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop-wayland-source'
                  └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:82:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:82:1
    │
 82 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
 83 │ │ core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
@@ -735,7 +727,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
          └── rustls-platform-verifier v0.7.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-graphics'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:85:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:85:1
    │
 85 │ ╭ core-graphics 0.23.2 registry+https://github.com/rust-lang/crates.io-index
 86 │ │ core-graphics 0.25.0 registry+https://github.com/rust-lang/crates.io-index
@@ -758,7 +750,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-graphics'
      └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-graphics-types'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:87:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:87:1
    │
 87 │ ╭ core-graphics-types 0.1.3 registry+https://github.com/rust-lang/crates.io-index
 88 │ │ core-graphics-types 0.2.0 registry+https://github.com/rust-lang/crates.io-index
@@ -783,7 +775,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-graphics-types'
          └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:165:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:165:1
     │
 165 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
 166 │ │ getrandom 0.4.4 registry+https://github.com/rust-lang/crates.io-index
@@ -1001,7 +993,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
           └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:180:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:180:1
     │
 180 │ ╭ hashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index
 181 │ │ hashbrown 0.16.1 registry+https://github.com/rust-lang/crates.io-index
@@ -1200,7 +1192,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'jni-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:233:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:233:1
     │
 233 │ ╭ jni-sys 0.3.1 registry+https://github.com/rust-lang/crates.io-index
 234 │ │ jni-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
@@ -1268,7 +1260,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'jni-sys'
               └── ndk v0.9.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'libloading'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:243:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:243:1
     │
 243 │ ╭ libloading 0.8.9 registry+https://github.com/rust-lang/crates.io-index
 244 │ │ libloading 0.9.1 registry+https://github.com/rust-lang/crates.io-index
@@ -1421,7 +1413,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
       └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:250:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:250:1
     │
 250 │ ╭ linux-raw-sys 0.4.15 registry+https://github.com/rust-lang/crates.io-index
 251 │ │ linux-raw-sys 0.12.1 registry+https://github.com/rust-lang/crates.io-index
@@ -1615,7 +1607,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           └── zbus v5.19.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'log'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:255:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:255:1
     │
 255 │ ╭ log 0.3.9 registry+https://github.com/rust-lang/crates.io-index
 256 │ │ log 0.4.35 registry+https://github.com/rust-lang/crates.io-index
@@ -1886,7 +1878,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
           └── winit v0.30.13 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:269:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:269:1
     │
 269 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
 270 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
@@ -2001,7 +1993,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
               └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'muda'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:273:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:273:1
     │
 273 │ ╭ muda 0.21.2 registry+https://github.com/rust-lang/crates.io-index
 274 │ │ muda 0.22.3 registry+https://github.com/rust-lang/crates.io-index
@@ -2020,7 +2012,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'muda'
           └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:296:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:296:1
     │
 296 │ ╭ objc2 0.5.3 registry+https://github.com/rust-lang/crates.io-index
 297 │ │ objc2 0.6.5 registry+https://github.com/rust-lang/crates.io-index
@@ -2233,7 +2225,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:298:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:298:1
     │
 298 │ ╭ objc2-app-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 299 │ │ objc2-app-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
@@ -2297,7 +2289,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
           └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:304:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:304:1
     │
 304 │ ╭ objc2-foundation 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 305 │ │ objc2-foundation 0.3.2 registry+https://github.com/rust-lang/crates.io-index
@@ -2433,7 +2425,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-ui-kit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:309:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:309:1
     │
 309 │ ╭ objc2-ui-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 310 │ │ objc2-ui-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
@@ -2467,7 +2459,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-ui-kit'
               └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:371:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:371:1
     │
 371 │ ╭ read-fonts 0.41.0 registry+https://github.com/rust-lang/crates.io-index
 372 │ │ read-fonts 0.47.0 registry+https://github.com/rust-lang/crates.io-index
@@ -2550,7 +2542,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
               └── i-slint-renderer-software v1.19.1 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:375:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:375:1
     │
 375 │ ╭ redox_syscall 0.4.1 registry+https://github.com/rust-lang/crates.io-index
 376 │ │ redox_syscall 0.5.18 registry+https://github.com/rust-lang/crates.io-index
@@ -2630,7 +2622,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
                       └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:391:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:391:1
     │
 391 │ ╭ rustc-hash 1.1.0 registry+https://github.com/rust-lang/crates.io-index
 392 │ │ rustc-hash 2.1.5 registry+https://github.com/rust-lang/crates.io-index
@@ -2707,7 +2699,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
                           └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'rustix'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:394:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:394:1
     │
 394 │ ╭ rustix 0.38.44 registry+https://github.com/rust-lang/crates.io-index
 395 │ │ rustix 1.1.6 registry+https://github.com/rust-lang/crates.io-index
@@ -2899,7 +2891,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       └── zbus v5.19.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'skrifa'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:430:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:430:1
     │
 430 │ ╭ skrifa 0.44.0 registry+https://github.com/rust-lang/crates.io-index
 431 │ │ skrifa 0.50.0 registry+https://github.com/rust-lang/crates.io-index
@@ -2970,7 +2962,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'skrifa'
           └── i-slint-renderer-software v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'smithay-client-toolkit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:437:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:437:1
     │
 437 │ ╭ smithay-client-toolkit 0.19.2 registry+https://github.com/rust-lang/crates.io-index
 438 │ │ smithay-client-toolkit 0.20.0 registry+https://github.com/rust-lang/crates.io-index
@@ -3002,7 +2994,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'smithay-client-toolkit'
               └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'smol_str'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:440:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:440:1
     │
 440 │ ╭ smol_str 0.2.2 registry+https://github.com/rust-lang/crates.io-index
 441 │ │ smol_str 0.3.7 registry+https://github.com/rust-lang/crates.io-index
@@ -3030,7 +3022,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'smol_str'
                       └── snm-app v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'syn'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:464:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:464:1
     │
 464 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
 465 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
@@ -3921,7 +3913,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       └── zvariant_utils v4.2.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:476:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:476:1
     │
 476 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
 477 │ │ thiserror 2.0.21 registry+https://github.com/rust-lang/crates.io-index
@@ -4062,7 +4054,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:478:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:478:1
     │
 478 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
 479 │ │ thiserror-impl 2.0.21 registry+https://github.com/rust-lang/crates.io-index
@@ -4205,7 +4197,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:484:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:484:1
     │
 484 │ ╭ tiny-skia 0.11.4 registry+https://github.com/rust-lang/crates.io-index
 485 │ │ tiny-skia 0.12.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4259,7 +4251,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
           └── i-slint-core v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:486:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:486:1
     │
 486 │ ╭ tiny-skia-path 0.11.4 registry+https://github.com/rust-lang/crates.io-index
 487 │ │ tiny-skia-path 0.12.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4317,7 +4309,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
           └── resvg v0.49.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:569:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:569:1
     │
 569 │ ╭ windows 0.62.2 registry+https://github.com/rust-lang/crates.io-index
 570 │ │ windows 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4392,7 +4384,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows'
           └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-collections'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:571:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:571:1
     │
 571 │ ╭ windows-collections 0.3.2 registry+https://github.com/rust-lang/crates.io-index
 572 │ │ windows-collections 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4469,7 +4461,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-collections'
               └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:573:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:573:1
     │
 573 │ ╭ windows-core 0.62.2 registry+https://github.com/rust-lang/crates.io-index
 574 │ │ windows-core 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4570,7 +4562,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
           └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-future'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:575:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:575:1
     │
 575 │ ╭ windows-future 0.3.2 registry+https://github.com/rust-lang/crates.io-index
 576 │ │ windows-future 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4647,7 +4639,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-future'
               └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:577:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:577:1
     │
 577 │ ╭ windows-implement 0.60.2 registry+https://github.com/rust-lang/crates.io-index
 578 │ │ windows-implement 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4750,7 +4742,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:579:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:579:1
     │
 579 │ ╭ windows-interface 0.59.3 registry+https://github.com/rust-lang/crates.io-index
 580 │ │ windows-interface 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -4853,7 +4845,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:581:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:581:1
     │
 581 │ ╭ windows-link 0.2.1 registry+https://github.com/rust-lang/crates.io-index
 582 │ │ windows-link 0.100.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5322,7 +5314,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
           └── windows-future v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-numerics'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:584:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:584:1
     │
 584 │ ╭ windows-numerics 0.3.1 registry+https://github.com/rust-lang/crates.io-index
 585 │ │ windows-numerics 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5399,7 +5391,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-numerics'
               └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:587:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:587:1
     │
 587 │ ╭ windows-result 0.4.1 registry+https://github.com/rust-lang/crates.io-index
 588 │ │ windows-result 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5502,7 +5494,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:590:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:590:1
     │
 590 │ ╭ windows-strings 0.5.1 registry+https://github.com/rust-lang/crates.io-index
 591 │ │ windows-strings 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5605,7 +5597,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:592:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:592:1
     │
 592 │ ╭ windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index
 593 │ │ windows-sys 0.59.0 registry+https://github.com/rust-lang/crates.io-index
@@ -5985,7 +5977,7 @@ warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
           └── snm-daemon v1.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-threading'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:597:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:597:1
     │
 597 │ ╭ windows-threading 0.2.1 registry+https://github.com/rust-lang/crates.io-index
 598 │ │ windows-threading 0.101.0 registry+https://github.com/rust-lang/crates.io-index
@@ -6064,7 +6056,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-threading'
                   └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'x11rb'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:615:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:615:1
     │
 615 │ ╭ x11rb 0.13.2 registry+https://github.com/rust-lang/crates.io-index
 616 │ │ x11rb 0.14.0 registry+https://github.com/rust-lang/crates.io-index
@@ -6094,7 +6086,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb'
       └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'x11rb-protocol'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:617:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:617:1
     │
 617 │ ╭ x11rb-protocol 0.13.2 registry+https://github.com/rust-lang/crates.io-index
 618 │ │ x11rb-protocol 0.14.0 registry+https://github.com/rust-lang/crates.io-index
@@ -6126,7 +6118,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb-protocol'
           └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'zbus'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:630:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:630:1
     │
 630 │ ╭ zbus 5.19.0 registry+https://github.com/rust-lang/crates.io-index
 631 │ │ zbus 6.7.0 registry+https://github.com/rust-lang/crates.io-index
@@ -6173,7 +6165,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'zbus'
           └── snm-app v1.0.2
 
 warning[duplicate]: found 2 duplicate entries for crate 'zbus_macros'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2/Cargo.lock:634:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:634:1
     │
 634 │ ╭ zbus_macros 5.19.0 registry+https://github.com/rust-lang/crates.io-index
 635 │ │ zbus_macros 6.7.0 registry+https://github.com/rust-lang/crates.io-index

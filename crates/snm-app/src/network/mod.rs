@@ -1,6 +1,10 @@
 mod classify;
+pub mod device_sections;
 pub mod discovery;
 pub mod graph;
+pub mod graph_expand;
+pub mod graph_filter;
+pub mod graph_info;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(any(target_os = "macos", test))]

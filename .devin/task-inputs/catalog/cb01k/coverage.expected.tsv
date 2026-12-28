@@ -1,0 +1,63 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	sysmon	Sysmon64.exe	Sysmon
+windows	wazuh-agent	wazuh-agent.exe	Wazuh Agent
+windows	ossec-hids	ossec-agent.exe	OSSEC HIDS
+windows	osquery	osqueryd.exe	osquery
+windows	velociraptor	Velociraptor.exe	Velociraptor
+windows	suricata	suricata.exe	Suricata
+windows	ntopng	ntopng.exe	ntopng
+windows	elastic-agent	elastic-agent.exe	Elastic Agent
+windows	filebeat	filebeat.exe	Filebeat
+windows	winlogbeat	winlogbeat.exe	Winlogbeat
+windows	metricbeat	metricbeat.exe	Metricbeat
+windows	splunk	splunkd.exe	Splunk
+windows	graylog-sidecar	graylog-sidecar.exe	Graylog Sidecar
+windows	fluent-bit	fluent-bit.exe	Fluent Bit
+windows	grafana-alloy	alloy-service-windows-amd64.exe	Grafana Alloy
+windows	zabbix-agent	zabbix_agentd.exe	Zabbix Agent
+windows	zabbix-agent-2	zabbix_agent2.exe	Zabbix Agent 2
+windows	netdata	netdata.exe	Netdata
+windows	net-snmp-agent	snmpd.exe	Net-SNMP Agent
+windows	net-snmp-trap-receiver	snmptrapd.exe	Net-SNMP Trap Receiver
+windows	microsoft-monitoring-agent	HealthService.exe	Microsoft Monitoring Agent
+windows	azure-monitor-agent	MonAgentHost.exe	Azure Monitor Agent
+windows	crowdsec	crowdsec.exe	CrowdSec
+windows	nessus	nessusd.exe	Tenable Nessus
+macos	wazuh-agent	com.wazuh.agent	Wazuh Agent
+macos	osquery	io.osquery.agent	osquery
+macos	velociraptor	com.velocidex.velociraptor	Velociraptor
+macos	tripwire	org.tripwire.Tripwire	Tripwire
+macos	ntopng	org.ntop.ntopng	ntopng
+macos	vnstat	net.humdi.vnstat	vnStat
+macos	elastic-agent	co.elastic.elastic-agent	Elastic Agent
+macos	fluent-bit	io.fluentbit.fluent-bit	Fluent Bit
+macos	syslog-ng	com.syslog-ng.syslog-ng	syslog-ng
+macos	datadog-agent	com.datadoghq.agent	Datadog Agent
+macos	node-exporter	io.prometheus.node_exporter	Prometheus Node Exporter
+macos	netdata	com.github.netdata	Netdata
+macos	nessus	com.tenablesecurity.nessusd	Tenable Nessus
+linux	falco	falco	Falco
+linux	tetragon	tetragon	Tetragon
+linux	aide	aide	AIDE
+linux	tripwire	tripwire	Tripwire
+linux	auditd	auditd	auditd
+linux	suricata	suricata	Suricata
+linux	snort	snort	Snort
+linux	zeek	zeek	Zeek
+linux	darkstat	darkstat	darkstat
+linux	vnstat	vnstatd	vnStat
+linux	packetbeat	packetbeat	Packetbeat
+linux	auditbeat	auditbeat	Auditbeat
+linux	prometheus	prometheus	Prometheus
+linux	node-exporter	node_exporter	Prometheus Node Exporter
+linux	nagios-nrpe	nrpe	Nagios NRPE
+linux	nagios-nrpe	check_nrpe	Nagios NRPE
+linux	crowdsec	crowdsec	CrowdSec
+linux	greenbone-vulnerability-manager	gvmd	Greenbone Vulnerability Manager
+linux	openvas-scanner	openvas	OpenVAS Scanner
+linux	openvasd	openvasd	OpenVAS Daemon
+windows	sysmon	C:\Users\coverage-user\Sysmon64.exe	<no protected-path match>
+windows	grafana-agent	grafana-agent-service-windows-amd64.exe	Grafana Agent
+linux	grafana-agent	grafana-agent-flow	Grafana Agent
+macos	grafana-agent	grafana-agent-darwin-arm64	Grafana Agent
+macos	grafana-alloy	sh.brew.alloy	Grafana Alloy

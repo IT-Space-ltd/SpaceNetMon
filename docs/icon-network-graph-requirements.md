@@ -47,7 +47,7 @@ Missing: a device model with types, an IEEE vendor (OUI) table, gateway detectio
 | ID | Requirement |
 |---|---|
 | NG-01 | New tab "Network graph" with its own icon (`assets/tabs/network.svg`, original artwork), placed after Connections or before Events. Add a help arm and use the shared controls (`AppButton`, `AppComboBox`). |
-| NG-02 | Device model: id (MAC when stable, else IP), IPv4/IPv6 addresses, MAC, vendor, hostname, mDNS name and services, interface, kind, confidence, first seen, last seen, online or offline, user label and user-chosen kind. Stored in the user database. |
+| NG-02 | Device model: id (MAC when stable, else IP), IPv4/IPv6 addresses, MAC, vendor, hostname, mDNS name and services, interface, kind, confidence, first seen, last seen, online or offline plus the locally stored current-state transition time, user label and user-chosen kind. Stored in the user database. |
 | NG-03 | Discovery modes. **Passive (default):** neighbour table plus mDNS. **Active (opt-in):** probes on the local directly attached subnet to fill the neighbour table (ICMP echo, short TCP connects to a few common ports, SSDP/UPnP M-SEARCH). No raw sockets and no privileged daemon needed. |
 | NG-04 | Active scanning only on directly attached private ranges (RFC 1918, ULA, link-local), at most a /24 per interface, never public ranges. Consent screen on first use, a per-interface switch, a stop button, off by default, and a warning that it should only be used on networks the user owns or administers. |
 | NG-05 | Gateway detection from the routing table on all three systems. The gateway is the hub of the graph. Virtual interfaces (Docker bridges, VPN, tunnels) form separate clusters. This computer is its own node. |

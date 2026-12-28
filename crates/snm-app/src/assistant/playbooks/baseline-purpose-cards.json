@@ -1,0 +1,264 @@
+{
+  "schema_version": 2,
+  "cards": [
+    {
+      "id": "PB-B03",
+      "title": "Interactive app active at an unusual hour",
+      "severity_hint": "Low",
+      "vars": [
+        "app",
+        "hour"
+      ],
+      "fires_when": "A program marked as interactive in the catalog has network traffic in an hour of the day in which it had none in the last 14 days. Its local baseline is ready.",
+      "not_when": "The baseline is still learning or learning is off; the program is not marked interactive; you marked the item looks fine.",
+      "meaning": "{app} used the network around {hour}. It had no traffic at that hour in the last 14 days.",
+      "why": "Programs you open yourself normally connect while you use them. Traffic at a new hour can be an update, a scheduled task or a program left running. The baseline covers only what this computer has seen.",
+      "if_allowed": "The connection continues under your existing rules.",
+      "if_blocked": "{app} cannot connect at this hour. Background updates or sync may stop.",
+      "if_ignored": "The finding stays on the list.",
+      "steps": [
+        "Check whether you were using {app} then, or whether it was left open.",
+        "Open the Scorecard details and compare the other factors.",
+        "Add a rule only if the combined evidence supports it."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "review_scorecard"
+          ],
+          "instruction": "Open Scorecard details for {app} and review the active factor evidence."
+        }
+      ],
+      "evidence": [
+        "app",
+        "hour"
+      ],
+      "confidence_rule": {
+        "app": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "hour": {
+          "group": "behaviour",
+          "strength": "strong"
+        }
+      },
+      "false_positive": "Updates and scheduled tasks run at hours you do not use the program."
+    },
+    {
+      "id": "PB-B04",
+      "title": "Program file changed since it last connected",
+      "severity_hint": "Low",
+      "vars": [
+        "app"
+      ],
+      "fires_when": "The size or modified time of the program file differs from the values stored the last time the program was seen connecting.",
+      "not_when": "No earlier file values are stored; the file cannot be read; learning is off; you marked the item looks fine.",
+      "meaning": "The file behind {app} has a different size or modified time than when it last connected.",
+      "why": "Updates change program files, so this is normal after an update. A change you did not expect is worth checking. This check does not read the file contents and is not a signature check.",
+      "if_allowed": "The connection continues under your existing rules.",
+      "if_blocked": "{app} cannot connect with the changed file until you allow it again.",
+      "if_ignored": "The finding stays on the list. The new values are stored.",
+      "steps": [
+        "Check whether {app} was updated or reinstalled.",
+        "Look at where the file is and where it came from.",
+        "Block it if the change is unexplained."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "review_scorecard"
+          ],
+          "instruction": "Open Scorecard details for {app} and review the active factor evidence."
+        }
+      ],
+      "evidence": [
+        "app",
+        "exe",
+        "baseline_file_change_detected"
+      ],
+      "confidence_rule": {
+        "app": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "exe": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "baseline_file_change_detected": {
+          "group": "behaviour",
+          "strength": "strong"
+        }
+      },
+      "false_positive": "Updates and reinstalls change the file size and time."
+    },
+    {
+      "id": "PB-U01",
+      "title": "Update service",
+      "severity_hint": "Low",
+      "vars": [
+        "app",
+        "destination"
+      ],
+      "fires_when": "A program connects to a destination whose domain the catalog tags as an update service.",
+      "not_when": "The destination has no purpose tag; the tag is not update; you marked the item looks fine.",
+      "meaning": "{app} is connecting to {destination}, which the catalog lists as an update service.",
+      "why": "Programs check for new versions regularly. The tag describes the service. It does not show whether the update is wanted.",
+      "if_allowed": "{app} can look for and download updates.",
+      "if_blocked": "{app} cannot check for updates until the connection is allowed again.",
+      "if_ignored": "The finding stays on the list. Updates continue.",
+      "steps": [
+        "Check whether you expect {app} to update now.",
+        "Keep the connection if you want automatic updates.",
+        "Block it only if you update the program another way."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "review_scorecard"
+          ],
+          "instruction": "Open Scorecard details for {app} and review the active factor evidence."
+        }
+      ],
+      "evidence": [
+        "app",
+        "destination",
+        "purpose"
+      ],
+      "confidence_rule": {
+        "app": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "destination": {
+          "group": "destination",
+          "strength": "strong"
+        },
+        "purpose": {
+          "group": "destination",
+          "strength": "weak"
+        }
+      },
+      "false_positive": "Every program with automatic updates does this."
+    },
+    {
+      "id": "PB-U02",
+      "title": "Telemetry or crash-report service",
+      "severity_hint": "Low",
+      "vars": [
+        "app",
+        "destination"
+      ],
+      "fires_when": "A program connects to a destination whose domain the catalog tags as telemetry or crash reporting.",
+      "not_when": "The destination has no purpose tag; the tag is neither telemetry nor crash-report; you marked the item looks fine.",
+      "meaning": "{app} is connecting to {destination}, which the catalog lists as a telemetry or crash-report service.",
+      "why": "Programs send usage data or crash reports to their makers. What is sent depends on the program's settings. This view cannot show the content.",
+      "if_allowed": "{app} can keep sending this data.",
+      "if_blocked": "{app} cannot send this data. The program usually keeps working, but check whether a feature stops.",
+      "if_ignored": "The finding stays on the list. The data keeps being sent.",
+      "steps": [
+        "Check the privacy settings of {app}.",
+        "Turn off sharing there if the program offers it.",
+        "Block the destination if you do not want to share."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "review_scorecard"
+          ],
+          "instruction": "Open Scorecard details for {app} and review the active factor evidence."
+        }
+      ],
+      "evidence": [
+        "app",
+        "destination",
+        "purpose"
+      ],
+      "confidence_rule": {
+        "app": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "destination": {
+          "group": "destination",
+          "strength": "strong"
+        },
+        "purpose": {
+          "group": "destination",
+          "strength": "weak"
+        }
+      },
+      "false_positive": "Most programs send crash reports unless you turn them off."
+    },
+    {
+      "id": "PB-U03",
+      "title": "Time, certificate-check or sign-in service",
+      "severity_hint": "Low",
+      "vars": [
+        "app",
+        "destination"
+      ],
+      "fires_when": "A program connects to a destination whose domain the catalog tags as time sync, certificate check or network sign-in page detection.",
+      "not_when": "The destination has no purpose tag; the tag is none of these; you marked the item looks fine.",
+      "meaning": "{app} is connecting to {destination}, which the catalog lists as a time, certificate-check or network sign-in service.",
+      "why": "These services keep clocks right, check whether certificates were withdrawn and detect sign-in pages on public Wi-Fi. Many programs use them in the background.",
+      "if_allowed": "These checks keep working.",
+      "if_blocked": "Clocks can drift, certificate checks can fail and sign-in pages on public Wi-Fi may not appear.",
+      "if_ignored": "The finding stays on the list.",
+      "steps": [
+        "Check what {app} is.",
+        "Keep these connections allowed unless you handle time or certificates another way.",
+        "Review the destination only if {app} is unfamiliar."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "review_scorecard"
+          ],
+          "instruction": "Open Scorecard details for {app} and review the active factor evidence."
+        }
+      ],
+      "evidence": [
+        "app",
+        "destination",
+        "purpose"
+      ],
+      "confidence_rule": {
+        "app": {
+          "group": "identity",
+          "strength": "strong"
+        },
+        "destination": {
+          "group": "destination",
+          "strength": "strong"
+        },
+        "purpose": {
+          "group": "destination",
+          "strength": "weak"
+        }
+      },
+      "false_positive": "Operating system parts and browsers use these services all the time."
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
-    import { ScorecardTab, ScoreRow } from "scorecard_tab.slint";
-    import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow } from "network_graph_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleEditorAvailability, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { ScorecardTab, ScoreRow, ScoreMarkRow } from "scorecard_tab.slint";
+    import { AssistantReviewPanel, AssistantFindingRow, AssistantProtectionChecklistRow } from "assistant_review_panel.slint";
+    import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow, NetworkGraphListRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
@@ -88,6 +89,16 @@ slint::slint! {
         flag-y: int,
     }
 
+    export struct ProtectionServiceText {
+        action_uninstall: string,
+        action_uninstalling: string,
+        dialog_title: string,
+        dialog_summary: string,
+        dialog_effects: string,
+        dialog_retention: string,
+        cancel: string,
+    }
+
     export struct CountryRow {
         key: string,
         icon: image,
@@ -112,6 +123,13 @@ slint::slint! {
         lines: int,
         action_url: string,
         action_label: string,
+        history_heights: [int],
+        history_bands: [int],
+    }
+
+    export struct AssistantMutedRow {
+        display: string,
+        app_key: string,
     }
 
     export struct FirewallAskOfferRow {
@@ -186,6 +204,7 @@ slint::slint! {
         unsupported: string,
         updated: string,
         enabled: bool,
+        assistant_highlighted: bool,
     }
 
     export struct SuggestedAdblockRow {
@@ -429,6 +448,12 @@ slint::slint! {
         in property <string> protection_verdict: "";
         in property <bool> score_visible: false;
         in property <int> score_decision: -1;
+        in property <bool> score_assistant_visible: false;
+        in property <string> score_assistant_case_id: "";
+        in property <string> assistant_open_label: "";
+        in-out property <bool> score_mark_choice_open: false;
+        in-out property <int> score_mark_scope_index: 0;
+        in-out property <int> score_mark_expiry_index: 0;
         in-out property <bool> rule_choice_open: false;
         in-out property <string> rule_choice_action: "Allow";
         in-out property <int> rule_destination_scope_index: 0;
@@ -437,6 +462,7 @@ slint::slint! {
         in property <bool> show_domain_action: false;
         in property <string> context_kind: "";
         in property <bool> network_forwarding_available: false;
+        in property <bool> internet_expanded: false;
         in property <[FirewallDeviceRuleRow]> network_device_rule_rows: [];
         in-out property <bool> network_edit_open: false;
         in-out property <string> network_edit_name: "";
@@ -451,6 +477,9 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback assistant_open_case(string);
+        callback detail_score_mark_confirm();
+        callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_row(string);
@@ -461,6 +490,7 @@ slint::slint! {
         callback reset_detail_overrides();
         callback add_detail_description();
         callback toggle_detail_edit();
+        callback network_graph_internet_expansion_toggled();
         callback network_device_save();
         callback network_device_copy_ip();
         callback network_device_copy_mac();
@@ -651,6 +681,155 @@ slint::slint! {
                 Rectangle { horizontal-stretch: 1; }
             }
 
+            if root.score_visible && root.score_assistant_visible: HorizontalLayout {
+                height: 29px;
+                spacing: 6px;
+                DetailActionButton {
+                    label: root.assistant_open_label;
+                    clicked => { root.assistant_open_case(root.score_assistant_case_id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: ItSpaceTheme.foreground.transparentize(0.88);
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 0px;
+                    for row in root.detail_rows: Rectangle {
+                        property <bool> expanded: false;
+                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px + (row.history_heights.length > 0 ? 42px : 0px)));
+                        background: transparent;
+                        clip: true;
+                        if row.is_section: HorizontalLayout {
+                            padding-top: 9px;
+                            spacing: 7px;
+                            Text {
+                                text: row.label;
+                                color: ItSpaceTheme.foreground.transparentize(0.3);
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 1px;
+                                y: 15px;
+                                background: ItSpaceTheme.foreground.transparentize(0.9);
+                            }
+                        }
+                        if !row.is_section: HorizontalLayout {
+                            padding-left: 3px;
+                            padding-right: 2px;
+                            spacing: 8px;
+                            Text {
+                                text: row.label;
+                                width: 130px;
+                                color: ItSpaceTheme.foreground.transparentize(0.36);
+                                font-size: 14px;
+                                vertical-alignment: top;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                SelectableText {
+                                    text: row.value;
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    enabled: true;
+                                    font-size: 15.5px;
+                                }
+                                if row.history_heights.length > 0: Rectangle {
+                                    height: 38px;
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        for bar_height[index] in row.history_heights: Rectangle {
+                                            width: 5px;
+                                            height: 34px;
+                                            background: transparent;
+                                            Rectangle {
+                                                width: parent.width;
+                                                height: bar_height * 1px;
+                                                y: parent.height - self.height;
+                                                border-radius: 1.5px;
+                                                background: row.history_bands[index] == 2 ? ItSpaceTheme.danger : row.history_bands[index] == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if row.lines > 8: Rectangle {
+                                width: 58px;
+                                height: 20px;
+                                border-radius: 8px;
+                                background: expand_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.86) : ItSpaceTheme.foreground.transparentize(0.93);
+                                expand_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { expanded = !expanded; }
+                                }
+                                Text {
+                                    text: expanded ? "collapse" : "expand";
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: ItSpaceTheme.foreground.transparentize(0.34);
+                                    font-size: 10.5px;
+                                }
+                            }
+                            if row.action_url != "": Rectangle {
+                                width: max(44px, open_text.preferred-width + 8px);
+                                height: 20px;
+                                border-radius: 8px;
+                                background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
+                                open_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open_detail_link(row.action_url); }
+                                }
+                                open_text := Text {
+                                    text: row.action_label;
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
+                                    font-size: 10px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.context_kind == "internet-node": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 6px;
+                    DetailActionButton {
+                        label: root.internet_expanded ? "Hide applications" : "Show applications";
+                        clicked => { root.network_graph_internet_expansion_toggled(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "Shows connections this computer made. It does not show other devices' traffic unless forwarding is on.";
+                    color: ItSpaceTheme.foreground.transparentize(0.42);
+                    font-size: 10px;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.context_kind == "network-device": Rectangle {
+                height: 1px;
+                background: ItSpaceTheme.foreground.transparentize(0.88);
+            }
+
             if root.context_kind == "network-device": VerticalLayout {
                 spacing: 6px;
                 HorizontalLayout {
@@ -790,97 +969,79 @@ slint::slint! {
                 }
             }
 
-            Rectangle {
-                height: 1px;
-                background: ItSpaceTheme.foreground.transparentize(0.88);
-            }
+        }
 
-            ScrollView {
-                vertical-stretch: 1;
-                VerticalLayout {
-                    spacing: 0px;
-                    for row in root.detail_rows: Rectangle {
-                        property <bool> expanded: false;
-                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px));
-                        background: transparent;
-                        clip: true;
-                        if row.is_section: HorizontalLayout {
-                            padding-top: 9px;
-                            spacing: 7px;
-                            Text {
-                                text: row.label;
-                                color: ItSpaceTheme.foreground.transparentize(0.3);
-                                font-size: 12.5px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                height: 1px;
-                                y: 15px;
-                                background: ItSpaceTheme.foreground.transparentize(0.9);
-                            }
-                        }
-                        if !row.is_section: HorizontalLayout {
-                            padding-left: 3px;
-                            padding-right: 2px;
-                            spacing: 8px;
-                            Text {
-                                text: row.label;
-                                width: 130px;
-                                color: ItSpaceTheme.foreground.transparentize(0.36);
-                                font-size: 14px;
-                                vertical-alignment: top;
-                            }
-                            SelectableText {
-                                text: row.value;
-                                horizontal-stretch: 1;
-                                enabled: true;
-                                font-size: 15.5px;
-                            }
-                            if row.lines > 8: Rectangle {
-                                width: 58px;
-                                height: 20px;
-                                border-radius: 8px;
-                                background: expand_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.86) : ItSpaceTheme.foreground.transparentize(0.93);
-                                expand_touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { expanded = !expanded; }
-                                }
-                                Text {
-                                    text: expanded ? "collapse" : "expand";
-                                    width: parent.width;
-                                    height: parent.height;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: ItSpaceTheme.foreground.transparentize(0.34);
-                                    font-size: 10.5px;
-                                }
-                            }
-                            if row.action_url != "": Rectangle {
-                                width: row.action_label == "allow" ? 48px : 44px;
-                                height: 20px;
-                                border-radius: 8px;
-                                background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
-                                open_touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.open_detail_link(row.action_url); }
-                                }
-                                Text {
-                                    text: row.action_label;
-                                    width: parent.width;
-                                    height: parent.height;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
-                                    font-size: 10px;
-                                }
-                            }
-                        }
+        if root.score_mark_choice_open: Rectangle {
+            x: 12px;
+            y: 142px;
+            width: parent.width - 24px;
+            height: 262px;
+            border-radius: 10px;
+            background: ItSpaceTheme.surface-opaque;
+            border-width: 1px;
+            border-color: ItSpaceTheme.success.transparentize(0.35);
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text {
+                    text: "Looks fine";
+                    color: ItSpaceTheme.foreground;
+                    font-size: 15px;
+                    font-weight: 800;
+                    height: 21px;
+                }
+                Text {
+                    text: "Choose what this decision applies to.";
+                    color: ItSpaceTheme.foreground.transparentize(0.18);
+                    font-size: 11px;
+                    height: 15px;
+                }
+                Text {
+                    text: "Apply to";
+                    color: ItSpaceTheme.foreground.transparentize(0.3);
+                    font-size: 11px;
+                    height: 14px;
+                }
+                AppComboBox {
+                    height: 29px;
+                    model: ["This item", "This app", "This destination"];
+                    current-index <=> root.score_mark_scope_index;
+                }
+                Text {
+                    text: "Expiry";
+                    color: ItSpaceTheme.foreground.transparentize(0.3);
+                    font-size: 11px;
+                    height: 14px;
+                }
+                AppComboBox {
+                    height: 29px;
+                    model: ["30 days", "1 year", "never"];
+                    current-index <=> root.score_mark_expiry_index;
+                    enabled: root.score_mark_scope_index != 0;
+                }
+                Text {
+                    text: "Expiry applies to app and destination marks. Item decisions stay in the existing item feedback record.";
+                    color: ItSpaceTheme.foreground.transparentize(0.34);
+                    font-size: 10.5px;
+                    height: 28px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    DetailActionButton {
+                        label: "Cancel";
+                        clicked => { root.detail_score_mark_cancel(); }
+                    }
+                    DetailActionButton {
+                        label: "Looks fine";
+                        action_background: ItSpaceTheme.success.transparentize(0.76);
+                        action_color: ItSpaceTheme.success;
+                        clicked => { root.detail_score_mark_confirm(); }
                     }
                 }
             }
-
         }
 
         if root.rule_choice_open: Rectangle {
@@ -1244,6 +1405,1893 @@ slint::slint! {
         }
     }
 
+    component SettingsTab inherits HorizontalLayout {
+        in-out property <int> settings_category: 0;
+        private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant", "About"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review", "Features, version, and changelog"];
+        in-out property <string> about_version: "";
+        in-out property <string> about_changelog: "";
+        in-out property <int> tray_backend_index: 0;
+        in-out property <bool> tray_backend_visible: false;
+        in-out property <bool> assistant_review_enabled: true;
+        in-out property <bool> assistant_learn_enabled: true;
+        in-out property <int> assistant_sensitivity_index: 1;
+        in-out property <[bool]> assistant_group_enabled: [];
+        in-out property <[AssistantMutedRow]> assistant_muted_rows: [];
+        in-out property <bool> assistant_pending_mute_visible: false;
+        in-out property <string> assistant_pending_mute_display: "";
+        in-out property <string> assistant_pending_mute_detail: "";
+        in-out property <int> assistant_settings_focus: 0;
+        in-out property <string> assistant_settings_status_text: "";
+        in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
+        in-out property <bool> assistant_restore_dismissed_enabled: false;
+        in-out property <bool> assistant_reset_confirm: false;
+        in-out property <bool> assistant_clear_learned_confirm: false;
+        in-out property <[BlacklistRow]> blacklist_rows: [];
+        in-out property <[AdblockListRow]> adblock_list_rows: [];
+        in-out property <[SuggestedAdblockRow]> suggested_adblock_rows: [];
+        in-out property <bool> adblock_daemon_available: false;
+        in-out property <bool> daemon_service_install_state_known: false;
+        in-out property <bool> daemon_service_installed: false;
+        in-out property <bool> adblock_install_open: false;
+        in-out property <bool> adblock_installing: false;
+        in-out property <bool> adblock_uninstall_open: false;
+        in-out property <bool> adblock_uninstalling: false;
+        in-out property <ProtectionServiceText> protection_service_text;
+        in-out property <string> protection_service_state_hint_text: "";
+        in-out property <string> adblock_error_text: "";
+        in-out property <string> adblock_notice_text: "";
+        in-out property <string> adblock_allow_text: "";
+        in-out property <string> adblock_block_text: "";
+        in-out property <string> adblock_url_text: "";
+        in-out property <int> adblock_update_index: 1;
+        in-out property <int> adblock_block_answer_index: 0;
+        in-out property <int> adblock_query_log_index: 1;
+        in-out property <int> adblock_encrypted_dns_index: 0;
+        in-out property <string> adblock_encrypted_custom_text: "";
+        in-out property <string> adblock_encrypted_exceptions_text: "";
+        in-out property <string> adblock_encrypted_timeout_text: "1800";
+        in-out property <bool> adblock_encrypted_fallback: false;
+        in-out property <string> adblock_encrypted_status_text: "Encrypted DNS off";
+        in-out property <string> adblock_encrypted_test_result_text: "Manual encrypted-DNS test not run yet.";
+        in-out property <bool> lan_discovery_active: false;
+        in-out property <string> lan_discovery_status_text: "Active LAN discovery off";
+        in-out property <string> lan_discovery_progress_text: "No active scan running";
+        in-out property <[NetworkRow]> lan_discovery_interface_rows: [];
+        in-out property <int> lan_discovery_interval_index: 0;
+        in-out property <int> lan_discovery_retention_index: 1;
+        in-out property <string> blacklist_url_text: "";
+        in-out property <bool> threat_firewall_enabled: false;
+        in-out property <string> threat_firewall_status: "Threat enforcement: off";
+        in-out property <string> threat_forward_exceptions_text: "";
+        in-out property <bool> dns_bypass_enabled: false;
+        in-out property <bool> dns_bypass_block_doh: true;
+        in-out property <string> dns_bypass_status: "DNS-bypass protection: off";
+        in-out property <string> dns_bypass_exceptions_text: "";
+        in-out property <int> security_update_index: 2;
+        in-out property <string> geo_country_status: "Not installed";
+        in-out property <string> geo_asn_status: "Not installed";
+        in-out property <int> history_index: 0;
+        in-out property <string> history_sample_count: "0";
+        in-out property <string> history_connection_count: "0";
+        in-out property <string> history_size_text: "0 B";
+        in-out property <string> icon_coverage_value: "0 platform · 0 bundled";
+        in-out property <string> icon_coverage_text: "Icon coverage has not run yet";
+        in-out property <bool> prefer_builtin_icons: false;
+        in-out property <bool> show_brand_logos: true;
+        in-out property <string> history_hourly_count: "0";
+        in-out property <string> catalog_coverage_text: "0 of 0 apps seen have no catalog information";
+        in-out property <string> longterm_stats_text: "";
+        in-out property <string> home_location_text: "";
+        in-out property <bool> notify_favorites: true;
+        in-out property <bool> notify_malware: true;
+        in-out property <bool> notify_blacklist: true;
+        in-out property <bool> notify_adblock: true;
+        in-out property <bool> notify_firewall: true;
+        in-out property <bool> notify_dns: true;
+        in-out property <bool> notify_protection: true;
+        in-out property <bool> notify_ads_summary: false;
+        in-out property <bool> notify_connection_timeouts: true;
+        in-out property <bool> notify_program_changed: true;
+        in-out property <bool> notify_firewall_rollback: true;
+        in-out property <bool> notify_forwarded_device: false;
+        in-out property <bool> notify_connection_waiting: true;
+        in-out property <bool> notify_inbound_blocked: false;
+        in-out property <bool> notify_list_update_failed: true;
+        in-out property <bool> notify_adblock_pause: true;
+        in-out property <bool> notify_hide_names: false;
+        in-out property <bool> sound_alerts: false;
+        in-out property <bool> capture_enabled: false;
+        in-out property <string> selected_interface_text: "All interfaces";
+        in-out property <string> capture_status_text: "Capture is starting…";
+        in-out property <string> capture_stats_text: "";
+        in-out property <string> process_aliases_text: "";
+        in-out property <string> runtime_processes_text: "";
+        in-out property <string> helper_processes_text: "";
+        in-out property <bool> flow_collector_enabled: false;
+        in-out property <string> flow_collector_port: "2055";
+        in-out property <string> flow_status_text: "Flow collector disabled";
+        in-out property <string> flow_stats_text: "";
+        in-out property <string> flow_recent_text: "";
+        in-out property <bool> scorecard_learn: false;
+        in-out property <int> scorecard_days_index: 1;
+        in-out property <string> scorecard_learning_disclosure: "";
+        in-out property <bool> scorecard_tray: true;
+        in-out property <bool> scorecard_notify: false;
+        in-out property <bool> scorecard_clear_confirm: false;
+        in-out property <bool> network_graph_overlay_enabled: true;
+        in-out property <bool> network_graph_notify: false;
+        callback blacklist_delete(int);
+        callback blacklist_toggle(int);
+        callback threat_firewall_toggled(bool);
+        callback threat_forward_exceptions_changed(string);
+        callback dns_bypass_toggled(bool);
+        callback dns_bypass_block_doh_toggled(bool);
+        callback dns_bypass_exceptions_changed(string);
+        callback import_blacklist_file();
+        callback import_blacklist_url();
+        callback download_geoip();
+        callback import_geoip_file();
+        callback refresh_ui();
+        callback load_recommended_security();
+        callback security_update_selected(int);
+        callback update_blacklists_now();
+        callback adblock_save_personal(bool);
+        callback adblock_import_personal(bool);
+        callback adblock_export_personal(bool);
+        callback adblock_download_defaults();
+        callback adblock_update_all();
+        callback adblock_import_url();
+        callback adblock_import_file();
+        callback adblock_add_suggested(int);
+        callback adblock_suggested_group_toggled(string);
+        callback adblock_remove_list(int);
+        callback adblock_update_list(int);
+        callback adblock_list_toggled(int, bool);
+        callback adblock_update_selected(int);
+        callback adblock_block_answer_selected(int);
+        callback adblock_query_log_selected(int);
+        callback adblock_encrypted_dns_selected(int);
+        callback adblock_encrypted_apply_custom();
+        callback adblock_encrypted_fallback_toggled(bool);
+        callback adblock_encrypted_test();
+        callback adblock_captive_portal();
+        callback catalog_sources_requested();
+        callback export_user_catalog();
+        callback import_user_catalog();
+        callback import_catalog_file();
+        callback history_selected(int);
+        callback prefer_builtin_icons_changed(bool);
+        callback show_brand_logos_changed(bool);
+        callback export_history();
+        callback import_history();
+        callback clear_history();
+        callback export_csv_report();
+        callback export_catalog_report();
+        callback home_location_changed(string);
+        callback notify_favorites_changed(bool);
+        callback notify_malware_changed(bool);
+        callback notify_blacklist_changed(bool);
+        callback notify_adblock_changed(bool);
+        callback notify_firewall_changed(bool);
+        callback notify_dns_changed(bool);
+        callback notify_protection_changed(bool);
+        callback notify_ads_summary_changed(bool);
+        callback notify_connection_timeouts_changed(bool);
+        callback notify_program_changed_changed(bool);
+        callback notify_firewall_rollback_changed(bool);
+        callback notify_forwarded_device_changed(bool);
+        callback notify_connection_waiting_changed(bool);
+        callback notify_inbound_blocked_changed(bool);
+        callback notify_list_update_failed_changed(bool);
+        callback notify_adblock_pause_changed(bool);
+        callback notify_hide_names_changed(bool);
+        callback sound_alerts_changed(bool);
+        callback test_alert_sound();
+        callback capture_enabled_changed(bool);
+        callback process_aliases_changed(string);
+        callback runtime_processes_changed(string);
+        callback helper_processes_changed(string);
+        callback flow_collector_toggled(bool);
+        callback flow_collector_port_changed(string);
+        callback lan_discovery_toggled(bool);
+        callback lan_discovery_interface_toggled(int, bool);
+        callback lan_discovery_scan_now();
+        callback lan_discovery_stop_scan();
+        callback lan_discovery_interval_selected(int);
+        callback lan_discovery_retention_selected(int);
+        callback lan_discovery_export_devices();
+        callback lan_discovery_clear_devices();
+        callback tray_backend_selected(int);
+        callback scorecard_learn_changed(bool);
+        callback scorecard_days_selected(int);
+        callback scorecard_clear_learned();
+        callback scorecard_reset_suggestions();
+        callback scorecard_tray_changed(bool);
+        callback scorecard_notify_changed(bool);
+        callback network_graph_overlay_toggled(bool);
+        callback network_graph_notify_changed(bool);
+        callback assistant_review_changed(bool);
+        callback assistant_learn_changed(bool);
+        callback assistant_sensitivity_selected(int);
+        callback assistant_group_toggled(int, bool);
+        callback assistant_unmute_requested(string);
+        callback assistant_confirm_pending_mute();
+        callback assistant_cancel_pending_mute();
+        callback assistant_clear_learned();
+        callback assistant_restore_dismissed();
+        callback assistant_reset_data();
+
+        padding: 10px;
+        spacing: 10px;
+
+
+        Panel {
+            width: 198px;
+            VerticalLayout {
+                padding: 9px;
+                spacing: 5px;
+                Text {
+                    height: 34px;
+                    text: "Settings";
+                    color: ItSpaceTheme.foreground;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                for item[index] in root.settings_titles: SettingsNavButton {
+                    title: item;
+                    selected: root.settings_category_safe == index;
+                    clicked => { root.settings_category = index; root.refresh_ui(); }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                Text {
+                    height: 52px;
+                    text: "Preferences and local data remain on this machine. Threat feeds are downloaded as lists only.";
+                    color: ItSpaceTheme.foreground.transparentize(0.36);
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        Panel {
+            horizontal-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 50px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Rectangle { height: 8px; }
+                        Text {
+                            text: root.settings_titles[root.settings_category_safe];
+                            color: ItSpaceTheme.foreground;
+                            font-size: 15px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.settings_subtitles[root.settings_category_safe];
+                            color: ItSpaceTheme.foreground.transparentize(0.36);
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 9px;
+
+                        if root.settings_category_safe == 0: VerticalLayout {
+                            spacing: 9px;
+                            Rectangle {
+                                height: 82px;
+                                border-radius: 12px;
+                                clip: true;
+                                Image {
+                                    source: @image-url("../assets/it-space-banner.png");
+                                    width: parent.width;
+                                    height: parent.height;
+                                    image-fit: contain;
+                                    image-rendering: smooth;
+                                }
+                            }
+
+                            if root.tray_backend_visible: Panel {
+                                height: 146px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Tray icon"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Backend"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 190px;
+                                            model: ["Auto", "Modern (StatusNotifier)", "Legacy (XEmbed)"];
+                                            current-index <=> root.tray_backend_index;
+                                            selected(_) => { root.tray_backend_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Auto uses a legacy X11/XEmbed tray when one is available, which gives direct left-click activation on GNOME/Zorin; otherwise it uses the modern StatusNotifier protocol. Changing the backend takes effect after restarting Space Net Monitor.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 640px;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+                                            Text { text: "Desktop notifications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                            Text {
+                                                text: "Choose which event categories may raise desktop notifications. Alerts are always written to Events. Repeat notifications are grouped by event and silenced for five minutes.";
+                                                color: ItSpaceTheme.foreground.transparentize(0.3);
+                                                font-size: 13px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        ToolbarButton { text: "Test sound"; clicked => { root.test_alert_sound(); } }
+                                    }
+
+                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Delivery & privacy"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Sound";
+                                                checked: root.sound_alerts;
+                                                toggled(value) => { root.sound_alerts = value; root.sound_alerts_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Hide application and host names";
+                                                checked: root.notify_hide_names;
+                                                toggled(value) => { root.notify_hide_names = value; root.notify_hide_names_changed(value); }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Security alerts"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Favorites";
+                                                checked: root.notify_favorites;
+                                                toggled(value) => { root.notify_favorites = value; root.notify_favorites_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Threat indicators";
+                                                checked: root.notify_blacklist;
+                                                toggled(value) => { root.notify_blacklist = value; root.notify_blacklist_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Malware/phishing DNS";
+                                                checked: root.notify_malware;
+                                                toggled(value) => { root.notify_malware = value; root.notify_malware_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Encrypted DNS";
+                                                checked: root.notify_dns;
+                                                toggled(value) => { root.notify_dns = value; root.notify_dns_changed(value); }
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Firewall"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Connection waiting";
+                                                checked: root.notify_connection_waiting;
+                                                toggled(value) => { root.notify_connection_waiting = value; root.notify_connection_waiting_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Prompt timeouts";
+                                                checked: root.notify_connection_timeouts;
+                                                toggled(value) => { root.notify_connection_timeouts = value; root.notify_connection_timeouts_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Inbound blocked";
+                                                checked: root.notify_inbound_blocked;
+                                                toggled(value) => { root.notify_inbound_blocked = value; root.notify_inbound_blocked_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Rule rollback";
+                                                checked: root.notify_firewall_rollback;
+                                                toggled(value) => { root.notify_firewall_rollback = value; root.notify_firewall_rollback_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Program changed";
+                                                checked: root.notify_program_changed;
+                                                toggled(value) => { root.notify_program_changed = value; root.notify_program_changed_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Firewall extras";
+                                                checked: root.notify_firewall;
+                                                toggled(value) => { root.notify_firewall = value; root.notify_firewall_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "New LAN device";
+                                                checked: root.notify_forwarded_device;
+                                                toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
+                                            }
+                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        Text { text: "Adblock & protection"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Ads daily summary";
+                                                checked: root.notify_ads_summary;
+                                                toggled(value) => { root.notify_ads_summary = value; root.notify_ads_summary_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "List update failed";
+                                                checked: root.notify_list_update_failed;
+                                                toggled(value) => { root.notify_list_update_failed = value; root.notify_list_update_failed_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Adblock pause/resume";
+                                                checked: root.notify_adblock_pause;
+                                                toggled(value) => { root.notify_adblock_pause = value; root.notify_adblock_pause_changed(value); }
+                                            }
+                                            NotificationSwitch {
+                                                text: "Adblock extras";
+                                                checked: root.notify_adblock;
+                                                toggled(value) => { root.notify_adblock = value; root.notify_adblock_changed(value); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            NotificationSwitch {
+                                                text: "Protection state";
+                                                checked: root.notify_protection;
+                                                toggled(value) => { root.notify_protection = value; root.notify_protection_changed(value); }
+                                            }
+                                            Rectangle { width: 320px; horizontal-stretch: 1; }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Privacy: Hide names removes application, host and endpoint names from desktop notifications. Sound uses the operating-system audio player when available.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 220px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Process attribution customization"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "Optional comma-separated rules. Aliases use pattern=Display Name and support * wildcards. Runtime names are interpreters whose first script argument becomes the application name. Helper names are attributed as parent via helper when a useful parent exists.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Aliases"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            placeholder-text: "devin*=Devin, buildbot*=Buildbot";
+                                            text <=> root.process_aliases_text;
+                                            edited(text) => { root.process_aliases_changed(text); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Interpreters"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            placeholder-text: "custom-python, worker-runtime";
+                                            text <=> root.runtime_processes_text;
+                                            edited(text) => { root.runtime_processes_changed(text); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Helpers"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            placeholder-text: "curl, update-helper";
+                                            text <=> root.helper_processes_text;
+                                            edited(text) => { root.helper_processes_changed(text); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 1: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 126px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Monitored interface"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: root.selected_interface_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Use the multi-select interface dropdown in Intelligence to choose one or more adapters. All selects every adapter; None samples no interface traffic. Connection sockets remain system-wide, while bandwidth charts use the union of selected interfaces.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 202px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Packet capture"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                        ToolbarSwitch {
+                                            text: "Enabled";
+                                            checked: root.capture_enabled;
+                                            toggled(value) => {
+                                                root.capture_enabled = value;
+                                                root.capture_enabled_changed(value);
+                                            }
+                                        }
+                                    }
+                                    SelectableText { text: root.capture_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
+                                    SelectableText { text: root.capture_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 21px; single-line: true; wrap: no-wrap; }
+                                    Text {
+                                        text: "Capture uses the operating-system libpcap/Npcap library. When permission is required, enabling capture opens the operating system’s administrator/authentication prompt inside the application flow; no terminal command is needed. Attributed download/upload bytes appear in connection and application details. TLS names, HTTP metadata, and DNS-over-TCP answers are recovered even when packets split them across segments; the elevation prompt re-runs for each session rather than installing a persistent privileged component.";
+                                        color: ItSpaceTheme.foreground;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+
+
+                            Panel {
+                                height: 216px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "NetFlow / IPFIX collector"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        ToolbarSwitch {
+                                            text: "Listen";
+                                            checked: root.flow_collector_enabled;
+                                            toggled(value) => {
+                                                root.flow_collector_enabled = value;
+                                                root.flow_collector_toggled(value);
+                                            }
+                                        }
+                                        Text { text: "UDP port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        LineEdit {
+                                            width: 82px;
+                                            height: 30px;
+                                            text <=> root.flow_collector_port;
+                                            edited(text) => { root.flow_collector_port_changed(text); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    SelectableText { text: root.flow_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
+                                    SelectableText { text: root.flow_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
+                                    Text {
+                                        text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
+                                        color: ItSpaceTheme.foreground.transparentize(0.25);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 6: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 438px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "LAN device discovery"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                        ToolbarSwitch {
+                                            text: "Active";
+                                            checked: root.lan_discovery_active;
+                                            toggled(value) => { root.lan_discovery_toggled(value); }
+                                        }
+                                        AppButton { text: "Scan now"; clicked => { root.lan_discovery_scan_now(); } }
+                                        AppButton { text: "Stop"; clicked => { root.lan_discovery_stop_scan(); } }
+                                    }
+                                    SelectableText { text: root.lan_discovery_status_text; color: ItSpaceTheme.accent; font-size: 12.5px; font-weight: 700; height: 21px; single-line: true; wrap: no-wrap; }
+                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 11.5px; height: 20px; single-line: true; wrap: no-wrap; }
+                                    Text {
+                                        text: "Passive discovery is the default and uses only the neighbour table plus mDNS. Active mode is opt-in, never scans public ranges, and is limited to directly attached RFC1918, ULA, or link-local networks (at most one /24-equivalent per interface). Probes are unprivileged ICMP echo where the OS permits it, short TCP connects to common ports, and SSDP/UPnP M-SEARCH. Scan only networks you own or administer. Results, hostnames, and MAC addresses stay local.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 100px;
+                                            model: ["Off", "5 min", "15 min", "30 min", "60 min"];
+                                            current-index <=> root.lan_discovery_interval_index;
+                                            selected(_) => { root.lan_discovery_interval_selected(self.current-index); }
+                                        }
+                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 104px;
+                                            model: ["7 days", "30 days", "90 days", "Keep"];
+                                            current-index <=> root.lan_discovery_retention_index;
+                                            selected(_) => { root.lan_discovery_retention_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        AppButton { text: "Export devices"; clicked => { root.lan_discovery_export_devices(); } }
+                                        AppButton { text: "Clear devices"; clicked => { root.lan_discovery_clear_devices(); } }
+                                    }
+                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                    Rectangle {
+                                        height: 116px;
+                                        border-radius: 7px;
+                                        border-width: 1px;
+                                        border-color: ItSpaceTheme.control-border;
+                                        background: ItSpaceTheme.foreground.transparentize(0.975);
+                                        clip: true;
+                                        ListView {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            for row[index] in root.lan_discovery_interface_rows: Rectangle {
+                                                height: 38px;
+                                                background: scan_row_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.95) : transparent;
+                                                scan_row_touch := TouchArea { mouse-cursor: pointer; }
+                                                HorizontalLayout {
+                                                    padding-left: 7px;
+                                                    padding-right: 7px;
+                                                    spacing: 7px;
+                                                    ToolbarSwitch {
+                                                        text: "scan";
+                                                        checked: row.selected;
+                                                        toggled(value) => { root.lan_discovery_interface_toggled(index, value); }
+                                                    }
+                                                    Rectangle {
+                                                        width: 128px;
+                                                        background: transparent;
+                                                        clip: true;
+                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                                    }
+                                                    Text {
+                                                        text: row.addresses;
+                                                        horizontal-stretch: 1;
+                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                        font-size: 10px;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: row.rate;
+                                                        width: 205px;
+                                                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                                                        font-size: 9.5px;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 218px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Network graph"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        ToolbarSwitch {
+                                            text: "Traffic overlay";
+                                            checked: root.network_graph_overlay_enabled;
+                                            toggled(value) => { root.network_graph_overlay_enabled = value; root.network_graph_overlay_toggled(value); }
+                                        }
+                                        NotificationSwitch {
+                                            text: "New device joined";
+                                            checked: root.network_graph_notify;
+                                            toggled(value) => { root.network_graph_notify = value; root.network_graph_notify_changed(value); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "The graph shows only devices visible on networks directly attached to this computer. Logical lines are not physical wiring: switches, access-point topology, upstream routers, and other subnets cannot be inferred. Type labels are local guesses with confidence unless overridden. Dragged node positions are stored locally; automatic layout is deterministic.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: "Device-joined notification is optional and off by default. When enabled, the first inventory observed while it is on is a baseline; later first sightings create a local Events row, and graph plus forwarded-path observations share one cooldown-deduplicated desktop notification. IP/MAC addresses are network identifiers, never proof of physical identity.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 7: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 282px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Assistant review"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    NotificationSwitch {
+                                        text: "Review";
+                                        checked: root.assistant_review_enabled;
+                                        toggled(value) => { root.assistant_review_enabled = value; root.assistant_review_changed(value); }
+                                    }
+                                    NotificationSwitch {
+                                        text: "Learn normal behaviour";
+                                        checked: root.assistant_learn_enabled;
+                                        toggled(value) => { root.assistant_learn_enabled = value; root.assistant_learn_changed(value); }
+                                    }
+                                    Text {
+                                        text: "Review and learning are on by default. Review uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application, plus bounded metadata-only checks of firewall-rule program paths on the review worker; it is deterministic, local, never reads file contents or hashes those files for review, and never uploads network data. Turning Review off stops new reviews and hides stale results. Learning records normal application destinations, connection counts, hourly byte totals when capture evidence exists, file size/modified time, application network-use/port/country history, and inventory-device history locally; it also keeps bounded memory-only rolling short-rate connection windows that are never written to SQLite. Turning it off stops new learning, clears those rolling windows, and keeps existing rows until cleared.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                    SelectableText {
+                                        text: root.assistant_settings_status_text;
+                                        color: ItSpaceTheme.accent;
+                                        font-size: 11px;
+                                        height: 46px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: "Adjust buttons open existing editors or settings surfaces with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, safe-apply confirmation, or the separate Confirm mute step.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 428px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Sensitivity and finding groups"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Sensitivity"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 130px;
+                                            model: ["Low", "Normal", "High"];
+                                            border-width: root.assistant_settings_focus == 1 ? 2px : 1px;
+                                            border-color: root.assistant_settings_focus == 1 ? ItSpaceTheme.accent : ItSpaceTheme.control-border;
+                                            current-index <=> root.assistant_sensitivity_index;
+                                            init => {
+                                                if root.assistant_settings_focus == 1 {
+                                                    self.focus();
+                                                }
+                                            }
+                                            selected(_) => { root.assistant_sensitivity_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards stay hidden: this is active for the dual-use/remote-access catalog cards and the purpose series. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            spacing: 5px;
+                                            horizontal-stretch: 1;
+                                            for label[index] in ["Rules", "Threats", "DNS", "Network", "TLS"]: NotificationSwitch {
+                                                text: label;
+                                                checked: root.assistant_group_enabled[index];
+                                                toggled(value) => { root.assistant_group_toggled(index, value); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            spacing: 5px;
+                                            horizontal-stretch: 1;
+                                            for label[index] in ["Catalog", "Protocol", "Baseline", "Purpose", "Hygiene"]: NotificationSwitch {
+                                                text: label;
+                                                checked: root.assistant_group_enabled[index + 5];
+                                                toggled(value) => { root.assistant_group_toggled(index + 5, value); }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, Purpose, and the wired DT27b Network/Rules batch cards are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 382px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Local assistant data"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    SelectableText {
+                                        text: root.assistant_data_status_text;
+                                        color: ItSpaceTheme.accent;
+                                        font-size: 11.5px;
+                                        height: 38px;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        AppButton {
+                                            text: "Restore dismissed";
+                                            enabled: root.assistant_restore_dismissed_enabled;
+                                            clicked => { root.assistant_restore_dismissed(); }
+                                        }
+                                        AppButton {
+                                            text: root.assistant_reset_confirm ? "Confirm reset" : "Reset assistant data";
+                                            destructive: true;
+                                            clicked => { root.assistant_reset_data(); }
+                                        }
+                                        AppButton {
+                                            text: root.assistant_clear_learned_confirm ? "Confirm clear" : "Clear learned data";
+                                            destructive: true;
+                                            clicked => { root.assistant_clear_learned(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, learned baseline rows, network-history rows, daily DNS/threat-counter rows, status-history rows, memory-only rolling observations, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : root.assistant_clear_learned_confirm ? "Click Confirm clear again within a few seconds to erase learned normal-behaviour baseline rows, network-history rows, daily DNS/threat counters, assistant status history, and memory-only rolling observations on this computer. Review dismissals, feedback, coverage, settings, and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data. Clear learned data asks for confirmation and removes the normal-behaviour baseline, network history, daily DNS/threat counters, assistant status history, and memory-only rolling observations.";
+                                        color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : root.assistant_clear_learned_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: "Retention is local and automatic: learned destinations are kept at most 30 days, hourly baseline totals at most 14 days, application/port network history at most 90 days, inventory-device history at most 180 days, daily DNS/threat counters at most 7 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. Rolling short-rate observations are process memory only, have no SQLite retention, and are cleared when learning is turned off, learned data is cleared, Assistant data is reset, or the app exits. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest learned-baseline rows, oldest network-history rows, oldest daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant baselines, network history, daily counters, status history, memory-only rolling observations, feedback, coverage, dismissals, and app mutes never leave this device.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.36);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Panel {
+                                height: 240px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Muted applications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "Mute for this app stores a normalized basename-based application key after an explicit click and hides exact-key findings across destinations. It is not signature-proof identity and never changes firewall, catalog, Scorecard, or general settings. Unmute removes only that one stored key; findings can appear again after the next review.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.assistant_pending_mute_visible: Rectangle {
+                                        height: 82px;
+                                        border-radius: 7px;
+                                        border-width: 2px;
+                                        border-color: ItSpaceTheme.accent;
+                                        background: ItSpaceTheme.accent.transparentize(0.92);
+                                        VerticalLayout {
+                                            padding: 7px;
+                                            spacing: 5px;
+                                            Text {
+                                                text: "Confirm application mute: " + root.assistant_pending_mute_display;
+                                                color: ItSpaceTheme.foreground;
+                                                font-size: 11.5px;
+                                                font-weight: 700;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: root.assistant_pending_mute_detail;
+                                                color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 7px;
+                                                AppButton {
+                                                    text: "Confirm mute";
+                                                    prominent: true;
+                                                    compact: true;
+                                                    clicked => { root.assistant_confirm_pending_mute(); }
+                                                }
+                                                AppButton {
+                                                    text: "Cancel";
+                                                    compact: true;
+                                                    clicked => { root.assistant_cancel_pending_mute(); }
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                            }
+                                        }
+                                    }
+                                    if root.assistant_muted_rows.length == 0: Text {
+                                        text: "No applications are muted.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                    if root.assistant_muted_rows.length > 0: Rectangle {
+                                        vertical-stretch: 1;
+                                        border-radius: 7px;
+                                        border-width: 1px;
+                                        border-color: ItSpaceTheme.control-border;
+                                        clip: true;
+                                        ScrollView {
+                                            VerticalLayout {
+                                                padding: 6px;
+                                                spacing: 4px;
+                                                for row in root.assistant_muted_rows: HorizontalLayout {
+                                                    spacing: 7px;
+                                                    Text {
+                                                        text: row.display;
+                                                        color: ItSpaceTheme.foreground;
+                                                        font-size: 12px;
+                                                        vertical-alignment: center;
+                                                        horizontal-stretch: 1;
+                                                        overflow: elide;
+                                                    }
+                                                    AppButton {
+                                                        text: "Unmute";
+                                                        enabled: row.app_key != "";
+                                                        clicked => { root.assistant_unmute_requested(row.app_key); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 2: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 194px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Offline GeoIP and ASN databases"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "Databases are stored locally and queried offline. Download the free DB-IP Lite country and ASN databases, or import compatible MMDB files. No destination addresses are sent to a lookup service.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        AppButton { text: "Download / update DB-IP Lite"; clicked => { root.download_geoip(); } }
+                                        AppButton { text: "Import MMDB file"; clicked => { root.import_geoip_file(); } }
+                                        AppButton { text: "Data sources"; clicked => { root.catalog_sources_requested(); } }
+                                        LineEdit {
+                                            width: 150px;
+                                            height: 30px;
+                                            placeholder-text: "Home lat,lon";
+                                            text <=> root.home_location_text;
+                                            edited(text) => { root.home_location_changed(text); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    SelectableText {
+                                        text: "Status: country " + root.geo_country_status + " · ASN " + root.geo_asn_status + " · attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
+                                        color: ItSpaceTheme.foreground.transparentize(0.25);
+                                        font-size: 14px;
+                                        height: 38px;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 356px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Feeds added by URL download indicator lists directly to this machine only — you are responsible for reviewing each source's license and terms first; restricted sources such as Feodo, OpenPhish, and Phishunt are not preselected for that reason. Optional daemon enforcement drops numeric indicators for local outbound, inbound, and routed traffic (compile-checked but not runtime-validated on Windows/macOS). When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions. Optional routed exceptions below skip threat drops only for forwarded traffic from the listed sources — they never weaken local enforcement or the forwarding policy. Already-established local connections are not retroactively covered on Linux/Windows; Linux records per-indicator blocked-history rows, while compile-checked Windows/macOS attribution updates hit/use counts without those detailed event rows.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            placeholder-text: "https://example.org/blocklist.txt";
+                                            text <=> root.blacklist_url_text;
+                                        }
+                                        AppButton { text: "Add URL"; clicked => { root.import_blacklist_url(); } }
+                                        AppButton { text: "Import file"; clicked => { root.import_blacklist_file(); } }
+                                        AppButton { text: "Recommended"; clicked => { root.load_recommended_security(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Automatic updates"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 100px;
+                                            model: ["Off", "Hourly", "Daily", "Weekly"];
+                                            current-index <=> root.security_update_index;
+                                            selected(_) => { root.security_update_selected(self.current-index); }
+                                        }
+                                        AppButton { text: "Update URL lists now"; clicked => { root.update_blacklists_now(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        NotificationSwitch {
+                                            text: "Firewall/DNS-enforce threat indicators";
+                                            checked: root.threat_firewall_enabled;
+                                            toggled(value) => { root.threat_firewall_enabled = value; root.threat_firewall_toggled(value); }
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.threat_firewall_status;
+                                            color: ItSpaceTheme.foreground.transparentize(0.18);
+                                            font-size: 13px;
+                                            vertical-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { width: 118px; text: "Routed exceptions"; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 30px;
+                                            placeholder-text: "source IP/CIDR [| if=eth0 | mac=02:11:22:33:44:55], comma separated";
+                                            text <=> root.threat_forward_exceptions_text;
+                                            edited(text) => { root.threat_forward_exceptions_changed(text); }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Linux only: forwarded (routed) traffic from these sources skips threat drops; the forwarding policy and local enforcement still apply. `if=`/`mac=` pins tighten matching but are not spoof-proof device identity.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.35);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 326px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    Text { text: "Threat indicators"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        height: 25px;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        HeaderText { text: "Type"; width: 76px; font-size: 13px; }
+                                        HeaderText { text: "Indicator"; horizontal-stretch: 1; font-size: 13px; }
+                                        HeaderText { text: "Source"; width: 132px; font-size: 13px; }
+                                        HeaderText { text: "Used"; width: 48px; font-size: 13px; }
+                                        HeaderText { text: "Last used"; width: 108px; font-size: 13px; }
+                                        HeaderText { text: ""; width: 144px; }
+                                    }
+                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for row in root.blacklist_rows: Rectangle {
+                                            height: 31px;
+                                            border-radius: 5px;
+                                            background: transparent;
+                                            opacity: row.enabled ? 1.0 : 0.48;
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+                                                spacing: 8px;
+                                                RowText { text: row.kind; width: 76px; color: #f2555a; font-size: 13px; }
+                                                SelectableText { text: row.value; horizontal-stretch: 1; font-size: 13px; single-line: true; wrap: no-wrap; }
+                                                RowText { text: row.source; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; }
+                                                RowText { text: row.usage; width: 48px; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; }
+                                                RowText { text: row.last_used; width: 108px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; }
+                                                TableActionButton {
+                                                    label: row.enabled ? "Disable" : "Enable";
+                                                    action_color: row.enabled ? ItSpaceTheme.foreground : ItSpaceTheme.accent;
+                                                    clicked => { root.blacklist_toggle(row.id); }
+                                                }
+                                                TableActionButton {
+                                                    label: "Remove";
+                                                    action_color: #c94452;
+                                                    clicked => { root.blacklist_delete(row.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+
+                        if root.settings_category_safe == 3: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 180px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Recommended permissively licensed lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.2);
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        if !root.adblock_daemon_available: ToolbarButton {
+                                            text: root.adblock_installing ? "Installing…" : "Install service";
+                                            prominent: true;
+                                            enabled: !root.adblock_installing && !root.adblock_uninstalling;
+                                            clicked => {
+                                                if !root.adblock_installing && !root.adblock_uninstalling {
+                                                    root.adblock_install_open = true;
+                                                }
+                                            }
+                                        }
+                                        ToolbarButton {
+                                            text: root.adblock_uninstalling ? root.protection_service_text.action_uninstalling : root.protection_service_text.action_uninstall;
+                                            destructive: true;
+                                            enabled: root.daemon_service_install_state_known && root.daemon_service_installed && !root.adblock_uninstalling && !root.adblock_installing;
+                                            clicked => { root.adblock_uninstall_open = true; }
+                                        }
+                                        ToolbarButton { text: "Refresh defaults"; clicked => { root.adblock_download_defaults(); } }
+                                        ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 32px;
+                                            placeholder-text: "https://example.org/blocklist.txt";
+                                            text <=> root.adblock_url_text;
+                                        }
+                                        ToolbarButton { text: "Add URL"; clicked => { root.adblock_import_url(); } }
+                                        ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
+                                    }
+                                    Text {
+                                        height: 15px;
+                                        text: root.protection_service_state_hint_text;
+                                        color: ItSpaceTheme.foreground.transparentize(0.34);
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        height: 15px;
+                                        text: root.adblock_notice_text;
+                                        color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        height: 15px;
+                                        text: root.adblock_error_text;
+                                        color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 354px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    Text { text: "Community adblock lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        height: 18px;
+                                        text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.26);
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        height: 18px;
+                                        text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.26);
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        height: 28px;
+                                        background: ItSpaceTheme.surface;
+                                        border-radius: 6px;
+                                        HorizontalLayout {
+                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                            HeaderText { text: "List"; width: 210px; }
+                                            HeaderText { text: "Category"; width: 118px; }
+                                            HeaderText { text: "License"; width: 112px; }
+                                            HeaderText { text: "Description"; horizontal-stretch: 1; }
+                                            HeaderText { text: ""; width: 82px; }
+                                        }
+                                    }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for row in root.suggested_adblock_rows: Rectangle {
+                                            height: row.is-header ? 30px : 32px;
+                                            if row.is-header: Rectangle {
+                                                x: 0px;
+                                                y: 0px;
+                                                width: parent.width;
+                                                height: 30px;
+                                                border-radius: 5px;
+                                                background: group_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.9) : ItSpaceTheme.accent.transparentize(0.94);
+                                                group_touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.adblock_suggested_group_toggled(row.category); }
+                                                }
+                                                Text {
+                                                    x: 9px;
+                                                    width: 22px;
+                                                    height: parent.height;
+                                                    text: row.collapsed ? "▸" : "▾";
+                                                    color: ItSpaceTheme.accent;
+                                                    font-size: 12px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    x: 29px;
+                                                    width: 220px;
+                                                    height: parent.height;
+                                                    text: row.category;
+                                                    color: ItSpaceTheme.accent;
+                                                    font-size: 11px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                                Text {
+                                                    x: parent.width - 82px;
+                                                    width: 70px;
+                                                    height: parent.height;
+                                                    text: row.description;
+                                                    color: ItSpaceTheme.foreground.transparentize(0.42);
+                                                    font-size: 10px;
+                                                    horizontal-alignment: right;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            if !row.is-header: HorizontalLayout {
+                                                y: 0px;
+                                                height: 32px;
+                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                RowText { text: row.name; width: 210px; font-size: 11.5px; }
+                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
+                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                Rectangle {
+                                                    width: 82px;
+                                                    if !row.installed && !row.pending: ToolbarButton {
+                                                        height: 26px;
+                                                        y: 2px;
+                                                        text: "Add";
+                                                        clicked => { root.adblock_add_suggested(row.feed-index); }
+                                                    }
+                                                    if row.pending: Text {
+                                                        width: parent.width;
+                                                        height: 26px;
+                                                        y: 2px;
+                                                        text: "Adding…";
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 10.5px;
+                                                        font-weight: 700;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    if row.installed: Text {
+                                                        width: parent.width;
+                                                        height: 26px;
+                                                        y: 2px;
+                                                        text: "Installed";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.45);
+                                                        font-size: 10.5px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 346px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Resolver options"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 9px;
+                                        Text { text: "Updates"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 94px;
+                                            model: ["Manual", "Daily", "Weekly"];
+                                            current-index <=> root.adblock_update_index;
+                                            selected(_) => { root.adblock_update_selected(self.current-index); }
+                                        }
+                                        Text { text: "Blocked answer"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 118px;
+                                            model: ["0.0.0.0 / ::", "NXDOMAIN"];
+                                            current-index <=> root.adblock_block_answer_index;
+                                            selected(_) => { root.adblock_block_answer_selected(self.current-index); }
+                                        }
+                                        Text { text: "Query log"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 118px;
+                                            model: ["Full", "Blocked only", "Off"];
+                                            current-index <=> root.adblock_query_log_index;
+                                            selected(_) => { root.adblock_query_log_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 142px;
+                                            model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom DoT", "Custom DoH"];
+                                            current-index <=> root.adblock_encrypted_dns_index;
+                                            selected(_) => { root.adblock_encrypted_dns_selected(self.current-index); }
+                                        }
+                                        ToolbarSwitch {
+                                            text: "Plain fallback";
+                                            checked: root.adblock_encrypted_fallback;
+                                            toggled(value) => { root.adblock_encrypted_fallback_toggled(value); }
+                                        }
+                                        ToolbarButton { text: "Test"; clicked => { root.adblock_encrypted_test(); } }
+                                        ToolbarButton { text: "Network DNS 5 min"; clicked => { root.adblock_captive_portal(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Custom"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.adblock_encrypted_custom_text;
+                                            placeholder-text: "name | TLS host | IP:port | /dns-query; backup | TLS host | IP:port | /dns-query";
+                                        }
+                                        ToolbarButton { text: "Apply encrypted"; clicked => { root.adblock_encrypted_apply_custom(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.adblock_encrypted_exceptions_text;
+                                            placeholder-text: "local, lan, home.arpa, corp.example";
+                                        }
+                                        Text { text: "Failover ms"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
+                                        LineEdit {
+                                            width: 66px;
+                                            text <=> root.adblock_encrypted_timeout_text;
+                                        }
+                                    }
+                                    Text {
+                                        height: 17px;
+                                        text: root.adblock_encrypted_status_text;
+                                        color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        height: 16px;
+                                        text: root.adblock_encrypted_test_result_text;
+                                        color: ItSpaceTheme.info;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        ToolbarSwitch {
+                                            text: "DNS bypass protection";
+                                            checked: root.dns_bypass_enabled;
+                                            toggled(value) => { root.dns_bypass_enabled = value; root.dns_bypass_toggled(value); }
+                                        }
+                                        ToolbarSwitch {
+                                            text: "Block public DoH";
+                                            checked: root.dns_bypass_block_doh;
+                                            toggled(value) => { root.dns_bypass_block_doh = value; root.dns_bypass_block_doh_toggled(value); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Bypass exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.dns_bypass_exceptions_text;
+                                            placeholder-text: "destination IP/CIDR allowed on ports 53/853, comma separated";
+                                            edited(text) => { root.dns_bypass_exceptions_changed(text); }
+                                        }
+                                    }
+                                    Text {
+                                        height: 17px;
+                                        text: root.dns_bypass_status;
+                                        color: ItSpaceTheme.accent;
+                                        font-size: 11.5px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.28);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 205px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    Rectangle {
+                                        height: 30px;
+                                        background: ItSpaceTheme.surface;
+                                        border-radius: 6px;
+                                        HorizontalLayout {
+                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                            HeaderText { text: "List"; width: 160px; }
+                                            HeaderText { text: "URL"; horizontal-stretch: 1; }
+                                            HeaderText { text: "Category"; width: 92px; }
+                                            HeaderText { text: "License"; width: 72px; }
+                                            HeaderText { text: "Rules"; width: 72px; }
+                                            HeaderText { text: "Skipped"; width: 58px; }
+                                            HeaderText { text: "Updated"; width: 122px; }
+                                            HeaderText { text: "Enabled"; width: 76px; }
+                                            HeaderText { text: "Actions"; width: 132px; }
+                                        }
+                                    }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for row in root.adblock_list_rows: Rectangle {
+                                            height: 34px;
+                                            border-radius: 4px;
+                                            border-width: row.assistant_highlighted ? 1.5px : 0px;
+                                            border-color: ItSpaceTheme.warning-text;
+                                            background: row.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.88) : transparent;
+                                            HorizontalLayout {
+                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                RowText { text: row.name; width: 160px; font-size: 12px; }
+                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
+                                                RowText { text: row.category; width: 92px; font-size: 11px; }
+                                                RowText { text: row.license; width: 72px; font-size: 11px; }
+                                                RowText { text: row.rules; width: 72px; font-size: 11px; horizontal-alignment: right; }
+                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
+                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                Rectangle {
+                                                    width: 76px;
+                                                    ToolbarSwitch {
+                                                        height: 28px;
+                                                        y: 3px;
+                                                        text: row.enabled ? "On" : "Off";
+                                                        checked: row.enabled;
+                                                        toggled(value) => { root.adblock_list_toggled(row.list-id, value); }
+                                                    }
+                                                }
+                                                Rectangle {
+                                                    width: 132px;
+                                                    HorizontalLayout {
+                                                        y: 3px;
+                                                        spacing: 5px;
+                                                        ToolbarButton { text: "Update"; height: 28px; clicked => { root.adblock_update_list(row.list-id); } }
+                                                        ToolbarButton { text: "Remove"; height: 28px; clicked => { root.adblock_remove_list(row.list-id); } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.adblock_list_rows.length == 0: Text {
+                                        height: 34px;
+                                        text: "No daemon adblock subscriptions installed yet.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.38);
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                height: 250px;
+                                spacing: 9px;
+                                Panel {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 6px;
+                                        Text { text: "My allowlist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                                        TextEdit {
+                                            vertical-stretch: 1;
+                                            text <=> root.adblock_allow_text;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(true); } }
+                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(true); } }
+                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(true); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+                                Panel {
+                                    horizontal-stretch: 1;
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 6px;
+                                        Text { text: "My blocklist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                                        TextEdit {
+                                            vertical-stretch: 1;
+                                            text <=> root.adblock_block_text;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(false); } }
+                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(false); } }
+                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(false); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                height: 40px;
+                                text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
+                                color: ItSpaceTheme.foreground.transparentize(0.34);
+                                font-size: 11.5px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.settings_category_safe == 4: VerticalLayout {
+                            spacing: 9px;
+                            HorizontalLayout {
+                                height: 94px;
+                                spacing: 8px;
+                                SettingsMetric {
+                                    title: "Traffic samples";
+                                    value: root.history_sample_count;
+                                    explanation: "System-wide rates retained for chart history.";
+                                }
+                                SettingsMetric {
+                                    title: "Connection records";
+                                    value: root.history_connection_count;
+                                    explanation: "Socket lifetimes retained for time filtering.";
+                                }
+                                SettingsMetric {
+                                    title: "Database size";
+                                    value: root.history_size_text;
+                                    explanation: "Local SQLite storage, settings, events, and caches.";
+                                }
+                                SettingsMetric {
+                                    title: "Long-term hours";
+                                    value: root.history_hourly_count;
+                                    explanation: "Hourly traffic retained for about 400 days.";
+                                }
+                                SettingsMetric {
+                                    title: "Icon coverage";
+                                    value: root.icon_coverage_value;
+                                    explanation: root.icon_coverage_text;
+                                }
+                            }
+
+                            Panel {
+                                height: 174px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Application icons"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        NotificationSwitch {
+                                            text: "Prefer built-in icons";
+                                            checked: root.prefer_builtin_icons;
+                                            toggled(value) => { root.prefer_builtin_icons = value; root.prefer_builtin_icons_changed(value); }
+                                        }
+                                        NotificationSwitch {
+                                            text: "Show brand logos";
+                                            checked: root.show_brand_logos;
+                                            toggled(value) => { root.show_brand_logos = value; root.show_brand_logos_changed(value); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Default order: installed application icon, bundled catalog brand mark, category or process glyph, then letter tile. Prefer built-in icons tries bundled icons first for a uniform look but still uses an installed icon when no bundled match exists. Show brand logos off uses glyphs only. Changes clear the decoded-icon cache and refresh rows immediately; both settings are stored locally. Logos are trademarks of their owners and are shown only to identify the software being run.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 190px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "History retention"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "History is sampled about every five seconds to remain lightweight. Older rows are pruned automatically. Exact per-process byte volumes require capture mode; unprivileged monitoring records socket lifetimes and system-wide rates.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    SelectableText {
+                                        text: root.longterm_stats_text;
+                                        color: ItSpaceTheme.accent;
+                                        font-size: 14px;
+                                        height: 34px;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Keep history"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 130px;
+                                            model: ["2 hours", "24 hours", "7 days", "30 days"];
+                                            current-index <=> root.history_index;
+                                            selected(_) => { root.history_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 282px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Import, export, catalog, and cleanup"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Text {
+                                        text: "JSON export/import preserves history. User-catalog JSON contains only your notes, overrides, custom descriptions, and local cached text. Imported offline catalogs are checked for schema version and content integrity before use.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.catalog_coverage_text;
+                                            color: ItSpaceTheme.foreground;
+                                            font-size: 13px;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        AppButton { text: "Export list…"; clicked => { root.export_catalog_report(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        AppButton { text: "Export history"; clicked => { root.export_history(); } }
+                                        AppButton { text: "Import history"; clicked => { root.import_history(); } }
+                                        AppButton { text: "Export CSV report"; clicked => { root.export_csv_report(); } }
+                                        AppButton { text: "Clear history"; clicked => { root.clear_history(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        AppButton { text: "Export user catalog"; clicked => { root.export_user_catalog(); } }
+                                        AppButton { text: "Import user catalog"; clicked => { root.import_user_catalog(); } }
+                                        AppButton { text: "Import offline catalog"; clicked => { root.import_catalog_file(); } }
+                                        AppButton { text: "Sources & licences"; clicked => { root.catalog_sources_requested(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 5: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 220px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Local learning"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    NotificationSwitch {
+                                        text: "Learn local application behavior on this computer";
+                                        checked: root.scorecard_learn;
+                                        toggled(value) => { root.scorecard_learn = value; root.scorecard_learn_changed(value); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Keep learned behavior"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                        AppComboBox {
+                                            width: 105px;
+                                            model: ["30 days", "90 days", "180 days"];
+                                            current-index <=> root.scorecard_days_index;
+                                            selected(_) => { root.scorecard_days_selected(self.current-index); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        height: 82px;
+                                        text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Panel {
+                                height: 180px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 8px;
+                                    Text { text: "Learned data and suggestions"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        AppButton {
+                                            text: root.scorecard_clear_confirm ? "Confirm clear" : "Clear learned data";
+                                            destructive: true;
+                                            clicked => { root.scorecard_clear_learned(); }
+                                        }
+                                        AppButton { text: "Reset suggestions"; clicked => { root.scorecard_reset_suggestions(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history. Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
+                                        color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
+                                        font-size: 11.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Panel {
+                                height: 132px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Visibility"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    NotificationSwitch {
+                                        text: "Show review count in tray surfaces when available";
+                                        checked: root.scorecard_tray;
+                                        toggled(value) => { root.scorecard_tray = value; root.scorecard_tray_changed(value); }
+                                    }
+                                    NotificationSwitch {
+                                        text: "Notify when a row first needs review or worsens";
+                                        checked: root.scorecard_notify;
+                                        toggled(value) => { root.scorecard_notify = value; root.scorecard_notify_changed(value); }
+                                    }
+                                    Text {
+                                        text: "The scorecard helps you decide. It does not block anything and can be wrong.";
+                                        color: ItSpaceTheme.warning-text;
+                                        font-size: 12px;
+                                        font-weight: 650;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.settings_category_safe == 8: VerticalLayout {
+                            spacing: 9px;
+                            Panel {
+                                height: 320px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Space Net Monitor " + root.about_version; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
+                                    Text {
+                                        height: 38px;
+                                        text: "Local-first network visibility and opt-in local enforcement. Monitoring data, catalogs, GeoIP lookups, scorecard evidence, and user decisions remain on this machine; no connection data is uploaded.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.22);
+                                        font-size: 12.5px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text { text: "Feature list"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                                    Text {
+                                        height: 188px;
+                                        text: "• Live local TCP/UDP connection monitoring with process attribution, grouping, icons, filtering, charts, history, and export\n• Offline GeoIP/ASN enrichment, threat-indicator matching, and a validated offline application/service catalog\n• LAN device inventory, mDNS/OUI enrichment, consent-gated active discovery, and an interactive logical network graph\n• Optional packet capture with exact process byte attribution and passive DNS, TLS SNI, and plaintext HTTP metadata correlation\n• Advisory local Scorecard with explainable factors, opt-in learning, feedback suggestions, tray integration, and default-off notifications\n• Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection\n• Catalog coverage reporting and display-only local application metadata for uncatalogued programs\n• Windows, macOS, Linux, and experimental FreeBSD packages with local-only storage and published checksums";
+                                        color: ItSpaceTheme.foreground.transparentize(0.08);
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Panel {
+                                height: 430px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Changelog"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                    Rectangle {
+                                        vertical-stretch: 1;
+                                        border-radius: 6px;
+                                        background: ItSpaceTheme.background;
+                                        TextEdit {
+                                            x: 8px;
+                                            y: 6px;
+                                            width: parent.width - 16px;
+                                            height: parent.height - 12px;
+                                            text: root.about_changelog;
+                                            read-only: true;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     export component AppWindow inherits Window {
         title: "Space Net Monitor";
         icon: @image-url("../assets/app-icon/spacenetmon.png");
@@ -1263,9 +3311,6 @@ slint::slint! {
         in-out property <int> sort_index: 0;
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
-        private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
-        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "About"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Features, version, and changelog"];
         in-out property <string> about_version: "";
         in-out property <string> about_changelog: "";
         in-out property <int> tray_backend_index: 0;
@@ -1299,6 +3344,36 @@ slint::slint! {
         in-out property <image> details_icon;
         in-out property <[DetailRow]> detail_rows: [];
         in-out property <bool> details_visible: false;
+        in-out property <bool> assistant_review_visible: false;
+        in-out property <string> assistant_badge_text: "";
+        in-out property <[AssistantFindingRow]> assistant_rows: [];
+        in-out property <[AssistantProtectionChecklistRow]> assistant_protection_rows: [];
+        in-out property <string> assistant_protection_title_key: "";
+        in-out property <string> assistant_protection_title: "";
+        in-out property <string> assistant_last_review_text: "No review yet";
+        in-out property <string> assistant_status_text: "";
+        in-out property <string> assistant_empty_title_text: "No review yet";
+        in-out property <string> assistant_empty_detail_text: "";
+        in-out property <bool> assistant_rerun_enabled: true;
+        in-out property <bool> assistant_show_more_visible: false;
+        in-out property <string> assistant_show_more_text: "Show more";
+        in-out property <bool> assistant_glossary_callout_visible: false;
+        in-out property <string> assistant_glossary_callout_title: "";
+        in-out property <string> assistant_glossary_callout_body: "";
+        in-out property <bool> assistant_review_enabled: true;
+        in-out property <bool> assistant_learn_enabled: true;
+        in-out property <int> assistant_sensitivity_index: 1;
+        in-out property <[bool]> assistant_group_enabled: [];
+        in-out property <[AssistantMutedRow]> assistant_muted_rows: [];
+        in-out property <bool> assistant_pending_mute_visible: false;
+        in-out property <string> assistant_pending_mute_display: "";
+        in-out property <string> assistant_pending_mute_detail: "";
+        in-out property <int> assistant_settings_focus: 0;
+        in-out property <string> assistant_settings_status_text: "";
+        in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
+        in-out property <bool> assistant_restore_dismissed_enabled: false;
+        in-out property <bool> assistant_reset_confirm: false;
+        in-out property <bool> assistant_clear_learned_confirm: false;
         in-out property <string> details_item_key: "";
         in-out property <string> details_kind: "";
         in-out property <string> details_platform: "";
@@ -1319,6 +3394,12 @@ slint::slint! {
         in-out property <string> details_protection_verdict: "";
         in-out property <bool> details_score_visible: false;
         in-out property <int> details_score_decision: -1;
+        in-out property <bool> details_score_assistant_visible: false;
+        in-out property <string> details_score_assistant_case_id: "";
+        in-out property <string> details_assistant_open_label: "";
+        in-out property <bool> details_score_mark_choice_open: false;
+        in-out property <int> details_score_mark_scope_index: 0;
+        in-out property <int> details_score_mark_expiry_index: 0;
         in-out property <bool> details_rule_choice_open: false;
         in-out property <string> details_rule_choice_action: "Allow";
         in-out property <int> details_rule_destination_scope_index: 0;
@@ -1346,8 +3427,14 @@ slint::slint! {
         in-out property <bool> adblock_running: false;
         in-out property <bool> adblock_paused: false;
         in-out property <bool> adblock_daemon_available: false;
+        in-out property <bool> daemon_service_install_state_known: false;
+        in-out property <bool> daemon_service_installed: false;
         in-out property <bool> adblock_install_open: false;
         in-out property <bool> adblock_installing: false;
+        in-out property <bool> adblock_uninstall_open: false;
+        in-out property <bool> adblock_uninstalling: false;
+        in-out property <ProtectionServiceText> protection_service_text;
+        in-out property <string> protection_service_state_hint_text: "";
         in-out property <int> adblock_pause_index: 0;
         in-out property <string> adblock_status_text: "Daemon not connected";
         in-out property <string> adblock_queries_text: "0";
@@ -1458,6 +3545,7 @@ slint::slint! {
         in-out property <string> firewall_rule_ports: "";
         in-out property <string> firewall_rule_program: "";
         in-out property <bool> firewall_rule_program_pinned: true;
+        in-out property <FirewallRuleEditorAvailability> firewall_rule_editor_availability;
         in-out property <int> firewall_rule_user_index: 0;
         in-out property <string> firewall_rule_user_text: "";
         in-out property <string> firewall_rule_interface: "";
@@ -1590,6 +3678,8 @@ slint::slint! {
         in-out property <length> event_col_time: 145px;
         in-out property <length> event_col_type: 110px;
         in-out property <[ScoreRow]> scorecard_rows: [];
+        in-out property <[ScoreMarkRow]> scorecard_mark_rows: [];
+        in-out property <bool> scorecard_marks_open: false;
         in-out property <string> scorecard_high_count: "0";
         in-out property <string> scorecard_review_count: "0";
         in-out property <string> scorecard_low_count: "0";
@@ -1600,6 +3690,10 @@ slint::slint! {
         in-out property <int> scorecard_band_filter: 0;
         in-out property <int> scorecard_mode_index: 1;
         in-out property <bool> scorecard_needs_review_only: false;
+        in-out property <bool> scorecard_new_this_week_only: false;
+        in-out property <string> scorecard_newest_sort_label: "";
+        in-out property <string> scorecard_new_this_week_label: "";
+        in-out property <string> scorecard_new_tag_label: "";
         in-out property <length> scorecard_col_score: 68px;
         in-out property <length> scorecard_col_band: 98px;
         in-out property <length> scorecard_col_app: 165px;
@@ -1615,9 +3709,27 @@ slint::slint! {
         in-out property <bool> scorecard_clear_confirm: false;
         in-out property <[NetworkGraphNodeRow]> network_graph_nodes: [];
         in-out property <[NetworkGraphEdgeRow]> network_graph_edges: [];
+        in-out property <[NetworkGraphListRow]> network_graph_list_rows: [];
         in-out property <string> network_graph_status_text: "Network graph is waiting for device inventory";
         in-out property <string> network_graph_counts_text: "0 devices";
+        in-out property <string> network_graph_list_more_text: "";
+        in-out property <int> network_graph_view_index: 0;
+        in-out property <string> network_graph_search_text: "";
+        in-out property <int> network_graph_type_filter_index: 0;
+        in-out property <bool> network_graph_online_only: false;
+        in-out property <bool> network_graph_findings_only: false;
+        in-out property <bool> network_graph_new_only: false;
+        in-out property <int> network_graph_cluster_filter_index: 0;
+        in-out property <[string]> network_graph_cluster_filter_model: [];
+        in-out property <int> network_graph_list_sort_column: 0;
+        in-out property <bool> network_graph_list_sort_ascending: true;
         in-out property <bool> network_graph_overlay_enabled: true;
+        in-out property <bool> network_graph_internet_expanded: false;
+        in-out property <string> network_graph_hover_card_text: "";
+        in-out property <string> network_graph_legend_new_text: "";
+        in-out property <string> network_graph_legend_unmanaged_text: "";
+        in-out property <string> network_graph_legend_dashed_text: "";
+        in-out property <string> network_graph_legend_thickness_text: "";
         in-out property <float> network_graph_pan_x: 0;
         in-out property <float> network_graph_pan_y: 40;
         in-out property <float> network_graph_zoom: 1;
@@ -1688,6 +3800,9 @@ slint::slint! {
         callback detail_score_suspicious();
         callback detail_score_watch();
         callback detail_score_undo();
+        callback assistant_open_case(string);
+        callback detail_score_mark_confirm();
+        callback detail_score_mark_cancel();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_text(string);
@@ -1705,6 +3820,7 @@ slint::slint! {
         callback update_blacklists_now();
         callback adblock_refresh();
         callback adblock_install_confirmed();
+        callback adblock_uninstall_confirmed();
         callback adblock_toggled(bool);
         callback adblock_test_requested();
         callback adblock_save_personal(bool);
@@ -1844,12 +3960,16 @@ slint::slint! {
         callback tray_backend_selected(int);
         callback tab_changed(int);
         callback scorecard_refresh_requested();
+        callback scorecard_export_csv();
         callback scorecard_sort_selected(int);
         callback scorecard_band_selected(int);
         callback scorecard_mode_selected(int);
         callback scorecard_review_toggled(bool);
+        callback scorecard_new_this_week_toggled(bool);
         callback scorecard_row_clicked(int);
         callback scorecard_row_action(int, string);
+        callback scorecard_marks_toggled();
+        callback scorecard_mark_removed(int);
         callback scorecard_learn_changed(bool);
         callback scorecard_days_selected(int);
         callback scorecard_clear_learned();
@@ -1857,11 +3977,23 @@ slint::slint! {
         callback scorecard_tray_changed(bool);
         callback scorecard_notify_changed(bool);
         callback network_graph_node_clicked(string);
+        callback network_graph_node_hover_changed(string, bool);
         callback network_graph_node_dragged(string, float, float);
         callback network_graph_node_drag_finished(string);
         callback network_graph_auto_layout();
         callback network_graph_fit(float, float);
         callback network_graph_overlay_toggled(bool);
+        callback network_graph_internet_expansion_toggled();
+        callback network_graph_view_changed(int);
+        callback network_graph_search_edited(string);
+        callback network_graph_type_filter_selected(int);
+        callback network_graph_online_only_toggled(bool);
+        callback network_graph_findings_only_toggled(bool);
+        callback network_graph_new_only_toggled(bool);
+        callback network_graph_cluster_filter_selected(int);
+        callback network_graph_clear_filters();
+        callback network_graph_list_sort_clicked(int);
+        callback network_graph_list_row_clicked(string);
         callback network_graph_notify_changed(bool);
         callback network_device_save();
         callback network_device_copy_ip();
@@ -1873,6 +4005,30 @@ slint::slint! {
         callback network_device_rule_edit(string);
         callback network_device_rule_remove(string);
         callback network_device_forget();
+        callback assistant_toggle();
+        callback assistant_close();
+        callback assistant_rerun();
+        callback assistant_show_more();
+        callback assistant_row_toggled(int);
+        callback assistant_adjust_requested(int, int);
+        callback assistant_suggestion_requested(int, int);
+        callback assistant_dismiss_requested(int, int);
+        callback assistant_feedback_requested(int, int);
+        callback assistant_help_requested();
+        callback assistant_glossary_link_activated(int, string);
+        callback assistant_glossary_row_requested(int);
+        callback assistant_protection_open(string);
+        callback assistant_review_changed(bool);
+        callback assistant_learn_changed(bool);
+        callback assistant_sensitivity_selected(int);
+        callback assistant_group_toggled(int, bool);
+        callback assistant_unmute_requested(string);
+        callback assistant_confirm_pending_mute();
+        callback assistant_cancel_pending_mute();
+        callback assistant_clear_learned();
+        callback assistant_restore_dismissed();
+        callback assistant_reset_data();
+        callback settings_category_changed(int);
         callback ui_wakeup();
 
         changed ui_wakeup_counter => {
@@ -1883,13 +4039,28 @@ slint::slint! {
             root.tab_changed(root.current_tab);
         }
 
+        changed settings_category => {
+            root.settings_category_changed(root.settings_category);
+        }
+
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
         }
 
+        public function focus_assistant_sensitivity_control() {
+            root.assistant_settings_focus = 1;
+        }
+
+        public function focus_assistant_group_controls() {
+            root.assistant_settings_focus = 2;
+        }
+
         key_scope := FocusScope {
             capture-key-pressed(event) => {
-                if event.text == Key.Escape && root.details_visible {
+                if event.text == Key.Escape && root.assistant_review_visible {
+                    root.assistant_close();
+                    accept
+                } else if event.text == Key.Escape && root.details_visible {
                     root.close_details();
                     accept
                 } else {
@@ -1904,9 +4075,9 @@ slint::slint! {
             ScrollView {
                 height: 34px;
                 horizontal-stretch: 1;
-                content-width: max(1120px, root.width - 20px);
+                content-width: max(1200px, root.width - 20px);
             HorizontalLayout {
-                width: max(1120px, root.width - 20px);
+                width: max(1200px, root.width - 20px);
                 height: 34px;
                 spacing: 7px;
                 Rectangle {
@@ -1992,6 +4163,38 @@ slint::slint! {
                 ToolbarButton {
                     text: "Tray";
                     clicked => { root.hide_to_tray(); }
+                }
+                Rectangle {
+                    width: assistant_review_button.width + (root.assistant_badge_text != "" ? 12px : 0px);
+                    height: 32px;
+                    background: transparent;
+                    assistant_review_button := ToolbarButton {
+                        x: 0px;
+                        y: 0px;
+                        text: "Assistant";
+                        prominent: root.assistant_review_visible;
+                        clicked => { root.assistant_toggle(); }
+                    }
+                    if root.assistant_badge_text != "": Rectangle {
+                        x: assistant_review_button.width - 5px;
+                        y: -3px;
+                        width: max(18px, assistant_badge.preferred-width + 9px);
+                        height: 17px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.surface-opaque;
+                        background: ItSpaceTheme.danger;
+                        assistant_badge := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.assistant_badge_text;
+                            color: #ffffff;
+                            font-size: 9px;
+                            font-weight: 750;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
                 toolbar_interface_button := Rectangle {
                     width: 158px;
@@ -3353,8 +5556,9 @@ slint::slint! {
                                         if !root.adblock_daemon_available: ToolbarButton {
                                             text: root.adblock_installing ? "Installing…" : "Install service";
                                             prominent: true;
+                                            enabled: !root.adblock_installing && !root.adblock_uninstalling;
                                             clicked => {
-                                                if !root.adblock_installing {
+                                                if !root.adblock_installing && !root.adblock_uninstalling {
                                                     root.adblock_install_open = true;
                                                 }
                                             }
@@ -3597,6 +5801,7 @@ slint::slint! {
                         section <=> root.firewall_section;
                         service_available: root.adblock_daemon_available;
                         service_installing: root.adblock_installing;
+                        service_uninstalling: root.adblock_uninstalling;
                         error_text: root.firewall_error_text;
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
@@ -3671,6 +5876,7 @@ slint::slint! {
                         rule_ports <=> root.firewall_rule_ports;
                         rule_program <=> root.firewall_rule_program;
                         rule_program_pinned <=> root.firewall_rule_program_pinned;
+                        rule_editor_availability: root.firewall_rule_editor_availability;
                         rule_user_index <=> root.firewall_rule_user_index;
                         rule_user_text <=> root.firewall_rule_user_text;
                         rule_interface <=> root.firewall_rule_interface;
@@ -3797,24 +6003,54 @@ slint::slint! {
                         horizontal-stretch: 1;
                         nodes: root.network_graph_nodes;
                         edges: root.network_graph_edges;
+                        list_rows: root.network_graph_list_rows;
                         status_text: root.network_graph_status_text;
                         counts_text: root.network_graph_counts_text;
+                        list_more_text: root.network_graph_list_more_text;
+                        view_index <=> root.network_graph_view_index;
+                        search_text <=> root.network_graph_search_text;
+                        type_filter_index <=> root.network_graph_type_filter_index;
+                        online_only <=> root.network_graph_online_only;
+                        findings_only <=> root.network_graph_findings_only;
+                        new_only <=> root.network_graph_new_only;
+                        cluster_filter_index <=> root.network_graph_cluster_filter_index;
+                        cluster_filter_model: root.network_graph_cluster_filter_model;
+                        list_sort_column <=> root.network_graph_list_sort_column;
+                        list_sort_ascending <=> root.network_graph_list_sort_ascending;
                         overlay_enabled: root.network_graph_overlay_enabled;
+                        hover_card_text: root.network_graph_hover_card_text;
+                        legend_new_text: root.network_graph_legend_new_text;
+                        legend_unmanaged_text: root.network_graph_legend_unmanaged_text;
+                        legend_dashed_text: root.network_graph_legend_dashed_text;
+                        legend_thickness_text: root.network_graph_legend_thickness_text;
                         pan_x <=> root.network_graph_pan_x;
                         pan_y <=> root.network_graph_pan_y;
                         zoom <=> root.network_graph_zoom;
                         node_clicked(key) => { root.network_graph_node_clicked(key); }
+                        node_hover_changed(key, hovered) => { root.network_graph_node_hover_changed(key, hovered); }
                         node_dragged(key, dx, dy) => { root.network_graph_node_dragged(key, dx, dy); }
                         node_drag_finished(key) => { root.network_graph_node_drag_finished(key); }
                         auto_layout_requested() => { root.network_graph_auto_layout(); }
                         fit_requested(width, height) => { root.network_graph_fit(width, height); }
                         overlay_toggled(enabled) => { root.network_graph_overlay_toggled(enabled); }
+                        view_changed(index) => { root.network_graph_view_changed(index); }
+                        search_edited(text) => { root.network_graph_search_edited(text); }
+                        type_filter_selected(index) => { root.network_graph_type_filter_selected(index); }
+                        online_only_toggled(enabled) => { root.network_graph_online_only_toggled(enabled); }
+                        findings_only_toggled(enabled) => { root.network_graph_findings_only_toggled(enabled); }
+                        new_only_toggled(enabled) => { root.network_graph_new_only_toggled(enabled); }
+                        cluster_filter_selected(index) => { root.network_graph_cluster_filter_selected(index); }
+                        clear_filters_requested() => { root.network_graph_clear_filters(); }
+                        list_sort_clicked(column) => { root.network_graph_list_sort_clicked(column); }
+                        list_row_clicked(key) => { root.network_graph_list_row_clicked(key); }
                     }
 
                     if root.current_tab == 10: ScorecardTab {
                         vertical-stretch: 1;
                         horizontal-stretch: 1;
                         rows: root.scorecard_rows;
+                        marks: root.scorecard_mark_rows;
+                        marks_open <=> root.scorecard_marks_open;
                         high_count: root.scorecard_high_count;
                         review_count: root.scorecard_review_count;
                         low_count: root.scorecard_low_count;
@@ -3826,6 +6062,10 @@ slint::slint! {
                         band_filter <=> root.scorecard_band_filter;
                         mode_index <=> root.scorecard_mode_index;
                         needs_review_only <=> root.scorecard_needs_review_only;
+                        new_this_week_only <=> root.scorecard_new_this_week_only;
+                        newest_sort_label: root.scorecard_newest_sort_label;
+                        new_this_week_label: root.scorecard_new_this_week_label;
+                        new_tag_label: root.scorecard_new_tag_label;
                         col_score <=> root.scorecard_col_score;
                         col_band <=> root.scorecard_col_band;
                         col_app <=> root.scorecard_col_app;
@@ -3834,12 +6074,16 @@ slint::slint! {
                         col_unusual <=> root.scorecard_col_unusual;
                         col_suggestion <=> root.scorecard_col_suggestion;
                         refresh_requested() => { root.scorecard_refresh_requested(); }
+                        export_requested() => { root.scorecard_export_csv(); }
                         sort_selected(index) => { root.scorecard_sort_selected(index); }
                         band_selected(index) => { root.scorecard_band_selected(index); }
                         mode_selected(index) => { root.scorecard_mode_selected(index); }
                         review_toggled(value) => { root.scorecard_review_toggled(value); }
+                        new_this_week_toggled(value) => { root.scorecard_new_this_week_toggled(value); }
                         row_clicked(index) => { root.scorecard_row_clicked(index); }
                         row_action(index, action) => { root.scorecard_row_action(index, action); }
+                        marks_toggled() => { root.scorecard_marks_toggled(); }
+                        mark_removed(index) => { root.scorecard_mark_removed(index); }
                         column_layout_changed() => { root.column_layout_changed(); }
                     }
 
@@ -3884,1421 +6128,222 @@ slint::slint! {
                         }
                     }
 
-                    if root.current_tab == 9: HorizontalLayout {
+                    if root.current_tab == 9: SettingsTab {
                         vertical-stretch: 1;
                         horizontal-stretch: 1;
-                        padding: 10px;
-                        spacing: 10px;
-
-                        Panel {
-                            width: 198px;
-                            VerticalLayout {
-                                padding: 9px;
-                                spacing: 5px;
-                                Text {
-                                    height: 34px;
-                                    text: "Settings";
-                                    color: ItSpaceTheme.foreground;
-                                    font-size: 15px;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                }
-                                for item[index] in root.settings_titles: SettingsNavButton {
-                                    title: item;
-                                    selected: root.settings_category_safe == index;
-                                    clicked => { root.settings_category = index; root.refresh_ui(); }
-                                }
-                                Rectangle { vertical-stretch: 1; }
-                                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
-                                Text {
-                                    height: 52px;
-                                    text: "Preferences and local data remain on this machine. Threat feeds are downloaded as lists only.";
-                                    color: ItSpaceTheme.foreground.transparentize(0.36);
-                                    font-size: 11px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        Panel {
-                            horizontal-stretch: 1;
-                            clip: true;
-                            VerticalLayout {
-                                HorizontalLayout {
-                                    height: 50px;
-                                    padding-left: 14px;
-                                    padding-right: 14px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 2px;
-                                        Rectangle { height: 8px; }
-                                        Text {
-                                            text: root.settings_titles[root.settings_category_safe];
-                                            color: ItSpaceTheme.foreground;
-                                            font-size: 15px;
-                                            font-weight: 700;
-                                        }
-                                        Text {
-                                            text: root.settings_subtitles[root.settings_category_safe];
-                                            color: ItSpaceTheme.foreground.transparentize(0.36);
-                                            font-size: 13px;
-                                            overflow: elide;
-                                        }
-                                    }
-                                }
-                                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
-                                ScrollView {
-                                    vertical-stretch: 1;
-                                    horizontal-stretch: 1;
-                                    VerticalLayout {
-                                        padding: 12px;
-                                        spacing: 9px;
-
-                                        if root.settings_category_safe == 0: VerticalLayout {
-                                            spacing: 9px;
-                                            Rectangle {
-                                                height: 82px;
-                                                border-radius: 12px;
-                                                clip: true;
-                                                Image {
-                                                    source: @image-url("../assets/it-space-banner.png");
-                                                    width: parent.width;
-                                                    height: parent.height;
-                                                    image-fit: contain;
-                                                    image-rendering: smooth;
-                                                }
-                                            }
-
-                                            if root.tray_backend_visible: Panel {
-                                                height: 146px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Tray icon"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Backend"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 190px;
-                                                            model: ["Auto", "Modern (StatusNotifier)", "Legacy (XEmbed)"];
-                                                            current-index <=> root.tray_backend_index;
-                                                            selected(_) => { root.tray_backend_selected(self.current-index); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        text: "Auto uses a legacy X11/XEmbed tray when one is available, which gives direct left-click activation on GNOME/Zorin; otherwise it uses the modern StatusNotifier protocol. Changing the backend takes effect after restarting Space Net Monitor.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 640px;
-                                                VerticalLayout {
-                                                    padding: 12px;
-                                                    spacing: 10px;
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        VerticalLayout {
-                                                            horizontal-stretch: 1;
-                                                            spacing: 3px;
-                                                            Text { text: "Desktop notifications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                            Text {
-                                                                text: "Choose which event categories may raise desktop notifications. Alerts are always written to Events. Repeat notifications are grouped by event and silenced for five minutes.";
-                                                                color: ItSpaceTheme.foreground.transparentize(0.3);
-                                                                font-size: 13px;
-                                                                wrap: word-wrap;
-                                                            }
-                                                        }
-                                                        ToolbarButton { text: "Test sound"; clicked => { root.test_alert_sound(); } }
-                                                    }
-
-                                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
-
-                                                    VerticalLayout {
-                                                        spacing: 6px;
-                                                        Text { text: "Delivery & privacy"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Sound";
-                                                                checked: root.sound_alerts;
-                                                                toggled(value) => { root.sound_alerts = value; root.sound_alerts_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Hide application and host names";
-                                                                checked: root.notify_hide_names;
-                                                                toggled(value) => { root.notify_hide_names = value; root.notify_hide_names_changed(value); }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    VerticalLayout {
-                                                        spacing: 6px;
-                                                        Text { text: "Security alerts"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Favorites";
-                                                                checked: root.notify_favorites;
-                                                                toggled(value) => { root.notify_favorites = value; root.notify_favorites_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Threat indicators";
-                                                                checked: root.notify_blacklist;
-                                                                toggled(value) => { root.notify_blacklist = value; root.notify_blacklist_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Malware/phishing DNS";
-                                                                checked: root.notify_malware;
-                                                                toggled(value) => { root.notify_malware = value; root.notify_malware_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Encrypted DNS";
-                                                                checked: root.notify_dns;
-                                                                toggled(value) => { root.notify_dns = value; root.notify_dns_changed(value); }
-                                                            }
-                                                        }
-                                                    }
-
-                                                    VerticalLayout {
-                                                        spacing: 6px;
-                                                        Text { text: "Firewall"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Connection waiting";
-                                                                checked: root.notify_connection_waiting;
-                                                                toggled(value) => { root.notify_connection_waiting = value; root.notify_connection_waiting_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Prompt timeouts";
-                                                                checked: root.notify_connection_timeouts;
-                                                                toggled(value) => { root.notify_connection_timeouts = value; root.notify_connection_timeouts_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Inbound blocked";
-                                                                checked: root.notify_inbound_blocked;
-                                                                toggled(value) => { root.notify_inbound_blocked = value; root.notify_inbound_blocked_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Rule rollback";
-                                                                checked: root.notify_firewall_rollback;
-                                                                toggled(value) => { root.notify_firewall_rollback = value; root.notify_firewall_rollback_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Program changed";
-                                                                checked: root.notify_program_changed;
-                                                                toggled(value) => { root.notify_program_changed = value; root.notify_program_changed_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Firewall extras";
-                                                                checked: root.notify_firewall;
-                                                                toggled(value) => { root.notify_firewall = value; root.notify_firewall_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "New LAN device";
-                                                                checked: root.notify_forwarded_device;
-                                                                toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
-                                                            }
-                                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
-                                                        }
-                                                    }
-
-                                                    VerticalLayout {
-                                                        spacing: 6px;
-                                                        Text { text: "Adblock & protection"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Ads daily summary";
-                                                                checked: root.notify_ads_summary;
-                                                                toggled(value) => { root.notify_ads_summary = value; root.notify_ads_summary_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "List update failed";
-                                                                checked: root.notify_list_update_failed;
-                                                                toggled(value) => { root.notify_list_update_failed = value; root.notify_list_update_failed_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Adblock pause/resume";
-                                                                checked: root.notify_adblock_pause;
-                                                                toggled(value) => { root.notify_adblock_pause = value; root.notify_adblock_pause_changed(value); }
-                                                            }
-                                                            NotificationSwitch {
-                                                                text: "Adblock extras";
-                                                                checked: root.notify_adblock;
-                                                                toggled(value) => { root.notify_adblock = value; root.notify_adblock_changed(value); }
-                                                            }
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            NotificationSwitch {
-                                                                text: "Protection state";
-                                                                checked: root.notify_protection;
-                                                                toggled(value) => { root.notify_protection = value; root.notify_protection_changed(value); }
-                                                            }
-                                                            Rectangle { width: 320px; horizontal-stretch: 1; }
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        text: "Privacy: Hide names removes application, host and endpoint names from desktop notifications. Sound uses the operating-system audio player when available.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
-                                                        font-size: 12px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 220px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Process attribution customization"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "Optional comma-separated rules. Aliases use pattern=Display Name and support * wildcards. Runtime names are interpreters whose first script argument becomes the application name. Helper names are attributed as parent via helper when a useful parent exists.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { text: "Aliases"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 30px;
-                                                            placeholder-text: "devin*=Devin, buildbot*=Buildbot";
-                                                            text <=> root.process_aliases_text;
-                                                            edited(text) => { root.process_aliases_changed(text); }
-                                                        }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { text: "Interpreters"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 30px;
-                                                            placeholder-text: "custom-python, worker-runtime";
-                                                            text <=> root.runtime_processes_text;
-                                                            edited(text) => { root.runtime_processes_changed(text); }
-                                                        }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { text: "Helpers"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 30px;
-                                                            placeholder-text: "curl, update-helper";
-                                                            text <=> root.helper_processes_text;
-                                                            edited(text) => { root.helper_processes_changed(text); }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 1: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 126px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Monitored interface"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: root.selected_interface_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        text: "Use the multi-select interface dropdown in Intelligence to choose one or more adapters. All selects every adapter; None samples no interface traffic. Connection sockets remain system-wide, while bandwidth charts use the union of selected interfaces.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 202px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Packet capture"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                                                        ToolbarSwitch {
-                                                            text: "Enabled";
-                                                            checked: root.capture_enabled;
-                                                            toggled(value) => {
-                                                                root.capture_enabled = value;
-                                                                root.capture_enabled_changed(value);
-                                                            }
-                                                        }
-                                                    }
-                                                    SelectableText { text: root.capture_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.capture_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 21px; single-line: true; wrap: no-wrap; }
-                                                    Text {
-                                                        text: "Capture uses the operating-system libpcap/Npcap library. When permission is required, enabling capture opens the operating system’s administrator/authentication prompt inside the application flow; no terminal command is needed. Attributed download/upload bytes appear in connection and application details. TLS names, HTTP metadata, and DNS-over-TCP answers are recovered even when packets split them across segments; the elevation prompt re-runs for each session rather than installing a persistent privileged component.";
-                                                        color: ItSpaceTheme.foreground;
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-
-
-                                            Panel {
-                                                height: 216px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "NetFlow / IPFIX collector"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 12px;
-                                                        ToolbarSwitch {
-                                                            text: "Listen";
-                                                            checked: root.flow_collector_enabled;
-                                                            toggled(value) => {
-                                                                root.flow_collector_enabled = value;
-                                                                root.flow_collector_toggled(value);
-                                                            }
-                                                        }
-                                                        Text { text: "UDP port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            width: 82px;
-                                                            height: 30px;
-                                                            text <=> root.flow_collector_port;
-                                                            edited(text) => { root.flow_collector_port_changed(text); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    SelectableText { text: root.flow_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.flow_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
-                                                    Text {
-                                                        text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
-                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 6: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 438px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "LAN device discovery"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                                                        ToolbarSwitch {
-                                                            text: "Active";
-                                                            checked: root.lan_discovery_active;
-                                                            toggled(value) => { root.lan_discovery_toggled(value); }
-                                                        }
-                                                        AppButton { text: "Scan now"; clicked => { root.lan_discovery_scan_now(); } }
-                                                        AppButton { text: "Stop"; clicked => { root.lan_discovery_stop_scan(); } }
-                                                    }
-                                                    SelectableText { text: root.lan_discovery_status_text; color: ItSpaceTheme.accent; font-size: 12.5px; font-weight: 700; height: 21px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 11.5px; height: 20px; single-line: true; wrap: no-wrap; }
-                                                    Text {
-                                                        text: "Passive discovery is the default and uses only the neighbour table plus mDNS. Active mode is opt-in, never scans public ranges, and is limited to directly attached RFC1918, ULA, or link-local networks (at most one /24-equivalent per interface). Probes are unprivileged ICMP echo where the OS permits it, short TCP connects to common ports, and SSDP/UPnP M-SEARCH. Scan only networks you own or administer. Results, hostnames, and MAC addresses stay local.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 100px;
-                                                            model: ["Off", "5 min", "15 min", "30 min", "60 min"];
-                                                            current-index <=> root.lan_discovery_interval_index;
-                                                            selected(_) => { root.lan_discovery_interval_selected(self.current-index); }
-                                                        }
-                                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 104px;
-                                                            model: ["7 days", "30 days", "90 days", "Keep"];
-                                                            current-index <=> root.lan_discovery_retention_index;
-                                                            selected(_) => { root.lan_discovery_retention_selected(self.current-index); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                        AppButton { text: "Export devices"; clicked => { root.lan_discovery_export_devices(); } }
-                                                        AppButton { text: "Clear devices"; clicked => { root.lan_discovery_clear_devices(); } }
-                                                    }
-                                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
-                                                    Rectangle {
-                                                        height: 116px;
-                                                        border-radius: 7px;
-                                                        border-width: 1px;
-                                                        border-color: ItSpaceTheme.control-border;
-                                                        background: ItSpaceTheme.foreground.transparentize(0.975);
-                                                        clip: true;
-                                                        ListView {
-                                                            width: parent.width;
-                                                            height: parent.height;
-                                                            for row[index] in root.lan_discovery_interface_rows: Rectangle {
-                                                                height: 38px;
-                                                                background: scan_row_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.95) : transparent;
-                                                                scan_row_touch := TouchArea { mouse-cursor: pointer; }
-                                                                HorizontalLayout {
-                                                                    padding-left: 7px;
-                                                                    padding-right: 7px;
-                                                                    spacing: 7px;
-                                                                    ToolbarSwitch {
-                                                                        text: "scan";
-                                                                        checked: row.selected;
-                                                                        toggled(value) => { root.lan_discovery_interface_toggled(index, value); }
-                                                                    }
-                                                                    Rectangle {
-                                                                        width: 128px;
-                                                                        background: transparent;
-                                                                        clip: true;
-                                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                                                                    }
-                                                                    Text {
-                                                                        text: row.addresses;
-                                                                        horizontal-stretch: 1;
-                                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
-                                                                        font-size: 10px;
-                                                                        vertical-alignment: center;
-                                                                        overflow: elide;
-                                                                    }
-                                                                    Text {
-                                                                        text: row.rate;
-                                                                        width: 205px;
-                                                                        color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                                        font-size: 9.5px;
-                                                                        vertical-alignment: center;
-                                                                        overflow: elide;
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 218px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Network graph"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        ToolbarSwitch {
-                                                            text: "Traffic overlay";
-                                                            checked: root.network_graph_overlay_enabled;
-                                                            toggled(value) => { root.network_graph_overlay_enabled = value; root.network_graph_overlay_toggled(value); }
-                                                        }
-                                                        NotificationSwitch {
-                                                            text: "New device joined";
-                                                            checked: root.network_graph_notify;
-                                                            toggled(value) => { root.network_graph_notify = value; root.network_graph_notify_changed(value); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        text: "The graph shows only devices visible on networks directly attached to this computer. Logical lines are not physical wiring: switches, access-point topology, upstream routers, and other subnets cannot be inferred. Type labels are local guesses with confidence unless overridden. Dragged node positions are stored locally; automatic layout is deterministic.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 12px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    Text {
-                                                        text: "Device-joined notification is optional and off by default. When enabled, the first inventory observed while it is on is a baseline; later first sightings create a local Events row, and graph plus forwarded-path observations share one cooldown-deduplicated desktop notification. IP/MAC addresses are network identifiers, never proof of physical identity.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 2: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 194px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Offline GeoIP and ASN databases"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "Databases are stored locally and queried offline. Download the free DB-IP Lite country and ASN databases, or import compatible MMDB files. No destination addresses are sent to a lookup service.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        AppButton { text: "Download / update DB-IP Lite"; clicked => { root.download_geoip(); } }
-                                                        AppButton { text: "Import MMDB file"; clicked => { root.import_geoip_file(); } }
-                                                        AppButton { text: "Data sources"; clicked => { root.catalog_sources_requested(); } }
-                                                        LineEdit {
-                                                            width: 150px;
-                                                            height: 30px;
-                                                            placeholder-text: "Home lat,lon";
-                                                            text <=> root.home_location_text;
-                                                            edited(text) => { root.home_location_changed(text); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    SelectableText {
-                                                        text: "Status: country " + root.geo_country_status + " · ASN " + root.geo_asn_status + " · attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
-                                                        font-size: 14px;
-                                                        height: 38px;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 356px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Feeds added by URL download indicator lists directly to this machine only — you are responsible for reviewing each source's license and terms first; restricted sources such as Feodo, OpenPhish, and Phishunt are not preselected for that reason. Optional daemon enforcement drops numeric indicators for local outbound, inbound, and routed traffic (compile-checked but not runtime-validated on Windows/macOS). When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions. Optional routed exceptions below skip threat drops only for forwarded traffic from the listed sources — they never weaken local enforcement or the forwarding policy. Already-established local connections are not retroactively covered on Linux/Windows; Linux records per-indicator blocked-history rows, while compile-checked Windows/macOS attribution updates hit/use counts without those detailed event rows.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 30px;
-                                                            placeholder-text: "https://example.org/blocklist.txt";
-                                                            text <=> root.blacklist_url_text;
-                                                        }
-                                                        AppButton { text: "Add URL"; clicked => { root.import_blacklist_url(); } }
-                                                        AppButton { text: "Import file"; clicked => { root.import_blacklist_file(); } }
-                                                        AppButton { text: "Recommended"; clicked => { root.load_recommended_security(); } }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { text: "Automatic updates"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 100px;
-                                                            model: ["Off", "Hourly", "Daily", "Weekly"];
-                                                            current-index <=> root.security_update_index;
-                                                            selected(_) => { root.security_update_selected(self.current-index); }
-                                                        }
-                                                        AppButton { text: "Update URL lists now"; clicked => { root.update_blacklists_now(); } }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        NotificationSwitch {
-                                                            text: "Firewall/DNS-enforce threat indicators";
-                                                            checked: root.threat_firewall_enabled;
-                                                            toggled(value) => { root.threat_firewall_enabled = value; root.threat_firewall_toggled(value); }
-                                                        }
-                                                        Text {
-                                                            horizontal-stretch: 1;
-                                                            text: root.threat_firewall_status;
-                                                            color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                            font-size: 13px;
-                                                            vertical-alignment: center;
-                                                            wrap: word-wrap;
-                                                        }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { width: 118px; text: "Routed exceptions"; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 30px;
-                                                            placeholder-text: "source IP/CIDR [| if=eth0 | mac=02:11:22:33:44:55], comma separated";
-                                                            text <=> root.threat_forward_exceptions_text;
-                                                            edited(text) => { root.threat_forward_exceptions_changed(text); }
-                                                        }
-                                                    }
-                                                    Text {
-                                                        text: "Linux only: forwarded (routed) traffic from these sources skips threat drops; the forwarding policy and local enforcement still apply. `if=`/`mac=` pins tighten matching but are not spoof-proof device identity.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.35);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 326px;
-                                                VerticalLayout {
-                                                    padding: 8px;
-                                                    spacing: 4px;
-                                                    Text { text: "Threat indicators"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        height: 25px;
-                                                        padding-left: 8px;
-                                                        padding-right: 8px;
-                                                        spacing: 8px;
-                                                        HeaderText { text: "Type"; width: 76px; font-size: 13px; }
-                                                        HeaderText { text: "Indicator"; horizontal-stretch: 1; font-size: 13px; }
-                                                        HeaderText { text: "Source"; width: 132px; font-size: 13px; }
-                                                        HeaderText { text: "Used"; width: 48px; font-size: 13px; }
-                                                        HeaderText { text: "Last used"; width: 108px; font-size: 13px; }
-                                                        HeaderText { text: ""; width: 144px; }
-                                                    }
-                                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
-                                                    ListView {
-                                                        vertical-stretch: 1;
-                                                        for row in root.blacklist_rows: Rectangle {
-                                                            height: 31px;
-                                                            border-radius: 5px;
-                                                            background: transparent;
-                                                            opacity: row.enabled ? 1.0 : 0.48;
-                                                            HorizontalLayout {
-                                                                padding-left: 8px;
-                                                                padding-right: 8px;
-                                                                spacing: 8px;
-                                                                RowText { text: row.kind; width: 76px; color: #f2555a; font-size: 13px; }
-                                                                SelectableText { text: row.value; horizontal-stretch: 1; font-size: 13px; single-line: true; wrap: no-wrap; }
-                                                                RowText { text: row.source; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; }
-                                                                RowText { text: row.usage; width: 48px; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; }
-                                                                RowText { text: row.last_used; width: 108px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; }
-                                                                TableActionButton {
-                                                                    label: row.enabled ? "Disable" : "Enable";
-                                                                    action_color: row.enabled ? ItSpaceTheme.foreground : ItSpaceTheme.accent;
-                                                                    clicked => { root.blacklist_toggle(row.id); }
-                                                                }
-                                                                TableActionButton {
-                                                                    label: "Remove";
-                                                                    action_color: #c94452;
-                                                                    clicked => { root.blacklist_delete(row.id); }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-
-                                        if root.settings_category_safe == 3: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 158px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Recommended permissively licensed lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.2);
-                                                        font-size: 12px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        if !root.adblock_daemon_available: ToolbarButton {
-                                                            text: root.adblock_installing ? "Installing…" : "Install service";
-                                                            prominent: true;
-                                                            clicked => {
-                                                                if !root.adblock_installing {
-                                                                    root.adblock_install_open = true;
-                                                                }
-                                                            }
-                                                        }
-                                                        ToolbarButton { text: "Refresh defaults"; clicked => { root.adblock_download_defaults(); } }
-                                                        ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            height: 32px;
-                                                            placeholder-text: "https://example.org/blocklist.txt";
-                                                            text <=> root.adblock_url_text;
-                                                        }
-                                                        ToolbarButton { text: "Add URL"; clicked => { root.adblock_import_url(); } }
-                                                        ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
-                                                    }
-                                                    Text {
-                                                        height: 15px;
-                                                        text: root.adblock_notice_text;
-                                                        color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                    Text {
-                                                        height: 15px;
-                                                        text: root.adblock_error_text;
-                                                        color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 354px;
-                                                VerticalLayout {
-                                                    padding: 8px;
-                                                    spacing: 4px;
-                                                    Text { text: "Community adblock lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        height: 18px;
-                                                        text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.26);
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                    Text {
-                                                        height: 18px;
-                                                        text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.26);
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                    Rectangle {
-                                                        height: 28px;
-                                                        background: ItSpaceTheme.surface;
-                                                        border-radius: 6px;
-                                                        HorizontalLayout {
-                                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                            HeaderText { text: "List"; width: 210px; }
-                                                            HeaderText { text: "Category"; width: 118px; }
-                                                            HeaderText { text: "License"; width: 112px; }
-                                                            HeaderText { text: "Description"; horizontal-stretch: 1; }
-                                                            HeaderText { text: ""; width: 82px; }
-                                                        }
-                                                    }
-                                                    ListView {
-                                                        vertical-stretch: 1;
-                                                        for row in root.suggested_adblock_rows: Rectangle {
-                                                            height: row.is-header ? 30px : 32px;
-                                                            if row.is-header: Rectangle {
-                                                                x: 0px;
-                                                                y: 0px;
-                                                                width: parent.width;
-                                                                height: 30px;
-                                                                border-radius: 5px;
-                                                                background: group_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.9) : ItSpaceTheme.accent.transparentize(0.94);
-                                                                group_touch := TouchArea {
-                                                                    mouse-cursor: pointer;
-                                                                    clicked => { root.adblock_suggested_group_toggled(row.category); }
-                                                                }
-                                                                Text {
-                                                                    x: 9px;
-                                                                    width: 22px;
-                                                                    height: parent.height;
-                                                                    text: row.collapsed ? "▸" : "▾";
-                                                                    color: ItSpaceTheme.accent;
-                                                                    font-size: 12px;
-                                                                    font-weight: 800;
-                                                                    vertical-alignment: center;
-                                                                }
-                                                                Text {
-                                                                    x: 29px;
-                                                                    width: 220px;
-                                                                    height: parent.height;
-                                                                    text: row.category;
-                                                                    color: ItSpaceTheme.accent;
-                                                                    font-size: 11px;
-                                                                    font-weight: 800;
-                                                                    vertical-alignment: center;
-                                                                }
-                                                                Text {
-                                                                    x: parent.width - 82px;
-                                                                    width: 70px;
-                                                                    height: parent.height;
-                                                                    text: row.description;
-                                                                    color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                                    font-size: 10px;
-                                                                    horizontal-alignment: right;
-                                                                    vertical-alignment: center;
-                                                                }
-                                                            }
-                                                            if !row.is-header: HorizontalLayout {
-                                                                y: 0px;
-                                                                height: 32px;
-                                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                                RowText { text: row.name; width: 210px; font-size: 11.5px; }
-                                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.2); }
-                                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
-                                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
-                                                                Rectangle {
-                                                                    width: 82px;
-                                                                    if !row.installed && !row.pending: ToolbarButton {
-                                                                        height: 26px;
-                                                                        y: 2px;
-                                                                        text: "Add";
-                                                                        clicked => { root.adblock_add_suggested(row.feed-index); }
-                                                                    }
-                                                                    if row.pending: Text {
-                                                                        width: parent.width;
-                                                                        height: 26px;
-                                                                        y: 2px;
-                                                                        text: "Adding…";
-                                                                        color: ItSpaceTheme.accent;
-                                                                        font-size: 10.5px;
-                                                                        font-weight: 700;
-                                                                        horizontal-alignment: center;
-                                                                        vertical-alignment: center;
-                                                                    }
-                                                                    if row.installed: Text {
-                                                                        width: parent.width;
-                                                                        height: 26px;
-                                                                        y: 2px;
-                                                                        text: "Installed";
-                                                                        color: ItSpaceTheme.foreground.transparentize(0.45);
-                                                                        font-size: 10.5px;
-                                                                        horizontal-alignment: center;
-                                                                        vertical-alignment: center;
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 346px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Resolver options"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 9px;
-                                                        Text { text: "Updates"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 94px;
-                                                            model: ["Manual", "Daily", "Weekly"];
-                                                            current-index <=> root.adblock_update_index;
-                                                            selected(_) => { root.adblock_update_selected(self.current-index); }
-                                                        }
-                                                        Text { text: "Blocked answer"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 118px;
-                                                            model: ["0.0.0.0 / ::", "NXDOMAIN"];
-                                                            current-index <=> root.adblock_block_answer_index;
-                                                            selected(_) => { root.adblock_block_answer_selected(self.current-index); }
-                                                        }
-                                                        Text { text: "Query log"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 118px;
-                                                            model: ["Full", "Blocked only", "Off"];
-                                                            current-index <=> root.adblock_query_log_index;
-                                                            selected(_) => { root.adblock_query_log_selected(self.current-index); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 142px;
-                                                            model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom DoT", "Custom DoH"];
-                                                            current-index <=> root.adblock_encrypted_dns_index;
-                                                            selected(_) => { root.adblock_encrypted_dns_selected(self.current-index); }
-                                                        }
-                                                        ToolbarSwitch {
-                                                            text: "Plain fallback";
-                                                            checked: root.adblock_encrypted_fallback;
-                                                            toggled(value) => { root.adblock_encrypted_fallback_toggled(value); }
-                                                        }
-                                                        ToolbarButton { text: "Test"; clicked => { root.adblock_encrypted_test(); } }
-                                                        ToolbarButton { text: "Network DNS 5 min"; clicked => { root.adblock_captive_portal(); } }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Custom"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            text <=> root.adblock_encrypted_custom_text;
-                                                            placeholder-text: "name | TLS host | IP:port | /dns-query; backup | TLS host | IP:port | /dns-query";
-                                                        }
-                                                        ToolbarButton { text: "Apply encrypted"; clicked => { root.adblock_encrypted_apply_custom(); } }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            text <=> root.adblock_encrypted_exceptions_text;
-                                                            placeholder-text: "local, lan, home.arpa, corp.example";
-                                                        }
-                                                        Text { text: "Failover ms"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            width: 66px;
-                                                            text <=> root.adblock_encrypted_timeout_text;
-                                                        }
-                                                    }
-                                                    Text {
-                                                        height: 17px;
-                                                        text: root.adblock_encrypted_status_text;
-                                                        color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                    Text {
-                                                        height: 16px;
-                                                        text: root.adblock_encrypted_test_result_text;
-                                                        color: ItSpaceTheme.info;
-                                                        font-size: 11px;
-                                                        overflow: elide;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        ToolbarSwitch {
-                                                            text: "DNS bypass protection";
-                                                            checked: root.dns_bypass_enabled;
-                                                            toggled(value) => { root.dns_bypass_enabled = value; root.dns_bypass_toggled(value); }
-                                                        }
-                                                        ToolbarSwitch {
-                                                            text: "Block public DoH";
-                                                            checked: root.dns_bypass_block_doh;
-                                                            toggled(value) => { root.dns_bypass_block_doh = value; root.dns_bypass_block_doh_toggled(value); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Bypass exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            horizontal-stretch: 1;
-                                                            text <=> root.dns_bypass_exceptions_text;
-                                                            placeholder-text: "destination IP/CIDR allowed on ports 53/853, comma separated";
-                                                            edited(text) => { root.dns_bypass_exceptions_changed(text); }
-                                                        }
-                                                    }
-                                                    Text {
-                                                        height: 17px;
-                                                        text: root.dns_bypass_status;
-                                                        color: ItSpaceTheme.accent;
-                                                        font-size: 11.5px;
-                                                        overflow: elide;
-                                                    }
-                                                    Text {
-                                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.28);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 205px;
-                                                VerticalLayout {
-                                                    padding: 8px;
-                                                    spacing: 4px;
-                                                    Rectangle {
-                                                        height: 30px;
-                                                        background: ItSpaceTheme.surface;
-                                                        border-radius: 6px;
-                                                        HorizontalLayout {
-                                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                            HeaderText { text: "List"; width: 160px; }
-                                                            HeaderText { text: "URL"; horizontal-stretch: 1; }
-                                                            HeaderText { text: "Category"; width: 92px; }
-                                                            HeaderText { text: "License"; width: 72px; }
-                                                            HeaderText { text: "Rules"; width: 72px; }
-                                                            HeaderText { text: "Skipped"; width: 58px; }
-                                                            HeaderText { text: "Updated"; width: 122px; }
-                                                            HeaderText { text: "Enabled"; width: 76px; }
-                                                            HeaderText { text: "Actions"; width: 132px; }
-                                                        }
-                                                    }
-                                                    ListView {
-                                                        vertical-stretch: 1;
-                                                        for row in root.adblock_list_rows: Rectangle {
-                                                            height: 34px;
-                                                            HorizontalLayout {
-                                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                                RowText { text: row.name; width: 160px; font-size: 12px; }
-                                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
-                                                                RowText { text: row.category; width: 92px; font-size: 11px; }
-                                                                RowText { text: row.license; width: 72px; font-size: 11px; }
-                                                                RowText { text: row.rules; width: 72px; font-size: 11px; horizontal-alignment: right; }
-                                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
-                                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
-                                                                Rectangle {
-                                                                    width: 76px;
-                                                                    ToolbarSwitch {
-                                                                        height: 28px;
-                                                                        y: 3px;
-                                                                        text: row.enabled ? "On" : "Off";
-                                                                        checked: row.enabled;
-                                                                        toggled(value) => { root.adblock_list_toggled(row.list-id, value); }
-                                                                    }
-                                                                }
-                                                                Rectangle {
-                                                                    width: 132px;
-                                                                    HorizontalLayout {
-                                                                        y: 3px;
-                                                                        spacing: 5px;
-                                                                        ToolbarButton { text: "Update"; height: 28px; clicked => { root.adblock_update_list(row.list-id); } }
-                                                                        ToolbarButton { text: "Remove"; height: 28px; clicked => { root.adblock_remove_list(row.list-id); } }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    if root.adblock_list_rows.length == 0: Text {
-                                                        height: 34px;
-                                                        text: "No daemon adblock subscriptions installed yet.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.38);
-                                                        font-size: 12px;
-                                                        horizontal-alignment: center;
-                                                        vertical-alignment: center;
-                                                    }
-                                                }
-                                            }
-
-                                            HorizontalLayout {
-                                                height: 250px;
-                                                spacing: 9px;
-                                                Panel {
-                                                    horizontal-stretch: 1;
-                                                    VerticalLayout {
-                                                        padding: 10px;
-                                                        spacing: 6px;
-                                                        Text { text: "My allowlist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
-                                                        TextEdit {
-                                                            vertical-stretch: 1;
-                                                            text <=> root.adblock_allow_text;
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(true); } }
-                                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(true); } }
-                                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(true); } }
-                                                            Rectangle { horizontal-stretch: 1; }
-                                                        }
-                                                    }
-                                                }
-                                                Panel {
-                                                    horizontal-stretch: 1;
-                                                    VerticalLayout {
-                                                        padding: 10px;
-                                                        spacing: 6px;
-                                                        Text { text: "My blocklist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
-                                                        TextEdit {
-                                                            vertical-stretch: 1;
-                                                            text <=> root.adblock_block_text;
-                                                        }
-                                                        HorizontalLayout {
-                                                            spacing: 8px;
-                                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(false); } }
-                                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(false); } }
-                                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(false); } }
-                                                            Rectangle { horizontal-stretch: 1; }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                height: 40px;
-                                                text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
-                                                color: ItSpaceTheme.foreground.transparentize(0.34);
-                                                font-size: 11.5px;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 4: VerticalLayout {
-                                            spacing: 9px;
-                                            HorizontalLayout {
-                                                height: 94px;
-                                                spacing: 8px;
-                                                SettingsMetric {
-                                                    title: "Traffic samples";
-                                                    value: root.history_sample_count;
-                                                    explanation: "System-wide rates retained for chart history.";
-                                                }
-                                                SettingsMetric {
-                                                    title: "Connection records";
-                                                    value: root.history_connection_count;
-                                                    explanation: "Socket lifetimes retained for time filtering.";
-                                                }
-                                                SettingsMetric {
-                                                    title: "Database size";
-                                                    value: root.history_size_text;
-                                                    explanation: "Local SQLite storage, settings, events, and caches.";
-                                                }
-                                                SettingsMetric {
-                                                    title: "Long-term hours";
-                                                    value: root.history_hourly_count;
-                                                    explanation: "Hourly traffic retained for about 400 days.";
-                                                }
-                                                SettingsMetric {
-                                                    title: "Icon coverage";
-                                                    value: root.icon_coverage_value;
-                                                    explanation: root.icon_coverage_text;
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 174px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Application icons"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        NotificationSwitch {
-                                                            text: "Prefer built-in icons";
-                                                            checked: root.prefer_builtin_icons;
-                                                            toggled(value) => { root.prefer_builtin_icons = value; root.prefer_builtin_icons_changed(value); }
-                                                        }
-                                                        NotificationSwitch {
-                                                            text: "Show brand logos";
-                                                            checked: root.show_brand_logos;
-                                                            toggled(value) => { root.show_brand_logos = value; root.show_brand_logos_changed(value); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        text: "Default order: installed application icon, bundled catalog brand mark, category or process glyph, then letter tile. Prefer built-in icons tries bundled icons first for a uniform look but still uses an installed icon when no bundled match exists. Show brand logos off uses glyphs only. Changes clear the decoded-icon cache and refresh rows immediately; both settings are stored locally. Logos are trademarks of their owners and are shown only to identify the software being run.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 190px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "History retention"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "History is sampled about every five seconds to remain lightweight. Older rows are pruned automatically. Exact per-process byte volumes require capture mode; unprivileged monitoring records socket lifetimes and system-wide rates.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    SelectableText {
-                                                        text: root.longterm_stats_text;
-                                                        color: ItSpaceTheme.accent;
-                                                        font-size: 14px;
-                                                        height: 34px;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Keep history"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 130px;
-                                                            model: ["2 hours", "24 hours", "7 days", "30 days"];
-                                                            current-index <=> root.history_index;
-                                                            selected(_) => { root.history_selected(self.current-index); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 282px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Import, export, catalog, and cleanup"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "JSON export/import preserves history. User-catalog JSON contains only your notes, overrides, custom descriptions, and local cached text. Imported offline catalogs are checked for schema version and content integrity before use.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text {
-                                                            text: root.catalog_coverage_text;
-                                                            color: ItSpaceTheme.foreground;
-                                                            font-size: 13px;
-                                                            horizontal-stretch: 1;
-                                                            vertical-alignment: center;
-                                                        }
-                                                        AppButton { text: "Export list…"; clicked => { root.export_catalog_report(); } }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        AppButton { text: "Export history"; clicked => { root.export_history(); } }
-                                                        AppButton { text: "Import history"; clicked => { root.import_history(); } }
-                                                        AppButton { text: "Export CSV report"; clicked => { root.export_csv_report(); } }
-                                                        AppButton { text: "Clear history"; clicked => { root.clear_history(); } }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        AppButton { text: "Export user catalog"; clicked => { root.export_user_catalog(); } }
-                                                        AppButton { text: "Import user catalog"; clicked => { root.import_user_catalog(); } }
-                                                        AppButton { text: "Import offline catalog"; clicked => { root.import_catalog_file(); } }
-                                                        AppButton { text: "Sources & licences"; clicked => { root.catalog_sources_requested(); } }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 5: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 210px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Local learning"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    NotificationSwitch {
-                                                        text: "Learn local application behavior on this computer";
-                                                        checked: root.scorecard_learn;
-                                                        toggled(value) => { root.scorecard_learn = value; root.scorecard_learn_changed(value); }
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        Text { text: "Keep learned behavior"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        AppComboBox {
-                                                            width: 105px;
-                                                            model: ["30 days", "90 days", "180 days"];
-                                                            current-index <=> root.scorecard_days_index;
-                                                            selected(_) => { root.scorecard_days_selected(self.current-index); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        height: 72px;
-                                                        text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                            Panel {
-                                                height: 150px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 8px;
-                                                    Text { text: "Learned data and suggestions"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        AppButton {
-                                                            text: root.scorecard_clear_confirm ? "Confirm clear" : "Clear learned data";
-                                                            destructive: true;
-                                                            clicked => { root.scorecard_clear_learned(); }
-                                                        }
-                                                        AppButton { text: "Reset suggestions"; clicked => { root.scorecard_reset_suggestions(); } }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    Text {
-                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows and feedback decisions on this computer." : "Clear learned data asks for confirmation and removes both learned rows and feedback decisions. Reset suggestions removes only the local suggestion model; decisions stay and can train it again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
-                                                        color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                                        font-size: 11.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                            Panel {
-                                                height: 132px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Visibility"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    NotificationSwitch {
-                                                        text: "Show review count in tray surfaces when available";
-                                                        checked: root.scorecard_tray;
-                                                        toggled(value) => { root.scorecard_tray = value; root.scorecard_tray_changed(value); }
-                                                    }
-                                                    NotificationSwitch {
-                                                        text: "Notify when a row first needs review or worsens";
-                                                        checked: root.scorecard_notify;
-                                                        toggled(value) => { root.scorecard_notify = value; root.scorecard_notify_changed(value); }
-                                                    }
-                                                    Text {
-                                                        text: "The scorecard helps you decide. It does not block anything and can be wrong.";
-                                                        color: ItSpaceTheme.warning-text;
-                                                        font-size: 12px;
-                                                        font-weight: 650;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if root.settings_category_safe == 7: VerticalLayout {
-                                            spacing: 9px;
-                                            Panel {
-                                                height: 320px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Space Net Monitor " + root.about_version; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
-                                                    Text {
-                                                        height: 38px;
-                                                        text: "Local-first network visibility and opt-in local enforcement. Monitoring data, catalogs, GeoIP lookups, scorecard evidence, and user decisions remain on this machine; no connection data is uploaded.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.22);
-                                                        font-size: 12.5px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                    Text { text: "Feature list"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
-                                                    Text {
-                                                        height: 188px;
-                                                        text: "• Live local TCP/UDP connection monitoring with process attribution, grouping, icons, filtering, charts, history, and export\n• Offline GeoIP/ASN enrichment, threat-indicator matching, and a validated offline application/service catalog\n• LAN device inventory, mDNS/OUI enrichment, consent-gated active discovery, and an interactive logical network graph\n• Optional packet capture with exact process byte attribution and passive DNS, TLS SNI, and plaintext HTTP metadata correlation\n• Advisory local Scorecard with explainable factors, opt-in learning, feedback suggestions, tray integration, and default-off notifications\n• Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection\n• Catalog coverage reporting and display-only local application metadata for uncatalogued programs\n• Windows, macOS, Linux, and experimental FreeBSD packages with local-only storage and published checksums";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.08);
-                                                        font-size: 12px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-                                            Panel {
-                                                height: 430px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Changelog"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Rectangle {
-                                                        vertical-stretch: 1;
-                                                        border-radius: 6px;
-                                                        background: ItSpaceTheme.background;
-                                                        TextEdit {
-                                                            x: 8px;
-                                                            y: 6px;
-                                                            width: parent.width - 16px;
-                                                            height: parent.height - 12px;
-                                                            text: root.about_changelog;
-                                                            read-only: true;
-                                                            font-size: 11px;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        settings_category <=> root.settings_category;
+                        about_version: root.about_version;
+                        about_changelog: root.about_changelog;
+                        tray_backend_index <=> root.tray_backend_index;
+                        tray_backend_visible: root.tray_backend_visible;
+                        assistant_review_enabled <=> root.assistant_review_enabled;
+                        assistant_learn_enabled <=> root.assistant_learn_enabled;
+                        assistant_sensitivity_index <=> root.assistant_sensitivity_index;
+                        assistant_group_enabled: root.assistant_group_enabled;
+                        assistant_muted_rows: root.assistant_muted_rows;
+                        assistant_pending_mute_visible: root.assistant_pending_mute_visible;
+                        assistant_pending_mute_display: root.assistant_pending_mute_display;
+                        assistant_pending_mute_detail: root.assistant_pending_mute_detail;
+                        assistant_settings_focus: root.assistant_settings_focus;
+                        assistant_settings_status_text: root.assistant_settings_status_text;
+                        assistant_data_status_text: root.assistant_data_status_text;
+                        assistant_restore_dismissed_enabled: root.assistant_restore_dismissed_enabled;
+                        assistant_reset_confirm: root.assistant_reset_confirm;
+                        assistant_clear_learned_confirm: root.assistant_clear_learned_confirm;
+                        blacklist_rows: root.blacklist_rows;
+                        adblock_list_rows: root.adblock_list_rows;
+                        suggested_adblock_rows: root.suggested_adblock_rows;
+                        adblock_daemon_available: root.adblock_daemon_available;
+                        daemon_service_install_state_known: root.daemon_service_install_state_known;
+                        daemon_service_installed: root.daemon_service_installed;
+                        adblock_install_open <=> root.adblock_install_open;
+                        adblock_installing: root.adblock_installing;
+                        adblock_uninstall_open <=> root.adblock_uninstall_open;
+                        adblock_uninstalling: root.adblock_uninstalling;
+                        protection_service_text: root.protection_service_text;
+                        protection_service_state_hint_text: root.protection_service_state_hint_text;
+                        adblock_error_text: root.adblock_error_text;
+                        adblock_notice_text: root.adblock_notice_text;
+                        adblock_allow_text <=> root.adblock_allow_text;
+                        adblock_block_text <=> root.adblock_block_text;
+                        adblock_url_text <=> root.adblock_url_text;
+                        adblock_update_index <=> root.adblock_update_index;
+                        adblock_block_answer_index <=> root.adblock_block_answer_index;
+                        adblock_query_log_index <=> root.adblock_query_log_index;
+                        adblock_encrypted_dns_index <=> root.adblock_encrypted_dns_index;
+                        adblock_encrypted_custom_text <=> root.adblock_encrypted_custom_text;
+                        adblock_encrypted_exceptions_text <=> root.adblock_encrypted_exceptions_text;
+                        adblock_encrypted_timeout_text <=> root.adblock_encrypted_timeout_text;
+                        adblock_encrypted_fallback: root.adblock_encrypted_fallback;
+                        adblock_encrypted_status_text: root.adblock_encrypted_status_text;
+                        adblock_encrypted_test_result_text: root.adblock_encrypted_test_result_text;
+                        lan_discovery_active: root.lan_discovery_active;
+                        lan_discovery_status_text: root.lan_discovery_status_text;
+                        lan_discovery_progress_text: root.lan_discovery_progress_text;
+                        lan_discovery_interface_rows: root.lan_discovery_interface_rows;
+                        lan_discovery_interval_index <=> root.lan_discovery_interval_index;
+                        lan_discovery_retention_index <=> root.lan_discovery_retention_index;
+                        blacklist_url_text <=> root.blacklist_url_text;
+                        threat_firewall_enabled <=> root.threat_firewall_enabled;
+                        threat_firewall_status: root.threat_firewall_status;
+                        threat_forward_exceptions_text <=> root.threat_forward_exceptions_text;
+                        dns_bypass_enabled <=> root.dns_bypass_enabled;
+                        dns_bypass_block_doh <=> root.dns_bypass_block_doh;
+                        dns_bypass_status: root.dns_bypass_status;
+                        dns_bypass_exceptions_text <=> root.dns_bypass_exceptions_text;
+                        security_update_index <=> root.security_update_index;
+                        geo_country_status: root.geo_country_status;
+                        geo_asn_status: root.geo_asn_status;
+                        history_index <=> root.history_index;
+                        history_sample_count: root.history_sample_count;
+                        history_connection_count: root.history_connection_count;
+                        history_size_text: root.history_size_text;
+                        icon_coverage_value: root.icon_coverage_value;
+                        icon_coverage_text: root.icon_coverage_text;
+                        prefer_builtin_icons <=> root.prefer_builtin_icons;
+                        show_brand_logos <=> root.show_brand_logos;
+                        history_hourly_count: root.history_hourly_count;
+                        catalog_coverage_text: root.catalog_coverage_text;
+                        longterm_stats_text: root.longterm_stats_text;
+                        home_location_text <=> root.home_location_text;
+                        notify_favorites <=> root.notify_favorites;
+                        notify_malware <=> root.notify_malware;
+                        notify_blacklist <=> root.notify_blacklist;
+                        notify_adblock <=> root.notify_adblock;
+                        notify_firewall <=> root.notify_firewall;
+                        notify_dns <=> root.notify_dns;
+                        notify_protection <=> root.notify_protection;
+                        notify_ads_summary <=> root.notify_ads_summary;
+                        notify_connection_timeouts <=> root.notify_connection_timeouts;
+                        notify_program_changed <=> root.notify_program_changed;
+                        notify_firewall_rollback <=> root.notify_firewall_rollback;
+                        notify_forwarded_device <=> root.notify_forwarded_device;
+                        notify_connection_waiting <=> root.notify_connection_waiting;
+                        notify_inbound_blocked <=> root.notify_inbound_blocked;
+                        notify_list_update_failed <=> root.notify_list_update_failed;
+                        notify_adblock_pause <=> root.notify_adblock_pause;
+                        notify_hide_names <=> root.notify_hide_names;
+                        sound_alerts <=> root.sound_alerts;
+                        capture_enabled <=> root.capture_enabled;
+                        selected_interface_text: root.selected_interface_text;
+                        capture_status_text: root.capture_status_text;
+                        capture_stats_text: root.capture_stats_text;
+                        process_aliases_text <=> root.process_aliases_text;
+                        runtime_processes_text <=> root.runtime_processes_text;
+                        helper_processes_text <=> root.helper_processes_text;
+                        flow_collector_enabled <=> root.flow_collector_enabled;
+                        flow_collector_port <=> root.flow_collector_port;
+                        flow_status_text: root.flow_status_text;
+                        flow_stats_text: root.flow_stats_text;
+                        flow_recent_text: root.flow_recent_text;
+                        scorecard_learn <=> root.scorecard_learn;
+                        scorecard_days_index <=> root.scorecard_days_index;
+                        scorecard_learning_disclosure: root.scorecard_learning_disclosure;
+                        scorecard_tray <=> root.scorecard_tray;
+                        scorecard_notify <=> root.scorecard_notify;
+                        scorecard_clear_confirm: root.scorecard_clear_confirm;
+                        network_graph_overlay_enabled <=> root.network_graph_overlay_enabled;
+                        network_graph_notify <=> root.network_graph_notify;
+                        blacklist_delete(arg1) => { root.blacklist_delete(arg1); }
+                        blacklist_toggle(arg1) => { root.blacklist_toggle(arg1); }
+                        threat_firewall_toggled(arg1) => { root.threat_firewall_toggled(arg1); }
+                        threat_forward_exceptions_changed(arg1) => { root.threat_forward_exceptions_changed(arg1); }
+                        dns_bypass_toggled(arg1) => { root.dns_bypass_toggled(arg1); }
+                        dns_bypass_block_doh_toggled(arg1) => { root.dns_bypass_block_doh_toggled(arg1); }
+                        dns_bypass_exceptions_changed(arg1) => { root.dns_bypass_exceptions_changed(arg1); }
+                        import_blacklist_file() => { root.import_blacklist_file(); }
+                        import_blacklist_url() => { root.import_blacklist_url(); }
+                        download_geoip() => { root.download_geoip(); }
+                        import_geoip_file() => { root.import_geoip_file(); }
+                        refresh_ui() => { root.refresh_ui(); }
+                        load_recommended_security() => { root.load_recommended_security(); }
+                        security_update_selected(arg1) => { root.security_update_selected(arg1); }
+                        update_blacklists_now() => { root.update_blacklists_now(); }
+                        adblock_save_personal(arg1) => { root.adblock_save_personal(arg1); }
+                        adblock_import_personal(arg1) => { root.adblock_import_personal(arg1); }
+                        adblock_export_personal(arg1) => { root.adblock_export_personal(arg1); }
+                        adblock_download_defaults() => { root.adblock_download_defaults(); }
+                        adblock_update_all() => { root.adblock_update_all(); }
+                        adblock_import_url() => { root.adblock_import_url(); }
+                        adblock_import_file() => { root.adblock_import_file(); }
+                        adblock_add_suggested(arg1) => { root.adblock_add_suggested(arg1); }
+                        adblock_suggested_group_toggled(arg1) => { root.adblock_suggested_group_toggled(arg1); }
+                        adblock_remove_list(arg1) => { root.adblock_remove_list(arg1); }
+                        adblock_update_list(arg1) => { root.adblock_update_list(arg1); }
+                        adblock_list_toggled(arg1, arg2) => { root.adblock_list_toggled(arg1, arg2); }
+                        adblock_update_selected(arg1) => { root.adblock_update_selected(arg1); }
+                        adblock_block_answer_selected(arg1) => { root.adblock_block_answer_selected(arg1); }
+                        adblock_query_log_selected(arg1) => { root.adblock_query_log_selected(arg1); }
+                        adblock_encrypted_dns_selected(arg1) => { root.adblock_encrypted_dns_selected(arg1); }
+                        adblock_encrypted_apply_custom() => { root.adblock_encrypted_apply_custom(); }
+                        adblock_encrypted_fallback_toggled(arg1) => { root.adblock_encrypted_fallback_toggled(arg1); }
+                        adblock_encrypted_test() => { root.adblock_encrypted_test(); }
+                        adblock_captive_portal() => { root.adblock_captive_portal(); }
+                        catalog_sources_requested() => { root.catalog_sources_requested(); }
+                        export_user_catalog() => { root.export_user_catalog(); }
+                        import_user_catalog() => { root.import_user_catalog(); }
+                        import_catalog_file() => { root.import_catalog_file(); }
+                        history_selected(arg1) => { root.history_selected(arg1); }
+                        prefer_builtin_icons_changed(arg1) => { root.prefer_builtin_icons_changed(arg1); }
+                        show_brand_logos_changed(arg1) => { root.show_brand_logos_changed(arg1); }
+                        export_history() => { root.export_history(); }
+                        import_history() => { root.import_history(); }
+                        clear_history() => { root.clear_history(); }
+                        export_csv_report() => { root.export_csv_report(); }
+                        export_catalog_report() => { root.export_catalog_report(); }
+                        home_location_changed(arg1) => { root.home_location_changed(arg1); }
+                        notify_favorites_changed(arg1) => { root.notify_favorites_changed(arg1); }
+                        notify_malware_changed(arg1) => { root.notify_malware_changed(arg1); }
+                        notify_blacklist_changed(arg1) => { root.notify_blacklist_changed(arg1); }
+                        notify_adblock_changed(arg1) => { root.notify_adblock_changed(arg1); }
+                        notify_firewall_changed(arg1) => { root.notify_firewall_changed(arg1); }
+                        notify_dns_changed(arg1) => { root.notify_dns_changed(arg1); }
+                        notify_protection_changed(arg1) => { root.notify_protection_changed(arg1); }
+                        notify_ads_summary_changed(arg1) => { root.notify_ads_summary_changed(arg1); }
+                        notify_connection_timeouts_changed(arg1) => { root.notify_connection_timeouts_changed(arg1); }
+                        notify_program_changed_changed(arg1) => { root.notify_program_changed_changed(arg1); }
+                        notify_firewall_rollback_changed(arg1) => { root.notify_firewall_rollback_changed(arg1); }
+                        notify_forwarded_device_changed(arg1) => { root.notify_forwarded_device_changed(arg1); }
+                        notify_connection_waiting_changed(arg1) => { root.notify_connection_waiting_changed(arg1); }
+                        notify_inbound_blocked_changed(arg1) => { root.notify_inbound_blocked_changed(arg1); }
+                        notify_list_update_failed_changed(arg1) => { root.notify_list_update_failed_changed(arg1); }
+                        notify_adblock_pause_changed(arg1) => { root.notify_adblock_pause_changed(arg1); }
+                        notify_hide_names_changed(arg1) => { root.notify_hide_names_changed(arg1); }
+                        sound_alerts_changed(arg1) => { root.sound_alerts_changed(arg1); }
+                        test_alert_sound() => { root.test_alert_sound(); }
+                        capture_enabled_changed(arg1) => { root.capture_enabled_changed(arg1); }
+                        process_aliases_changed(arg1) => { root.process_aliases_changed(arg1); }
+                        runtime_processes_changed(arg1) => { root.runtime_processes_changed(arg1); }
+                        helper_processes_changed(arg1) => { root.helper_processes_changed(arg1); }
+                        flow_collector_toggled(arg1) => { root.flow_collector_toggled(arg1); }
+                        flow_collector_port_changed(arg1) => { root.flow_collector_port_changed(arg1); }
+                        lan_discovery_toggled(arg1) => { root.lan_discovery_toggled(arg1); }
+                        lan_discovery_interface_toggled(arg1, arg2) => { root.lan_discovery_interface_toggled(arg1, arg2); }
+                        lan_discovery_scan_now() => { root.lan_discovery_scan_now(); }
+                        lan_discovery_stop_scan() => { root.lan_discovery_stop_scan(); }
+                        lan_discovery_interval_selected(arg1) => { root.lan_discovery_interval_selected(arg1); }
+                        lan_discovery_retention_selected(arg1) => { root.lan_discovery_retention_selected(arg1); }
+                        lan_discovery_export_devices() => { root.lan_discovery_export_devices(); }
+                        lan_discovery_clear_devices() => { root.lan_discovery_clear_devices(); }
+                        tray_backend_selected(arg1) => { root.tray_backend_selected(arg1); }
+                        scorecard_learn_changed(arg1) => { root.scorecard_learn_changed(arg1); }
+                        scorecard_days_selected(arg1) => { root.scorecard_days_selected(arg1); }
+                        scorecard_clear_learned() => { root.scorecard_clear_learned(); }
+                        scorecard_reset_suggestions() => { root.scorecard_reset_suggestions(); }
+                        scorecard_tray_changed(arg1) => { root.scorecard_tray_changed(arg1); }
+                        scorecard_notify_changed(arg1) => { root.scorecard_notify_changed(arg1); }
+                        network_graph_overlay_toggled(arg1) => { root.network_graph_overlay_toggled(arg1); }
+                        network_graph_notify_changed(arg1) => { root.network_graph_notify_changed(arg1); }
+                        assistant_review_changed(arg1) => { root.assistant_review_changed(arg1); }
+                        assistant_learn_changed(arg1) => { root.assistant_learn_changed(arg1); }
+                        assistant_sensitivity_selected(arg1) => { root.assistant_sensitivity_selected(arg1); }
+                        assistant_group_toggled(arg1, arg2) => { root.assistant_group_toggled(arg1, arg2); }
+                        assistant_unmute_requested(arg1) => { root.assistant_unmute_requested(arg1); }
+                        assistant_confirm_pending_mute() => { root.assistant_confirm_pending_mute(); }
+                        assistant_cancel_pending_mute() => { root.assistant_cancel_pending_mute(); }
+                        assistant_clear_learned() => { root.assistant_clear_learned(); }
+                        assistant_restore_dismissed() => { root.assistant_restore_dismissed(); }
+                        assistant_reset_data() => { root.assistant_reset_data(); }
                     }
                 }
             }
@@ -5456,6 +6501,52 @@ slint::slint! {
             }
         }
 
+        if root.assistant_review_visible: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: transparent;
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.assistant_close(); }
+            }
+        }
+
+        if root.assistant_review_visible: AssistantReviewPanel {
+            x: root.width - self.width - 10px;
+            y: 52px;
+            width: min(560px, max(280px, root.width - 24px));
+            height: max(300px, root.height - 82px);
+            rows: root.assistant_rows;
+            protection_rows: root.assistant_protection_rows;
+            protection_title_key: root.assistant_protection_title_key;
+            protection_title: root.assistant_protection_title;
+            last_review_text: root.assistant_last_review_text;
+            status_text: root.assistant_status_text;
+            empty_title_text: root.assistant_empty_title_text;
+            empty_detail_text: root.assistant_empty_detail_text;
+            rerun_enabled: root.assistant_rerun_enabled;
+            show_more_visible: root.assistant_show_more_visible;
+            show_more_text: root.assistant_show_more_text;
+            close_requested => { root.assistant_close(); }
+            rerun_requested => { root.assistant_rerun(); }
+            show_more_requested => { root.assistant_show_more(); }
+            row_toggled(index) => { root.assistant_row_toggled(index); }
+            adjust_requested(row, adjust) => { root.assistant_adjust_requested(row, adjust); }
+            suggestion_requested(row, option) => { root.assistant_suggestion_requested(row, option); }
+            dismiss_requested(row, scope) => { root.assistant_dismiss_requested(row, scope); }
+            feedback_requested(row, vote) => { root.assistant_feedback_requested(row, vote); }
+            help_requested => { root.assistant_help_requested(); }
+            glossary_link_activated(row, link) => { root.assistant_glossary_link_activated(row, link); }
+            glossary_row_requested(row) => { root.assistant_glossary_row_requested(row); }
+            protection_open_requested(key) => { root.assistant_protection_open(key); }
+            glossary_callout_visible: root.assistant_glossary_callout_visible;
+            glossary_callout_title: root.assistant_glossary_callout_title;
+            glossary_callout_body: root.assistant_glossary_callout_body;
+        }
+
         if root.details_visible: Rectangle {
             x: 0px;
             y: 0px;
@@ -5501,6 +6592,12 @@ slint::slint! {
             protection_verdict: root.details_protection_verdict;
             score_visible: root.details_score_visible;
             score_decision: root.details_score_decision;
+            score_assistant_visible: root.details_score_assistant_visible;
+            score_assistant_case_id: root.details_score_assistant_case_id;
+            assistant_open_label: root.details_assistant_open_label;
+            score_mark_choice_open <=> root.details_score_mark_choice_open;
+            score_mark_scope_index <=> root.details_score_mark_scope_index;
+            score_mark_expiry_index <=> root.details_score_mark_expiry_index;
             rule_choice_open <=> root.details_rule_choice_open;
             rule_choice_action <=> root.details_rule_choice_action;
             rule_destination_scope_index <=> root.details_rule_destination_scope_index;
@@ -5509,6 +6606,7 @@ slint::slint! {
             show_domain_action: root.details_show_domain_action;
             context_kind: root.details_context_kind;
             network_forwarding_available: root.network_device_forwarding_available;
+            internet_expanded: root.network_graph_internet_expanded;
             network_device_rule_rows: root.network_device_rule_rows;
             network_edit_open <=> root.network_device_edit_open;
             network_edit_name <=> root.network_device_edit_name;
@@ -5523,6 +6621,9 @@ slint::slint! {
             detail_score_suspicious => { root.detail_score_suspicious(); }
             detail_score_watch => { root.detail_score_watch(); }
             detail_score_undo => { root.detail_score_undo(); }
+            assistant_open_case(case_id) => { root.assistant_open_case(case_id); }
+            detail_score_mark_confirm => { root.detail_score_mark_confirm(); }
+            detail_score_mark_cancel => { root.detail_score_mark_cancel(); }
             detail_rule_choice_confirm => { root.detail_rule_choice_confirm(); }
             detail_rule_choice_cancel => { root.detail_rule_choice_cancel(); }
             copy_detail_row(text) => { root.copy_detail_text(text); }
@@ -5533,6 +6634,7 @@ slint::slint! {
             reset_detail_overrides => { root.reset_detail_overrides(); }
             add_detail_description => { root.add_detail_description(); }
             toggle_detail_edit => { root.toggle_detail_edit(); }
+            network_graph_internet_expansion_toggled => { root.network_graph_internet_expansion_toggled(); }
             network_device_save => { root.network_device_save(); }
             network_device_copy_ip => { root.network_device_copy_ip(); }
             network_device_copy_mac => { root.network_device_copy_mac(); }
@@ -5681,7 +6783,7 @@ slint::slint! {
             }
         }
 
-        if root.adblock_install_open: Rectangle {
+        if root.adblock_install_open || root.adblock_uninstall_open: Rectangle {
             x: 0px;
             y: 0px;
             width: root.width;
@@ -5692,32 +6794,32 @@ slint::slint! {
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2;
                 width: 620px;
-                height: 392px;
+                height: root.adblock_uninstall_open ? 420px : 392px;
                 background: ItSpaceTheme.surface-opaque;
-                border-color: ItSpaceTheme.accent.transparentize(0.45);
+                border-color: root.adblock_uninstall_open ? ItSpaceTheme.danger.transparentize(0.35) : ItSpaceTheme.accent.transparentize(0.45);
                 VerticalLayout {
                     padding: 18px;
                     spacing: 11px;
                     Text {
-                        text: "Install the protection service?";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_title : "Install the protection service?";
                         color: ItSpaceTheme.foreground;
                         font-size: 19px;
                         font-weight: 800;
                     }
                     Text {
-                        text: "Firewall enforcement, DNS adblock, encrypted DNS and TLS inspection are applied by the small privileged spacenetmond service. The service is required before these protection features can be configured or enforced.";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_summary : "Firewall enforcement, DNS adblock, encrypted DNS and TLS inspection are applied by the small privileged spacenetmond service. The service is required before these protection features can be configured or enforced.";
                         color: ItSpaceTheme.foreground.transparentize(0.12);
                         font-size: 13px;
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_effects : "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
                         color: ItSpaceTheme.foreground.transparentize(0.18);
                         font-size: 12.5px;
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
+                        text: root.adblock_uninstall_open ? root.protection_service_text.dialog_retention : "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
                         color: ItSpaceTheme.warning-text;
                         font-size: 12.5px;
                         wrap: word-wrap;
@@ -5728,14 +6830,23 @@ slint::slint! {
                         spacing: 9px;
                         Rectangle { horizontal-stretch: 1; }
                         ToolbarButton {
-                            text: "Cancel";
-                            clicked => { root.adblock_install_open = false; }
+                            text: root.adblock_uninstall_open ? root.protection_service_text.cancel : "Cancel";
+                            clicked => {
+                                root.adblock_install_open = false;
+                                root.adblock_uninstall_open = false;
+                            }
                         }
                         ToolbarButton {
-                            text: root.adblock_installing ? "Installing…" : "Install service";
-                            prominent: true;
+                            text: root.adblock_uninstall_open ? (root.adblock_uninstalling ? root.protection_service_text.action_uninstalling : root.protection_service_text.action_uninstall) : (root.adblock_installing ? "Installing…" : "Install service");
+                            prominent: !root.adblock_uninstall_open;
+                            destructive: root.adblock_uninstall_open;
+                            enabled: root.adblock_uninstall_open ? !root.adblock_uninstalling : (!root.adblock_installing && !root.adblock_uninstalling);
                             clicked => {
-                                if !root.adblock_installing {
+                                if root.adblock_uninstall_open {
+                                    if !root.adblock_uninstalling {
+                                        root.adblock_uninstall_confirmed();
+                                    }
+                                } else if !root.adblock_installing && !root.adblock_uninstalling {
                                     root.adblock_install_confirmed();
                                 }
                             }

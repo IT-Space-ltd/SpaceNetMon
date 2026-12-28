@@ -1,0 +1,432 @@
+=== PB-T01 ===
+title: Connection to a listed bad address
+severity_hint: high
+fires_when: A connection went to an IP address that is on an enabled threat list.
+not_when: The address is on the user's allowlist; the match came from a list marked "low confidence" and happened once.
+meaning: sample-app connected to 192.0.2.10, which is on the list sample-list. This happened 7 times.
+why: Addresses on these lists have been reported for attacks, malware control or scams. A match does not prove harm, but it deserves a look.
+if_allowed_label: If you allow it
+if_allowed: The app keeps talking to 192.0.2.10. If the address is really harmful, data may leave or unwanted data may arrive.
+if_blocked_label: If you block it
+if_blocked: The app cannot reach 192.0.2.10. If the app needs it for a normal function, that function may stop.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Connections to 192.0.2.10 continue and are only recorded.
+step 1: Check whether sample-app is a program you know and use.
+step 2: Block 192.0.2.10 for this app.
+step 3: If the app is unknown, consider removing it and running a security scan.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: ip
+adjust 1 actions: create_block_rule
+adjust 1 instruction: Open rule editor with a block rule prefilled for sample-app and 192.0.2.10.
+=== PB-T06 ===
+title: Unusual port
+severity_hint: medium
+fires_when: An app made an outgoing connection to a port that is not common for web, mail, DNS or messaging, and the app has not used it before.
+not_when: The port is in the app's known profile; the port is in the user's allowed list.
+meaning: sample-app connected to destination.example.test on port 5900, which is not a common port.
+why: Normal services use well-known ports. Unusual ports are used by games and tools, but also by some malware to avoid simple filters.
+if_allowed_label: If you allow it
+if_allowed: The program can use port 5900 to destination.example.test.
+if_blocked_label: If you block it
+if_blocked: The program cannot use that port. If it is a game or a tool, it may fail to connect.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The connection is recorded and continues.
+step 1: Check if sample-app is a game, a tool or a program that you know uses custom ports.
+step 2: Allow the exact port only if you need it.
+step 3: Block it if you do not recognise the program.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: destination,port
+adjust 1 actions: edit_ports
+adjust 1 instruction: Open rule editor with a port rule for sample-app.
+=== PB-T07 ===
+title: Many destinations in a short time
+severity_hint: medium
+fires_when: An app contacted more than the many-destinations threshold of different hosts within 10 minutes.
+not_when: The app is a browser, a mail client or a known sync client.
+meaning: sample-app contacted 7 different hosts in 10 minutes.
+why: Browsers do this normally. A program that is not a browser doing it may be scanning, syncing a lot of data, or acting oddly.
+if_allowed_label: If you allow it
+if_allowed: The program continues to contact many hosts.
+if_blocked_label: If you block it
+if_blocked: A limit or block slows or stops this behaviour, and the program may lose some features.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The activity is recorded.
+step 1: Open the app's connection list and look at the hosts.
+step 2: If they look like normal services, mark the app as trusted.
+step 3: If not, block the app and check it for problems.
+adjust 1 target: app_details
+adjust 1 prefill_keys: app
+adjust 1 actions: inspect_connections
+adjust 1 instruction: Open app details for sample-app.
+=== PB-T09 ===
+title: Unencrypted connection
+severity_hint: medium
+fires_when: An app sends data to an external host over a plain (not encrypted) protocol such as HTTP on port 80.
+not_when: The destination is on the local network; the app is a known updater that checks signatures.
+meaning: sample-app is talking to destination.example.test without encryption on port 5900.
+why: Anyone on the path (for example on public Wi-Fi) can read or change unencrypted data.
+if_allowed_label: If you allow it
+if_allowed: Data between sample-app and destination.example.test can be read or changed on the way.
+if_blocked_label: If you block it
+if_blocked: The app cannot use the plain connection. Newer apps usually switch to an encrypted one.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Data keeps travelling without protection.
+step 1: Check if the site or service offers an encrypted address.
+step 2: Update the app or its settings to use it.
+step 3: Block the plain connection if the app keeps using it.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: destination,port
+adjust 1 actions: edit_rule
+adjust 1 instruction: Open rule editor for sample-app; prefill the destination and port.
+=== PB-C03 ===
+title: Name matches a known program, but not its usual folder
+severity_hint: medium
+fires_when: The program file name matches a catalog entry that lists usual install folders, and the file is in a folder that is not on that list.
+not_when: The entry lists no install folders for this system; the file is in a listed folder; the program matches a protected system path; you marked the item looks fine.
+meaning: sample-app has the same file name as the catalog entry sample-entry, but it runs from sample-folder, which is not one of that program's usual install folders.
+why: A file name does not show who made the file, and this check is not a signature check. Portable copies and per-user installs also run from other folders.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect from this file. If it is a portable copy you use, it will not reach the network.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. Nothing else changes.
+evidence: app,entry,folder,exe,catalog_protected_path
+confidence_rule app: identity strong
+confidence_rule catalog_protected_path: identity weak
+confidence_rule entry: identity weak
+confidence_rule exe: identity strong
+confidence_rule folder: identity strong
+false_positive: Portable and per-user installs run from folders the catalog does not list.
+step 1: Check how the file got to sample-folder and whether you put it there.
+step 2: Compare it with the program you expect, for example by its install source.
+step 3: Block it only if you cannot explain where it came from.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-C04 ===
+title: A tool used by administrators and attackers is connecting
+severity_hint: low
+fires_when: A program matched to a catalog entry marked dual-use makes an outbound connection.
+not_when: The connection stays on this computer; you marked the item looks fine.
+meaning: sample-app matches sample-entry, a tool used by administrators and security testers. It is also used by attackers. It connected to destination.example.test.
+why: The catalog flag describes the tool, not the person using it. Seeing the tool does not show why it is running.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot reach destination.example.test. Work that depends on the tool may fail.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list.
+evidence: app,entry,destination,active_outbound_initiation_observed,catalog_dual_use
+confidence_rule active_outbound_initiation_observed: behaviour strong
+confidence_rule app: identity strong
+confidence_rule catalog_dual_use: behaviour weak
+confidence_rule destination: destination strong
+confidence_rule entry: identity weak
+false_positive: Administrators and students run these tools on their own networks.
+step 1: Check whether you or someone you work with started sample-app.
+step 2: Look at the destination and the other factors in the Scorecard details.
+step 3: Block the tool if you do not recognize its use.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+adjust 2 target: firewall_rule_editor
+adjust 2 prefill_keys: destination
+adjust 2 actions: edit_rule
+adjust 2 instruction: Open rule editor for sample-app; prefill destination.example.test.
+=== PB-C05 ===
+title: A remote access program is connected
+severity_hint: low
+fires_when: A program matched to a catalog entry in the remote-access category has a current connection.
+not_when: The connection stays on this computer; you marked the item looks fine.
+meaning: sample-app matches sample-entry, a remote access program. It has a connection to destination.example.test now.
+why: Remote access programs let another person see or control a computer. They are normal for support and home use. The category describes the program, not how it is being used.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules. Remote sessions can continue.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect to destination.example.test. Remote sessions end or cannot start.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list.
+evidence: app,entry,destination,active_now,catalog_category
+confidence_rule active_now: behaviour weak
+confidence_rule app: identity strong
+confidence_rule catalog_category: behaviour weak
+confidence_rule destination: destination strong
+confidence_rule entry: identity weak
+false_positive: Support staff and family members use these tools by agreement.
+step 1: Check whether you or an administrator started a remote session.
+step 2: Look at the destination in the Scorecard details.
+step 3: Block the program if you do not use remote access.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+adjust 2 target: firewall_rule_editor
+adjust 2 prefill_keys: destination
+adjust 2 actions: edit_rule
+adjust 2 instruction: Open rule editor for sample-app; prefill destination.example.test.
+=== PB-B03 ===
+title: Interactive app active at an unusual hour
+severity_hint: low
+fires_when: A program marked as interactive in the catalog has network traffic in an hour of the day in which it had none in the last 14 days. Its local baseline is ready.
+not_when: The baseline is still learning or learning is off; the program is not marked interactive; you marked the item looks fine.
+meaning: sample-app used the network around 03:00 UTC. It had no traffic at that hour in the last 14 days.
+why: Programs you open yourself normally connect while you use them. Traffic at a new hour can be an update, a scheduled task or a program left running. The baseline covers only what this computer has seen.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect at this hour. Background updates or sync may stop.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list.
+evidence: app,hour
+confidence_rule app: identity strong
+confidence_rule hour: behaviour strong
+false_positive: Updates and scheduled tasks run at hours you do not use the program.
+step 1: Check whether you were using sample-app then, or whether it was left open.
+step 2: Open the Scorecard details and compare the other factors.
+step 3: Add a rule only if the combined evidence supports it.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-B04 ===
+title: Program file changed since it last connected
+severity_hint: low
+fires_when: The size or modified time of the program file differs from the values stored the last time the program was seen connecting.
+not_when: No earlier file values are stored; the file cannot be read; learning is off; you marked the item looks fine.
+meaning: The file behind sample-app has a different size or modified time than when it last connected.
+why: Updates change program files, so this is normal after an update. A change you did not expect is worth checking. This check does not read the file contents and is not a signature check.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot connect with the changed file until you allow it again.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. The new values are stored.
+evidence: app,exe,baseline_file_change_detected
+confidence_rule app: identity strong
+confidence_rule baseline_file_change_detected: behaviour strong
+confidence_rule exe: identity strong
+false_positive: Updates and reinstalls change the file size and time.
+step 1: Check whether sample-app was updated or reinstalled.
+step 2: Look at where the file is and where it came from.
+step 3: Block it if the change is unexplained.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-U01 ===
+title: Update service
+severity_hint: low
+fires_when: A program connects to a destination whose domain the catalog tags as an update service.
+not_when: The destination has no purpose tag; the tag is not update; you marked the item looks fine.
+meaning: sample-app is connecting to destination.example.test, which the catalog lists as an update service.
+why: Programs check for new versions regularly. The tag describes the service. It does not show whether the update is wanted.
+if_allowed_label: If you allow it
+if_allowed: sample-app can look for and download updates.
+if_blocked_label: If you block it
+if_blocked: sample-app cannot check for updates until the connection is allowed again.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: The finding stays on the list. Updates continue.
+evidence: app,destination,purpose
+confidence_rule app: identity strong
+confidence_rule destination: destination strong
+confidence_rule purpose: destination weak
+false_positive: Every program with automatic updates does this.
+step 1: Check whether you expect sample-app to update now.
+step 2: Keep the connection if you want automatic updates.
+step 3: Block it only if you update the program another way.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-app and review the active factor evidence.
+=== PB-Y01 ===
+title: Unusually long DNS names
+severity_hint: medium
+fires_when: One program looked up 20 or more different DNS names that are 60 characters or longer within 10 minutes.
+not_when: The names belong to the program's known expected domains; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: sample-app looked up 7 different very long DNS names in the last 10 minutes.
+why: Some programs hide small pieces of data inside long names. Some cloud and analytics services also use long names for ordinary reasons, so this is a prompt to look, not a verdict.
+if_allowed_label: If you allow it
+if_allowed: sample-app keeps using the network and the lookups continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app loses all network access, including anything it needs to work normally.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. sample-app keeps its access and the lookups continue.
+evidence: app,count,minutes
+confidence_rule app: identity strong
+confidence_rule count: behaviour strong
+confidence_rule minutes: behaviour strong
+false_positive: Cloud, analytics and some security tools use long names for ordinary reasons.
+step 1: Open the Scorecard and find sample-app.
+step 2: Check whether you recognise the program and its purpose.
+step 3: If you do not, block it in the Firewall and see whether anything you use stops working.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: app,finding_group
+adjust 1 actions: mute_application,edit_sensitivity
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+=== PB-Y02 ===
+title: Unusual kinds of DNS lookups
+severity_hint: medium
+fires_when: One program made 20 or more TXT, NULL or ANY lookups within 10 minutes.
+not_when: The lookups are for the program's known expected domains; the program is a mail program and the lookups are TXT; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: sample-app made 7 unusual kinds of DNS lookups (TXT, NULL or ANY) in the last 10 minutes.
+why: These lookups are normal for some mail and security tools. Programs that do not need them rarely make many in a short time.
+if_allowed_label: If you allow it
+if_allowed: sample-app keeps using the network and the lookups continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app loses network access until you allow it again.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The lookups continue.
+evidence: app,count,minutes
+confidence_rule app: identity strong
+confidence_rule count: behaviour strong
+confidence_rule minutes: behaviour strong
+false_positive: Mail, anti-spam and security tools make these lookups as part of normal work.
+step 1: Open the Scorecard and find sample-app.
+step 2: Decide whether it is a tool that would need this kind of lookup.
+step 3: If it is not, consider blocking it.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: app,finding_group
+adjust 1 actions: mute_application,edit_sensitivity
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+=== PB-Y03 ===
+title: Many lookups that failed
+severity_hint: low
+fires_when: 30 or more different DNS names that do not exist were looked up within 10 minutes, by one program or by this computer as a whole.
+not_when: You turned off the DNS group.
+meaning: sample-scope tried 7 different names that do not exist in the last 10 minutes.
+why: A burst of failing lookups happens when a program guesses names, when a setting points at a name that was removed, or when a network problem is under way. It is often a configuration problem, not an attack.
+if_allowed_label: If you allow it
+if_allowed: The lookups continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking the program that sends these lookups stops them. If they come from the computer as a whole, there is no single program to block.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. If it is a misconfiguration, it will probably continue.
+evidence: scope,count,minutes
+confidence_rule count: behaviour strong
+confidence_rule minutes: behaviour strong
+confidence_rule scope: identity weak
+false_positive: A removed server name or a network problem can cause failing lookups.
+step 1: Open the DNS log and sort by result.
+step 2: Look at which names fail and which program asks for them.
+step 3: If one program repeats this, check its settings.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_sensitivity
+adjust 1 instruction: Lower the Sensitivity in Settings > Assistant.
+=== PB-Y04 ===
+title: Random-looking DNS names
+severity_hint: medium
+fires_when: One program looked up 10 or more different names whose main part is 12 or more characters long and looks randomly generated.
+not_when: The names belong to the program's known expected domains or to a known content network; the lookup cannot be tied to a program on this system; you muted the program.
+meaning: sample-app looked up 7 different names that look randomly generated in the last 10 minutes.
+why: Some programs make random-looking names to find servers or to avoid being blocked. Some games, sync tools and content networks also create such names for ordinary reasons.
+if_allowed_label: If you allow it
+if_allowed: sample-app keeps using the network and the lookups continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: sample-app loses network access until you allow it again.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. The lookups continue.
+evidence: app,count,minutes
+confidence_rule app: identity strong
+confidence_rule count: behaviour strong
+confidence_rule minutes: behaviour strong
+false_positive: Games, sync tools and content networks create random-looking names for ordinary reasons.
+step 1: Open the DNS log and look at the names.
+step 2: Check whether sample-app is a program you use and recognise.
+step 3: If you are unsure, block it for a day and see what stops working.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: app,finding_group
+adjust 1 actions: mute_application,edit_sensitivity
+adjust 1 instruction: Mute this application, or lower the Sensitivity in Settings > Assistant.
+=== PB-Y06 ===
+title: Application mostly blocked
+severity_hint: low
+fires_when: One program made 50 or more lookups and 80 percent or more of them were blocked by your lists.
+not_when: The lookup cannot be tied to a program on this system; you muted the program.
+meaning: sample-blocked of the sample-total lookups from sample-app were blocked by your lists.
+why: This is common for programs that contain advertising or tracking. It can mean the program still works but is noisy, or that it keeps retrying something you have blocked.
+if_allowed_label: If you allow it
+if_allowed: sample-app keeps asking and your lists keep blocking those names.
+if_blocked_label: If you block it
+if_blocked: Blocking sample-app stops all of its network access, including lookups that your lists do not block.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. Your lists keep blocking and the program keeps asking.
+evidence: app,blocked,total
+confidence_rule app: identity strong
+confidence_rule blocked: behaviour strong
+confidence_rule total: behaviour strong
+false_positive: Programs with built-in advertising or tracking are blocked often by design.
+step 1: Open the DNS log and filter by sample-app.
+step 2: Look at which lists are blocking.
+step 3: If sample-app misbehaves, allow the one domain it needs instead of switching a list off.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: app
+adjust 1 actions: mute_application
+adjust 1 instruction: Mute this application.
+=== PB-K03 ===
+title: First connection to a new country
+severity_hint: low
+fires_when: This computer connected to a country it has not connected to before, and the app has at least 7 days of history.
+not_when: The app has less than 7 days of history; learning is off; you turned off the Network group.
+meaning: This computer connected to sample-country for the first time. The connection came from sample-app.
+why: This is a note, not a warning. Content networks and updates often use servers in other countries.
+if_allowed_label: If you allow it
+if_allowed: The connection to sample-country continues under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking sample-app stops its connection to sample-country and all of its other connections.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes. You will not be asked again about sample-country.
+evidence: app,country
+confidence_rule app: identity strong
+confidence_rule country: destination weak
+false_positive: Content networks and update servers are often in other countries.
+step 1: Check whether sample-app is something you were using just now.
+step 2: If it fits, you can dismiss this.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: group
+adjust 1 actions: edit_assistant_group
+adjust 1 instruction: Turn off the Network group in Settings > Assistant.
+=== PB-K04 ===
+title: Destination with no recorded name
+severity_hint: low
+fires_when: One program connected to 5 or more addresses for which no name lookup was recorded. Shown only at High sensitivity.
+not_when: Sensitivity is Normal or Low; you muted the program.
+meaning: sample-app connected to 7 addresses for which no name lookup was recorded.
+why: Programs usually look up a name first. A missing name can mean the program used a fixed address, or that the lookup went through something this app does not see, so this is weak evidence.
+if_allowed_label: If you allow it
+if_allowed: The connections to these addresses continue under your existing rules.
+if_blocked_label: If you block it
+if_blocked: Blocking sample-app stops all of its network access, including the connections to these addresses.
+On this computer, rules cannot target a single program, so blocking applies to the destination instead.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes.
+evidence: app,count
+confidence_rule app: identity strong
+confidence_rule count: behaviour strong
+false_positive: Programs with fixed addresses, and lookups made outside this app, leave no name.
+step 1: Open the Scorecard and find sample-app.
+step 2: Look at its destinations and owners.
+step 3: If you do not recognise them, review its rule.
+adjust 1 target: assistant_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_sensitivity
+adjust 1 instruction: Set the Sensitivity to Normal in Settings > Assistant and this card stops appearing.

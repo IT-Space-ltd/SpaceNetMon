@@ -1,3 +1,0 @@
-binary_size_bytes=47896568
-backend=default
-output=.devin/pf06/warm-before-femtovg

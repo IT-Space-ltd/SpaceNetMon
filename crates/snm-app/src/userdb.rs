@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS network_device (
     first_seen INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL DEFAULT 0,
     online INTEGER NOT NULL DEFAULT 0,
+    presence_since INTEGER NOT NULL DEFAULT 0,
     user_label TEXT NOT NULL DEFAULT '',
     user_kind TEXT NOT NULL DEFAULT '',
     gateway INTEGER NOT NULL DEFAULT 0,
@@ -131,6 +133,7 @@ pub struct UserDataExport {
 
 pub struct UserDb {
     conn: Mutex<Connection>,
+    catalog_revision: AtomicU64,
 }
 
 impl UserDb {
@@ -271,6 +274,11 @@ impl UserDb {
             ),
             (
                 "network_device",
+                "presence_since",
+                "ALTER TABLE network_device ADD COLUMN presence_since INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
                 "user_label",
                 "ALTER TABLE network_device ADD COLUMN user_label TEXT NOT NULL DEFAULT ''",
             ),
@@ -308,11 +316,20 @@ impl UserDb {
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
+            catalog_revision: AtomicU64::new(0),
         })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("user database mutex poisoned")
+    }
+
+    pub fn catalog_revision(&self) -> u64 {
+        self.catalog_revision.load(Ordering::Relaxed)
+    }
+
+    fn bump_catalog_revision(&self) {
+        self.catalog_revision.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn note(&self, item_key: &str) -> String {
@@ -365,6 +382,7 @@ impl UserDb {
             "INSERT OR REPLACE INTO user_override (item_key,field,value,updated_at) VALUES (?1,?2,?3,?4)",
             params![item_key, field, value, now()],
         );
+        self.bump_catalog_revision();
     }
 
     pub fn reset_override(&self, item_key: &str, field: &str) {
@@ -372,12 +390,14 @@ impl UserDb {
             "DELETE FROM user_override WHERE item_key=?1 AND field=?2",
             params![item_key, field],
         );
+        self.bump_catalog_revision();
     }
 
     pub fn reset_overrides(&self, item_key: &str) {
         let _ = self
             .lock()
             .execute("DELETE FROM user_override WHERE item_key=?1", [item_key]);
+        self.bump_catalog_revision();
     }
 
     pub fn upsert_entry(&self, entry: &UserEntry, identifiers: &[UserIdentifier]) {
@@ -401,6 +421,8 @@ impl UserDb {
                 params![entry.item_key, identifier.id_type, normalize_identifier(&identifier.id_type, &identifier.value), identifier.protocol, identifier.platform],
             );
         }
+        drop(conn);
+        self.bump_catalog_revision();
     }
 
     pub fn lookup_identifier(&self, id_type: &str, value: &str) -> Option<UserEntry> {
@@ -490,8 +512,8 @@ impl UserDb {
                 "INSERT INTO network_device (
                     id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
                     open_ports,ssdp_server,ssdp_type,interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
-                    gateway,cluster_key,updated_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+                    gateway,cluster_key,updated_at,presence_since
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
                  ON CONFLICT(id) DO UPDATE SET
                     ipv4_addresses=excluded.ipv4_addresses,
                     ipv6_addresses=excluded.ipv6_addresses,
@@ -514,6 +536,10 @@ impl UserDb {
                     END,
                     last_seen=excluded.last_seen,
                     online=excluded.online,
+                    presence_since=CASE
+                        WHEN network_device.online=excluded.online AND network_device.presence_since>0 THEN network_device.presence_since
+                        ELSE excluded.presence_since
+                    END,
                     gateway=excluded.gateway,
                     cluster_key=excluded.cluster_key,
                     updated_at=excluded.updated_at",
@@ -542,6 +568,7 @@ impl UserDb {
                     i64::from(device.gateway),
                     bounded_text(&device.cluster, 256),
                     now(),
+                    device.presence_since,
                 ],
             );
         }
@@ -702,7 +729,7 @@ impl UserDb {
     }
 }
 
-const MAX_NETWORK_DEVICES: usize = 512;
+const MAX_NETWORK_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
 const MAX_NETWORK_DEVICE_ADDRESSES: usize = 64;
 const MAX_NETWORK_DEVICE_SERVICES: usize = 32;
 const MAX_NETWORK_DEVICE_OPEN_PORTS: usize = 32;
@@ -778,6 +805,7 @@ fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkD
         },
         gateway: row.get::<_, i64>(18)? != 0,
         cluster: row.get(19)?,
+        presence_since: row.get(23)?,
     })
 }
 
@@ -785,7 +813,7 @@ fn network_devices_locked(conn: &Connection) -> Vec<NetworkDevice> {
     let mut stmt = match conn.prepare(
         "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
                 interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
-                gateway,cluster_key,open_ports,ssdp_server,ssdp_type
+                gateway,cluster_key,open_ports,ssdp_server,ssdp_type,presence_since
          FROM network_device ORDER BY last_seen DESC, id LIMIT 1024",
     ) {
         Ok(stmt) => stmt,
@@ -853,8 +881,12 @@ mod tests {
     #[test]
     fn overrides_and_entries_round_trip() {
         let db = UserDb::open_in_memory().expect("open user db");
+        let initial_revision = db.catalog_revision();
         db.set_note("exe:test", "hello");
+        assert_eq!(db.catalog_revision(), initial_revision);
         db.set_override("exe:test", "summary", "custom");
+        let override_revision = db.catalog_revision();
+        assert!(override_revision > initial_revision);
         assert_eq!(db.note("exe:test"), "hello");
         assert_eq!(
             db.overrides("exe:test").get("summary").map(String::as_str),
@@ -877,11 +909,15 @@ mod tests {
                 ..Default::default()
             }],
         );
+        assert!(db.catalog_revision() > override_revision);
         assert_eq!(
             db.lookup_identifier("exe_name", "test")
                 .map(|entry| entry.summary),
             Some("mine".into())
         );
+        let entry_revision = db.catalog_revision();
+        db.reset_override("exe:test", "summary");
+        assert!(db.catalog_revision() > entry_revision);
     }
 
     fn network_device(id: &str, ip: &str, mac: &str, first_seen: i64) -> NetworkDevice {
@@ -892,6 +928,7 @@ mod tests {
             first_seen,
             last_seen: first_seen,
             online: true,
+            presence_since: first_seen,
             ..Default::default()
         }
     }
@@ -910,6 +947,7 @@ mod tests {
         updated.mdns_model = "MacBookPro18,3".into();
         updated.kind_reason = "mDNS workstation evidence".into();
         updated.last_seen = 300;
+        updated.presence_since = 200;
         db.upsert_network_devices(&[updated]);
 
         let devices = db.network_devices();
@@ -919,6 +957,7 @@ mod tests {
         assert_eq!(devices[0].kind_reason, "mDNS workstation evidence");
         assert_eq!(devices[0].first_seen, 100);
         assert_eq!(devices[0].last_seen, 300);
+        assert_eq!(devices[0].presence_since, 100);
         assert_eq!(devices[0].user_label, "Laptop");
         assert_eq!(devices[0].user_kind, Some(DeviceKind::Laptop));
         assert!(devices[0].online);
@@ -1018,6 +1057,7 @@ mod tests {
             "first_seen",
             "last_seen",
             "online",
+            "presence_since",
             "user_label",
             "user_kind",
             "gateway",

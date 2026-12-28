@@ -26,17 +26,27 @@ if [ "$missing" -ne 0 ]; then
 fi
 if ! python3 - <<'PY' >/dev/null 2>&1
 import Xlib
+from Xlib.ext import xinput, xtest
 import PIL
 PY
 then
-    echo "gui-smoke-scorecard: python3 Xlib and PIL modules are required for XTEST capture" >&2
+    echo "gui-smoke-scorecard: python3 Xlib/XInput2 and PIL modules are required for XTEST capture" >&2
     exit 97
 fi
 
 tmp=$(mktemp -d /tmp/snm-gui-smoke.XXXXXX)
 app_pid=""
 wrapper_pid=""
+final_evidence_written=0
 cleanup() {
+    # Preserve whatever evidence the Python probe managed to write, especially
+    # when a smoke assertion exits before the normal end-of-probe copy step.
+    if [ "$final_evidence_written" != 1 ] && [ -f "$tmp/evidence.txt" ]; then
+        cp "$tmp/evidence.txt" "$OUT/evidence.txt" 2>/dev/null || true
+    fi
+    if [ -f "$tmp/gui.log" ]; then
+        cp "$tmp/gui.log" "$OUT/gui.log" 2>/dev/null || true
+    fi
     if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
         kill "$app_pid" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -119,17 +129,27 @@ if [ -z "$app_pid" ]; then
 fi
 
 python3 - "$tmp" "$OUT" <<'PY'
+import atexit
 import sys
 import time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 from Xlib import X, display
-from Xlib.ext import xtest
+from Xlib.ext import xinput, xtest
 
 tmp = Path(sys.argv[1])
 out = Path(sys.argv[2])
 evidence = []
+
+def write_evidence_snapshot():
+    try:
+        with open(tmp / "evidence.txt", "w", encoding="utf-8") as handle:
+            handle.write("\n".join(evidence) + "\n")
+    except Exception:
+        pass
+
+atexit.register(write_evidence_snapshot)
 disp = display.Display()
 root = disp.screen().root
 
@@ -176,9 +196,28 @@ def wait_until_viewable(context, timeout=30):
         f"(last X11 map_state={map_state}); XGetImage requires a viewable window"
     )
 
+def focus_main_window(context):
+    # Xvfb has no window manager to activate the application. Give the window
+    # the same X11 input focus a desktop window manager would provide before
+    # sending synthetic input; pointer-only XTEST events do not do this
+    # implicitly, and auxiliary tray/popup windows can otherwise leave focus
+    # unset or owned by a hidden window.
+    disp.set_input_focus(win, X.RevertToParent, X.CurrentTime)
+    disp.sync()
+    time.sleep(0.2)
+    focused_window = disp.get_input_focus().focus
+    focused_xid = focused_window.id if hasattr(focused_window, "id") else focused_window
+    if focused_xid != win.id:
+        raise SystemExit(
+            f"gui-smoke-scorecard: could not focus the application window for {context} "
+            f"(focused XID {focused_xid!r}, wanted 0x{win.id:x})"
+        )
+    evidence.append(f"window input focus explicitly set for {context}: xid=0x{win.id:x}")
+
 win.configure(x=0, y=0, width=1280, height=720)
 disp.sync()
 wait_until_viewable("initial show")
+focus_main_window("initial pointer smoke")
 time.sleep(4)
 wait_until_viewable("initial capture", timeout=5)
 geom = win.get_geometry()
@@ -246,25 +285,77 @@ def capture(label):
         raise SystemExit(f"gui-smoke-scorecard: {label} appears blank or uniform (colors={colors})")
     return rgb
 
+root.xinput_select_events([
+    (
+        xinput.AllMasterDevices,
+        xinput.RawMotionMask | xinput.RawButtonPressMask | xinput.RawButtonReleaseMask,
+    )
+])
+disp.sync()
+
+def drain_raw_input_events():
+    disp.sync()
+    observed = []
+    while disp.pending_events():
+        event = disp.next_event()
+        # XInput2 raw input events arrive as protocol GenericEvent (35) with
+        # the XI2 event type in evtype.
+        if event.type == 35 and hasattr(event, "evtype"):
+            observed.append(event.evtype)
+    return observed
+
+def raw_event_names(events):
+    names = {
+        xinput.RawMotion: "RawMotion",
+        xinput.RawButtonPress: "RawButtonPress",
+        xinput.RawButtonRelease: "RawButtonRelease",
+    }
+    return [names.get(event, f"XI2-{event}") for event in events]
+
 def click_relative(rel_x, rel_y):
     abs_x = geom.x + rel_x
     abs_y = geom.y + rel_y
+    focus_main_window("Scorecard click")
+    drain_raw_input_events()
     xtest.fake_input(disp, X.MotionNotify, x=abs_x, y=abs_y)
     disp.sync()
     time.sleep(0.15)
-    xtest.fake_input(disp, X.ButtonPress, detail=1, x=abs_x, y=abs_y)
+    pointer = root.query_pointer()
+    motion_events = drain_raw_input_events()
+    xtest.fake_input(disp, X.ButtonPress, detail=1)
     disp.sync()
     time.sleep(0.12)
-    xtest.fake_input(disp, X.ButtonRelease, detail=1, x=abs_x, y=abs_y)
+    xtest.fake_input(disp, X.ButtonRelease, detail=1)
     disp.sync()
+    time.sleep(0.15)
+    button_events = drain_raw_input_events()
+    observed = motion_events + button_events
     evidence.append(f"click target: root {abs_x},{abs_y} (window-relative {rel_x},{rel_y}, intended Scorecard tab)")
+    evidence.append(f"pointer after synthetic motion: root {pointer.root_x},{pointer.root_y}")
+    evidence.append(f"raw injected input observed: {','.join(raw_event_names(observed)) or 'none'}")
+    if pointer.root_x != abs_x or pointer.root_y != abs_y:
+        raise SystemExit(
+            f"gui-smoke-scorecard: synthetic pointer motion did not reach the target "
+            f"(got {pointer.root_x},{pointer.root_y}, wanted {abs_x},{abs_y})"
+        )
+    missing_buttons = [
+        name
+        for event, name in ((xinput.RawButtonPress, "RawButtonPress"), (xinput.RawButtonRelease, "RawButtonRelease"))
+        if event not in button_events
+    ]
+    if missing_buttons:
+        raise SystemExit(
+            f"gui-smoke-scorecard: XTEST button injection was not observed ({', '.join(missing_buttons)} missing)"
+        )
 
 before = capture("01-overview-1280x720")
 # At the 1280 px minimum width the tab strip is expected to fit horizontally.
-# This coordinate is derived from the static IconTabButton widths/order in
-# ui.rs and is intentionally recorded in evidence; the before/after
-# screenshots remain the primary visual proof that Scorecard really opened.
-click_relative(920, 73)
+# This coordinate is the visible center of the static Scorecard IconTabButton
+# label/order in ui.rs and is intentionally recorded in evidence; the
+# before/after screenshots remain the primary visual proof that Scorecard
+# really opened.
+scorecard_click_x = 950
+click_relative(scorecard_click_x, 73)
 time.sleep(8)
 after = capture("02-scorecard-1280x720")
 
@@ -274,7 +365,7 @@ after = capture("02-scorecard-1280x720")
 # the authoritative evidence that the opened tab really is Scorecard.
 def channel_distance(a, b):
     return max(abs(int(a[index]) - int(b[index])) for index in range(3))
-click_x = 920
+click_x = scorecard_click_x
 region_x0 = max(0, click_x - 120)
 region_x1 = min(before.width, click_x + 120)
 changed_tab_pixels = 0
@@ -326,5 +417,6 @@ cp "$tmp/gui.log" "$OUT/gui.log"
     echo "artifacts: $OUT/01-overview-1280x720.png and $OUT/02-scorecard-1280x720.png"
     echo "note: Xvfb has no real desktop tray host; StatusNotifier fallback text is expected and screenshots are retained for finalize visual review"
 } >"$OUT/evidence.txt"
+final_evidence_written=1
 cat "$OUT/evidence.txt"
 echo "gui-smoke-scorecard: PASS"

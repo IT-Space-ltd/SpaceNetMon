@@ -39,6 +39,19 @@ run_step() {
     return "$rc"
 }
 
+# HF101 explicitly requires a warning-clean first-party/vendored compile.
+# Cargo lint-caps registry dependencies but not the workspace/path code being
+# ported here, so denying warnings during the cargo compilation steps makes
+# regressions fail the row instead of passing silently in the log. The flag is
+# added last so it wins over any inherited warning allowance.
+run_step_no_compiler_warnings() {
+    local rustflags="-Dwarnings"
+    if [ -n "${RUSTFLAGS:-}" ]; then
+        rustflags="$RUSTFLAGS -Dwarnings"
+    fi
+    run_step env "RUSTFLAGS=$rustflags" "$@"
+}
+
 mapfile -t changed_files < <({
     git diff --name-only HEAD --
     git ls-files --others --exclude-standard
@@ -62,15 +75,36 @@ if [ "$ID" = "QL06" ]; then
     exit 0
 fi
 
-# CB06 and CB07 are catalog-final rows, while RL102 is the release-final row.
-# Reuse the generalized final-gate audit in the explicitly selected mode so each
-# row still receives complete unconditional verification plus static/leak/CPU/
-# security/resource evidence. RL102 additionally validates release metadata,
-# workflow syntax/shape, embedded release notes, catalog identity, and report-only
-# threat-feed research boundaries, but the external gate still performs no tag,
-# push, release publication, asset download, or merge.
-if [ "$ID" = "CB06" ] || [ "$ID" = "CB07" ] || [ "$ID" = "RL102" ]; then
-    run_step env "SNM_FINAL_GATE_ROW=$ID" ./.devin/final-quality-gate.sh || exit 1
+# QL07 is likewise an unconditional final row. Its dedicated runner owns the
+# deterministic-Assistant preflight, full compile/test/release sequence,
+# quality gates, reduced-width Assistant smoke, budget harness, and the
+# QL07-FINAL.md audit evidence rather than the ordinary change-dependent subset.
+if [ "$ID" = "QL07" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL07 ./.devin/assistant-final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
+# QL08 is the final Scorecard/Network graph gate. Its dedicated runner owns
+# the prerequisite/protected-file preflight, full compile/test/release sequence,
+# quality gates, both reduced-width GUI smokes, the populated 1000-row/500-node
+# Xvfb scale harness, and QL08-FINAL.md evidence. It must remain unconditional
+# even though the implementation diff primarily touches automation/instrumentation.
+if [ "$ID" = "QL08" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL08 ./.devin/scorecard-network-final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
+# QL09 is the owner's second independent post-completion audit. Its dedicated
+# runner owns the queue/security/optimization preflight, full compile/test/
+# release sequence, canonical quality gate, populated before/after scale
+# measurement, artifact validation, and QL09-FINAL.md evidence. It must remain
+# unconditional because the row is an audit rather than an ordinary diff-scoped change.
+if [ "$ID" = "QL09" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL09 ./.devin/post-completion-quality-gate.sh || exit 1
     echo
     echo "verification PASS for $ID: $(date -Is)"
     exit 0
@@ -82,41 +116,1127 @@ if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\
 fi
 
 run_step cargo fmt --check || exit 1
-
-case "$ID" in
-    CB01j|CB01k|CB01l)
-        run_step cargo run -p snm-app --bin catalog-builder || exit 1
-        run_step ./.devin/check-catalog-final.sh || exit 1
-        ;;
-esac
-
-run_step cargo check --workspace || exit 1
-
-case "$ID" in
-    CB01j|CB01k|CB01l)
-        run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
-        run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
-        run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
-        run_step ./.devin/check-static.sh || exit 1
-        ;;
-esac
+if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
+    run_step_no_compiler_warnings cargo check --workspace || exit 1
+else
+    run_step cargo check --workspace || exit 1
+fi
 
 if [ "$code_changed" -eq 1 ]; then
-    run_step cargo test --workspace --no-fail-fast || exit 1
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
+        run_step_no_compiler_warnings cargo test --workspace --no-fail-fast || exit 1
+    else
+        run_step cargo test --workspace --no-fail-fast || exit 1
+    fi
 else
     echo "skipping workspace tests: no Rust/Cargo source change"
 fi
 
 if has_changed '^crates/(snm-fw|snm-core|snm-daemon)/'; then
-    run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
+        run_step_no_compiler_warnings cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    else
+        run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    fi
 else
     echo "skipping Windows snm-fw cross-check: no firewall/core/daemon source change"
 fi
 
+if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
+    MINGW_CC=${SNM_MINGW_CC:-}
+    if [ -z "$MINGW_CC" ]; then
+        if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+        elif [ -x /tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix ]; then
+            MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+        fi
+    fi
+    MINGW_AR=${SNM_MINGW_AR:-}
+    if [ -n "$MINGW_CC" ] && [ -x "$MINGW_CC" ] && [ -z "$MINGW_AR" ]; then
+        mingw_dir=$(dirname -- "$MINGW_CC")
+        if [ -x "$mingw_dir/x86_64-w64-mingw32-ar" ]; then
+            MINGW_AR="$mingw_dir/x86_64-w64-mingw32-ar"
+        elif command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
+            MINGW_AR=$(command -v x86_64-w64-mingw32-ar)
+        fi
+    fi
+    if [ -n "$MINGW_CC" ] && [ -x "$MINGW_CC" ] && rustup target list --installed 2>/dev/null | grep -qx 'x86_64-pc-windows-gnu'; then
+        echo "using Windows cross C compiler: $MINGW_CC"
+        windows_env=(env "CC_x86_64_pc_windows_gnu=$MINGW_CC")
+        if [ -n "$MINGW_AR" ] && [ -x "$MINGW_AR" ]; then
+            windows_env+=("AR_x86_64_pc_windows_gnu=$MINGW_AR")
+        fi
+        run_step_no_compiler_warnings "${windows_env[@]}" cargo check --workspace --target x86_64-pc-windows-gnu || exit 1
+    else
+        echo "skipping full Windows workspace cross-check: x86_64-pc-windows-gnu target or MinGW C toolchain unavailable"
+    fi
+
+    command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is required for HF101/HF102"; exit 1; }
+    command -v cargo-audit >/dev/null 2>&1 || { echo "cargo-audit is required for HF101/HF102"; exit 1; }
+    run_step cargo deny check licenses || exit 1
+    run_step cargo audit || exit 1
+fi
+
 if [ "$code_changed" -eq 1 ]; then
-    run_step cargo build --release || exit 1
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
+        run_step_no_compiler_warnings cargo build --release || exit 1
+    else
+        run_step cargo build --release || exit 1
+    fi
 else
     echo "skipping release build: no Rust/Cargo source change"
+fi
+
+if [ "$ID" = "HF101" ]; then
+    run_step ./.devin/check-hf101-hotfix.sh || exit 1
+fi
+
+if [ "$ID" = "AI14" ]; then
+    run_step python3 docs/archive/model-evaluation/run_evaluation.py --self-test || exit 1
+    run_step python3 docs/archive/model-evaluation/check_evaluation.py || exit 1
+fi
+
+if [ "$ID" = "PF08" ]; then
+    run_step ./.devin/measure-pf08-idle-cpu-profile.sh 30 "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" "$ROOT/.devin/verification/pf08-profile" || exit 1
+    run_step test -s "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Visible-window thread attribution' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Hidden-window thread attribution' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Collector phase attribution' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Baseline claims validation' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q 'PF09 — collector refresh and polling slowdown' "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" || exit 1
+fi
+
+if [ "$ID" = "PF09" ]; then
+    run_step env SNM_IDLE_PROFILE_MODE=PF09 ./.devin/measure-pf08-idle-cpu-profile.sh 30 "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" "$ROOT/.devin/verification/pf09-profile" || exit 1
+    run_step test -s "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Visible-window thread attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Hidden-window thread attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## Collector phase attribution' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step grep -q '## PF09 implementation measurement notes' "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" || exit 1
+    run_step python3 ./.devin/compare-pf09-performance.py "$ROOT/.devin/PF08-IDLE-CPU-PROFILE.md" "$ROOT/.devin/PF09-IDLE-CPU-PROFILE.md" "$ROOT/.devin/PF09-PERFORMANCE-COMPARISON.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF09-PERFORMANCE-COMPARISON.md" || exit 1
+fi
+
+if [ "$ID" = "PF10" ]; then
+    run_step bash -n ./.devin/measure-pf10-memory.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf10-memory.py || exit 1
+    run_step test -s "$ROOT/.devin/verification/pf10-geo-input/dbip-country-lite.mmdb" || exit 1
+    run_step test -s "$ROOT/.devin/verification/pf10-geo-input/dbip-asn-lite.mmdb" || exit 1
+    run_step ./.devin/measure-pf10-memory.sh "$ROOT/target/release/spacenetmon" "$ROOT/.devin/verification/pf10-memory" "$ROOT/.devin/verification/pf10-geo-input" || exit 1
+    run_step python3 ./.devin/analyze-pf10-memory.py "$ROOT/.devin/verification/pf10-memory" "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step grep -q '## External after-implementation measurement' "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step grep -q 'PASS: automatic final memory met the post-profile 110 MiB RSS / 60 MiB anonymous target' "$ROOT/.devin/PF10-MEMORY-PROFILE.md" || exit 1
+    run_step ./.devin/gui-scorecard-network-scale.sh "$ROOT/.devin/verification/pf10-scale" || exit 1
+fi
+
+if [ "$ID" = "PF11" ]; then
+    run_step bash -n ./.devin/measure-pf11-optimization.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf11-optimization.py ./.devin/apply-pf11-selection.py ./.devin/check-pf11-final-size.py || exit 1
+    run_step ./.devin/measure-pf11-optimization.sh "$ROOT/.devin/verification/pf11-optimization" || exit 1
+    run_step python3 ./.devin/analyze-pf11-optimization.py "$ROOT/.devin/verification/pf11-optimization" "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Cargo package-level overrides cannot target capture, collector, scorecard, or layout modules' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Harness completeness: PASS' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step grep -q 'Selected result:' "$ROOT/.devin/PF11-OPTIMIZATION-PROFILE.md" || exit 1
+    run_step python3 ./.devin/apply-pf11-selection.py "$ROOT/.devin/verification/pf11-optimization/selection.json" "$ROOT/Cargo.toml" "$ROOT/.devin/verification/pf11-optimization/apply-status.txt" || exit 1
+    pf11_selected=$(awk -F= '$1=="selected" {print $2}' "$ROOT/.devin/verification/pf11-optimization/apply-status.txt")
+    pf11_changed=$(awk -F= '$1=="changed" {print $2}' "$ROOT/.devin/verification/pf11-optimization/apply-status.txt")
+    echo "PF11 analyzer selection: $pf11_selected (manifest changed: $pf11_changed)"
+    if [ "$pf11_selected" != "none" ]; then
+        run_step grep -q '^\[profile\.release\.package\.snm-core\]$' "$ROOT/Cargo.toml" || exit 1
+        run_step grep -Eq '^\[profile\.release\.package\.snm-(dns|fw|daemon)\]$' "$ROOT/Cargo.toml" || exit 1
+    fi
+    if [ "$pf11_selected" != "none" ] || [ "$pf11_changed" = "1" ]; then
+        run_step cargo build --release || exit 1
+    fi
+    if [ "$pf11_selected" != "none" ]; then
+        run_step python3 ./.devin/check-pf11-final-size.py "$ROOT/.devin/verification/pf11-optimization" "$ROOT" || exit 1
+    fi
+fi
+
+if [ "$ID" = "PF12" ]; then
+    run_step python3 -m py_compile ./.devin/gui-scorecard-network-scale.py ./.devin/analyze-pf12-scorecard-scale.py || exit 1
+    run_step cargo test -p snm-app --lib scorecard::publication::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::ranged_rows_are_exact_contiguous_slices_of_the_unchanged_capped_order -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::planned_publication_chunks_concatenate_to_the_complete_capped_order -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::warmup_control_never_displaces_a_real_scoring_request -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::warmup_is_read_only_bounded_and_does_not_permit_hidden_scoring -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib icons::tests::desktop_alias_lookup_preserves_scan_order_over_alias_order -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-scorecard-network-scale.sh "$ROOT/.devin/verification/pf12-scale" || exit 1
+    pf12_baseline=NONE
+    if [ -f "$ROOT/.devin/verification/pf10-scale/scale-measurements.json" ]; then
+        pf12_baseline="$ROOT/.devin/verification/pf10-scale"
+    fi
+    run_step python3 ./.devin/analyze-pf12-scorecard-scale.py "$ROOT/.devin/verification/pf12-scale" "$pf12_baseline" "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF12-SCORECARD-COLD-OPEN.md" || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/pf12-gui-smoke" || exit 1
+fi
+
+if [ "$ID" = "PF13" ]; then
+    run_step bash -n ./.devin/measure-pf13-sqlite.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf13-sqlite.py || exit 1
+    run_step cargo fmt --manifest-path .devin/pf13-sqlite-bench/Cargo.toml --check || exit 1
+    run_step grep -q 'cache_size", -512' crates/snm-app/src/db.rs || exit 1
+    run_step grep -q 'PRAGMA optimize=0x10002' crates/snm-app/src/db.rs || exit 1
+    run_step grep -q 'PRAGMA optimize")' crates/snm-app/src/db.rs || exit 1
+    run_step cargo test -p snm-app --lib db::tests::sqlite_optimize_entry_points_execute_and_preserve_existing_rows -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::clear_history_refreshes_sqlite_statistics_for_erased_tables -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::clear_history_without_statistics_does_not_create_statistics_tables -- --test-threads=1 || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/scorecard/store.rs || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/assistant/store.rs || exit 1
+    run_step grep -q 'analyze_tables_after_clear' crates/snm-app/src/assistant/baseline.rs || exit 1
+    run_step ./.devin/measure-pf13-sqlite.sh "$ROOT/.devin/verification/pf13-sqlite-probe" || exit 1
+    run_step python3 ./.devin/analyze-pf13-sqlite.py "$ROOT/.devin/verification/pf13-sqlite-probe" "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'Keep `PRAGMA cache_size = -512`' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+    run_step grep -q 'PRAGMA optimize=0x10002' "$ROOT/.devin/PF13-SQLITE-CACHE.md" || exit 1
+fi
+
+if [ "$ID" = "PF14" ]; then
+    run_step bash -n ./.devin/measure-pf14-build.sh || exit 1
+    run_step python3 -m py_compile ./.devin/analyze-pf14-build.py ./.devin/check-pf14-split.py || exit 1
+    run_step python3 ./.devin/check-pf14-split.py || exit 1
+    run_step grep -q '^mod details_panel;' crates/snm-app/src/main.rs || exit 1
+    run_step grep -q 'path = "../snm-app-ui"' crates/snm-app/Cargo.toml || exit 1
+    run_step ./.devin/measure-pf14-build.sh "$ROOT/.devin/verification/pf14-build" || exit 1
+    run_step python3 ./.devin/analyze-pf14-build.py "$ROOT/.devin/verification/pf14-build" "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step test -s "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'Result: \*\*PASS\*\*' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'cargo nextest, faster linker, and sccache evaluation' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step grep -q 'Remaining build bottlenecks and caveats' "$ROOT/.devin/PF14-BUILD-ARCHITECTURE.md" || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/pf14-gui-scorecard" || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/pf14-gui-network" || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/pf14-gui-assistant" || exit 1
+fi
+
+if [ "$ID" = "PF15" ]; then
+    run_step python3 -m py_compile ./.devin/check-pf15-macos-energy.py || exit 1
+    run_step python3 ./.devin/check-pf15-macos-energy.py || exit 1
+    run_step cargo fmt --manifest-path .devin/pf15-qos-probe/Cargo.toml --check || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --tests || exit 1
+    run_step cargo test --manifest-path .devin/pf15-qos-probe/Cargo.toml --lib -- --test-threads=1 || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --target x86_64-apple-darwin || exit 1
+
+    MACOS_CC=${SNM_MACOS_CC:-}
+    if [ -z "$MACOS_CC" ]; then
+        for candidate in x86_64-apple-darwin-cc x86_64-apple-darwin-clang; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+                MACOS_CC=$(command -v "$candidate")
+                break
+            fi
+        done
+    fi
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-apple-darwin'; then
+        if [ -n "$MACOS_CC" ] && [ -x "$MACOS_CC" ]; then
+            run_step env "CC_x86_64_apple_darwin=$MACOS_CC" cargo check -p snm-app --target x86_64-apple-darwin || exit 1
+        else
+            echo "PF15 explicit compile-evidence skip: x86_64-apple-darwin Rust target is installed, but no usable Darwin cross C compiler/SDK driver was found (SNM_MACOS_CC, x86_64-apple-darwin-cc, or x86_64-apple-darwin-clang); full snm-app macOS checking requires the Darwin C toolchain. The real control.rs macOS QoS branch was still cross-typechecked through the pure-Rust pf15-qos-probe."
+        fi
+    else
+        echo "PF15 explicit compile-evidence skip: x86_64-apple-darwin Rust target is not installed"
+    fi
+fi
+
+if [ "$ID" = "DT02" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+    run_step ./.devin/check-security.sh || exit 1
+fi
+
+if [ "$ID" = "DT03" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step ./.devin/check-dt03-assistant-cleanup.sh || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt03-gui" || exit 1
+fi
+
+if [ "$ID" = "DT04" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+fi
+
+if [ "$ID" = "DT05" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    echo
+    echo "==> DT05 embedded glossary matches the owner-approved table bytes"
+    approved_hash=$(sha256sum crates/snm-app/src/assistant/glossary.json | awk '{print $1}')
+    echo "embedded glossary.json sha256: $approved_hash"
+    if [ "$approved_hash" != "9741b3963fffe0161eed35914c294fb4d7f6df78925ca7188724fe0862a23f10" ]; then
+        echo "<== FAIL: embedded glossary is not the owner-approved table"
+        exit 1
+    fi
+    echo "<== PASS: DT05 embedded glossary matches the owner-approved table bytes"
+    run_step cargo test -p snm-app --lib assistant::glossary::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::all_embedded_cards_render_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::all_embedded_cards_render_parseable_styled_text_with_plain_visible_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::case_view_styled_fields_preserve_plain_bytes_and_link_approved_terms -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::review_panel_source_keeps_required_boundaries_visible -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt05-gui" || exit 1
+fi
+
+if [ "$ID" = "DT06" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+fi
+
+if [ "$ID" = "DT07" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --lib assistant::suggest::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::mute::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::rendered_case_carries_click_only_suggestions_prior_decision_and_safety_state -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::app_mute_filters_same_app_across_destinations_and_correlated_rule_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::persisted_app_mute_suppresses_related_rule_findings_in_review -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::restore_dismissed_findings_removes_dismissals_and_app_mutes_only -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::cleanup::tests::first_start_cleanup_removes_only_cache_rows_and_exact_model_directory -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt07-gui" || exit 1
+fi
+
+if [ "$ID" = "DT08" ]; then
+    echo
+    echo "==> DT08 inspect catalog schema before rebuild"
+    if ! before_schema=$(python3 - <<'PYINNER'
+import sqlite3
+from pathlib import Path
+path = Path('crates/snm-app/assets/catalog.sqlite')
+if not path.is_file():
+    raise SystemExit('catalog.sqlite is missing before the DT08 rebuild')
+conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+metadata = dict(conn.execute('SELECT key,value FROM meta'))
+conn.close()
+schema = metadata.get('schema_version')
+if schema not in {'2', '3'}:
+    raise SystemExit(f'unexpected pre-DT08 catalog schema {schema!r}')
+print(schema)
+PYINNER
+    ); then
+        echo "<== FAIL: DT08 inspect catalog schema before rebuild"
+        exit 1
+    fi
+    echo "DT08 catalog schema before rebuild: $before_schema"
+    echo "<== PASS: DT08 inspect catalog schema before rebuild"
+
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+
+    echo
+    echo "==> DT08 inspect schema 3 additive output"
+    if ! after_report=$(python3 - <<'PYINNER'
+import sqlite3
+from pathlib import Path
+expected_tables = {
+    'entry_expected_domains': ['entry_id', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
+    'entry_location_hints': ['entry_id', 'os', 'install_folder', 'source_type', 'source_ref'],
+    'entry_profile': ['entry_id', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref'],
+}
+failures = []
+reports = []
+for name in ('catalog.sqlite', 'catalog-ccbysa.sqlite'):
+    path = Path('crates/snm-app/assets') / name
+    if not path.is_file():
+        failures.append(f'{name} missing after rebuild')
+        continue
+    conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    metadata = dict(conn.execute('SELECT key,value FROM meta'))
+    if metadata.get('schema_version') != '3':
+        failures.append(f'{name} schema_version={metadata.get("schema_version")!r}, expected 3')
+    for table, expected_columns in expected_tables.items():
+        columns = [row[1] for row in conn.execute(f'PRAGMA table_info({table})')]
+        if columns != expected_columns:
+            failures.append(f'{name} {table} columns={columns!r}')
+        try:
+            count = conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+        except sqlite3.Error:
+            count = -1
+        if count != 0:
+            failures.append(f'{name} {table} has {count} rows; DT08 ships schema support only')
+    reports.append(f'{name}:schema={metadata.get("schema_version")}')
+    conn.close()
+if failures:
+    for failure in failures:
+        print(failure)
+    raise SystemExit(1)
+print('; '.join(reports))
+PYINNER
+    ); then
+        echo "<== FAIL: DT08 inspect schema 3 additive output"
+        exit 1
+    fi
+    echo "$after_report"
+    echo "DT08 catalog schema version before/after: before=$before_schema after=3"
+    echo "<== PASS: DT08 inspect schema 3 additive output"
+
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "DT09" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-dt09-catalog-batch1.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "DT10" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-dt10-catalog-batch2.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "DT11" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-dt11-port-metadata.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::evidence::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "DT12" ]; then
+    run_step ./.devin/check-dt12-assistant-baseline.sh || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::schema_migrates_legacy_database_with_assistant_tables -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::settings_category_seven_is_assistant_without_moving_existing_indexes -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "DT15" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+
+    echo
+    echo "==> DT15 owner-approved catalog input keeps its approved bytes"
+    approved_hash=$(sha256sum .devin/task-inputs/assistant/dt14-review/batch-01-catalog-approved.json | awk '{print $1}')
+    echo "batch-01-catalog-approved.json sha256: $approved_hash"
+    if [ "$approved_hash" != "e6d61777829eb09f381efab5cf2545fe237dcc61f89e9c40fbd62ae45ee2a194" ]; then
+        echo "<== FAIL: DT15 owner-approved catalog input hash mismatch"
+        exit 1
+    fi
+    echo "<== PASS: DT15 owner-approved catalog input keeps its approved bytes"
+
+    run_step cargo test -p snm-app --lib assistant::catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog_install::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::strict_exe_file_name_match_excludes_alias_bundle_wrong_entry_and_platform -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::host_match::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::catalog_cards_preserve_owner_approved_prose_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::original_embedded_cards_keep_byte_locked_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::catalog_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::catalog_informational_cards_obey_sensitivity_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::same_computer_detection_is_ip_based_and_does_not_treat_lan_as_localhost -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::outbound_initiation_evidence_is_positive_only_and_does_not_cross_row_lifetime -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::outbound_initiation_evidence_is_bounded_fail_closed -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_domain_suffix_matching_is_exact_dot_bounded_and_case_normalized -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt15-gui" || exit 1
+fi
+
+if [ "$ID" = "DT16" ]; then
+    run_step ./.devin/check-dt16-baseline-purpose.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+
+    echo
+    echo "==> DT16 owner-approved baseline/purpose input keeps its approved bytes"
+    approved_hash=$(sha256sum .devin/task-inputs/assistant/dt14-review/batch-02-baseline-purpose-approved.json | awk '{print $1}')
+    echo "batch-02-baseline-purpose-approved.json sha256: $approved_hash"
+    if [ "$approved_hash" != "9b78f2e1cb4ea5a16743955a8e5b65e7d476cabd653e7d8b4e87165114d37b12" ]; then
+        echo "<== FAIL: DT16 owner-approved baseline/purpose input hash mismatch"
+        exit 1
+    fi
+    echo "<== PASS: DT16 owner-approved baseline/purpose input keeps its approved bytes"
+
+    run_step cargo test -p snm-app --lib assistant::baseline_purpose::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_baseline_and_domain_purpose_post_scoring_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::empty_input_marks_every_fact_source_unavailable -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::baseline_purpose_cards_preserve_owner_approved_prose_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::baseline_purpose_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::original_embedded_cards_keep_byte_locked_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::purpose_informational_cards_obey_sensitivity_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::baseline_file_change_card_uses_persisted_ready_baseline_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::host_match::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::assistant_schema_tables_and_columns_are_created_additively -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::legacy_baseline_schema_gains_file_change_columns_additively -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt16-gui" || exit 1
+fi
+
+if [ "$ID" = "DT18" ]; then
+    run_step ./.devin/check-dt18-assistant-settings.sh || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::thresholds::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt18-gui" || exit 1
+fi
+
+if [ "$ID" = "DT19" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::status_history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::status_history_facts_use_owner_visible_keys_and_bounded_lists -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r07_firewall_off_positive_boundary_missing_startup_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r08_daemon_unreachable_positive_boundary_missing_startup_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r09_rule_expiry_positive_boundary_missing_and_sensitivity_window -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::d02_list_update_failures_positive_boundary_reasons_missing_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt19_status_history_evaluators_emit_and_respect_group_settings_in_review -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::r09_dismissal_for_exact_expiry_set_is_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt19_evaluator_dismissals_are_honoured_without_inventing_app_mutes -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt19-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt19-budget" || exit 1
+    run_step python3 .devin/check-dt19-budget.py "$ROOT/.devin/verification/dt19-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT20" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::network_history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::network_history_facts_expose_exact_app_port_and_store_age_evidence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t05_first_network_use_fires_at_boundaries_and_respects_missing_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t05_catalog_identified_recent_install_suppresses_and_sensitivity_scales_store_age -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_first_recorded_port_use_fires_at_app_history_boundary_and_respects_missing_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_reused_port_after_thirty_day_gap_fires_without_count_proxy -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_user_allow_rule_suppresses_exact_port_and_sensitivity_scales_app_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_reuse_gap_scales_with_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t06_does_not_fire_when_firewall_rule_facts_are_unavailable -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::network_history::tests::dt20_release_hot_path_budget_repeated_connections -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT20_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::dt20_upgrade_empty_store_one_thousand_apps_do_not_fire_before_store_min_age -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt20_t05_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt20_t06_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt20-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt20-budget" || exit 1
+    run_step python3 .devin/check-dt20-budget.py "$ROOT/.devin/verification/dt20-budget/assistant-budget.json" || exit 1
+fi
+
+
+if [ "$ID" = "DT21" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::rolling_windows::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::network_history::tests::dt21_repeated_rolling_observation_is_allocation_free_after_bounded_insert -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::rolling_window_facts_include_window_coverage_and_bounded_rows -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_many_destinations_fires_at_boundary_with_window_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_many_destinations_does_not_fire_below_boundary_or_without_full_coverage -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_missing_rolling_source_or_active_overflow_does_not_fire -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_sensitivity_scales_only_the_destination_count_threshold -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_exact_catalog_application_kinds_are_suppressed -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t07_uncatalogued_or_non_excluded_catalog_apps_still_fire -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::network_history::tests::dt21_release_hot_path_budget_rolling_windows -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT21_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt21_t07_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt21-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt21-budget" || exit 1
+    run_step python3 .devin/check-dt21-budget.py "$ROOT/.devin/verification/dt21-budget/assistant-budget.json" || exit 1
+fi
+
+
+if [ "$ID" = "DT22" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::daily_counters::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib security::tests::compiled_matcher_preserves_original_row_priority_across_kinds -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::daily_counter_facts_use_scoped_exact_values_and_store_age_evidence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::d03_exact_daily_count_sensitivity_missing_history_and_allowlist -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t02_requires_exact_list_name_and_seven_day_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t01_and_t10_use_direction_specific_exact_daily_counters -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t01_unscoped_exact_firewall_allow_suppresses_but_scoped_rules_do_not -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test --release -p snm-app --lib --no-default-features assistant::daily_counters::tests::dt22_release_hot_path_budget_repeated_queries -- --ignored --exact --nocapture --test-threads=1 || exit 1
+    run_step grep -q 'DT22_HOT_PATH existing_avg_ns=' "$LOG" || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests::clear_learned_data_removes_baseline_tables_and_store_a -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt22_review_render_dismissal_mute_and_groups_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt22-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt22-budget" || exit 1
+    run_step python3 .devin/check-dt22-budget.py "$ROOT/.devin/verification/dt22-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT23" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::program_files::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::r14_missing_program_positive_negative_missing_fact_and_sensitivity_matrix -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::deferred_inventory_contains_exactly_the_fact_blocked_rule_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t09_plaintext_positive_exact_negatives_updater_local_and_missing_catalog -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t12_score_worse_positive_band_direction_age_boundary_and_sensitivity -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::t12_looks_fine_after_history_entry_suppresses_item_and_scoped_marks -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_t09_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_r14_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt23_t12_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt23-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt23-budget" || exit 1
+    run_step python3 .devin/check-dt23-budget.py "$ROOT/.devin/verification/dt23-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT24" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::retired_duplicate_cards_remain_embedded_but_are_not_evaluatable -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::batch2_scorecard_factor_cards_positive_negative_and_exact_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_destination_suppresses_t16_t17_t18_for_exact_subdomain_and_case_variants -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::deferred_inventory_contains_exactly_the_fact_blocked_cards -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::rules_policy::tests::deferred_inventory_contains_exactly_the_fact_blocked_rule_cards -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt24-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt24-budget" || exit 1
+    run_step python3 .devin/check-dt24-budget.py "$ROOT/.devin/verification/dt24-budget/assistant-budget.json" || exit 1
+fi
+
+
+if [ "$ID" = "DT25" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt25-batch3.py ./.devin/check-dt25-batch3-budget.py ./.devin/check-assistant-closeout.py ./.devin/check-assistant-final.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step python3 ./.devin/check-dt25-batch3.py || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::embedded_playbooks_load_exactly_once -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::lint_accepts_assistant_settings_target_and_rejects_unknown_actions -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_actions_plan_focus_without_applying_changes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_click_action_selection_never_stages_unchosen_mute -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests::playbook_id_group_mapping_covers_every_group -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::adjust::tests::assistant_settings_rejects_missing_or_invalid_deterministic_prefill -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::suggest::tests::assistant_settings_actions_use_allowed_consequence_because_they_do_not_block -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::batch3_assistant_settings_actions_render_with_deterministic_prefill -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::batch3_app_mute_key_filters_findings_in_review_filter -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::assistant_settings_mute_adjust_requires_pending_confirmation_in_ui_wiring -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt25-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt25-batch3-budget" || exit 1
+    run_step python3 .devin/check-dt25-batch3-budget.py "$ROOT/.devin/verification/dt25-batch3-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT26a" ]; then
+    run_step ./.devin/check-dt26a-dns-detectors.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::dns_detectors::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt26a-budget" || exit 1
+    run_step python3 .devin/check-dt26a-budget.py "$ROOT/.devin/verification/dt26a-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT26b" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt26b-budget.py ./.devin/check-assistant-closeout.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step bash -n ./.devin/check-dt26b-dns-wiring.sh || exit 1
+    run_step ./.devin/check-dt26b-dns-wiring.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::dns_detectors::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::adblock_query_events_emit_bounded_attribution_catalog_and_lookalike_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib dt26b -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::dt26b_y01_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt26b-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt26b-budget" || exit 1
+    run_step python3 .devin/check-dt26b-budget.py "$ROOT/.devin/verification/dt26b-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT27a" ]; then
+    run_step ./.devin/check-dt27a-network-device-detectors.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::network_device_detectors::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt27a-budget" || exit 1
+    run_step python3 .devin/check-dt27a-budget.py "$ROOT/.devin/verification/dt27a-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT27b" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt27b-budget.py ./.devin/check-assistant-closeout.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step bash -n ./.devin/check-dt27b-network-wiring.sh || exit 1
+    run_step ./.devin/check-dt27b-network-wiring.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_device_detectors::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::inventory_transition_capture_uses_stored_baseline_before_current_state_overwrite -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::active_connection_accessor_exposes_monitor_observation_not_socket_creation -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::network_history::tests::new_connection_churn_allocation_shape_stays_bounded -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::settings::tests::playbook_id_group_mapping_covers_every_group -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::facts::tests::dt27b_live_dns_cache_and_network_runtime_facts_are_bounded_and_explicit -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib dt27b -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::ui_glue::tests::dt27b_k02_review_render_dismissal_mute_and_group_are_honoured -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt27b-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt27b-budget" || exit 1
+    run_step python3 .devin/check-dt27b-budget.py "$ROOT/.devin/verification/dt27b-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT28a" ]; then
+    run_step ./.devin/check-dt28a-app-health-detectors.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::app_health_detectors::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt28a-budget" || exit 1
+    run_step python3 .devin/check-dt28a-budget.py "$ROOT/.devin/verification/dt28a-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT28b" ]; then
+    run_step python3 -m py_compile ./.devin/check-dt28b-budget.py ./.devin/check-assistant-closeout.py ./.devin/generate-assistant-coverage.py || exit 1
+    run_step bash -n ./.devin/check-dt28b-app-health-wiring.sh || exit 1
+    run_step ./.devin/check-dt28b-app-health-wiring.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::app_health_detectors::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::app_health::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib catalog::tests::catalog_build_date_parser_accepts_date_and_rfc3339_shapes -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::settings::tests::emission_filtering_hides_disabled_groups_and_low_sensitivity_informationals -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib dt28b -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::batch3_cards_render_stable_output_in_separate_golden_file -- --exact --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt28b-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt28b-budget" || exit 1
+    run_step python3 .devin/check-dt28b-budget.py "$ROOT/.devin/verification/dt28b-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "DT29" ]; then
+    run_step ./.devin/check-dt29-protection-checklist.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step cargo test -p snm-app --lib assistant::protection_checklist::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon tests::dt29_protection_checklist_golden_slint_property_values -- --exact --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt29-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/dt29-budget" || exit 1
+    run_step python3 .devin/check-dt29-budget.py "$ROOT/.devin/verification/dt29-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "MAC00" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac00-ci.py || exit 1
+    run_step python3 ./.devin/check-mac00-ci.py || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC01" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac01-install-path.py || exit 1
+    run_step python3 ./.devin/check-mac01-install-path.py || exit 1
+    run_step cargo test -p snm-core tests::install_path_insecure_status_fields_are_additive_and_serde_defaulted -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon service::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon firewall_ui::tests::install_path_insecurity_uses_exact_keyed_warning_in_existing_diagnostic_area -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC02" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac02-capture-token.py || exit 1
+    run_step python3 ./.devin/check-mac02-capture-token.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib capture::tests:: -- --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC03" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::committed_macos_note_lists_match_owner_review_decision -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_note_list_validation_reports_all_owner_invariants -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_rendering_adds_the_exact_note_only_to_flagged_cards -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::macos_program_rule_adjustments_render_as_destination_or_empty_prefill -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::flagged_cards_render_macos_output_in_separate_golden_file -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::playbooks::tests::linux_and_windows_golden_rendering_is_byte_identical -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::ui_glue::tests::macos_rendered_case_shows_note_and_destination_scoped_adjustment -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::suggest::tests::destination_scoped_block_rule_label_does_not_claim_application_scope -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib assistant::adjust::tests::empty_firewall_rule_prefill_is_detected_without_note_prefill -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC03b" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac03b-firewall-editor.py || exit 1
+    run_step python3 ./.devin/check-mac03b-firewall-editor.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib firewall_editor::tests::macos_firewall_rule_editor_state_disables_exact_owner_approved_controls -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib firewall_editor::tests::linux_and_windows_firewall_rule_editor_state_stays_enabled_without_reasons -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC04" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac04-gate.py || exit 1
+    run_step python3 ./.devin/check-mac04-gate.py || exit 1
+    run_step cargo test -p snm-core tests::pf_enforcement_status_is_additive_serde_defaulted_and_versioned -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-fw pf_enforcement_state_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-fw pf_anchor_repair_rate_limit_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::keyed_service_strings_are_unique_nonempty_and_cover_uninstall_copy -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib service_install::tests::enforcement_text_maps_every_state_to_exact_owner_approved_strings -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon firewall_ui::tests::pf_enforcement_states_use_exact_keyed_text_in_existing_diagnostic_area -- --exact --test-threads=1 || exit 1
+    # This is the owner-required check-cpu regression evidence for the release
+    # GUI. It cannot isolate macOS daemon pfctl cost on this Linux host; the
+    # static gate/manual kit separately verify that no new thread or timer exists.
+    run_step ./.devin/check-cpu.sh || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC05" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac05-qos.py || exit 1
+    run_step python3 ./.devin/check-mac05-qos.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib control::tests -- --test-threads=1 || exit 1
+    run_step cargo fmt --manifest-path .devin/pf15-qos-probe/Cargo.toml --check || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --tests || exit 1
+    run_step cargo test --manifest-path .devin/pf15-qos-probe/Cargo.toml --lib -- --test-threads=1 || exit 1
+    run_step cargo check --manifest-path .devin/pf15-qos-probe/Cargo.toml --target x86_64-apple-darwin || exit 1
+    echo "MAC05 compile evidence: the pure-Rust probe typechecks the real control.rs macOS QoS branch locally; the existing every-push GitHub Actions macOS job remains the full-application compile/test gate after the finalize push."
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC07" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac07-identity-cache.py || exit 1
+    run_step python3 ./.devin/check-mac07-identity-cache.py || exit 1
+    run_step cargo test -p snm-app --no-default-features --lib macos_identity::tests -- --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC08" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac08-signing.py || exit 1
+    run_step python3 ./.devin/check-mac08-signing.py || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC10" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac10-metadata.py || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py --self-test || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC11" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac11-capture-buffer.py || exit 1
+    run_step python3 ./.devin/check-mac11-capture-buffer.py || exit 1
+    run_step python3 ./.devin/check-mac02-capture-token.py || exit 1
+    run_step python3 -m py_compile ./.devin/check-mac10-metadata.py || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py --self-test || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py || exit 1
+    run_step cargo fmt --manifest-path .devin/mac11-capture-probe/Cargo.toml --check || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --tests || exit 1
+    run_step cargo clippy --manifest-path .devin/mac11-capture-probe/Cargo.toml --all-targets -- -D warnings || exit 1
+    run_step cargo test --manifest-path .devin/mac11-capture-probe/Cargo.toml --lib -- --test-threads=1 || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin || exit 1
+    run_step cargo check --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin --tests || exit 1
+    run_step cargo clippy --manifest-path .devin/mac11-capture-probe/Cargo.toml --target x86_64-apple-darwin --all-targets -- -D warnings || exit 1
+    echo "MAC11 compile evidence: the pure-Rust probe typechecks the real capture.rs macOS create/activate/buffer branch for x86_64-apple-darwin locally; the existing every-push GitHub Actions macOS job remains the full-application compile/test gate after the finalize push. No real-Mac runtime or drop measurement is claimed."
+    run_step cargo test -p snm-app --no-default-features --lib capture::tests:: -- --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC00-fix01" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac00-fix01.py || exit 1
+    run_step python3 ./.devin/check-mac00-fix01.py || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::lan_proxy -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::accepted_lan_client_preparation_is_fail_closed_on_restore_error -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::restore_accepted_lan_client_blocking_clears_socket_nonblocking_mode -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC00-fix02" ]; then
+    run_step cargo test -p snm-daemon tls::tests::generated_ca -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_tls_handshake_and_platform_validation_complete -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::tls12_upstream_valid_certificate_still_validates -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_platform_validation_rejects_wrong_hostname_certificate -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::upstream_platform_validation_rejects_expired_certificate -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::tls12_downgrade_does_not_bypass_hostname_validation -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "MAC00-fix03" ]; then
+    run_step python3 -m py_compile ./.devin/check-mac00-fix03.py || exit 1
+    run_step python3 ./.devin/check-mac00-fix03.py || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::connect_tunnel_passes_bytes_without_inspection -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::accepted_proxy_client_preparation_is_fail_closed_on_restore_error -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::restore_accepted_proxy_client_blocking_clears_socket_nonblocking_mode -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon tls_proxy::tests::proxy_stop_without_client_traffic_is_prompt -- --exact --test-threads=1 || exit 1
+    run_step git diff --check || exit 1
+fi
+
+if [ "$ID" = "FW08" ]; then
+    run_step bash -n ./.devin/gui-smoke-fw08-service-uninstall.sh || exit 1
+    run_step cargo test -p snm-app --lib service_install::tests -- --test-threads=1 || exit 1
+
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-pc-windows-gnu'; then
+        FW08_MINGW_CC=${SNM_MINGW_CC:-}
+        if [ -z "$FW08_MINGW_CC" ]; then
+            if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+                FW08_MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+            elif [ -x /tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix ]; then
+                FW08_MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+            fi
+        fi
+        FW08_MINGW_AR=${SNM_MINGW_AR:-}
+        if [ -n "$FW08_MINGW_CC" ] && [ -x "$FW08_MINGW_CC" ] && [ -z "$FW08_MINGW_AR" ]; then
+            fw08_mingw_dir=$(dirname -- "$FW08_MINGW_CC")
+            if [ -x "$fw08_mingw_dir/x86_64-w64-mingw32-ar" ]; then
+                FW08_MINGW_AR="$fw08_mingw_dir/x86_64-w64-mingw32-ar"
+            elif command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
+                FW08_MINGW_AR=$(command -v x86_64-w64-mingw32-ar)
+            fi
+        fi
+        if [ -n "$FW08_MINGW_CC" ] && [ -x "$FW08_MINGW_CC" ]; then
+            fw08_windows_env=(env "CC_x86_64_pc_windows_gnu=$FW08_MINGW_CC")
+            if [ -n "$FW08_MINGW_AR" ] && [ -x "$FW08_MINGW_AR" ]; then
+                fw08_windows_env+=("AR_x86_64_pc_windows_gnu=$FW08_MINGW_AR")
+            fi
+            run_step "${fw08_windows_env[@]}" cargo check -p snm-app --no-default-features --target x86_64-pc-windows-gnu || exit 1
+        else
+            echo "FW08 explicit compile-evidence skip: x86_64-pc-windows-gnu Rust target is installed, but no usable MinGW C compiler was found"
+        fi
+    else
+        echo "FW08 explicit compile-evidence skip: x86_64-pc-windows-gnu Rust target is not installed"
+    fi
+
+    FW08_MACOS_CC=${SNM_MACOS_CC:-}
+    if [ -z "$FW08_MACOS_CC" ]; then
+        for fw08_candidate in x86_64-apple-darwin-cc x86_64-apple-darwin-clang; do
+            if command -v "$fw08_candidate" >/dev/null 2>&1; then
+                FW08_MACOS_CC=$(command -v "$fw08_candidate")
+                break
+            fi
+        done
+    fi
+    if rustup target list --installed 2>/dev/null | grep -qx 'x86_64-apple-darwin'; then
+        if [ -n "$FW08_MACOS_CC" ] && [ -x "$FW08_MACOS_CC" ]; then
+            run_step env "CC_x86_64_apple_darwin=$FW08_MACOS_CC" cargo check -p snm-app --no-default-features --target x86_64-apple-darwin || exit 1
+        else
+            echo "FW08 explicit compile-evidence skip: x86_64-apple-darwin Rust target is installed, but no usable Darwin cross C compiler/SDK driver was found"
+        fi
+    else
+        echo "FW08 explicit compile-evidence skip: x86_64-apple-darwin Rust target is not installed"
+    fi
+
+    run_step ./.devin/gui-smoke-fw08-service-uninstall.sh "$ROOT/.devin/verification/fw08-gui" || exit 1
+    run_step test -s "$ROOT/.devin/verification/fw08-gui/evidence.txt" || exit 1
+    run_step grep -q 'confirm outcome:' "$ROOT/.devin/verification/fw08-gui/evidence.txt" || exit 1
+fi
+
+if [ "$ID" = "SX01" ]; then
+    run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::host_match::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx01-gui" || exit 1
+fi
+
+if [ "$ID" = "SX02" ]; then
+    run_step cargo test -p snm-app --lib scorecard::history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon score_detail_history_models_cap_at_thirty_and_scale_heights -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx02-gui" || exit 1
+fi
+
+if [ "$ID" = "SX03" ]; then
+    run_step cargo test -p snm-app --lib scorecard::rollup::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::newest_sort_is_newest_first_with_item_key_tiebreak_and_deterministic -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::application_rollup_rows_show_counts_highest_band_new_and_combine_filters -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::application_rollups_handle_one_thousand_scored_rows -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::rows_are_capped_and_report_total -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx03-gui" || exit 1
+fi
+
+if [ "$ID" = "SX04" ]; then
+    run_step cargo test -p snm-app --lib scorecard::store::tests::resolve_feedback -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests::scoped_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests::clear_learned_and_reset_suggestions_remove_scoped_marks -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::resolved_feedback_maps -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_show_scoped_decision_source_and_exact_security_mark_text -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx04-gui" || exit 1
+fi
+
+if [ "$ID" = "SX05" ]; then
+    run_step cargo test -p snm-app --lib scorecard::model::tests::known_counts_produce_the_exact_specified_unusualness -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests::weighted_components_use_largest_remainder_shares_and_sum_to_100 -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests::missing_asn_drops_and_renormalises_that_term -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::table_and_details_surface_unusualness_and_evidence -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx05-gui" || exit 1
+fi
+
+if [ "$ID" = "SX06" ]; then
+    run_step cargo test -p snm-app --lib assistant::review::tests::findings_for_item -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::item_findings_index -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::completed_review_item_index_counts_case_findings_and_targets_the_presented_case -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::assistant_links::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx06-gui" || exit 1
+fi
+
+if [ "$ID" = "SX07" ]; then
+    run_step cargo test -p snm-app --lib scorecard::export::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::rows_are_capped_and_report_total -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::application_rollup_rows_show_counts_highest_band_new_and_combine_filters -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx07-gui" || exit 1
+fi
+
+if [ "$ID" = "SX08" ]; then
+    run_step cargo test -p snm-app --lib scorecard::context_lines::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::score_changes::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::rollup::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::score::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::capture_traffic_24h -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_context -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::app_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::rollup_summary -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::model::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::store::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::export::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::assistant_links::tests -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt crates/snm-app/src/assistant/playbooks/catalog-cards.json crates/snm-app/src/assistant/playbooks/catalog-golden-renders.txt crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json crates/snm-app/src/assistant/playbooks/baseline-purpose-golden-renders.txt crates/snm-app/src/assistant/playbooks/batch3-cards.json crates/snm-app/src/assistant/playbooks/batch3-golden-renders.txt || exit 1
+    run_step python3 .devin/generate-assistant-coverage.py --check || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx08-gui" || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/sx08-budget" || exit 1
+    run_step python3 .devin/check-sx08-budget.py "$ROOT/.devin/verification/sx08-budget/assistant-budget.json" || exit 1
+fi
+
+if [ "$ID" = "NGX01" ]; then
+    run_step cargo test -p snm-app --lib network::graph_info::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::device_findings_index -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::prune_removed_cases_from_findings_indexes_removes_item_and_device_badges -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::layout_device_signature_tracks_effective_inventory -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx01-gui" || exit 1
+fi
+
+if [ "$ID" = "NGX02" ]; then
+    run_step cargo test -p snm-app --lib network::graph_filter::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::layout_device_signature_tracks_effective_inventory -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx02-gui" || exit 1
+fi
+
+if [ "$ID" = "NGX03" ]; then
+    run_step cargo test -p snm-app --lib network::device_sections::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::grouped_device_activity_filters_addresses_and_cutoff_deterministically -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::model::tests::presence_since_tracks_observed_state_transitions -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib userdb::tests::network_devices_round_trip_preserves_user_metadata -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib userdb::tests::network_device_schema_is_migrated_additively -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::review::tests::device_findings_index_fans_out_composite_device_facts_to_both_devices -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx03-gui" || exit 1
+fi
+
+if [ "$ID" = "NGX04" ]; then
+    run_step cargo test -p snm-app --lib network::graph_expand::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::virtual_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::collapsing_virtual_expansion_restores_exact_physical_layout -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::hidden_tab_never_requests_layout -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib network::graph::tests::manual_positions_round_trip_and_win -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-network-graph.sh "$ROOT/.devin/verification/ngx04-gui" || exit 1
+fi
+
+if [ "$ID" = "DT13" ]; then
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "CB01j" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-cb01j-catalog.sh || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+fi
+
+if [ "$ID" = "CB01k" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-cb01k-catalog.sh || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+fi
+
+if [ "$ID" = "CB01l" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-cb01l-catalog.sh || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+fi
+
+if [ "$ID" = "CB07" ]; then
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cb07-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-cb07-closeout.sh || exit 1
+fi
+
+if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+fi
+
+if [ "$ID" = "AI16" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::size_eviction_reaches_app_mutes_only_after_every_earlier_category -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-assistant-budget.sh "$ROOT/.devin/verification/ai16-budget" || exit 1
+    run_step ./.devin/check-security.sh || exit 1
+fi
+
+if [ "$ID" = "AI06" ]; then
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/ai06-gui" || exit 1
 fi
 
 if [ "$ID" = "NG05" ]; then
@@ -129,75 +1249,16 @@ if [ "$ID" = "FD03" ]; then
     run_step ./.devin/test-forwarded-device-netns.sh || exit 1
 fi
 
-if [ "$ID" = "PF02" ]; then
-    run_step ./.devin/test-capture-netns.sh || exit 1
-fi
 
-if [ "$ID" = "PF03" ]; then
-    run_step ./.devin/test-pf03-daemon-netns.sh || exit 1
-    run_step ./.devin/measure-pf03-daemon-idle.sh target/release/spacenetmond 10 || exit 1
-fi
-
-if [ "$ID" = "PF04" ]; then
-    run_step cargo check -p snm-daemon --features tls-inspection || exit 1
-    run_step cargo check -p snm-daemon --no-default-features || exit 1
-    run_step cargo test -p snm-daemon --no-default-features feature_off -- --nocapture --test-threads=1 || exit 1
-    MINGW_CC=${SNM_MINGW_CC:-}
-    if [ -z "$MINGW_CC" ]; then
-        if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-            MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
-        else
-            MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
-        fi
-    fi
-    if [ ! -x "$MINGW_CC" ]; then
-        echo "PF04 requires a usable x86_64-w64-mingw32 gcc for the daemon Windows cross-check" >&2
-        exit 1
-    fi
-    MINGW_AR=${SNM_MINGW_AR:-}
-    if [ -z "$MINGW_AR" ]; then
-        mingw_dir=$(dirname -- "$MINGW_CC")
-        if [ -x "$mingw_dir/x86_64-w64-mingw32-ar" ]; then
-            MINGW_AR="$mingw_dir/x86_64-w64-mingw32-ar"
-        else
-            MINGW_AR=$(command -v x86_64-w64-mingw32-ar 2>/dev/null || true)
-        fi
-    fi
-    windows_env=(env "CC_x86_64_pc_windows_gnu=$MINGW_CC")
-    if [ -n "$MINGW_AR" ] && [ -x "$MINGW_AR" ]; then
-        windows_env+=("AR_x86_64_pc_windows_gnu=$MINGW_AR")
-    fi
-    run_step "${windows_env[@]}" cargo check -p snm-daemon --target x86_64-pc-windows-gnu || exit 1
-    run_step ./.devin/measure-pf04-tls-idle.sh target/release/spacenetmond 10 || exit 1
-fi
-
-if [ "$ID" = "PF05" ]; then
-    run_step cargo check -p snm-daemon --features tls-inspection || exit 1
-    run_step cargo check -p snm-daemon --no-default-features || exit 1
-    run_step cargo test -p snm-daemon nfq_wait -- --test-threads=1 || exit 1
-    run_step ./.devin/verify-pf05-wakeups.sh || exit 1
-fi
-
-if [ "$ID" = "PF06" ]; then
-    run_step ./.devin/measure-pf06-gui-memory.sh target/release/spacenetmon .devin/pf06/after-software winit-software 0.6 || exit 1
-    run_step python3 ./.devin/compare-pf06-memory.py .devin/pf06-baseline/software .devin/pf06/after-software || exit 1
-    # The default renderer run is retained as renderer-inventory evidence rather
-    # than as a strict cross-host budget: Xvfb llvmpipe/femtovg memory depends
-    # strongly on the host Mesa build. The strict before/after gate above uses
-    # the selectable software renderer to isolate application row/cache changes.
-    run_step ./.devin/measure-pf06-gui-memory.sh target/release/spacenetmon .devin/pf06/after-femtovg default 0.6 || exit 1
-fi
-
-if [ "$ID" = "PF07" ]; then
-    run_step stat -c '%n %s bytes' target/release/spacenetmon target/release/spacenetmond || exit 1
-    run_step cargo test -p snm-app --release --lib scorecard_benchmark_scores_ten_thousand_items_under_budget -- --ignored --nocapture --test-threads=1 || exit 1
-    run_step cargo test -p snm-core --release --lib compiled_index_release_performance_300k_domains -- --ignored --nocapture --test-threads=1 || exit 1
-    run_step cargo run --release -p snm-core --example filter_benchmark -- 1000000 50000 mapped || exit 1
-    run_step stat -c '%n %s bytes' target/release/examples/filter_benchmark || exit 1
-    run_step ./.devin/check-cpu.sh || exit 1
-    run_step ./.devin/measure-pf07-startup.sh target/release/spacenetmon .devin/pf07/startup-after-fresh 10 fresh || exit 1
-    run_step ./.devin/measure-pf07-startup.sh target/release/spacenetmon .devin/pf07/startup-after-warm 10 warm || exit 1
-    run_step python3 ./.devin/compare-pf07-startup.py .devin/pf07-baseline .devin/pf07 || exit 1
+if [ "$ID" = "HF102" ]; then
+    run_step ./.devin/check-hf101-hotfix.sh || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant:: -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint --no-default-features || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/hf102-gui" || exit 1
 fi
 
 case "$ID" in

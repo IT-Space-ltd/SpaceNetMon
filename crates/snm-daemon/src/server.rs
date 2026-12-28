@@ -278,6 +278,8 @@ pub fn run_server_with_shutdown(shutdown: Option<Shutdown>) -> io::Result<()> {
                                     // have just restored loopback DNS, or an
                                     // outside change may have broken it.
                                     guard.sync_dns_bypass_runtime();
+                                    #[cfg(target_os = "macos")]
+                                    guard.firewall.maintain_pf_enforcement();
                                 }
                                 guard.sync_threat_domain_runtime(false);
                                 guard.sync_doh_bypass_domain_runtime(false);
@@ -377,6 +379,7 @@ fn wake_listener_for_shutdown() {
 fn firewall_status_with_lan(guard: &DaemonState) -> snm_core::FirewallDaemonStatus {
     let mut status = guard.firewall.status();
     status.lan_dns = guard.adblock.lan_dns_status();
+    status.install_path_insecure = guard.install_path_insecure;
     status
 }
 
@@ -561,11 +564,11 @@ fn unix_user_is_admin(uid: u32) -> bool {
             return false;
         }
         groups.truncate(count as usize);
-        return groups.iter().any(|gid| {
+        groups.iter().any(|gid| {
             u32::try_from(*gid)
                 .map(|gid| wanted.contains(&(gid as libc::gid_t)))
                 .unwrap_or(false)
-        });
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -978,6 +981,7 @@ fn status(state: &Arc<Mutex<DaemonState>>) -> Result<DaemonStatus, String> {
             detail: "firewall enforcement is not installed in Phase 1".into(),
         },
         pid: std::process::id(),
+        install_path_insecure: guard.install_path_insecure,
     })
 }
 

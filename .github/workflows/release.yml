@@ -9,7 +9,7 @@ on:
       version:
         description: "Version to build without creating a GitHub release"
         required: true
-        default: "1.0.2"
+        default: "2.0.0"
 
 permissions:
   contents: write
@@ -61,7 +61,17 @@ jobs:
           done
           plist_version=$(sed -n '/CFBundleShortVersionString/{n;s/.*<string>\(.*\)<\/string>.*/\1/p}' packaging/macos/Info.plist)
           if [ "$plist_version" != "$version" ]; then
-            echo "packaging/macos/Info.plist version '$plist_version' does not match release version '$version'" >&2
+            echo "packaging/macos/Info.plist CFBundleShortVersionString '$plist_version' does not match release version '$version'" >&2
+            exit 1
+          fi
+          plist_bundle_version=$(sed -n '/CFBundleVersion/{n;s/.*<string>\(.*\)<\/string>.*/\1/p}' packaging/macos/Info.plist)
+          if [ "$plist_bundle_version" != "$version" ]; then
+            echo "packaging/macos/Info.plist CFBundleVersion '$plist_bundle_version' does not match release version '$version'" >&2
+            exit 1
+          fi
+          nsis_version=$(sed -n 's/^!define VERSION "\(.*\)"$/\1/p' packaging/windows/spacenetmon-installer.nsi | head -n 1)
+          if [ "$nsis_version" != "$version" ]; then
+            echo "packaging/windows/spacenetmon-installer.nsi version '$nsis_version' does not match release version '$version'" >&2
             exit 1
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
@@ -276,7 +286,8 @@ jobs:
           cp crates/snm-app/assets/adblock-lists/NOTICES.md "$app/Contents/Resources/licenses/adblock-lists-NOTICES.md"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmond"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmon"
-          codesign --force --deep --sign - "$app"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --verbose=2 "$app"
           ln -s /Applications "$root/dmg-root/Applications"
           mkdir -p "$root/release"
           hdiutil create \
@@ -380,9 +391,17 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Space Net Monitor ${{ needs.prepare.outputs.version }}
 
-          Patch release of the local-first Rust/Slint network visibility and opt-in enforcement application.
+          Major release of the local-first Rust/Slint network visibility and opt-in enforcement application.
 
-          ### Fixed and improved in 1.0.2
+          ### New in 2.0.0
+
+          - Added the deterministic local Assistant review with embedded owner-approved playbook cards, fixed explanations and consequences, evidence facts, dismissal/mute/feedback controls, local normal-behaviour baseline, and click-only navigation suggestions. It has no chat, cloud assistance, telemetry, language-model runtime, or network transfer path.
+          - Expanded the advisory Scorecard with context lines, application roll-ups, 30-day history while learning is enabled, scoped Looks fine marks, unusualness breakdowns, Assistant cross-links, CSV export, and explicit 1000-row presentation bounds.
+          - Expanded the Network graph with evidence badges, hover cards, filters and a synchronized list view, bounded device details sections, and transient Internet-node expansion while preserving the 500-node layout cap and local-only evidence boundaries.
+          - Added the Settings → Adblock lists protection-service uninstall control and macOS hardening work for the privileged-helper path, capture-helper authentication, firewall status/editor honesty, identity-helper caching, unsigned-install instructions, bundle metadata, and signing verification. Windows/macOS runtime validation remains manual and is not claimed by these notes.
+          - Reduced idle CPU, wake-ups, and memory use across the GUI, daemon, capture, synchronization, mDNS, and collector paths; measurements remain Linux host/network-namespace/Xvfb evidence unless a platform-specific note says otherwise.
+
+          ### Included from the 1.0.2 maintenance release
 
           - macOS desktop notifications now initialize their notification application once at startup before the first notification. Installed `.app` runs use `com.spacenetmon.app`, while non-bundle runs fall back directly to Finder; no application-name lookup is performed, so the first notification no longer opens the “Where is use_default?” dialog.
           - The Firewall overview protection-service-unavailable message now explains what is unavailable, states that normal network access is not affected, and offers the next action in a higher-contrast notice instead of exposing a raw `cannot connect to spacenetmond` IPC error.

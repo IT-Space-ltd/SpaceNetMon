@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "cards": [
+    {
+      "id": "PB-T97",
+      "title": "Malformed schema v2 test card",
+      "severity_hint": "Low",
+      "vars": ["name"],
+      "fires_when": "The test fact is present.",
+      "not_when": "The user approved it.",
+      "meaning": "The item {name} is present.",
+      "why": "This is a controlled schema fixture.",
+      "if_allowed": "The item stays as it is.",
+      "if_blocked": "Changing it removes the test state.",
+      "if_ignored": "The item stays present.",
+      "steps": ["Review the item."],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": ["rule_id"],
+          "actions": ["disable"],
+          "instruction": "Open the rule editor and review the item."
+        }
+      ],
+      "evidence": ["fact_one", "fact_two", "fact_two", "fact_three", "fact_four", "fact_five"],
+      "confidence_rule": {
+        "fact_one": {"group": "identity", "strength": "weak"},
+        "fact_two": {"group": "network", "strength": "certain"},
+        "fact_three": {"group": "destination", "strength": "strong"},
+        "fact_four": {"group": "behaviour", "strength": "weak"},
+        "fact_five": {"group": "protocol", "strength": "strong"},
+        "fact_six": {"group": "identity", "strength": "weak"}
+      },
+      "related": ["PB-T97", "PB-T98", "PB-T98", "PB-T97"],
+      "false_positive": "This is one sentence. This is another.",
+      "suggest": ["disable", "disable", "missing_option", "keep_watching"]
+    }
+  ]
+}

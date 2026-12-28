@@ -254,8 +254,10 @@ mod tests {
         let mut exact_only = base_context(&baseline);
         exact_only.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
+            category: String::new(),
         });
         let result = score_item(&exact_only);
         assert_eq!(result.rule_score, 0);
@@ -287,8 +289,10 @@ mod tests {
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
+            category: String::new(),
         });
         let first = score_item(&context);
         let second = score_item(&context);
@@ -310,8 +314,10 @@ mod tests {
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
             confidence: CatalogConfidence::ProtectedExePath,
+            entry_name: "firefox".into(),
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
+            category: String::new(),
         });
         let result = score_item(&context);
         assert_eq!(result.rule_score, 0);

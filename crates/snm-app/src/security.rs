@@ -8,6 +8,19 @@ use std::sync::Arc;
 
 pub type ParsedIndicator = (&'static str, String);
 
+/// Source/list metadata for one canonical synchronized threat indicator. The
+/// row ids support batched usage accounting and the source labels explain the
+/// exact list evidence. This type lives in the Slint-independent library so
+/// deterministic assistant ingestion can consume it without depending on the
+/// binary-only firewall UI module.
+#[derive(Clone, Debug, Default)]
+pub struct ThreatIndicatorInfo {
+    pub row_ids: Vec<i64>,
+    pub sources: Vec<Arc<str>>,
+}
+
+pub type ThreatIndicatorSourceMap = HashMap<(String, String), ThreatIndicatorInfo>;
+
 #[derive(Default)]
 pub struct IndicatorParser {
     seen: HashSet<(&'static str, String)>,
@@ -322,6 +335,36 @@ impl BlacklistMatcher {
         }
     }
 
+    /// Return the source of the first numeric IP/IP:port/CIDR match in
+    /// original blacklist order. Connection classification otherwise returns
+    /// one best row across all indicator kinds; the assistant's exact IP-hit
+    /// counters must not lose numeric evidence merely because a lower-id
+    /// domain row also matches. This borrowed-source form avoids adding a
+    /// per-connection allocation to the alert hot path.
+    pub fn network_match_source(&self, conn: &Connection) -> Option<&str> {
+        let Ok(ip) = conn.remote_ip.parse::<IpAddr>() else {
+            return None;
+        };
+        let mut best: Option<i64> = None;
+        let mut consider = |id: i64| {
+            if best.is_none_or(|current_id| id < current_id) {
+                best = Some(id);
+            }
+        };
+        if let Some(meta) = self.ips.get(&ip) {
+            consider(meta.id);
+        }
+        if let Some(meta) = self.ipports.get(&(ip, conn.remote_port)) {
+            consider(meta.id);
+        }
+        for (network, meta) in &self.cidrs {
+            if network.contains(&ip) {
+                consider(meta.id);
+            }
+        }
+        best.map(|id| self.source_for_id(id))
+    }
+
     /// Return the first matching row in original blacklist order.
     pub fn match_entry(&self, conn: &Connection) -> Option<BlacklistMatch> {
         #[derive(Clone)]
@@ -549,6 +592,11 @@ under_score.example
             .expect("domain and IP both match");
         assert_eq!(hit.id, 3);
         assert_eq!(hit.kind, "domain");
+        assert_eq!(
+            matcher.network_match_source(&conn),
+            Some("test"),
+            "numeric IP evidence remains visible behind a domain match"
+        );
     }
 
     #[test]

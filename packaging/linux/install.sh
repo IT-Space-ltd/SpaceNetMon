@@ -74,7 +74,7 @@ Space Net Monitor has been installed for Linux/$ARCH.
 Start it from the application menu or run:
   spacenetmon
 
-The privileged daemon binary was installed at $PREFIX/sbin/spacenetmond, but no
-service was enabled automatically. Open Space Net Monitor and use "Install service"
+The privileged daemon binary was installed at $PREFIX/sbin/spacenetmond.
+No service was enabled automatically. Open Space Net Monitor and use "Install service"
 only if you want the optional enforcement daemon.
 MSG

@@ -720,7 +720,7 @@ pub fn clear_redirect() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(test, feature = "tls-inspection"))]
+#[cfg(all(test, target_os = "linux", feature = "tls-inspection"))]
 mod tests {
     use super::*;
 

@@ -149,12 +149,35 @@ pub fn normalize_windows_service(value: &str) -> String {
     lower
 }
 
+fn normalized_exe_trimmed_end(trimmed: &str) -> usize {
+    let mut end = trimmed.len();
+    while end >= 4
+        && trimmed
+            .get(end - 4..end)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".exe"))
+    {
+        end -= 4;
+    }
+    end
+}
+
+pub(crate) fn normalize_exe_name_limited(value: &str, max_bytes: usize) -> String {
+    let trimmed = value.trim();
+    let end = normalized_exe_trimmed_end(trimmed);
+    let mut output = String::with_capacity(end.min(max_bytes));
+    'lowercase: for ch in trimmed[..end].chars() {
+        for lowercase in ch.to_lowercase() {
+            if output.len() + lowercase.len_utf8() > max_bytes {
+                break 'lowercase;
+            }
+            output.push(lowercase);
+        }
+    }
+    output
+}
+
 pub fn normalize_exe_name(value: &str) -> String {
-    value
-        .trim()
-        .to_lowercase()
-        .trim_end_matches(".exe")
-        .to_string()
+    normalize_exe_name_limited(value, usize::MAX)
 }
 
 pub fn outermost_app_bundle(exe_path: &str) -> Option<String> {
@@ -340,12 +363,11 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
     if identity.pid == 0 {
         return;
     }
-    if let Ok(output) = std::process::Command::new("launchctl")
-        .args(["procinfo", &identity.pid.to_string()])
-        .output()
+    let pid = identity.pid.to_string();
+    if let Ok(output) =
+        crate::macos_identity::run_identity_command_output("launchctl", &["procinfo", &pid])
     {
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
+        for line in output.stdout.lines() {
             let line = line.trim();
             if let Some(label) = line
                 .strip_prefix("label =")
@@ -534,28 +556,10 @@ fn collect_signing_identity(identity: &mut ItemIdentity) {
         if identity.exe_path.is_empty() {
             return;
         }
-        if let Ok(output) = std::process::Command::new("codesign")
-            .args(["-dv", "--verbose=4", &identity.exe_path])
-            .output()
+        if let Some(signing) = crate::macos_identity::signing_identity_for_path(&identity.exe_path)
         {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            for line in text.lines() {
-                if let Some(value) = line.strip_prefix("Identifier=") {
-                    identity.signing_identity = value.trim().into();
-                }
-                if let Some(value) = line.strip_prefix("TeamIdentifier=") {
-                    identity.publisher = value.trim().into();
-                }
-                if let Some(value) = line.strip_prefix("Authority=") {
-                    if value.contains("Apple") {
-                        identity.publisher = "Apple".into();
-                    }
-                }
-            }
+            identity.signing_identity = signing.signing_identity;
+            identity.publisher = signing.publisher;
         }
     }
 }
@@ -862,6 +866,51 @@ mod tests {
             Some("getty@.service")
         );
         assert!(normalize_domain("EXAMPLE.COM.").ends_with("example.com"));
+    }
+
+    #[test]
+    fn normalize_exe_name_limited_matches_legacy_lowercase_strip_then_truncate() {
+        let legacy = |value: &str| {
+            value
+                .trim()
+                .to_lowercase()
+                .trim_end_matches(".exe")
+                .to_string()
+        };
+        let truncate = |value: &str, max_bytes: usize| {
+            let mut end = 0;
+            for (index, ch) in value.char_indices() {
+                let next = index + ch.len_utf8();
+                if next > max_bytes {
+                    break;
+                }
+                end = next;
+            }
+            value[..end].to_string()
+        };
+        for value in [
+            "Svchost.EXE",
+            "tool.exe.exe",
+            "tool.EXE.exe",
+            "étool.EXE",
+            "İstanbul.exe",
+            "  spaced.exe  ",
+            ".exe",
+            "exe.exe",
+            "unterminated.ex",
+            &format!("{}é.EXE", "a".repeat(260)),
+            &format!("{}.exe", "é".repeat(200)),
+        ] {
+            let expected = legacy(value);
+            assert_eq!(normalize_exe_name(value), expected, "unlimited {value:?}");
+            for limit in [0_usize, 1, 3, 4, 5, 17, 253] {
+                assert_eq!(
+                    normalize_exe_name_limited(value, limit),
+                    truncate(&expected, limit),
+                    "limited {value:?} at {limit}"
+                );
+            }
+        }
     }
 
     #[test]

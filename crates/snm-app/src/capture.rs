@@ -28,9 +28,20 @@ const CAPTURE_DRAIN_PACKETS_PER_DEVICE: usize = 1024;
 const CAPTURE_PROCESS_BATCH_PACKETS: usize = 64;
 const CAPTURE_CONTROL_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 const CAPTURE_FALLBACK_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
+#[allow(dead_code)]
+const CAPTURE_HELPER_PROTOCOL_VERSION: u8 = 2;
+const CAPTURE_HELPER_TOKEN_BYTES: usize = 32;
+const CAPTURE_HELPER_TOKEN_TIMEOUT: Duration = Duration::from_secs(2);
+const CAPTURE_SNAPSHOT_LENGTH: c_int = 2048;
+const CAPTURE_PROMISCUOUS: c_int = 0;
+const CAPTURE_TIMEOUT_MS: c_int = 100;
+const MACOS_CAPTURE_BUFFER_BYTES: c_int = 2 * 1024 * 1024;
 
 type PcapT = c_void;
 type OpenLive = unsafe extern "C" fn(*const c_char, c_int, c_int, c_int, *mut c_char) -> *mut PcapT;
+type Create = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut PcapT;
+type SetInt = unsafe extern "C" fn(*mut PcapT, c_int) -> c_int;
+type Activate = unsafe extern "C" fn(*mut PcapT) -> c_int;
 type Close = unsafe extern "C" fn(*mut PcapT);
 type DataLink = unsafe extern "C" fn(*mut PcapT) -> c_int;
 type SetNonBlock = unsafe extern "C" fn(*mut PcapT, c_int, *mut c_char) -> c_int;
@@ -98,6 +109,12 @@ struct PcapStat {
 struct PcapLibrary {
     _lib: Library,
     open_live: OpenLive,
+    create: Option<Create>,
+    set_snaplen: Option<SetInt>,
+    set_promisc: Option<SetInt>,
+    set_timeout: Option<SetInt>,
+    set_buffer_size: Option<SetInt>,
+    activate: Option<Activate>,
     close: Close,
     datalink: DataLink,
     setnonblock: SetNonBlock,
@@ -155,6 +172,12 @@ impl PcapLibrary {
         }
         Ok(Self {
             open_live: unsafe { symbol(&lib, b"pcap_open_live\0") }?,
+            create: unsafe { optional_symbol(&lib, b"pcap_create\0") },
+            set_snaplen: unsafe { optional_symbol(&lib, b"pcap_set_snaplen\0") },
+            set_promisc: unsafe { optional_symbol(&lib, b"pcap_set_promisc\0") },
+            set_timeout: unsafe { optional_symbol(&lib, b"pcap_set_timeout\0") },
+            set_buffer_size: unsafe { optional_symbol(&lib, b"pcap_set_buffer_size\0") },
+            activate: unsafe { optional_symbol(&lib, b"pcap_activate\0") },
             close: unsafe { symbol(&lib, b"pcap_close\0") }?,
             datalink: unsafe { symbol(&lib, b"pcap_datalink\0") }?,
             setnonblock: unsafe { symbol(&lib, b"pcap_setnonblock\0") }?,
@@ -195,6 +218,225 @@ struct PcapStatSnapshot {
     interface_dropped: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureHostPlatform {
+    Linux,
+    Macos,
+    Windows,
+    Other,
+}
+
+fn host_capture_platform() -> CaptureHostPlatform {
+    if cfg!(target_os = "macos") {
+        CaptureHostPlatform::Macos
+    } else if cfg!(target_os = "windows") {
+        CaptureHostPlatform::Windows
+    } else if cfg!(target_os = "linux") {
+        CaptureHostPlatform::Linux
+    } else {
+        CaptureHostPlatform::Other
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CaptureOpenConfiguration {
+    snapshot_length: c_int,
+    promiscuous: c_int,
+    timeout_ms: c_int,
+    buffer_size_bytes: Option<c_int>,
+}
+
+impl CaptureOpenConfiguration {
+    fn uses_configured_activation(self) -> bool {
+        self.buffer_size_bytes.is_some()
+    }
+}
+
+fn capture_open_configuration(platform: CaptureHostPlatform) -> CaptureOpenConfiguration {
+    CaptureOpenConfiguration {
+        snapshot_length: CAPTURE_SNAPSHOT_LENGTH,
+        promiscuous: CAPTURE_PROMISCUOUS,
+        timeout_ms: CAPTURE_TIMEOUT_MS,
+        buffer_size_bytes: match platform {
+            CaptureHostPlatform::Macos => Some(MACOS_CAPTURE_BUFFER_BYTES),
+            CaptureHostPlatform::Linux
+            | CaptureHostPlatform::Windows
+            | CaptureHostPlatform::Other => None,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureActivationStep {
+    SetSnapshotLength(c_int),
+    SetPromiscuous(c_int),
+    SetTimeoutMs(c_int),
+    SetBufferSizeBytes(c_int),
+    Activate,
+}
+
+fn capture_activation_steps(config: CaptureOpenConfiguration) -> Vec<CaptureActivationStep> {
+    let mut steps = vec![
+        CaptureActivationStep::SetSnapshotLength(config.snapshot_length),
+        CaptureActivationStep::SetPromiscuous(config.promiscuous),
+        CaptureActivationStep::SetTimeoutMs(config.timeout_ms),
+    ];
+    if let Some(buffer_size) = config.buffer_size_bytes {
+        steps.push(CaptureActivationStep::SetBufferSizeBytes(buffer_size));
+    }
+    steps.push(CaptureActivationStep::Activate);
+    steps
+}
+
+fn apply_capture_activation_steps<T>(
+    handle: &T,
+    steps: &[CaptureActivationStep],
+    mut apply_step: impl FnMut(&T, CaptureActivationStep) -> Result<(), String>,
+) -> Result<(), String> {
+    for step in steps.iter().copied() {
+        apply_step(handle, step)?;
+    }
+    Ok(())
+}
+
+fn configure_capture_before_activation<T>(
+    handle: T,
+    steps: &[CaptureActivationStep],
+    apply_step: impl FnMut(&T, CaptureActivationStep) -> Result<(), String>,
+    close: impl FnOnce(&T),
+) -> Result<T, String> {
+    if let Err(error) = apply_capture_activation_steps(&handle, steps, apply_step) {
+        close(&handle);
+        Err(error)
+    } else {
+        Ok(handle)
+    }
+}
+
+const CONFIGURED_CAPTURE_SYMBOLS: [&str; 6] = [
+    "pcap_create",
+    "pcap_set_snaplen",
+    "pcap_set_promisc",
+    "pcap_set_timeout",
+    "pcap_set_buffer_size",
+    "pcap_activate",
+];
+
+fn missing_configured_capture_symbols(
+    mut is_available: impl FnMut(&str) -> bool,
+) -> Vec<&'static str> {
+    CONFIGURED_CAPTURE_SYMBOLS
+        .iter()
+        .copied()
+        .filter(|name| !is_available(name))
+        .collect()
+}
+
+struct ConfiguredCaptureApi {
+    create: Create,
+    set_snaplen: SetInt,
+    set_promisc: SetInt,
+    set_timeout: SetInt,
+    set_buffer_size: SetInt,
+    activate: Activate,
+}
+
+impl ConfiguredCaptureApi {
+    fn load(lib: &PcapLibrary, device: &str) -> Result<Self, String> {
+        let missing = missing_configured_capture_symbols(|name| match name {
+            "pcap_create" => lib.create.is_some(),
+            "pcap_set_snaplen" => lib.set_snaplen.is_some(),
+            "pcap_set_promisc" => lib.set_promisc.is_some(),
+            "pcap_set_timeout" => lib.set_timeout.is_some(),
+            "pcap_set_buffer_size" => lib.set_buffer_size.is_some(),
+            "pcap_activate" => lib.activate.is_some(),
+            _ => false,
+        });
+        if !missing.is_empty() {
+            return Err(format!(
+                "{device}: libpcap does not provide the activation APIs required for the platform capture configuration: {}",
+                missing.join(", ")
+            ));
+        }
+        Ok(Self {
+            create: lib.create.expect("pcap_create availability checked"),
+            set_snaplen: lib
+                .set_snaplen
+                .expect("pcap_set_snaplen availability checked"),
+            set_promisc: lib
+                .set_promisc
+                .expect("pcap_set_promisc availability checked"),
+            set_timeout: lib
+                .set_timeout
+                .expect("pcap_set_timeout availability checked"),
+            set_buffer_size: lib
+                .set_buffer_size
+                .expect("pcap_set_buffer_size availability checked"),
+            activate: lib.activate.expect("pcap_activate availability checked"),
+        })
+    }
+}
+
+fn pcap_handle_error_text(lib: &PcapLibrary, ptr: *mut PcapT, fallback: &str) -> String {
+    let error_ptr = unsafe { (lib.geterr)(ptr) };
+    if error_ptr.is_null() {
+        return fallback.to_string();
+    }
+    let text = unsafe { CStr::from_ptr(error_ptr) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        fallback.to_string()
+    } else {
+        text
+    }
+}
+
+fn capture_activation_step_name(step: CaptureActivationStep) -> &'static str {
+    match step {
+        CaptureActivationStep::SetSnapshotLength(_) => "pcap_set_snaplen",
+        CaptureActivationStep::SetPromiscuous(_) => "pcap_set_promisc",
+        CaptureActivationStep::SetTimeoutMs(_) => "pcap_set_timeout",
+        CaptureActivationStep::SetBufferSizeBytes(_) => "pcap_set_buffer_size",
+        CaptureActivationStep::Activate => "pcap_activate",
+    }
+}
+
+fn capture_activation_step_failed(step: CaptureActivationStep, result: c_int) -> bool {
+    if matches!(step, CaptureActivationStep::Activate) {
+        result < 0
+    } else {
+        result != 0
+    }
+}
+
+fn apply_capture_activation_step(
+    lib: &PcapLibrary,
+    api: &ConfiguredCaptureApi,
+    ptr: *mut PcapT,
+    step: CaptureActivationStep,
+) -> Result<(), String> {
+    let result = match step {
+        CaptureActivationStep::SetSnapshotLength(value) => unsafe { (api.set_snaplen)(ptr, value) },
+        CaptureActivationStep::SetPromiscuous(value) => unsafe { (api.set_promisc)(ptr, value) },
+        CaptureActivationStep::SetTimeoutMs(value) => unsafe { (api.set_timeout)(ptr, value) },
+        CaptureActivationStep::SetBufferSizeBytes(value) => unsafe {
+            (api.set_buffer_size)(ptr, value)
+        },
+        CaptureActivationStep::Activate => unsafe { (api.activate)(ptr) },
+    };
+    if capture_activation_step_failed(step, result) {
+        let name = capture_activation_step_name(step);
+        Err(format!(
+            "{name} failed: {}",
+            pcap_handle_error_text(lib, ptr, "libpcap did not provide an error message")
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 struct PcapHandle<'a> {
     lib: &'a PcapLibrary,
     ptr: *mut PcapT,
@@ -206,11 +448,25 @@ impl<'a> PcapHandle<'a> {
     fn open(lib: &'a PcapLibrary, device: &str) -> Result<Self, String> {
         let name =
             CString::new(device).map_err(|_| format!("invalid capture device name {device}"))?;
-        let mut errbuf = [0 as c_char; 256];
-        let ptr = unsafe { (lib.open_live)(name.as_ptr(), 2048, 0, 100, errbuf.as_mut_ptr()) };
-        if ptr.is_null() {
-            return Err(format!("{device}: {}", errbuf_text(&errbuf)));
-        }
+        let configuration = capture_open_configuration(host_capture_platform());
+        let ptr = if configuration.uses_configured_activation() {
+            Self::open_configured(lib, device, &name, configuration)?
+        } else {
+            let mut errbuf = [0 as c_char; 256];
+            let ptr = unsafe {
+                (lib.open_live)(
+                    name.as_ptr(),
+                    configuration.snapshot_length,
+                    configuration.promiscuous,
+                    configuration.timeout_ms,
+                    errbuf.as_mut_ptr(),
+                )
+            };
+            if ptr.is_null() {
+                return Err(format!("{device}: {}", errbuf_text(&errbuf)));
+            }
+            ptr
+        };
         let mut nonblock_err = [0 as c_char; 256];
         let nonblock_result = unsafe { (lib.setnonblock)(ptr, 1, nonblock_err.as_mut_ptr()) };
         if nonblock_result != 0 {
@@ -232,6 +488,28 @@ impl<'a> PcapHandle<'a> {
             datalink,
             device: device.to_string(),
         })
+    }
+
+    fn open_configured(
+        lib: &PcapLibrary,
+        device: &str,
+        name: &CStr,
+        configuration: CaptureOpenConfiguration,
+    ) -> Result<*mut PcapT, String> {
+        let api = ConfiguredCaptureApi::load(lib, device)?;
+        let mut errbuf = [0 as c_char; 256];
+        let ptr = unsafe { (api.create)(name.as_ptr(), errbuf.as_mut_ptr()) };
+        if ptr.is_null() {
+            return Err(format!("{device}: {}", errbuf_text(&errbuf)));
+        }
+        let steps = capture_activation_steps(configuration);
+        configure_capture_before_activation(
+            ptr,
+            &steps,
+            |handle, step| apply_capture_activation_step(lib, &api, *handle, step),
+            |handle| unsafe { (lib.close)(*handle) },
+        )
+        .map_err(|error| format!("{device}: {error}"))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -548,6 +826,10 @@ struct TcpFlowState {
 
 pub struct CaptureState {
     pub status: String,
+    /// Explicit capture availability evidence for review wiring. `None` means
+    /// startup or an in-progress permission prompt has not produced a terminal
+    /// availability answer yet; it is never treated as a positive failure.
+    pub capture_active: Option<bool>,
     pub library_version: String,
     pub devices: Vec<String>,
     pub packets: u64,
@@ -576,6 +858,7 @@ impl Default for CaptureState {
     fn default() -> Self {
         Self {
             status: String::new(),
+            capture_active: None,
             library_version: String::new(),
             devices: Vec::new(),
             packets: 0,
@@ -624,8 +907,10 @@ fn capture_lru_entry<'a, V: Default>(cache: &'a mut LruCache<String, V>, key: &s
     cache.get_mut(key).expect("capture cache entry inserted")
 }
 
-fn set_status(state: &SharedCaptureState, status: impl Into<String>) {
-    lock_state(state).status = status.into();
+fn set_status(state: &SharedCaptureState, status: impl Into<String>, capture_active: Option<bool>) {
+    let mut guard = lock_state(state);
+    guard.status = status.into();
+    guard.capture_active = capture_active;
 }
 
 pub fn update_socket_map(state: &SharedCaptureState, rows: &HashMap<String, Connection>) {
@@ -842,6 +1127,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 "Capture disabled in Settings — socket-table monitoring remains active",
+                Some(false),
             );
             control.wait_for_capture_change(revision, None);
             continue;
@@ -849,7 +1135,11 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         let library = match PcapLibrary::load() {
             Ok(library) => library,
             Err(error) => {
-                set_status(&state, format!("Capture unavailable — {error}"));
+                set_status(
+                    &state,
+                    format!("Capture unavailable — {error}"),
+                    Some(false),
+                );
                 control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
                 continue;
             }
@@ -866,6 +1156,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 "Capture disabled because no interfaces are selected",
+                Some(false),
             );
             control.wait_for_capture_change(revision, None);
             continue;
@@ -879,6 +1170,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                     "Capture waiting — no capture device matches '{}'",
                     selection.replace('\n', ", ")
                 ),
+                Some(false),
             );
             control.wait_for_capture_change(revision, Some(Duration::from_secs(3)));
             continue;
@@ -909,6 +1201,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                             format!(
                                 "Capture permission not granted — {error}. Turn capture off and on to try again."
                             ),
+                            Some(false),
                         );
                         control.wait_for_capture_change(revision, Some(Duration::from_secs(2)));
                         continue;
@@ -923,6 +1216,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             set_status(
                 &state,
                 format!("Capture permission unavailable — {detail}. {guidance}"),
+                Some(false),
             );
             control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
             continue;
@@ -937,6 +1231,11 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 guard.devices.join(", "),
                 guard.wait_mode
             );
+            guard.capture_active = Some(true);
+            guard.kernel_stats_available = false;
+            guard.kernel_received = 0;
+            guard.kernel_dropped = 0;
+            guard.kernel_interface_dropped = 0;
         }
 
         while control
@@ -973,7 +1272,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                         hit_fairness_bound |= outcome.hit_fairness_bound;
                     }
                     Err(error) => {
-                        set_status(&state, format!("Capture restarting — {error}"));
+                        set_status(&state, format!("Capture restarting — {error}"), None);
                         reopen = true;
                     }
                 }
@@ -1046,6 +1345,102 @@ fn decode_helper_devices(encoded: &str) -> Result<Vec<String>, String> {
     }
 }
 
+fn encode_helper_token(token: &[u8; CAPTURE_HELPER_TOKEN_BYTES]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(CAPTURE_HELPER_TOKEN_BYTES * 2);
+    for byte in token {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn decode_helper_token(encoded: &str) -> Result<[u8; CAPTURE_HELPER_TOKEN_BYTES], String> {
+    if encoded.len() != CAPTURE_HELPER_TOKEN_BYTES * 2
+        || !encoded
+            .as_bytes()
+            .iter()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("invalid privileged-helper token encoding".into());
+    }
+    let mut token = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    for (index, pair) in encoded.as_bytes().chunks(2).enumerate() {
+        let high = (pair[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper token encoding".to_string())?;
+        let low = (pair[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper token encoding".to_string())?;
+        token[index] = ((high << 4) | low) as u8;
+    }
+    Ok(token)
+}
+
+fn create_helper_token_file()
+-> Result<(tempfile::TempPath, [u8; CAPTURE_HELPER_TOKEN_BYTES]), String> {
+    let mut token = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    getrandom::fill(&mut token)
+        .map_err(|error| format!("could not generate the privileged-helper token: {error}"))?;
+    let encoded = encode_helper_token(&token);
+    let mut file = tempfile::NamedTempFile::new()
+        .map_err(|error| format!("could not create the privileged-helper token file: {error}"))?;
+    file.write_all(encoded.as_bytes())
+        .map_err(|error| format!("could not write the privileged-helper token file: {error}"))?;
+    file.flush()
+        .map_err(|error| format!("could not flush the privileged-helper token file: {error}"))?;
+    Ok((file.into_temp_path(), token))
+}
+
+fn read_helper_token_file(path: &str) -> Result<[u8; CAPTURE_HELPER_TOKEN_BYTES], String> {
+    let encoded = std::fs::read_to_string(path).map_err(|error| {
+        format!("privileged capture helper could not read the token file: {error}")
+    })?;
+    decode_helper_token(&encoded)
+}
+
+fn helper_token_matches(
+    actual: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+    expected: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+) -> bool {
+    let mut difference = 0u8;
+    for (actual_byte, expected_byte) in actual.iter().copied().zip(expected.iter().copied()) {
+        difference |= actual_byte ^ expected_byte;
+    }
+    difference == 0
+}
+
+fn verify_helper_token(
+    stream: &mut impl Read,
+    expected: &[u8; CAPTURE_HELPER_TOKEN_BYTES],
+) -> bool {
+    let mut actual = [0u8; CAPTURE_HELPER_TOKEN_BYTES];
+    if stream.read_exact(&mut actual).is_err() {
+        return false;
+    }
+    helper_token_matches(&actual, expected)
+}
+
+fn restore_accepted_capture_helper_blocking(stream: &TcpStream) -> std::io::Result<()> {
+    stream.set_nonblocking(false)
+}
+
+fn prepare_accepted_capture_helper(
+    stream: TcpStream,
+    restore_blocking: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+    install_read_timeout: impl FnOnce(&TcpStream) -> std::io::Result<()>,
+) -> std::io::Result<TcpStream> {
+    restore_blocking(&stream)?;
+    install_read_timeout(&stream)?;
+    Ok(stream)
+}
+
+fn prepare_accepted_capture_helper_for_handshake(stream: TcpStream) -> std::io::Result<TcpStream> {
+    prepare_accepted_capture_helper(stream, restore_accepted_capture_helper_blocking, |stream| {
+        stream.set_read_timeout(Some(CAPTURE_HELPER_TOKEN_TIMEOUT))
+    })
+}
+
 fn write_helper_frame(stream: &mut TcpStream, datalink: u32, packet: &[u8]) -> std::io::Result<()> {
     let len = packet.len() as u32;
     stream.write_all(&datalink.to_le_bytes())?;
@@ -1058,8 +1453,20 @@ fn write_helper_frame(stream: &mut TcpStream, datalink: u32, packet: &[u8]) -> s
 /// system's privilege-elevation mechanism. It intentionally does not open the
 /// user database or GUI; it only captures packets and forwards framed bytes to
 /// the unprivileged monitor over loopback.
-pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String> {
+pub fn run_capture_helper(
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> Result<(), String> {
     let devices = decode_helper_devices(encoded_devices)?;
+    let token = read_helper_token_file(token_file)?;
+    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)).map_err(|error| {
+        format!("privileged capture helper could not connect to the monitor: {error}")
+    })?;
+    stream
+        .write_all(&token)
+        .map_err(|error| format!("privileged capture helper could not send its token: {error}"))?;
+    stream.set_nodelay(true).ok();
     let library = PcapLibrary::load()?;
     let mut handles = Vec::new();
     let mut errors = Vec::new();
@@ -1076,10 +1483,6 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
             errors.join("; ")
         ));
     }
-    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)).map_err(|error| {
-        format!("privileged capture helper could not connect to the monitor: {error}")
-    })?;
-    stream.set_nodelay(true).ok();
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
@@ -1129,17 +1532,58 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "macos", test))]
+fn macos_helper_shell_command(
+    exe_text: &str,
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> String {
+    format!(
+        "{} --capture-helper {} {} {}",
+        shell_quote(exe_text),
+        port,
+        encoded_devices,
+        shell_quote(token_file)
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn powershell_quote(value: &str) -> String {
     value.replace('\'', "''")
 }
 
-fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Child>, String> {
+#[cfg(any(target_os = "windows", test))]
+fn powershell_process_argument_quote(value: &str) -> String {
+    format!("\"{}\"", powershell_quote(value))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_helper_script(
+    exe_text: &str,
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> String {
+    format!(
+        "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--capture-helper','{}','{}','{}'",
+        powershell_quote(exe_text),
+        port,
+        encoded_devices,
+        powershell_process_argument_quote(token_file)
+    )
+}
+
+fn spawn_privileged_helper(
+    port: u16,
+    encoded_devices: &str,
+    token_file: &str,
+) -> Result<Option<Child>, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("could not locate the running executable: {error}"))?;
     let exe_text = exe.to_string_lossy().to_string();
@@ -1151,6 +1595,7 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
             .arg("--capture-helper")
             .arg(port.to_string())
             .arg(encoded_devices)
+            .arg(token_file)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1165,12 +1610,7 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
 
     #[cfg(target_os = "windows")]
     {
-        let script = format!(
-            "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--capture-helper','{}','{}'",
-            powershell_quote(&exe_text),
-            port,
-            encoded_devices
-        );
+        let script = windows_helper_script(&exe_text, port, encoded_devices, token_file);
         let mut child = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .stdin(Stdio::null())
@@ -1190,12 +1630,8 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
 
     #[cfg(target_os = "macos")]
     {
-        let shell_command = format!(
-            "{} --capture-helper {} {}",
-            shell_quote(&exe_text),
-            port,
-            encoded_devices
-        );
+        let shell_command =
+            macos_helper_shell_command(&exe_text, port, encoded_devices, token_file);
         let escaped = shell_command.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!(
             "do shell script \"{}\" with administrator privileges",
@@ -1259,16 +1695,45 @@ fn run_privileged_capture(
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
     let encoded = encode_helper_devices(devices);
-    let mut child = spawn_privileged_helper(port, &encoded)?;
+    let (token_path, expected_token) = create_helper_token_file()?;
+    let token_file = token_path.to_string_lossy().to_string();
+    let mut token_path = Some(token_path);
+    let mut child = spawn_privileged_helper(port, &encoded, &token_file)?;
     set_status(
         &state,
         "Waiting for the operating-system capture-permission prompt…",
+        None,
     );
 
     let started = Instant::now();
     let stream = loop {
         match listener.accept() {
-            Ok((stream, _)) => break stream,
+            Ok((stream, _)) => {
+                let Ok(mut stream) = prepare_accepted_capture_helper_for_handshake(stream) else {
+                    continue;
+                };
+                if verify_helper_token(&mut stream, &expected_token) {
+                    if let Some(path) = token_path.take()
+                        && let Err(error) = path.close()
+                    {
+                        if let Some(child_process) = child.as_mut() {
+                            let _ = child_process.kill();
+                        }
+                        return Err(format!(
+                            "could not delete the privileged-helper token file at {token_file}: {error}"
+                        ));
+                    }
+                    if let Err(error) = stream.set_read_timeout(None) {
+                        if let Some(child_process) = child.as_mut() {
+                            let _ = child_process.kill();
+                        }
+                        return Err(format!(
+                            "could not clear the privileged-helper read timeout: {error}"
+                        ));
+                    }
+                    break stream;
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if let Some(child_process) = child.as_mut()
                     && let Some(status) = child_process.try_wait().ok().flatten()
@@ -1311,6 +1776,7 @@ fn run_privileged_capture(
             "Capture active through the operating-system privileged helper on {}",
             devices.join(", ")
         ),
+        Some(true),
     );
 
     while control.capture_enabled.load(Ordering::Relaxed)
@@ -2332,6 +2798,157 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn macos_capture_configuration_requests_two_mib_buffer_before_activation() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        assert_eq!(configuration.snapshot_length, CAPTURE_SNAPSHOT_LENGTH);
+        assert_eq!(configuration.promiscuous, CAPTURE_PROMISCUOUS);
+        assert_eq!(configuration.timeout_ms, CAPTURE_TIMEOUT_MS);
+        assert_eq!(
+            configuration.buffer_size_bytes,
+            Some(MACOS_CAPTURE_BUFFER_BYTES)
+        );
+        assert_eq!(configuration.buffer_size_bytes, Some(2 * 1024 * 1024));
+        assert!(configuration.uses_configured_activation());
+        assert_eq!(
+            capture_activation_steps(configuration),
+            vec![
+                CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+                CaptureActivationStep::Activate,
+            ]
+        );
+    }
+
+    #[test]
+    fn non_macos_capture_configurations_keep_the_legacy_open_live_shape() {
+        for platform in [
+            CaptureHostPlatform::Linux,
+            CaptureHostPlatform::Windows,
+            CaptureHostPlatform::Other,
+        ] {
+            let configuration = capture_open_configuration(platform);
+            assert!(configuration.buffer_size_bytes.is_none());
+            assert!(!configuration.uses_configured_activation());
+            assert_eq!(
+                capture_activation_steps(configuration),
+                vec![
+                    CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                    CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                    CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                    CaptureActivationStep::Activate,
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn configured_activation_applies_steps_in_order_and_returns_the_handle_on_success() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        let steps = capture_activation_steps(configuration);
+        let calls = RefCell::new(Vec::new());
+        let closed = RefCell::new(false);
+        let handle = configure_capture_before_activation(
+            7usize,
+            &steps,
+            |handle, step| {
+                assert_eq!(*handle, 7);
+                calls.borrow_mut().push(step);
+                Ok(())
+            },
+            |handle| {
+                assert_eq!(*handle, 7);
+                closed.replace(true);
+            },
+        )
+        .expect("injected activation succeeds");
+        assert_eq!(handle, 7);
+        assert_eq!(*calls.borrow(), steps);
+        assert!(!*closed.borrow());
+    }
+
+    #[test]
+    fn configured_activation_stops_at_the_first_failure_and_closes_the_inactive_handle() {
+        let configuration = capture_open_configuration(CaptureHostPlatform::Macos);
+        let steps = capture_activation_steps(configuration);
+        let calls = RefCell::new(Vec::new());
+        let closed = RefCell::new(false);
+        let error = configure_capture_before_activation(
+            9usize,
+            &steps,
+            |handle, step| {
+                assert_eq!(*handle, 9);
+                calls.borrow_mut().push(step);
+                if matches!(step, CaptureActivationStep::SetBufferSizeBytes(_)) {
+                    Err("injected buffer failure".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+            |handle| {
+                assert_eq!(*handle, 9);
+                closed.replace(true);
+            },
+        )
+        .expect_err("injected activation failure");
+        assert_eq!(error, "injected buffer failure");
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                CaptureActivationStep::SetSnapshotLength(CAPTURE_SNAPSHOT_LENGTH),
+                CaptureActivationStep::SetPromiscuous(CAPTURE_PROMISCUOUS),
+                CaptureActivationStep::SetTimeoutMs(CAPTURE_TIMEOUT_MS),
+                CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            ]
+        );
+        assert!(*closed.borrow());
+    }
+
+    #[test]
+    fn missing_configured_capture_symbols_are_reported_in_required_order() {
+        assert!(missing_configured_capture_symbols(|_| true).is_empty());
+        assert_eq!(
+            missing_configured_capture_symbols(|name| {
+                !matches!(
+                    name,
+                    "pcap_create" | "pcap_set_buffer_size" | "pcap_activate"
+                )
+            }),
+            vec!["pcap_create", "pcap_set_buffer_size", "pcap_activate"]
+        );
+    }
+
+    #[test]
+    fn activation_failure_classification_preserves_positive_activate_warnings() {
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            1
+        ));
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            0
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::Activate,
+            -1
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            1
+        ));
+        assert!(capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            -1
+        ));
+        assert!(!capture_activation_step_failed(
+            CaptureActivationStep::SetBufferSizeBytes(MACOS_CAPTURE_BUFFER_BYTES),
+            0
+        ));
+    }
 
     #[test]
     fn drain_available_stops_at_fairness_bound_without_dropping_input() {
@@ -2481,6 +3098,239 @@ mod tests {
                 .all(|byte| byte.is_ascii_hexdigit())
         );
         assert_eq!(decode_helper_devices(&encoded).expect("decodes"), devices);
+    }
+
+    #[test]
+    fn helper_token_file_contains_64_hex_chars_and_decodes_to_the_random_token() {
+        let (path, token) = create_helper_token_file().expect("token file");
+        let file_path = path.to_path_buf();
+        let text = std::fs::read_to_string(&file_path).expect("token file text");
+        assert_eq!(text.len(), CAPTURE_HELPER_TOKEN_BYTES * 2);
+        assert!(text.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(decode_helper_token(&text).expect("token decodes"), token);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file_path)
+                .expect("token file metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn helper_token_decoding_rejects_wrong_length_and_non_hex_text() {
+        assert!(decode_helper_token("abcd").is_err());
+        assert!(decode_helper_token(&"zz".repeat(CAPTURE_HELPER_TOKEN_BYTES)).is_err());
+    }
+
+    #[test]
+    fn verify_helper_token_accepts_the_correct_token() {
+        let expected = [7u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut stream = std::io::Cursor::new(expected.to_vec());
+        assert!(verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_a_wrong_token() {
+        let expected = [7u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut actual = expected;
+        actual[CAPTURE_HELPER_TOKEN_BYTES - 1] ^= 1;
+        let mut stream = std::io::Cursor::new(actual.to_vec());
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_short_and_empty_streams() {
+        let expected = [9u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut short = std::io::Cursor::new(vec![9u8; CAPTURE_HELPER_TOKEN_BYTES - 1]);
+        assert!(!verify_helper_token(&mut short, &expected));
+        let mut empty = std::io::Cursor::new(Vec::<u8>::new());
+        assert!(!verify_helper_token(&mut empty, &expected));
+    }
+
+    struct PartialThenTimeout {
+        bytes: Vec<u8>,
+        offset: usize,
+    }
+
+    impl std::io::Read for PartialThenTimeout {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            if self.offset >= self.bytes.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "mock helper token timeout",
+                ));
+            }
+            if output.is_empty() {
+                return Ok(0);
+            }
+            output[0] = self.bytes[self.offset];
+            self.offset += 1;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_a_slow_stream_that_times_out() {
+        let expected = [11u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut stream = PartialThenTimeout {
+            bytes: expected[..8].to_vec(),
+            offset: 0,
+        };
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    fn loopback_tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let client = TcpStream::connect(endpoint).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        (client, accepted)
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_restores_blocking_before_timeout() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let calls = std::cell::RefCell::new(Vec::new());
+        prepare_accepted_capture_helper(
+            accepted,
+            |_| {
+                calls.borrow_mut().push("restore");
+                Ok(())
+            },
+            |_| {
+                calls.borrow_mut().push("timeout");
+                Ok(())
+            },
+        )
+        .expect("successful preparation keeps the accepted helper stream");
+        assert_eq!(calls.borrow().as_slice(), &["restore", "timeout"]);
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_is_fail_closed_on_restore_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let timeout_called = std::cell::Cell::new(false);
+        let error = prepare_accepted_capture_helper(
+            accepted,
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected restoration failure",
+                ))
+            },
+            |_| {
+                timeout_called.set(true);
+                Ok(())
+            },
+        )
+        .expect_err("restoration failure must reject the accepted helper stream before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(
+            !timeout_called.get(),
+            "the read timeout must not be installed when blocking-mode restoration fails"
+        );
+    }
+
+    #[test]
+    fn accepted_capture_helper_preparation_is_fail_closed_on_timeout_error() {
+        let (_client, accepted) = loopback_tcp_pair();
+        let error = prepare_accepted_capture_helper(
+            accepted,
+            |_| Ok(()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "injected timeout failure",
+                ))
+            },
+        )
+        .expect_err("timeout failure must reject the accepted helper stream before use");
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_socket_nonblocking(stream: &TcpStream) -> bool {
+        use std::os::fd::AsRawFd;
+
+        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags, -1, "fcntl(F_GETFL) failed for test socket");
+        flags & libc::O_NONBLOCK != 0
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restore_accepted_capture_helper_blocking_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(linux_socket_nonblocking(&accepted));
+        restore_accepted_capture_helper_blocking(&accepted).unwrap();
+        assert!(
+            !linux_socket_nonblocking(&accepted),
+            "accepted capture-helper streams must be returned to blocking mode"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn handshake_preparation_clears_socket_nonblocking_mode() {
+        let (_client, accepted) = loopback_tcp_pair();
+        accepted.set_nonblocking(true).unwrap();
+        assert!(linux_socket_nonblocking(&accepted));
+        let accepted = prepare_accepted_capture_helper_for_handshake(accepted)
+            .expect("production handshake preparation accepts a restorable socket");
+        assert!(
+            !linux_socket_nonblocking(&accepted),
+            "production handshake preparation must return the accepted stream to blocking mode"
+        );
+    }
+
+    #[test]
+    fn verify_helper_token_rejects_the_old_frame_header_first_protocol() {
+        let expected = [0xa5u8; CAPTURE_HELPER_TOKEN_BYTES];
+        let mut old_protocol = Vec::new();
+        old_protocol.extend_from_slice(&1u32.to_le_bytes());
+        old_protocol.extend_from_slice(&24u32.to_le_bytes());
+        old_protocol.extend_from_slice(&[0u8; 24]);
+        assert_eq!(old_protocol.len(), CAPTURE_HELPER_TOKEN_BYTES);
+        let mut stream = std::io::Cursor::new(old_protocol);
+        assert!(!verify_helper_token(&mut stream, &expected));
+    }
+
+    #[test]
+    fn capture_helper_protocol_version_was_bumped_for_the_token_handshake() {
+        assert_eq!(CAPTURE_HELPER_PROTOCOL_VERSION, 2);
+    }
+
+    #[test]
+    fn macos_helper_command_quotes_a_token_path_with_space_and_apostrophe() {
+        let command = macos_helper_shell_command(
+            "/Applications/Space Net Monitor.app/Contents/MacOS/spacenetmon",
+            4242,
+            "deadbeef",
+            "/tmp/capture helper/it's token",
+        );
+        assert_eq!(
+            command,
+            "'/Applications/Space Net Monitor.app/Contents/MacOS/spacenetmon' --capture-helper 4242 deadbeef '/tmp/capture helper/it'\\''s token'"
+        );
+    }
+
+    #[test]
+    fn windows_helper_script_quotes_a_token_path_with_space_and_apostrophe() {
+        let script = windows_helper_script(
+            "C:\\Program Files\\SpaceNetMon\\spacenetmon.exe",
+            4242,
+            "deadbeef",
+            "C:\\Users\\me\\AppData\\Local\\Temp\\capture helper\\it's token",
+        );
+        assert_eq!(
+            script,
+            "Start-Process -Verb RunAs -FilePath 'C:\\Program Files\\SpaceNetMon\\spacenetmon.exe' -ArgumentList '--capture-helper','4242','deadbeef','\"C:\\Users\\me\\AppData\\Local\\Temp\\capture helper\\it''s token\"'"
+        );
     }
 
     #[test]

@@ -1,0 +1,45 @@
+id	term	visible_card_occurrences	cards_with_matches	card_ids
+dns	DNS	69	26	PB-D04,PB-D05,PB-D08,PB-R23,PB-R24,PB-D09,PB-D10,PB-D11,PB-D12,PB-D13,PB-D14,PB-D15,PB-D16,PB-D17,PB-D18,PB-D19,PB-D20,PB-D21,PB-D22,PB-D23,PB-D24,PB-D25,PB-D26,PB-D27,PB-D28,PB-D29
+resolver	resolver	33	11	PB-D04,PB-D05,PB-D08,PB-R23,PB-D09,PB-D10,PB-D12,PB-D14,PB-D15,PB-D25,PB-D26
+filtering-resolver	filtering resolver	4	3	PB-D09,PB-D14,PB-D15
+dns-upstream	DNS upstream	4	2	PB-D14,PB-D15
+encrypted-dns	encrypted DNS	20	7	PB-D05,PB-R24,PB-D10,PB-D11,PB-D12,PB-D13,PB-D15
+plaintext-dns	plaintext DNS	1	1	PB-D15
+tls	TLS	38	11	PB-L01,PB-L02,PB-L04,PB-L05,PB-L06,PB-L07,PB-L08,PB-L09,PB-L10,PB-L12,PB-L13
+tls-inspection	TLS inspection	14	10	PB-L01,PB-L02,PB-L04,PB-L05,PB-L06,PB-L07,PB-L09,PB-L10,PB-L12,PB-L13
+tls-proxy	TLS proxy	2	1	PB-L05
+certificate-authority	certificate authority	9	3	PB-L06,PB-L07,PB-L08
+tcp	TCP	10	9	PB-R36,PB-N15,PB-N16,PB-N17,PB-N18,PB-N19,PB-N20,PB-N21,PB-N22
+udp	UDP	2	1	PB-R36
+port	port	89	30	PB-R04,PB-R05,PB-R13,PB-R16,PB-T06,PB-T09,PB-T10,PB-T11,PB-N02,PB-R22,PB-R33,PB-R34,PB-R35,PB-R36,PB-R39,PB-R44,PB-R45,PB-T14,PB-T19,PB-T26,PB-T30,PB-N15,PB-N16,PB-N17,PB-N18,PB-N19,PB-N20,PB-N21,PB-N22,PB-L10
+listener	listener	5	2	PB-T11,PB-T23
+interface	interface	16	9	PB-R05,PB-T11,PB-R50,PB-T23,PB-N08,PB-N09,PB-N16,PB-N17,PB-N25
+inbound	inbound	17	8	PB-R05,PB-T10,PB-T11,PB-R30,PB-R35,PB-R36,PB-R39,PB-R45
+outbound	outbound	4	2	PB-R37,PB-R45
+forwarding	forwarding	21	8	PB-R15,PB-R25,PB-R26,PB-R27,PB-R44,PB-R45,PB-R47,PB-N08
+forwarded-device	forwarded device	20	12	PB-R15,PB-N03,PB-R25,PB-R26,PB-R27,PB-R44,PB-R45,PB-R46,PB-R47,PB-R48,PB-R50,PB-N09
+default-policy	default policy	4	4	PB-R01,PB-R06,PB-R29,PB-R33
+firewall	firewall	42	28	PB-R04,PB-R07,PB-R08,PB-T10,PB-T11,PB-R17,PB-R18,PB-R19,PB-R20,PB-R21,PB-R26,PB-R27,PB-R28,PB-R42,PB-T13,PB-T14,PB-T15,PB-T16,PB-T17,PB-T18,PB-T19,PB-T20,PB-T21,PB-T22,PB-T23,PB-T24,PB-T25,PB-T26
+background-service	background service	19	11	PB-R08,PB-R17,PB-R20,PB-R21,PB-R23,PB-T31,PB-D09,PB-D13,PB-D14,PB-L05,PB-L07
+threat-list	threat list	6	4	PB-D01,PB-D04,PB-D06,PB-T13
+threat-indicator	threat indicator	13	4	PB-R21,PB-R22,PB-T31,PB-T32
+hit-count	hit count	6	4	PB-R28,PB-R29,PB-T31,PB-T32
+beaconing	beaconing	1	1	PB-T21
+cleartext	cleartext	10	6	PB-T09,PB-T22,PB-D11,PB-D12,PB-D15,PB-N16
+baseline	baseline	7	5	PB-T16,PB-T17,PB-T18,PB-T19,PB-T26
+network-owner	network owner	3	1	PB-T17
+asn	ASN	0	0	
+cdn	CDN	1	1	PB-T18
+scorecard	Scorecard	43	19	PB-T03,PB-T12,PB-T13,PB-T14,PB-T15,PB-T16,PB-T17,PB-T18,PB-T19,PB-T20,PB-T21,PB-T22,PB-T23,PB-T24,PB-T25,PB-T26,PB-T27,PB-T28,PB-T32
+local-catalog	local catalog	1	1	PB-T15
+process-identity	process identity	3	1	PB-T30
+executable-pin	executable pin	1	1	PB-R31
+script-pin	script pin	2	1	PB-R32
+sha-256	SHA-256	1	1	PB-R31
+ip-address	IP address	15	6	PB-T01,PB-T10,PB-N01,PB-N04,PB-R22,PB-N25
+mac-address	MAC address	16	6	PB-N05,PB-R48,PB-R49,PB-N06,PB-N10,PB-N14
+hostname	hostname	5	3	PB-N10,PB-N11,PB-N14
+gateway	gateway	21	4	PB-N06,PB-N07,PB-N08,PB-N09
+active-discovery	active discovery	8	8	PB-N15,PB-N16,PB-N17,PB-N18,PB-N19,PB-N20,PB-N21,PB-N22
+mdns	mDNS	2	2	PB-N10,PB-N23
+domain	domain	57	19	PB-T02,PB-D01,PB-D03,PB-D04,PB-D06,PB-D07,PB-L02,PB-L03,PB-D19,PB-D23,PB-D24,PB-D25,PB-D26,PB-D27,PB-D28,PB-D29,PB-D30,PB-L10,PB-L11

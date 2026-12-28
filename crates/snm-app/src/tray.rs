@@ -1193,6 +1193,14 @@ mod platform {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+pub fn new_tray(
+    command_tx: Sender<TrayCommand>,
+    _preference: TrayBackendPreference,
+) -> Result<AppTray, Box<dyn Error>> {
+    Ok(AppTray::new(command_tx))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1416,12 +1424,4 @@ mod tests {
         assert_ne!(paused, error);
         assert!(off.iter().any(|value| *value != 0));
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn new_tray(
-    command_tx: Sender<TrayCommand>,
-    _preference: TrayBackendPreference,
-) -> Result<AppTray, Box<dyn Error>> {
-    Ok(AppTray::new(command_tx))
 }

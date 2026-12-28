@@ -13,7 +13,19 @@ export struct ScoreRow {
     suggestion: string,
     icon: image,
     decided: int,
+    review_text: string,
+    findings_text: string,
+    findings_severity_text: string,
+    findings_severity_rank: int,
+    is_new: bool,
     selected: bool,
+}
+
+export struct ScoreMarkRow {
+    scope: string,
+    key: string,
+    decision: string,
+    expires: string,
 }
 
 component ScorePanel inherits Rectangle {
@@ -73,6 +85,64 @@ component ScoreChip inherits Rectangle {
     }
 }
 
+component ScoreTextButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 66px;
+    height: 24px;
+    border-radius: 6px;
+    background: touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
+    border-width: 1px;
+    border-color: ItSpaceTheme.control-border;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        width: parent.width;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: ItSpaceTheme.foreground;
+        font-size: 11px;
+        font-weight: 700;
+    }
+}
+
+component ScoreFindingsBadge inherits Rectangle {
+    in property <string> count_text;
+    in property <string> severity_text;
+    in property <int> severity_rank;
+    width: 112px;
+    height: 17px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.severity_rank == 2 ? ItSpaceTheme.danger.transparentize(0.36) : root.severity_rank == 1 ? ItSpaceTheme.warning.transparentize(0.4) : ItSpaceTheme.info.transparentize(0.42);
+    background: root.severity_rank == 2 ? ItSpaceTheme.danger-background : root.severity_rank == 1 ? ItSpaceTheme.warning.transparentize(0.84) : ItSpaceTheme.info.transparentize(0.86);
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        Text {
+            text: root.count_text;
+            color: ItSpaceTheme.foreground;
+            font-size: 9px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.severity_text;
+            color: root.severity_rank == 2 ? ItSpaceTheme.danger : root.severity_rank == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.info;
+            font-size: 9px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 component ScoreBandBadge inherits Rectangle {
     in property <int> band;
     width: 96px;
@@ -105,6 +175,8 @@ component ScoreBandBadge inherits Rectangle {
 
 export component ScorecardTab inherits Rectangle {
     in property <[ScoreRow]> rows: [];
+    in property <[ScoreMarkRow]> marks: [];
+    in-out property <bool> marks_open: false;
     in property <string> high_count: "0";
     in property <string> review_count: "0";
     in property <string> low_count: "0";
@@ -116,6 +188,10 @@ export component ScorecardTab inherits Rectangle {
     in-out property <int> band_filter: 0;
     in-out property <int> mode_index: 1;
     in-out property <bool> needs_review_only: false;
+    in-out property <bool> new_this_week_only: false;
+    in property <string> newest_sort_label: "";
+    in property <string> new_this_week_label: "";
+    in property <string> new_tag_label: "";
     in-out property <length> col_score: 68px;
     in-out property <length> col_band: 98px;
     in-out property <length> col_app: 165px;
@@ -124,12 +200,16 @@ export component ScorecardTab inherits Rectangle {
     in-out property <length> col_unusual: 62px;
     in-out property <length> col_suggestion: 120px;
     callback refresh_requested();
+    callback export_requested();
     callback sort_selected(int);
     callback band_selected(int);
     callback mode_selected(int);
     callback review_toggled(bool);
+    callback new_this_week_toggled(bool);
     callback row_clicked(int);
     callback row_action(int, string);
+    callback marks_toggled();
+    callback mark_removed(int);
     callback column_layout_changed();
 
     VerticalLayout {
@@ -190,16 +270,25 @@ export component ScorecardTab inherits Rectangle {
                     height: 32px;
                     spacing: 7px;
                     AppButton { text: "Refresh"; prominent: true; clicked => { root.refresh_requested(); } }
+                    AppButton { text: "Export CSV"; clicked => { root.export_requested(); } }
                     Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
                     ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_index = 0; root.sort_selected(0); } }
                     ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_index = 1; root.sort_selected(1); } }
                     ScoreChip { text: "Last seen"; symbol: "◷"; selected: root.sort_index == 2; clicked => { root.sort_index = 2; root.sort_selected(2); } }
+                    ScoreChip { text: root.newest_sort_label; symbol: ""; selected: root.sort_index == 3; clicked => { root.sort_index = 3; root.sort_selected(3); } }
                     Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
                     AppComboBox {
                         width: 132px;
                         model: ["Applications", "Destinations"];
                         current-index <=> root.mode_index;
                         selected(_) => { root.mode_selected(self.current-index); }
+                    }
+                    AppButton {
+                        text: root.marks_open ? "Hide marks" : "Marks";
+                        clicked => {
+                            root.marks_open = !root.marks_open;
+                            root.marks_toggled();
+                        }
                     }
                     ScoreChip {
                         text: "Needs review only";
@@ -229,6 +318,15 @@ export component ScorecardTab inherits Rectangle {
                     ScoreChip { text: "High"; symbol: "▲"; selected: root.band_filter == 2; clicked => { root.band_filter = 2; root.band_selected(2); } }
                     ScoreChip { text: "Review"; symbol: "◆"; selected: root.band_filter == 1; clicked => { root.band_filter = 1; root.band_selected(1); } }
                     ScoreChip { text: "Low"; symbol: "●"; selected: root.band_filter == 3; clicked => { root.band_filter = 3; root.band_selected(3); } }
+                    ScoreChip {
+                        text: root.new_this_week_label;
+                        symbol: "";
+                        selected: root.new_this_week_only;
+                        clicked => {
+                            root.new_this_week_only = !root.new_this_week_only;
+                            root.new_this_week_toggled(root.new_this_week_only);
+                        }
+                    }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
                         text: "Score is advice only. Missing inputs are shown as not checked in details.";
@@ -236,6 +334,58 @@ export component ScorecardTab inherits Rectangle {
                         font-size: 10.5px;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+                }
+            }
+        }
+
+        if root.marks_open: ScorePanel {
+            height: 170px;
+            clip: true;
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+                Rectangle {
+                    height: 28px;
+                    background: ItSpaceTheme.surface;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        ScoreHeaderText { text: "Scope"; width: 92px; }
+                        ScoreHeaderText { text: "Name"; horizontal-stretch: 1; }
+                        ScoreHeaderText { text: "Decision"; width: 92px; }
+                        ScoreHeaderText { text: "Expires"; width: 132px; }
+                        ScoreHeaderText { text: ""; width: 70px; }
+                    }
+                }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                if root.marks.length == 0: Text {
+                    height: 58px;
+                    text: "No app or destination marks. Use Looks fine in a scorecard detail panel to add one.";
+                    color: ItSpaceTheme.foreground.transparentize(0.4);
+                    font-size: 11.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for mark[i] in root.marks: Rectangle {
+                        height: 31px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            ScoreRowText { text: mark.scope; width: 92px; }
+                            ScoreRowText { text: mark.key; horizontal-stretch: 1; }
+                            ScoreRowText { text: mark.decision; width: 92px; }
+                            ScoreRowText { text: mark.expires; width: 132px; }
+                            ScoreTextButton {
+                                label: "Remove";
+                                clicked => { root.mark_removed(i); }
+                            }
+                        }
                     }
                 }
             }
@@ -261,6 +411,7 @@ export component ScorecardTab inherits Rectangle {
                         ScoreHeaderText { text: "Main reason"; width: root.col_reason; }
                         ScoreHeaderText { text: "Unusual"; width: root.col_unusual; }
                         ScoreHeaderText { text: "Suggestion"; horizontal-stretch: 1; }
+                        ScoreHeaderText { text: ""; width: 118px; }
                     }
                     ColumnResizer { x: 10px + root.col_score - 4px; target_width <=> root.col_score; floor_width: 52px; resized => { root.column_layout_changed(); } }
                     ColumnResizer { x: 10px + root.col_score + 6px + root.col_band - 4px; target_width <=> root.col_band; floor_width: 82px; resized => { root.column_layout_changed(); } }
@@ -357,12 +508,72 @@ export component ScorecardTab inherits Rectangle {
                                                 }
                                             }
                                             ScoreRowText { text: row.app; horizontal-stretch: 1; font-weight: 650; }
+                                            if row.is_new: Rectangle {
+                                                width: 34px;
+                                                background: transparent;
+                                                Rectangle {
+                                                    width: 30px;
+                                                    height: 15px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 7px;
+                                                    border-width: 1px;
+                                                    border-color: ItSpaceTheme.info.transparentize(0.35);
+                                                    background: ItSpaceTheme.info.transparentize(0.84);
+                                                    Text {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        text: root.new_tag_label;
+                                                        color: ItSpaceTheme.info;
+                                                        font-size: 9px;
+                                                        font-weight: 700;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                    ScoreRowText { text: row.destination; width: root.col_destination; }
+                                    Rectangle {
+                                        width: root.col_destination;
+                                        clip: true;
+                                        background: transparent;
+                                        if row.review_text == "": ScoreRowText {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            text: row.destination;
+                                        }
+                                        if row.review_text != "": VerticalLayout {
+                                            padding-top: 3px;
+                                            padding-bottom: 2px;
+                                            spacing: 0px;
+                                            ScoreRowText {
+                                                height: 17px;
+                                                text: row.destination;
+                                                font-size: 12px;
+                                            }
+                                            Text {
+                                                height: 14px;
+                                                text: row.review_text;
+                                                color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                font-size: 10px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
                                     ScoreRowText { text: row.reason; width: root.col_reason; color: ItSpaceTheme.foreground.transparentize(0.1); font-size: 12px; }
                                     ScoreRowText { text: row.unusual; width: root.col_unusual; horizontal-alignment: right; }
                                     ScoreRowText { text: row.suggestion; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 12px; }
+                                    Rectangle {
+                                        width: 118px;
+                                        background: transparent;
+                                        if row.findings_text != "": ScoreFindingsBadge {
+                                            y: (parent.height - self.height) / 2;
+                                            count_text: row.findings_text;
+                                            severity_text: row.findings_severity_text;
+                                            severity_rank: row.findings_severity_rank;
+                                        }
+                                    }
                                 }
                             }
                         }

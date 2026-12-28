@@ -13,6 +13,7 @@ Validate these areas on each platform:
 - DNS ownership, restoration, encrypted DNS, captive-portal behavior, adblock interactions, and the explicitly unenforced DNS-bypass platform boundary;
 - numeric threat-intelligence firewall enforcement and hit attribution;
 - TLS inspection boundaries: explicit CONNECT proxy availability where implemented, but transparent/forwarded-device/QUIC features stored-unenforced on Windows/macOS;
+- packet-capture helper authentication and real elevated capture startup, including successful token-handshake cleanup and rejection of frame-header-first local clients; see `docs/capture-helper.md` for the protocol and its same-user security boundary. The macOS checklist additionally validates live-packet startup latency and zero capture-buffer drops in M-12;
 - tray icon/menu/quick-panel behavior, update-lists behavior, and desktop notifications;
 - upgrade, downgrade, reboot, crash, and uninstall recovery.
 
@@ -38,7 +39,7 @@ Use disposable systems or VMs with snapshots. Do not run these destructive netwo
 3. An administrator account for service operations and a second non-authorized user account for the IPC negative test.
 4. A controlled LAN TCP endpoint. This can be another test machine running any TCP service. You need its IP address and port. It must be reachable before SpaceNetMon rules are installed.
 5. Internet access for encrypted-DNS and upstream list-update tests. If internet is unavailable, mark those rows `inconclusive/offline`, not failed or passed.
-6. Matching `spacenetmon` and `spacenetmond` binaries from the same commit/build. Place them side by side for development validation or set `SPACENETMON_DAEMON_BINARY` explicitly. The GUI searches beside the application (and nearby `../sbin`/`../libexec` package layouts); macOS additionally falls back to `/usr/local/libexec/spacenetmond`, while Windows does not search `%ProgramFiles%` when choosing the installer binary.
+6. Matching `spacenetmon` and `spacenetmond` binaries from the same commit/build. Place them side by side for development validation or set `SPACENETMON_DAEMON_BINARY` explicitly. The GUI searches beside the application (and nearby `../sbin`/`../libexec` package layouts); macOS additionally falls back to the installed `/Library/PrivilegedHelperTools/com.spacenetmon.daemon` helper, while Windows does not search `%ProgramFiles%` when choosing the installer binary.
 7. A packet/state-inspection shell:
    - Windows: elevated PowerShell;
    - macOS: an administrator shell using `sudo` only for service/pf/system-state commands.
@@ -129,7 +130,7 @@ for f in ./spacenetmon ./spacenetmond; do spctl -a -vv "$f" 2>&1 || true; done
 
 The commit hash must come from the source checkout used to build the artifacts (run `git rev-parse HEAD` there before copying them) or from the maintainer's signed build manifest. Do not run `git rev-parse` in an arbitrary artifact directory and record an unrelated repository by mistake.
 
-For macOS release validation, use properly signed/notarized artifacts. For unsigned development builds, record the Gatekeeper assessment; do not silently bypass platform security and then treat the result as release evidence.
+For macOS release validation, use the exact artifact produced by the release workflow. Current release artifacts are ad-hoc signed and are not notarized by Apple. Record the `codesign --verify --strict --verbose=2` result, Gatekeeper/`spctl` assessment, and the exact user approval step; do not silently bypass platform security and then treat the result as release evidence.
 
 ## 4. Shared deterministic fixtures
 
@@ -151,7 +152,7 @@ Import it through the existing daemon CLI rather than adding a helper script:
 
 ```sh
 # macOS; run as the installing/authorized user while the daemon is running
-/usr/local/libexec/spacenetmond import-adblock-list 900001 "SNM validation list" CC0-1.0 - /tmp/snm-validation-adblock.txt
+/Library/PrivilegedHelperTools/com.spacenetmon.daemon import-adblock-list 900001 "SNM validation list" CC0-1.0 - /tmp/snm-validation-adblock.txt
 ```
 
 The `snm-blocked.test` name is deliberately non-public. Its block decision must come from the local list, not from network DNS.
@@ -307,7 +308,7 @@ Create the evidence/work directory first from elevated PowerShell: `New-Item -It
 
 **Expected:** one UAC prompt; service installed and started; no DNS/firewall network configuration is changed merely by installation; authorized user status returns JSON; unauthorized non-admin user cannot issue daemon commands; policy state is ACL-hardened.
 
-**Static-review watch item:** the Windows GUI installer launches the daemon through `Start-Process -Verb RunAs -Wait` but does not independently prove the child exit status. Therefore a “service installation finished” GUI notice is not evidence. `sc.exe query` and IPC `status` are mandatory. If the GUI reports success while the service is absent, file a defect specifically about the false-positive installer result.
+**Static-review note:** the Windows GUI service runner captures the elevated child exit status and redirected service output before reporting a result. Because `Start-Process -Verb RunAs` cannot directly redirect a target process's output streams, the UAC-visible elevated process is a PowerShell wrapper that immediately invokes the exact daemon binary with `install` or `uninstall` and redirects its output; this is deliberate, not a bypass of UAC. That GUI notice is still not independent evidence: `sc.exe query` and IPC `status` remain mandatory. If the GUI reports success while the service is absent, file a defect specifically about the false-positive installer result.
 
 ### W-03 — Service stop/start and boot persistence
 
@@ -635,10 +636,15 @@ Use the newest validation build plus the nearest previous release/build supplied
    - Prefer a snapshot revert to the post-upgrade configured state, then repeat the same binary replacement in reverse with the older daemon/GUI. Record both directions; do not test downgrade by mixing an old GUI with a new daemon or vice versa.
    - Correct behavior is either successful documented migration/compatibility or an explicit incompatibility/fail-closed error. A crash loop, silent enforcement loss, stranded DNS, or undeletable firewall state is a defect. If the maintainer did not supply a meaningful previous build, mark downgrade `inconclusive/no-comparator` rather than skipping silently.
 3. Reboot with protection enabled: after reboot, service auto-starts, resolver/firewall state is restored coherently, and no duplicate WFP objects appear. Then disable protection and verify cleanup.
-4. Uninstall while protection is enabled. Run the uninstall command from elevated PowerShell; service control and `%ProgramFiles%` removal are privileged operations:
+4. Uninstall while protection is enabled. Use the desktop GUI path first: open **Settings → Adblock lists**, verify that **Uninstall service** is enabled only because the service installation is detected, read the confirmation, confirm it, and approve UAC. A missing or disabled control while `sc.exe query SpaceNetMonDaemon` succeeds is a defect; on a machine without the service the control may remain visible only in disabled form with explanatory text, and an enabled control is a defect. Record the GUI result notice and screenshot as `W-11-uninstall-gui.*`. The GUI runner invokes the same daemon uninstall implementation; do not replace independent state evidence with that notice. As a CLI comparison or recovery fallback, the equivalent elevated command is:
 
    ```powershell
-   & "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe" uninstall | Tee-Object W-11-uninstall.txt
+   & "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe" uninstall | Tee-Object W-11-uninstall-cli.txt
+   ```
+
+   Whether the GUI or CLI path was used, capture the independent post-uninstall state. Static-review watch item: the daemon uninstall implementation may be executing the same `%ProgramFiles%\SpaceNetMon\spacenetmond.exe` image it is expected to remove; a leftover binary or removal warning is therefore a defect requiring investigation, not evidence that cleanup can be ignored.
+
+   ```powershell
    sc.exe query SpaceNetMonDaemon
    Test-Path "$env:ProgramFiles\SpaceNetMon\spacenetmond.exe"
    netsh wfp show state file=C:\snm-validation\W-11-wfp-after-uninstall.xml
@@ -659,11 +665,14 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 ### M-01 — Baseline and artifact inventory
 
 1. Record artifact identity using section 3 into `M-01-system.txt`.
-2. Record initial service/DNS/pf state:
+   - Before the first launch, follow the README's exact unsigned-build approval path rather than disabling Gatekeeper. Record whether the Open Anyway or older right-click/Open path was required, plus the `spctl -a -vv` result, in `M-01-gatekeeper.txt`.
+   - Inspect the installed bundle with `plutil -p "Space Net Monitor.app/Contents/Info.plist"` and save the output as `M-01-info-plist.txt`. Expected metadata: `LSApplicationCategoryType` is exactly `public.app-category.utilities`; `NSHumanReadableCopyright` is exactly `Copyright (c) 2026 It-Space`, copied unchanged from the repository LICENSE copyright line; `CFBundleShortVersionString` and `CFBundleVersion` are present, semantic, and equal. The Windows NSIS fallback `VERSION` and `crates/snm-app/Cargo.toml` are source-side consistency inputs checked by the release workflow and MAC10 gate rather than something to inspect inside the DMG.
+2. Hide the main window to the tray while the application remains running, then record whether the Dock icon remains in `M-01-dock.txt`. Static source/bundle review expects that it does remain: the bundle has no `LSUIElement` key, neither first-party code nor the locked Slint/winit initialization path sets an accessory/prohibited activation policy, and bundled winit applications otherwise leave activation policy to the bundle metadata, so this remains a regular running macOS application rather than an accessory agent. This is not runtime evidence by itself; write down the actual observed result. Owner decision 2026-12-28: the Dock icon staying visible while the window is hidden to the tray IS the intended 2.0.0 behavior; no LSUIElement and no activation-policy switching will be added. Two more required checks in `M-01-dock.txt`: with the window hidden to the tray, click the Dock icon and record whether the window comes back; and while the application is already running, launch it again (for example from Applications or Spotlight) and record whether the existing window comes to the front.
+3. Record initial service/DNS/pf state:
 
    ```sh
    launchctl print system/com.spacenetmon.daemon 2>&1 || true
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
    sudo pfctl -s info 2>&1 || true
    sudo pfctl -a spacenetmon -s rules 2>&1 || true
    networksetup -listallnetworkservices
@@ -675,8 +684,8 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
    Save all output as `M-01-before.txt`.
 
-3. Record whether pf was initially enabled and whether `/var/db/spacenetmon-pf-enabled-by-us` already exists. This determines correct restoration later.
-4. Verify controlled endpoint baseline with `nc` and save it.
+4. Record whether pf was initially enabled and whether `/var/db/spacenetmon-pf-enabled-by-us` already exists. This determines correct restoration later.
+5. Verify controlled endpoint baseline with `nc` and save it.
 
 **Expected:** no SpaceNetMon launch daemon/binary/anchor on a clean system; controlled endpoint reachable.
 
@@ -687,18 +696,20 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 3. Independently verify:
 
    ```sh
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 || true
+   ls -ld / /Library /Library/PrivilegedHelperTools
+   xattr -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon 2>&1 || true
    plutil -p /Library/LaunchDaemons/com.spacenetmon.daemon.plist
    sudo launchctl print system/com.spacenetmon.daemon
-   /usr/local/libexec/spacenetmond status
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
    ls -l /var/log/spacenetmond.out.log /var/log/spacenetmond.err.log 2>&1
    sudo tail -n 100 /var/log/spacenetmond.out.log /var/log/spacenetmond.err.log 2>&1
    ```
 
    Save as `M-02-install.txt`.
 
-4. Expected plist facts: label `com.spacenetmon.daemon`, `ProgramArguments` exactly `/usr/local/libexec/spacenetmond` plus argument `run`, `RunAtLoad=true`, `KeepAlive=true`, logs at `/var/log/spacenetmond.out.log` and `/var/log/spacenetmond.err.log`.
-5. GUI must report “Protection service: connected”.
+4. Expected plist facts: label `com.spacenetmon.daemon`, `ProgramArguments` exactly `/Library/PrivilegedHelperTools/com.spacenetmon.daemon` plus argument `run`, `RunAtLoad=true`, `KeepAlive=true`, logs at `/var/log/spacenetmond.out.log` and `/var/log/spacenetmond.err.log`. The helper and every ancestor (`/`, `/Library`, and `/Library/PrivilegedHelperTools`) must be root-owned with no group/other write bit; neither the helper nor an ancestor may be a symbolic link. The legacy `/usr/local/libexec/spacenetmond` copy should be absent after installation or upgrade migration; if deletion fails the installer must warn but may continue. `com.apple.quarantine` should be absent from the installed helper; `xattr -l` output is evidence for the WM02 quarantine check, and presence of the attribute must not by itself be treated as an install failure because removal is best-effort. If the path check cannot be satisfied, installation must refuse rather than install a root-executed binary in a user-writable location. If an already installed daemon later starts from an insecure path, it must keep protection running but log the warning and the GUI firewall diagnostic area must show exactly “The firewall service is installed in a folder that other users can change.”
+5. GUI must report “Protection service: connected”. The CLI daemon status JSON must include `install_path_insecure`; it must be `false` for the approved root-owned install path. A deliberately insecure-path negative installation/start probe, if performed in a disposable VM, must keep the daemon running, log the warning, report `true`, and produce the exact GUI diagnostic sentence.
 6. Verify policy-state hardening and save the output:
 
    ```sh
@@ -706,7 +717,7 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
    ```
 
    Expected: the directory is root-owned mode `700` and the policy database is root-owned mode `600`. Desktop users must not read it directly; access is mediated by the authenticated IPC service.
-7. Negative IPC test: from a second non-authorized non-admin user, run `/usr/local/libexec/spacenetmond status`; it must fail closed. Save exact output.
+7. Negative IPC test: from a second non-authorized non-admin user, run `/Library/PrivilegedHelperTools/com.spacenetmon.daemon status`; it must fail closed. Save exact output.
 
 **Expected:** one administrator prompt, launch daemon bootstrapped and running, no network/DNS/firewall change merely from installation; the original desktop user can use IPC; unrelated non-admin users cannot; policy state is root-only.
 
@@ -718,10 +729,10 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 
    ```sh
    sudo launchctl bootout system/com.spacenetmon.daemon 2>&1 || true
-   /usr/local/libexec/spacenetmond status 2>&1 || true
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status 2>&1 || true
    sudo launchctl bootstrap system /Library/LaunchDaemons/com.spacenetmon.daemon.plist
    sudo launchctl print system/com.spacenetmon.daemon
-   /usr/local/libexec/spacenetmond status
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
    ```
 
    Save as `M-03-service-cycle.txt`.
@@ -765,16 +776,28 @@ Use a local administrator account. Prefix commands with `sudo` only where needed
 6. Inbound/outbound **Reject** behavior: add a narrow outbound Reject rule and confirm `block return` appears in the anchor and the client receives a fast refusal rather than an indefinite silent drop. Repeat for a narrow inbound Reject rule if the peer test is available. Unlike Windows, macOS inbound Reject is architecturally supported by pf.
 7. User/interface/destination/port scoping may be runtime-tested if useful, but program scope is covered as unsupported in M-05.
 
+### macOS pf enforcement self-check
+
+MAC04 adds an implemented daemon self-check for the owned pf anchor link. This manual kit validates behavior on the real Mac; Linux unit tests are parser/policy evidence only and are not runtime validation.
+
+1. Start from the working M-04 firewall baseline with enforcement enabled. Wait at least 30 seconds with the Firewall page visible.
+2. Baseline oracle: with no other diagnostic warning or error present, the existing Firewall diagnostic/status area contains exactly `Firewall rules are active.` when pf is enabled, the marked `/etc/pf.conf` anchor-reference block is present, and the loaded anchor has rules.
+3. Controlled missing-link test, only on a disposable/controlled Mac: copy `/etc/pf.conf` to a backup first, then remove only the two marked SpaceNetMon anchor lines and their begin/end marker comments. Do not alter Apple's remaining pf configuration. Within the next 30-second daemon maintenance pass the daemon must reinstall the reference through the normal apply path. Confirm the marked block returned and the status settles back to `Firewall rules are active.`
+4. If automatic apply cannot restore the link, the diagnostic must use exactly `The firewall rules are not active. macOS removed the link to them, and the app is restoring it.` while retry budget remains. It may retry at most once per minute and three times per hour in any rolling hour. Once the rolling budget is exhausted it must use exactly `The firewall rules are not active. The app could not restore the link to them.` and must not continue hidden retries. Successful repairs still count toward the three-per-hour budget. The budget is daemon-lifetime state, so restarting the daemon starts a fresh rolling budget.
+5. Other state oracles when they can be reproduced safely: manually disabled pf must produce `The firewall rules are not active. The macOS packet filter is switched off.`; a linked but empty anchor must produce `The firewall rules are not active. The rule set loaded into macOS is empty.`; unreadable/failed probes must produce `The app could not check whether the firewall rules are active.` Never infer one of these states from another.
+6. Resource oracle: the check must occur only inside the daemon's existing 30-second slow maintenance pass. Record the PF15/WM02 `powermetrics` evidence with firewall enabled; there must be no additional thread or polling timer, and any extra cost should be limited to the two read-only `pfctl` probes plus one small `/etc/pf.conf` read per pass unless a repair is actually needed.
+7. Restore the original `/etc/pf.conf` from backup if the daemon cannot restore the owned block, then re-enable/apply firewall protection before continuing validation.
+
 ### M-05 — Unsupported macOS firewall choices and lifetime behavior
 
-For every negative test capture exact GUI error text and verify no partial rule application.
+For negative tests that can still be submitted, capture exact GUI error text and verify no partial rule application. For editor controls disabled on macOS, capture the exact inline reason and verify the unsupported value cannot be selected or entered.
 
 1. **Ask outbound mode:** selecting Ask/confirming the wizard must not activate Ask. Expected precise rejection explaining that Ask needs packet holding/event integration unsupported by the macOS pf backend (the current source text is of that form). Silence, activation, or a vague generic failure is a defect.
-2. **Prompt rule action:** precise rejection; no no-op rule.
-3. **Program path scope:** enter any real executable path in the rule editor with no script. Expected precise rejection: pf cannot match application executable/script identity; use user/interface/destination/port scope. The rule must not silently become unscoped.
+2. **Prompt rule action:** the **Prompt** item in the rule-action dropdown must be visibly disabled with the exact inline reason `Not available on macOS: the firewall cannot pause a connection to ask you.` Selecting it must not change the editor action or create a no-op rule.
+3. **Program path scope:** the executable path field and **Browse** control must be visibly disabled with the exact inline reason `Not available on macOS: rules cannot match a single program.` A connection-derived editor prefill must remain destination-scoped. If a program-scoped rule is imported or supplied outside the editor, the backend must still reject it precisely rather than silently degrading to an unscoped pf rule.
 4. **Script scope probe:** import/enable the macOS JSON probe from section 4.3. Expected same precise pf identity rejection. It must not degrade to plain executable or unscoped enforcement.
-5. **SHA-256 pin scope:** add a real program path with **Pin SHA-256** checked (the GUI computes the syntactically valid pin). A valid rule cannot carry a pin without a program, so the first precise rejection may be the broader executable/script-identity error rather than the hash-specific branch; either way the pin must not be silently stripped and the rule must not become a plain unscoped pf rule. Capture the exact text.
-6. **Until app exits:** use a real executable path such as `/bin/zsh` so the generic “application pin required” form validation cannot mask the platform result. Expected edit-time rejection because only Linux implements the required per-process tracking.
+5. **SHA-256 pin scope:** **Pin SHA-256** must be visibly disabled with the exact inline reason `Not available on macOS: rules cannot check the contents of a program file.` If a pinned program-scoped rule is imported or supplied outside the editor, the pin must not be silently stripped and the rule must not become a plain unscoped pf rule. Capture the exact rejection text.
+6. **Until app exits:** the **Until app exits** item in the lifetime dropdown must be visibly disabled with the exact inline reason `Not available on macOS: the firewall cannot tell when a program closes.` Selecting it must not change the editor lifetime. If that lifetime is imported or supplied outside the editor, expected edit-time/apply rejection remains because only Linux implements the required per-process tracking.
 7. **Once lifetime:** intended design is support through pf per-label counters. Test it explicitly:
    - Add a narrow Block rule with lifetime **Once**.
    - Generate exactly one matching connection attempt, wait at least three seconds, and confirm through the GUI/pf anchor that the rule expired or was removed; then generate a second connection.
@@ -783,6 +806,7 @@ For every negative test capture exact GUI error text and verify no partial rule 
    **Static-review watch item:** source review currently finds inconsistent macOS handling: the edit-time validator/UI text says Once is supported through pf label counters, while the lower-level `rule_lines` renderer still rejects `Once` together with Until-app-exits. Therefore either acceptance followed by apply failure or rejection with the stale renderer text is a defect against the intended behavior. Capture the exact result.
 8. **Until reboot lifetime:** same requirement as Windows W-05.9: either real boot invalidation must be demonstrated or the option must be rejected as unsupported. The Linux-only empty `current_boot_id()` implementation is a static-review defect candidate if the rule survives reboot. Record the post-reboot result, then remove any surviving probe rule before continuing.
 9. **Timed lifetime:** add a narrow Block rule with lifetime **5 minutes** and verify it blocks immediately. Continue other checklist work while it ages. At the deadline, host-independent daemon pruning should remove it within roughly fifteen seconds after five minutes: the rule disappears from status, the labeled pf rule is removed, and the controlled connection succeeds again. Save exact creation/expiry times plus `pfctl` labels/rules before and after. Daemon crash or reboot during this interval makes only this sub-step inconclusive. Complete the connectivity check before enabling the M-08 threat fixture; otherwise threat blocking can mask the timed-rule result.
+10. **Assistant blocking-card scope:** when a reproducible flagged finding such as PB-T01/PB-T06/PB-T09/PB-C04/PB-C05 is visible in the Assistant, expand it and capture the **If you block it** text. The line immediately after the approved card consequence must be exactly `On this computer, rules cannot target a single program, so blocking applies to the destination instead.` Choose its firewall adjustment. Expected: the rule editor opens without a program path; if the finding had a destination/IP fact, that destination (and any declared port/protocol context) is prefilled and the suggestion does not claim `Block application`; if no destination fact exists, the Firewall editor opens empty. It must never prefill a program rule or silently create an unscoped rule. If no flagged finding can be reproduced safely during the run, mark this sub-step inconclusive rather than treating Linux rendering tests as macOS runtime evidence.
 
 ### M-06 — Safe-apply, crash recovery, and `disable-all`
 
@@ -792,12 +816,12 @@ For every negative test capture exact GUI error text and verify no partial rule 
 4. macOS Reject policy test: select inbound **Reject**. Because this is restrictive it must use safe-apply. Confirm it. The anchor must contain `block return in all from any to self`. Restore **Allow all** afterward.
 5. Crash recovery:
    - Select inbound **Block (drop)** and do not confirm.
-   - Record the daemon PID, then before expiry kill the daemon process with `sudo pkill -x spacenetmond`. Because launchd `KeepAlive` is true, document whether launchd restarts it automatically and record the replacement PID. If `bootout` is used instead as a controlled-stop variant, bootstrap the service again after capturing the stopped state; without a restarted daemon this crash-recovery subtest cannot exercise restart-time rollback and is inconclusive.
+   - Record the daemon PID, then before expiry kill the daemon process with `sudo kill <daemon-pid>`. Because launchd `KeepAlive` is true, document whether launchd restarts it automatically and record the replacement PID. If `bootout` is used instead as a controlled-stop variant, bootstrap the service again after capturing the stopped state; without a restarted daemon this crash-recovery subtest cannot exercise restart-time rollback and is inconclusive.
    - Expected after the original deadline: pending state rolls back or expires coherently, pf does not keep the unconfirmed restrictive ruleset, and the rollback count/reason is visible. Capture `sudo pfctl -a spacenetmon -s rules` before and after.
 6. Online `disable-all`: start with the firewall enabled, plus adblock/encrypted DNS/TLS if already configured, and at least one firewall rule active. If earlier cleanup removed every rule, first add one narrow `<TARGET_HOST>`/`<TARGET_PORT>` validation rule so artifact removal is meaningful:
 
    ```sh
-   /usr/local/libexec/spacenetmond disable-all | tee M-06d-disable-all.json
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon disable-all | tee M-06d-disable-all.json
    sudo pfctl -s info | tee M-06d-pf-info-after.txt
    sudo pfctl -a spacenetmon -s rules 2>&1 | tee -a M-06d-pf-info-after.txt
    grep -n 'spacenetmon-anchor' /etc/pf.conf 2>&1 | tee -a M-06d-pf-info-after.txt || true
@@ -808,7 +832,7 @@ For every negative test capture exact GUI error text and verify no partial rule 
    ```
 
    Expected: protection persisted off, DNS restored, resolver/TLS state disabled, anchor rules/tables/states flushed, anchor file removed, owned `/etc/pf.conf` block removed, and pf enabled state restored using the reference-token/marker semantics. If pf was enabled before SpaceNetMon, it must remain enabled but without SpaceNetMon rules; if SpaceNetMon acquired the only reference, cleanup must release it. Run the same command a second time and save it as `M-06d-disable-all-repeat.json`; it must be idempotent and must not recreate objects.
-7. Offline `disable-all`: bootout the daemon, run `sudo /usr/local/libexec/spacenetmond disable-all` (offline DNS/pf/state recovery is privileged), then bootstrap again. Expected explicit offline warning but persistent protection-off state and no recurring artifacts. Optionally repeat the offline command unprivileged as a robustness probe: it must not falsely report successful privileged cleanup.
+7. Offline `disable-all`: bootout the daemon, run `sudo /Library/PrivilegedHelperTools/com.spacenetmon.daemon disable-all` (offline DNS/pf/state recovery is privileged), then bootstrap again. Expected explicit offline warning but persistent protection-off state and no recurring artifacts. Optionally repeat the offline command unprivileged as a robustness probe: it must not falsely report successful privileged cleanup.
 
 ### M-07 — DNS ownership, adblock, and encrypted DNS
 
@@ -830,7 +854,7 @@ For every negative test capture exact GUI error text and verify no partial rule 
 4. Filtering:
 
    ```sh
-   /usr/local/libexec/spacenetmond adblock-test snm-blocked.test | tee M-07b-adblock-test.json
+   /Library/PrivilegedHelperTools/com.spacenetmon.daemon adblock-test snm-blocked.test | tee M-07b-adblock-test.json
    dig @127.0.0.1 snm-blocked.test +time=3 +tries=1 | tee M-07b-dig.txt
    ```
 
@@ -958,28 +982,35 @@ For every negative test capture exact GUI error text and verify no partial rule 
 ### M-11 — Upgrade/downgrade, reboot, and uninstall recovery
 
 1. Upgrade/downgrade:
-   - Use the newest validation build plus the nearest previous macOS build supplied by the maintainer. Record signatures, notarization/Gatekeeper state (`spctl -a -vv`), hashes, service logs, state migration outcome, and recovery behavior for both.
+   - Use the newest validation build plus the nearest previous macOS build supplied by the maintainer. Record signature verification, Gatekeeper/notarization state (`spctl -a -vv`), hashes, service logs, state migration outcome, and recovery behavior for both.
    - Configure the older daemon with firewall, adblock/encrypted DNS, and one narrow validation rule. Capture IPC `status`, DNS state, pf anchor/rules/tables, versions, and hashes as `M-11-upgrade-before.*`.
-   - Replace the daemon in place and restart it:
+   - Replace the daemon in place and restart it. Record the running daemon PID from `sudo launchctl print system/com.spacenetmon.daemon` and substitute it for `<daemon-pid>` before bootout:
 
      ```sh
      sudo launchctl bootout system/com.spacenetmon.daemon 2>&1 || true
-     while pgrep -x spacenetmond >/dev/null 2>&1; do sleep 1; done
-     sudo cp ./spacenetmond-new /usr/local/libexec/spacenetmond
-     sudo chmod 755 /usr/local/libexec/spacenetmond
+     while sudo kill -0 <daemon-pid> >/dev/null 2>&1; do sleep 1; done
+     sudo cp ./spacenetmond-new /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo chown root:wheel /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo chmod 755 /Library/PrivilegedHelperTools/com.spacenetmon.daemon
+     sudo xattr -d com.apple.quarantine /Library/PrivilegedHelperTools/com.spacenetmon.daemon 2>/dev/null || true
      sudo launchctl bootstrap system /Library/LaunchDaemons/com.spacenetmon.daemon.plist
-     /usr/local/libexec/spacenetmond status
+     /Library/PrivilegedHelperTools/com.spacenetmon.daemon status
      ```
 
      Wait for the daemon process to exit before copying; `bootout` does not give the tester permission to ignore a still-running text image. Use the matching newer GUI after replacement. Expected: service starts; state is migrated or explicitly rejected; protection is correctly reapplied or visibly/recoverably failed; no silent inactive-but-“enabled” state; no duplicate pf anchors or `/etc/pf.conf` blocks. Capture as `M-11-upgrade-after.*`.
    - Prefer a snapshot revert and repeat in reverse for downgrade with the matching older GUI/daemon. Correct incompatibility behavior is explicit/fail-closed, never silent enforcement loss. If no meaningful previous build exists, mark downgrade `inconclusive/no-comparator`.
 2. Reboot with protection enabled. Expected: launchd starts the daemon, DNS/firewall state is coherently restored, no duplicate pf anchors or stale main-config blocks appear, and shutdown/disable cleanup remains possible.
-3. Uninstall while protection is enabled:
+3. Uninstall while protection is enabled. Use the desktop GUI path first: open **Settings → Adblock lists**, verify that **Uninstall service** is enabled only while the launchd service installation is detected, read the confirmation, confirm it, and approve the macOS administrator prompt. Record the GUI result notice and screenshot as `M-11-uninstall-gui.*`. A missing or disabled control while the plist is installed is a defect; when it is absent the control may remain visible only in disabled form with explanatory text, and an enabled control is a defect. The GUI invokes the same daemon uninstall implementation; independent launchd/plist/DNS/pf evidence remains mandatory. As a CLI comparison or recovery fallback, the equivalent privileged command begins:
 
    ```sh
-   sudo /usr/local/libexec/spacenetmond uninstall | tee M-11-uninstall.txt
-   sudo launchctl print system/com.spacenetmon.daemon 2>&1 | tee -a M-11-uninstall.txt || true
-   ls -l /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 | tee -a M-11-uninstall.txt || true
+   sudo /Library/PrivilegedHelperTools/com.spacenetmon.daemon uninstall | tee M-11-uninstall-cli.txt
+   ```
+
+   Whether the GUI or CLI path was used, capture the independent post-uninstall state:
+
+   ```sh
+   sudo launchctl print system/com.spacenetmon.daemon 2>&1 | tee M-11-uninstall.txt || true
+   ls -l /Library/PrivilegedHelperTools/com.spacenetmon.daemon /usr/local/libexec/spacenetmond /Library/LaunchDaemons/com.spacenetmon.daemon.plist 2>&1 | tee -a M-11-uninstall.txt || true
    sudo pfctl -s info | tee M-11-pf-after-uninstall.txt
    sudo pfctl -a spacenetmon -s rules 2>&1 | tee -a M-11-pf-after-uninstall.txt || true
    grep -n 'spacenetmon-anchor' /etc/pf.conf 2>&1 | tee -a M-11-pf-after-uninstall.txt || true
@@ -993,24 +1024,59 @@ For every negative test capture exact GUI error text and verify no partial rule 
    **Static-review watch item:** macOS uninstall also performs direct DNS/pf recovery before `launchctl bootout`. A slow maintenance tick could therefore reapply loopback DNS or pf state in the narrow window before the daemon stops. Residue after uninstall is a real uninstall race defect, not tester error.
 4. Reinstall once after uninstall and verify clean install/start. Then clean up or restore the snapshot.
 
+### M-12 — Packet-capture startup and drop accounting
+
+This section is a manual oracle, not runtime evidence. The owner-rescoped MAC11 change deliberately skips a before/after drop-rate comparison on a real Mac; do not use this checklist to claim that such a comparison was performed or that the 2 MiB buffer request has a measured benefit.
+
+1. **Live-packet startup oracle:**
+   - Select the active macOS network interface in **Settings → Network**. Start continuous controlled traffic before enabling capture, for example substitute the controlled endpoint and run:
+
+     ```sh
+     TARGET_HOST='<TARGET_HOST>'
+     TARGET_PORT=<TARGET_PORT>
+     while true; do
+       nc -vz -w 1 "$TARGET_HOST" "$TARGET_PORT" >/dev/null 2>&1
+       sleep 0.2
+     done
+     ```
+
+     Keep that loop running in its own terminal and record its exact command as `M-12a-traffic-command.txt`.
+   - Enable packet capture in Settings and approve the administrator prompt promptly. Record UTC timestamps for the toggle action, completion of the operating-system prompt, the first `Capture active` status, and the first nonzero packet count in `M-12a-live-capture-times.txt`. Capture a screenshot of the status/statistics line as `M-12a-live-capture.png`.
+   - Expected: live packets appear within 5 seconds of capture start. When the operating system waits for interactive approval, use prompt-completion time as the capture-start time for the 5-second product oracle and report the human prompt duration separately; do not hide either interval. If approval is already cached or immediate, the 5-second interval starts at the toggle action. The status must become `Capture active` and the first packet count must be nonzero; a GUI success notice without the nonzero packet evidence is not a pass.
+   - Stop the traffic loop after recording the result.
+2. **Sixty-second download drop oracle:**
+   - Turn capture off and back on so the libpcap counters belong to this capture activation. Before starting the download, confirm that the capture statistics line is visible and contains `0 dropped`; record it as `M-12b-before.png` or text copied exactly into `M-12b-before.txt`. If libpcap statistics are unavailable, mark this check `inconclusive`; Linux/unit-test evidence is not a substitute.
+   - Choose a large download expected to sustain traffic for at least 60 seconds on the test network and record its source in the evidence index. Do not use a destination that the tester cannot legally or safely use. Run:
+
+     ```sh
+     LARGE_DOWNLOAD_URL='<large-download-url chosen and recorded by the tester>'
+     curl -L --fail --max-time 75 -o /dev/null "$LARGE_DOWNLOAD_URL" 2>&1 | tee M-12b-download.txt
+     ```
+
+     The download must remain active for the full 60-second observation window. If it completes or stalls sooner, repeat with a more suitable source or mark the check `inconclusive`; do not treat a shorter download as a pass.
+   - Observe the capture statistics at the start, approximately halfway through, and immediately at the end of the 60 seconds. Save screenshots or exact copied text as `M-12b-start.*`, `M-12b-mid.*`, and `M-12b-end.*`.
+   - Expected MAC11 oracle: the `dropped` counter remains exactly `0` at every sample. Record `interface-dropped` whenever libpcap exposes it; a nonzero interface-drop value is capture-loss evidence requiring investigation, but it is not by itself proof that the userspace-requested buffer size was ineffective. Never infer either counter from throughput or from the absence of visible application problems.
+   - After the evidence is captured, disable capture or leave it enabled only if a later step needs it. Record the final state.
+3. **Boundary:** this check validates only the tested macOS capture activation, selected interface, traffic shape, and libpcap counter exposure. It does not validate Windows/Npcap, Linux, other macOS versions, virtual-network filtering behavior, or every application traffic pattern, and it is not a before/after measurement of the MAC11 buffer-size change.
+
 ## 7. Expected-results matrix
 
 This matrix is the high-level acceptance oracle. Detailed command evidence remains mandatory in the platform sections.
 
 | Area | Windows 11 expected result | macOS expected result |
 |---|---|---|
-| Service install | UAC install, `%ProgramFiles%\SpaceNetMon\spacenetmond.exe`, `SpaceNetMonDaemon` auto/running, no network change | administrator prompt, `/usr/local/libexec/spacenetmond`, launchd plist bootstrap/run-at-load, no network change |
-| Service uninstall | service stopped/deleted, binary removed, DNS/firewall artifacts recovered | daemon booted out, plist/binary removed, DNS/pf artifacts recovered |
+| Service install | UAC install, `%ProgramFiles%\SpaceNetMon\spacenetmond.exe`, `SpaceNetMonDaemon` auto/running, no network change | administrator prompt, root-owned non-writable `/Library/PrivilegedHelperTools/com.spacenetmon.daemon`, launchd plist bootstrap/run-at-load, no network change |
+| Service uninstall | Settings UI confirms and elevates the existing uninstall path; service stopped/deleted, binary removed, DNS/firewall artifacts recovered | Settings UI confirms and elevates the existing uninstall path; daemon booted out, plist/binary removed, DNS/pf artifacts recovered |
 | IPC authorization | installing user/admin/system authorized; unrelated non-admin denied fail-closed | installing user, root, and macOS `admin`-group members authorized; unrelated non-admin denied fail-closed |
 | Backend evidence | SpaceNetMon WFP provider/sublayer and exact filters in `netsh wfp show state` | `spacenetmon` pf anchor, owned anchor file, marked `/etc/pf.conf` block, deterministic labels |
 | Basic traffic rules | exact outbound/inbound block rules observably enforce and reverse | exact outbound/inbound block rules observably enforce and reverse |
-| Program scope | executable path scope enforceable through WFP ALE app identity; script scope rejected | all program/script/hash scope rejected explicitly |
-| Ask/Prompt | rejected; no packet-hold prompt fabricated | rejected; no packet-hold prompt fabricated |
+| Program scope | executable path scope enforceable through WFP ALE app identity; script scope rejected | editor controls disabled with exact inline reasons; imported/out-of-band program/script/hash scope still rejected explicitly |
+| Ask/Prompt | rejected; no packet-hold prompt fabricated | Prompt editor item disabled with exact inline reason; Ask/out-of-band prompt still rejected, no packet-hold prompt fabricated |
 | Inbound Reject | rejected explicitly | supported as `block return` with safe-apply |
 | Outbound Reject | implemented as connect-time WFP Block, honestly documented | implemented as `block return` |
 | Once lifetime | rejected unless full runtime hit expiry is implemented | intended pf-label-counter expiry; current source inconsistency makes this a mandatory watch item |
 | Timed lifetime | five-minute rule pruned promptly after deadline and connectivity restored | same |
-| Until app exits | rejected | rejected |
+| Until app exits | rejected | editor item disabled with exact inline reason; imported/out-of-band use rejected |
 | Until reboot | must expire after real reboot or be rejected if boot identity unavailable | same |
 | Safe-apply | restrictive change rolls back after ~30 s unless confirmed; crash recovery coherent | same |
 | `disable-all` | protection persisted off; DNS restored; WFP objects absent even while daemon runs; idempotent | protection persisted off; DNS restored; pf objects/anchor/main reference removed and pf enable ownership restored; idempotent |
