@@ -41,3 +41,7 @@ PF15 and WM02 stay `blocked-manual` until the owner returns the required platfor
 ## Merge instruction (2026-12-28)
 
 Owner: "When you are done merge the 2.0.0 to the main." Recorded as queue row MERGE01 (blocked-manual until all other work completes and the owner confirms). Merge commit, no rebase/squash, full verification before pushing main. The release freeze still applies after the merge; releasing is a separate explicit owner decision.
+
+## Post-merge cleanup instruction (2026-12-28)
+
+Owner: "After the merge is done cleanup the repo. so if something left there but not needed delete it." Recorded as queue row CLEANUP01 (blocked-manual until MERGE01 completes). Inventory-then-classify procedure: obvious cruft deleted with reasons logged; branch deletions and judgment categories confirmed with the owner first; audit-trail inputs/evidence never deleted.
