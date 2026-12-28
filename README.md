@@ -2,7 +2,7 @@
 
 Space Net Monitor is a local-first, cross-platform network visibility and opt-in local enforcement application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
 
-Current release: **1.0.2**.
+Current release: **2.0.0**. Release notes for every version are in `CHANGELOG.md` and on the GitHub Releases page.
 
 ## Download and installation
 
@@ -14,6 +14,8 @@ Download `NetMoninstall.exe` and run it. The NSIS installer installs the GUI and
 
 ### macOS
 
+Download `spacenetmon-2.0.0-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. When installed, the privileged firewall helper is `/Library/PrivilegedHelperTools/com.spacenetmon.daemon`; the install path and its ancestors must be root-owned and not writable by other users, and installation migrates a legacy `/usr/local/libexec/spacenetmond` copy, warning rather than silently failing if old-file deletion is impossible.
+
 ### Installing on macOS (unsigned build)
 
 The macOS download is not notarized by Apple, so macOS asks you to confirm it the first time you open it. Only download it from this project's Releases page.
@@ -23,11 +25,9 @@ The macOS download is not notarized by Apple, so macOS asks you to confirm it th
 3\. Open System Settings, then Privacy & Security. Scroll down and choose Open Anyway next to Space Net Monitor. Enter your password.
 4\. On macOS 14 and earlier you can instead right-click the app and choose Open.
 
-Download `spacenetmon-1.0.2-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. When installed, the privileged firewall helper is `/Library/PrivilegedHelperTools/com.spacenetmon.daemon`; the install path and its ancestors must be root-owned and not writable by other users, and installation migrates a legacy `/usr/local/libexec/spacenetmond` copy, warning rather than silently failing if old-file deletion is impossible.
-
 ### Linux
 
-Download `spacenetmon-1.0.2-linux-universal.zip`, extract it, and run:
+Download `spacenetmon-2.0.0-linux-universal.zip`, extract it, and run:
 
 ```sh
 cd spacenetmon-extracted-directory
@@ -39,15 +39,15 @@ The installer selects the matching x86_64 or aarch64 binary, copies the GUI to `
 
 ### FreeBSD
 
-Download `spacenetmon-1.0.2-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
+Download `spacenetmon-2.0.0-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
 
 ### Building a release
 
-The release workflow runs on a semantic version tag such as `v1.0.2` (`git tag v1.0.2 && git push origin v1.0.2`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
+The release workflow runs on a semantic version tag such as `v2.0.0` (`git tag v2.0.0 && git push origin v2.0.0`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
 
-The 2.0.0 development sources carry version 2.0.0 in the workspace package metadata and packaging inputs. Release preparation fails if any workspace crate version differs from the requested release version. The macOS bundle metadata must also keep both `CFBundleShortVersionString` and `CFBundleVersion` in step, and the Windows NSIS fallback `VERSION` must match them; the read-only MAC10 packaging gate separately compares the owner-named `Info.plist`, `crates/snm-app/Cargo.toml`, and NSIS sources so the 2.0.0 update is atomic across them. The bundle declares `LSApplicationCategoryType` as `public.app-category.utilities` and uses the repository `LICENSE` copyright line unchanged.
+The workspace package metadata and packaging inputs carry version 2.0.0. Release preparation fails if any workspace crate version differs from the requested release version. The macOS bundle metadata must also keep both `CFBundleShortVersionString` and `CFBundleVersion` in step, and the Windows NSIS fallback `VERSION` must match them; the read-only MAC10 packaging gate separately compares the owner-named `Info.plist`, `crates/snm-app/Cargo.toml`, and NSIS sources so the 2.0.0 update is atomic across them. The bundle declares `LSApplicationCategoryType` as `public.app-category.utilities` and uses the repository `LICENSE` copyright line unchanged.
 
-## Version 1.0 feature overview
+## Feature overview
 
 - Live TCP/UDP socket monitoring on Linux, with a cross-platform collector abstraction for macOS and Windows
 - Hierarchical connection grouping by application, domain, or country
