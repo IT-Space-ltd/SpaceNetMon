@@ -40,8 +40,8 @@ for needle in [
     "priority_mechanism_names_the_platform_contract",
 ]:
     require(control, needle, "control.rs")
-forbidden_call = "pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND"
-forbid(control, forbidden_call, "control.rs")
+if control.count("libc::qos_class_t::QOS_CLASS_BACKGROUND") != 1:
+    failures.append("control.rs must contain exactly one QOS_CLASS_BACKGROUND mapping for the reverse-DNS writer class")
 collector = read("crates/snm-app/src/collector.rs")
 firewall = read("crates/snm-app/src/firewall_ui.rs")
 require(collector, "crate::background_worker_priority()", "collector worker")
@@ -59,7 +59,7 @@ for needle in [
     "pthread_set_qos_class_self_np",
     "not Grand Central Dispatch",
     "not POSIX/process-wide nice",
-    "QOS_CLASS_BACKGROUND` was deliberately not selected",
+    "QOS_CLASS_BACKGROUND` was deliberately not selected for the collector",
     "Network-quiet system baseline",
     "Visible idle",
     "Hidden idle",
@@ -153,7 +153,7 @@ if failures:
     sys.exit(1)
 
 print("PF15 audit PASS")
-print("- macOS worker QoS uses per-thread pthread Utility, not GCD/process-wide priority")
+print("- macOS latency/correctness-sensitive worker QoS uses per-thread pthread Utility, not GCD/process-wide priority; Background is limited to reverse-DNS cache writers")
 print("- measurement kit covers baseline/visible/hidden 120-second Activity Monitor and powermetrics evidence")
 print("- probe pins the application lockfile libc version and includes the real control.rs implementation")
 print("- documentation keeps macOS runtime validation/manual-measurement boundaries explicit")

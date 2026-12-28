@@ -4,9 +4,11 @@ This is a manual measurement procedure for a real MacBook. It is **not** runtime
 
 ## What is being measured
 
-SpaceNetMon's collector, firewall-status, threat-sync, and DNS-bypass workers already use Linux per-thread nice level +5. The macOS implementation now requests `QOS_CLASS_UTILITY` with relative priority 0 through `pthread_set_qos_class_self_np` on those same worker threads. This is the per-thread pthread QoS API, not Grand Central Dispatch: the application uses Rust `std::thread` workers rather than dispatch queues. It is also not POSIX/process-wide nice. `QOS_CLASS_BACKGROUND` was deliberately not selected because it can be much more aggressive and must not starve visible freshness, firewall-status/prompt handling, baseline correctness, or synchronization retries. Windows, FreeBSD, and other targets remain at normal priority in this change.
+SpaceNetMon's collector, firewall-status, threat-sync, and DNS-bypass workers already use Linux per-thread nice level +5. The macOS implementation requests `QOS_CLASS_UTILITY` with relative priority 0 through `pthread_set_qos_class_self_np` on those same worker threads and on the Scorecard worker. The two reverse-DNS cache writer threads (`snm-dns-reverse`, the existing DNS log/cache writer path) request `QOS_CLASS_BACKGROUND` because reverse-resolution cache writes are delay-tolerant. This is the per-thread pthread QoS API, not Grand Central Dispatch: the application uses Rust `std::thread` workers rather than dispatch queues. It is also not POSIX/process-wide nice. `QOS_CLASS_BACKGROUND` was deliberately not selected for the collector, firewall-status/prompt, synchronization, or Scorecard workers because it can be much more aggressive and must not starve visible freshness, baseline correctness, scoring latency, or synchronization retries; its use is limited to the reverse-DNS cache writers. Windows, FreeBSD, and other targets remain at normal priority in this change: the QoS hook is a no-op outside macOS and the existing Linux nice behavior is unchanged.
 
-The macOS QoS code is compile preparation only until this kit is run. Do not turn a successful build, Activity Monitor launch, or the presence of the API call into a runtime validation claim.
+The owner wording "DNS log writer" is implemented as the existing reverse-DNS cache writer threads. The daemon's bounded recent-query log is updated synchronously in resolver worker context and has no separate writer thread to demote.
+
+The macOS QoS assignment is semantically justified because these workers perform background-priority collection, scoring, synchronization, and reverse-DNS cache work, but its energy benefit is unmeasured. The owner decided on 2026-12-28 to skip the MAC05 before/after measurement. The macOS QoS code is therefore compile preparation only until independent macOS runtime evidence exists. Do not turn a successful build, macOS CI compile, Activity Monitor launch, or the presence of the API call into runtime validation or evidence of a benefit; no runtime benefit is claimed.
 
 The full-identity enrichment path has a separate compile/unit-tested subprocess control: `codesign` results are cached by executable path, modification time, and size in a 512-entry LRU, unsigned or unreadable-file failures are retained for ten minutes, and both `codesign` and `launchctl procinfo` are run one at a time through `taskpolicy -b` when it exists. `launchctl procinfo` is process-ID-specific and deliberately is not keyed only by the executable file. During the visible/hidden samples, watch the process evidence for repeated `codesign` or `launchctl` children while details are not being opened; repeated helpers in that idle state are a defect signal, not expected background cost. This paragraph is not runtime evidence that the cache or taskpolicy behavior works on macOS.
 
@@ -19,7 +21,7 @@ The full-identity enrichment path has a separate compile/unit-tested subprocess 
 5. For comparison across PF09-PF14, ideally measure the same three builds in the same order and environment:
    - pre-PF09 reference commit `721e46c` (PF08 instrumentation exists but the PF09 optimizations do not);
    - post-PF14 reference commit `79d8da3` (PF09-PF14 optimizations without PF15);
-   - the current PF15 build under test.
+   - the current QoS build under test.
    If a reference build cannot be produced, record that as missing evidence rather than estimating a comparison.
 6. Record the application version/commit plus SHA-256 of every `spacenetmon` binary or app bundle used:
 
@@ -130,7 +132,7 @@ Copy this table into the owner's report and fill every row with a number, exact 
 | Package/CPU power and package idle exit summary, or unavailable reason |  |
 | Thread wakeup breakdown, or unavailable reason |  |
 | Activity Monitor/`ps`/`footprint` memory for visible and hidden cases |  |
-| PF09-PF14 comparison: pre-PF09 commit `721e46c` versus post-PF14 commit `79d8da3`, plus current PF15 result when available |  |
+| PF09-PF14 comparison: pre-PF09 commit `721e46c` versus post-PF14 commit `79d8da3`, plus current QoS build result when available |  |
 | Exact command output summaries and evidence file names |  |
 | Deviations, missed samples, unexpected updates/network activity, or invalid runs |  |
 

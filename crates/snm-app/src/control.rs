@@ -90,23 +90,55 @@ pub fn notify_firewall_state_changed() {
     FIREWALL_STATE_CHANGE.notify();
 }
 
+/// macOS quality-of-service classes used by SpaceNetMon background workers.
+/// The type is compiled everywhere so call sites remain platform-independent;
+/// it has no effect unless `set_background_qos` is built for macOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerQosClass {
+    Utility,
+    Background,
+}
+
+/// Lower the calling worker thread to the selected macOS quality-of-service
+/// class. This pthread API is explicitly thread-local; it is not Grand Central
+/// Dispatch and does not change process-wide nice priority. Non-macOS targets
+/// have no safe equivalent in this abstraction and therefore intentionally do
+/// nothing.
+#[cfg(target_os = "macos")]
+pub fn set_background_qos(class: WorkerQosClass) {
+    let class = match class {
+        WorkerQosClass::Utility => libc::qos_class_t::QOS_CLASS_UTILITY,
+        WorkerQosClass::Background => libc::qos_class_t::QOS_CLASS_BACKGROUND,
+    };
+    unsafe {
+        libc::pthread_set_qos_class_self_np(class, 0);
+    }
+}
+
+/// Non-macOS no-op for the owner-specified macOS QoS hook. Linux keeps its
+/// separate per-thread nice mechanism in `background_worker_priority`; Windows,
+/// FreeBSD, and unsupported targets remain at normal priority.
+#[cfg(not(target_os = "macos"))]
+pub fn set_background_qos(_class: WorkerQosClass) {}
+
 /// Lower the calling worker thread on Linux without any new dependency. Linux
 /// exposes nice values per thread in its current NPTL implementation; positive
 /// nice values do not require privileges. The process-wide POSIX meaning is
 /// deliberately not used on platforms where it could lower the interactive UI too.
 #[cfg(target_os = "linux")]
-pub fn background_worker_priority() -> bool {
-    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) == 0 }
+pub fn background_worker_priority() {
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+    }
 }
 
-/// Lower the calling worker thread to macOS Utility quality of service. This
-/// pthread API is explicitly thread-local; it is not Grand Central Dispatch and
-/// does not change process-wide nice priority. Utility is intentionally less
-/// aggressive than Background so collector freshness, firewall-status handling,
-/// and synchronization retries are not starved below their existing cadences.
+/// Lower the calling worker thread to macOS Utility quality of service. Utility
+/// is intentionally less aggressive than Background so collector freshness,
+/// firewall-status handling, and synchronization retries are not starved below
+/// their existing cadences.
 #[cfg(target_os = "macos")]
-pub fn background_worker_priority() -> bool {
-    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) == 0 }
+pub fn background_worker_priority() {
+    set_background_qos(WorkerQosClass::Utility)
 }
 
 /// Background thread priority is implemented only for Linux per-thread nice
@@ -114,9 +146,7 @@ pub fn background_worker_priority() -> bool {
 /// targets keep normal priority rather than risking a process-wide
 /// interactive-thread demotion or adding a measurement-only dependency.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn background_worker_priority() -> bool {
-    false
-}
+pub fn background_worker_priority() {}
 
 pub fn background_worker_priority_mechanism() -> &'static str {
     #[cfg(target_os = "linux")]
@@ -252,15 +282,29 @@ mod tests {
     fn linux_background_priority_applies_to_the_calling_thread() {
         let main_before = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
         let worker = thread::spawn(|| {
-            let applied = background_worker_priority();
-            let worker_after = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-            (applied, worker_after)
+            background_worker_priority();
+            unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
         });
-        let (applied, worker_after) = worker.join().expect("priority worker");
+        let worker_after = worker.join().expect("priority worker");
         let main_after = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
 
-        assert!(applied);
         assert_eq!(worker_after, 5);
+        assert_eq!(main_after, main_before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_macos_qos_hook_is_a_noop() {
+        let main_before = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+        let worker = thread::spawn(|| {
+            set_background_qos(WorkerQosClass::Utility);
+            set_background_qos(WorkerQosClass::Background);
+            unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
+        });
+        let worker_after = worker.join().expect("QoS no-op worker");
+        let main_after = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+
+        assert_eq!(worker_after, main_before);
         assert_eq!(main_after, main_before);
     }
 }

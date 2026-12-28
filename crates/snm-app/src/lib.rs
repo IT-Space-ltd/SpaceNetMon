@@ -35,6 +35,7 @@ pub mod services;
 pub mod userdb;
 
 pub use control::{
-    ChangeSignal, ControlState, background_worker_priority, background_worker_priority_mechanism,
-    firewall_state_change_signal, notify_firewall_state_changed, spawn_named,
+    ChangeSignal, ControlState, WorkerQosClass, background_worker_priority,
+    background_worker_priority_mechanism, firewall_state_change_signal,
+    notify_firewall_state_changed, set_background_qos, spawn_named,
 };

@@ -184,7 +184,7 @@ pub fn start_status_worker(
     db: Arc<snm_app::db::Db>,
 ) {
     spawn_named("snm-fw-status", move || {
-        let _priority_applied = background_worker_priority();
+        background_worker_priority();
         let mut socket_tick = 4_u32;
         let mut prompt_sensitive = false;
         let mut last_status_error = None::<String>;
@@ -385,7 +385,7 @@ pub fn start_threat_sync_worker(
     control: Arc<ControlState>,
 ) {
     spawn_named("snm-threat-sync", move || {
-        let _priority_applied = background_worker_priority();
+        background_worker_priority();
         let retry_interval = SYNC_RETRY_WAIT;
         let mut synced_key = None::<(bool, u64, String)>;
         let mut last_attempt = None::<std::time::Instant>;
@@ -520,7 +520,7 @@ pub fn start_dns_bypass_sync_worker(
     control: Arc<ControlState>,
 ) {
     spawn_named("snm-dns-bypass", move || {
-        let _priority_applied = background_worker_priority();
+        background_worker_priority();
         let retry_interval = SYNC_RETRY_WAIT;
         let mut synced_key = None::<(bool, bool, String)>;
         let mut last_attempt = None::<std::time::Instant>;

@@ -816,6 +816,7 @@ impl Collector {
             std::thread::Builder::new()
                 .name("snm-dns-reverse".into())
                 .spawn(move || {
+                    crate::set_background_qos(crate::WorkerQosClass::Background);
                     while let Ok(ip) = rx.recv() {
                         let name = reverse_lookup_validated(&ip).unwrap_or_default();
                         db.dns_put(&ip.to_string(), &name);
@@ -1624,7 +1625,7 @@ fn collector_interval_ms(configured_interval_ms: u64, hidden: bool) -> u64 {
 }
 
 pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::ControlState>) {
-    let _priority_applied = crate::background_worker_priority();
+    crate::background_worker_priority();
     let mut collector = Collector::new(db);
     loop {
         let visibility_revision = control.visibility_revision();

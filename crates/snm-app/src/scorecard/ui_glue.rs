@@ -1340,6 +1340,7 @@ pub fn start_worker(
     std::thread::Builder::new()
         .name("snm-scorecard".into())
         .spawn(move || {
+            crate::set_background_qos(crate::WorkerQosClass::Utility);
             let mut resources: Option<WorkerResources> = None;
             while let Ok(first_request) = request_rx.recv() {
                 // Coalesce queued requests before starting expensive work. Results
