@@ -1,8 +1,6 @@
 # Changelog
 
-## Unreleased — 2.0 development branch
-
-This section consolidates user-visible feature/2.0.0 work that is not yet part of a numbered release. It is development-branch documentation, not a release-date or platform-support promise.
+## 2.0.0 — 2026-12-28
 
 ### Added
 
