@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 — 2026-12-28
+
+### Fixed
+
+- Raised the font-size floor across the Firewall, Scorecard, Settings, Assistant, Events, and network-graph surfaces after real-macOS runtime feedback showed body and secondary text rendering far below comfortable reading size while the Connections/Apps views were fine. Every in-app text size below 12px was raised toward the 12px floor that the owner-validated correct-sized views already use (tiny network-graph node micro-labels inside fixed pictogram badges were raised moderately instead), and the toolbar review-count badge is wider so multi-digit counts no longer clip. The change is platform-uniform — no macOS-specific logic — and slightly increases the same small texts on Linux and Windows as well.
+
 ## 2.0.0 — 2026-12-28
 
 ### Added

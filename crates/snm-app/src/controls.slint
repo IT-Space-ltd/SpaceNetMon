@@ -159,7 +159,7 @@ export component AppComboBox inherits Rectangle {
         Text {
             text: root.current-value;
             color: root.enabled ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.52);
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             horizontal-stretch: 1;
             vertical-alignment: center;
@@ -168,7 +168,7 @@ export component AppComboBox inherits Rectangle {
         Text {
             text: "▾";
             color: ItSpaceTheme.foreground.transparentize(0.34);
-            font-size: 10px;
+            font-size: 11.5px;
             vertical-alignment: center;
         }
     }
@@ -245,7 +245,7 @@ export component AppComboBox inherits Rectangle {
                                 width: parent.width - 18px;
                                 height: parent.height;
                                 color: index == root.disabled-index ? ItSpaceTheme.foreground.transparentize(0.54) : (index == root.current-index ? ItSpaceTheme.navy : ItSpaceTheme.foreground);
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: index == root.current-index ? 700 : 550;
                                 vertical-alignment: center;
                                 overflow: elide;

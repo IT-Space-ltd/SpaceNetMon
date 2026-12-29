@@ -310,7 +310,7 @@ slint::slint! {
             horizontal-alignment: center;
             vertical-alignment: center;
             color: root.enabled ? root.action_color : ItSpaceTheme.foreground.transparentize(0.52);
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
         }
     }
@@ -336,7 +336,7 @@ slint::slint! {
             horizontal-alignment: center;
             vertical-alignment: center;
             color: root.action_color;
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
         }
     }
@@ -352,7 +352,7 @@ slint::slint! {
             spacing: 3px;
             Text { text: root.title; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; font-weight: 700; }
             SelectableText { text: root.value; color: ItSpaceTheme.foreground; font-size: 20px; font-weight: 700; height: 25px; single-line: true; wrap: no-wrap; }
-            SelectableText { text: root.explanation; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11.5px; height: 31px; }
+            SelectableText { text: root.explanation; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; height: 31px; }
         }
     }
 
@@ -670,7 +670,7 @@ slint::slint! {
                 if root.score_decision != -1 && root.width >= 470px: Text {
                     text: root.score_decision == 0 ? "Marked: looks fine" : "Marked: suspicious";
                     color: ItSpaceTheme.foreground.transparentize(0.28);
-                    font-size: 11px;
+                    font-size: 12px;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -779,7 +779,7 @@ slint::slint! {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                     color: ItSpaceTheme.foreground.transparentize(0.34);
-                                    font-size: 10.5px;
+                                    font-size: 12px;
                                 }
                             }
                             if row.action_url != "": Rectangle {
@@ -798,7 +798,7 @@ slint::slint! {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                     color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
-                                    font-size: 10px;
+                                    font-size: 11.5px;
                                 }
                             }
                         }
@@ -820,7 +820,7 @@ slint::slint! {
                 Text {
                     text: "Shows connections this computer made. It does not show other devices' traffic unless forwarding is on.";
                     color: ItSpaceTheme.foreground.transparentize(0.42);
-                    font-size: 10px;
+                    font-size: 11.5px;
                     wrap: word-wrap;
                 }
             }
@@ -879,7 +879,7 @@ slint::slint! {
                 Text {
                     text: root.detail_item_key == "this-computer" ? "This computer is governed by normal host rules, not forwarded-device rules" : (root.network_forwarding_available ? "Forwarding device rules use the addresses observed for this device; identities are not spoof-proof" : "Forwarding is off or unavailable; enable Firewall → Forwarding to create device rules");
                     color: ItSpaceTheme.foreground.transparentize(0.42);
-                    font-size: 10px;
+                    font-size: 11.5px;
                     wrap: word-wrap;
                 }
                 if root.network_forwarding_available: VerticalLayout {
@@ -887,7 +887,7 @@ slint::slint! {
                     Text {
                         text: root.network_device_rule_rows.length == 0 ? "Rules for this device: none configured" : "Rules for this device";
                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                        font-size: 11px;
+                        font-size: 12px;
                         font-weight: 700;
                     }
                     for rule in root.network_device_rule_rows: Rectangle {
@@ -921,7 +921,7 @@ slint::slint! {
                             Text {
                                 text: rule.scope + " · " + rule.interface_zone + " · " + rule.expiry + (rule.warning.is-empty ? "" : " · " + rule.warning);
                                 color: rule.warning.is-empty ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.warning-text;
-                                font-size: 9.5px;
+                                font-size: 11px;
                                 overflow: elide;
                             }
                         }
@@ -939,7 +939,7 @@ slint::slint! {
                         HorizontalLayout {
                             height: 30px;
                             spacing: 7px;
-                            Text { text: "Name"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                            Text { text: "Name"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                             LineEdit {
                                 horizontal-stretch: 1;
                                 height: 30px;
@@ -950,7 +950,7 @@ slint::slint! {
                         HorizontalLayout {
                             height: 30px;
                             spacing: 7px;
-                            Text { text: "Type"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                            Text { text: "Type"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                             AppComboBox {
                                 horizontal-stretch: 1;
                                 model: ["Automatic guess", "Unknown", "Laptop", "Desktop", "Phone", "Tablet", "TV", "Speaker", "Printer", "Router", "Switch / access point", "NAS", "Camera", "Game console", "Smart-home / IoT", "This computer"];
@@ -993,13 +993,13 @@ slint::slint! {
                 Text {
                     text: "Choose what this decision applies to.";
                     color: ItSpaceTheme.foreground.transparentize(0.18);
-                    font-size: 11px;
+                    font-size: 12px;
                     height: 15px;
                 }
                 Text {
                     text: "Apply to";
                     color: ItSpaceTheme.foreground.transparentize(0.3);
-                    font-size: 11px;
+                    font-size: 12px;
                     height: 14px;
                 }
                 AppComboBox {
@@ -1010,7 +1010,7 @@ slint::slint! {
                 Text {
                     text: "Expiry";
                     color: ItSpaceTheme.foreground.transparentize(0.3);
-                    font-size: 11px;
+                    font-size: 12px;
                     height: 14px;
                 }
                 AppComboBox {
@@ -1022,7 +1022,7 @@ slint::slint! {
                 Text {
                     text: "Expiry applies to app and destination marks. Item decisions stay in the existing item feedback record.";
                     color: ItSpaceTheme.foreground.transparentize(0.34);
-                    font-size: 10.5px;
+                    font-size: 12px;
                     height: 28px;
                     wrap: word-wrap;
                 }
@@ -1066,7 +1066,7 @@ slint::slint! {
                 Text {
                     text: "Destination scope";
                     color: ItSpaceTheme.foreground.transparentize(0.3);
-                    font-size: 11px;
+                    font-size: 12px;
                     height: 15px;
                 }
                 AppComboBox {
@@ -1080,7 +1080,7 @@ slint::slint! {
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 3px;
-                        Text { text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
+                        Text { text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; height: 14px; }
                         AppComboBox {
                             height: 28px;
                             model: ["This port", "Any port"];
@@ -1090,7 +1090,7 @@ slint::slint! {
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 3px;
-                        Text { text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
+                        Text { text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; height: 14px; }
                         AppComboBox {
                             height: 28px;
                             model: ["Permanent", "5 minutes", "1 hour", "Until reboot", "Once", "Until app exits"];
@@ -1101,7 +1101,7 @@ slint::slint! {
                 Text {
                     text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver plus short-lived certificate-validated TLS-inspection observations; direct/bypassed DNS and unauthenticated SNI are not correlated. Rules are pinned to the observed executable when available. Until app exits requires that pin on Linux. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
                     color: ItSpaceTheme.warning-text;
-                    font-size: 10.5px;
+                    font-size: 12px;
                     wrap: word-wrap;
                     height: 44px;
                 }
@@ -1247,20 +1247,20 @@ slint::slint! {
             pill_label := Text {
                 text: root.label;
                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                font-size: 10px;
+                font-size: 11.5px;
                 vertical-alignment: center;
             }
             pill_value := Text {
                 text: root.value;
                 color: ItSpaceTheme.foreground;
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: 650;
                 vertical-alignment: center;
             }
             pill_arrow := Text {
                 text: "▾";
                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                font-size: 9px;
+                font-size: 11px;
                 vertical-alignment: center;
             }
         }
@@ -1308,7 +1308,7 @@ slint::slint! {
             switch_text := Text {
                 text: root.text;
                 color: ItSpaceTheme.foreground;
-                font-size: 11px;
+                font-size: 12px;
                 vertical-alignment: center;
             }
         }
@@ -1398,7 +1398,7 @@ slint::slint! {
             Text {
                 text: root.title;
                 color: root.selected ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.18);
-                font-size: 11px;
+                font-size: 12px;
                 font-weight: root.selected ? 700 : 500;
                 vertical-alignment: center;
             }
@@ -1651,7 +1651,7 @@ slint::slint! {
                     height: 52px;
                     text: "Preferences and local data remain on this machine. Threat feeds are downloaded as lists only.";
                     color: ItSpaceTheme.foreground.transparentize(0.36);
-                    font-size: 11px;
+                    font-size: 12px;
                     wrap: word-wrap;
                 }
             }
@@ -1853,7 +1853,7 @@ slint::slint! {
                                                 checked: root.notify_forwarded_device;
                                                 toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
                                             }
-                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 12px; vertical-alignment: center; overflow: elide; }
                                         }
                                     }
 
@@ -2063,23 +2063,23 @@ slint::slint! {
                                         AppButton { text: "Stop"; clicked => { root.lan_discovery_stop_scan(); } }
                                     }
                                     SelectableText { text: root.lan_discovery_status_text; color: ItSpaceTheme.accent; font-size: 12.5px; font-weight: 700; height: 21px; single-line: true; wrap: no-wrap; }
-                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 11.5px; height: 20px; single-line: true; wrap: no-wrap; }
+                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 12px; height: 20px; single-line: true; wrap: no-wrap; }
                                     Text {
                                         text: "Passive discovery is the default and uses only the neighbour table plus mDNS. Active mode is opt-in, never scans public ranges, and is limited to directly attached RFC1918, ULA, or link-local networks (at most one /24-equivalent per interface). Probes are unprivileged ICMP echo where the OS permits it, short TCP connects to common ports, and SSDP/UPnP M-SEARCH. Scan only networks you own or administer. Results, hostnames, and MAC addresses stay local.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                         AppComboBox {
                                             width: 100px;
                                             model: ["Off", "5 min", "15 min", "30 min", "60 min"];
                                             current-index <=> root.lan_discovery_interval_index;
                                             selected(_) => { root.lan_discovery_interval_selected(self.current-index); }
                                         }
-                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                         AppComboBox {
                                             width: 104px;
                                             model: ["7 days", "30 days", "90 days", "Keep"];
@@ -2090,7 +2090,7 @@ slint::slint! {
                                         AppButton { text: "Export devices"; clicked => { root.lan_discovery_export_devices(); } }
                                         AppButton { text: "Clear devices"; clicked => { root.lan_discovery_clear_devices(); } }
                                     }
-                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; font-weight: 700; }
                                     Rectangle {
                                         height: 116px;
                                         border-radius: 7px;
@@ -2118,13 +2118,13 @@ slint::slint! {
                                                         width: 128px;
                                                         background: transparent;
                                                         clip: true;
-                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; }
                                                     }
                                                     Text {
                                                         text: row.addresses;
                                                         horizontal-stretch: 1;
                                                         color: ItSpaceTheme.foreground.transparentize(0.32);
-                                                        font-size: 10px;
+                                                        font-size: 11.5px;
                                                         vertical-alignment: center;
                                                         overflow: elide;
                                                     }
@@ -2132,7 +2132,7 @@ slint::slint! {
                                                         text: row.rate;
                                                         width: 205px;
                                                         color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                        font-size: 9.5px;
+                                                        font-size: 11px;
                                                         vertical-alignment: center;
                                                         overflow: elide;
                                                     }
@@ -2172,7 +2172,7 @@ slint::slint! {
                                     Text {
                                         text: "Device-joined notification is optional and off by default. When enabled, the first inventory observed while it is on is a baseline; later first sightings create a local Events row, and graph plus forwarded-path observations share one cooldown-deduplicated desktop notification. IP/MAC addresses are network identifiers, never proof of physical identity.";
                                         color: ItSpaceTheme.foreground.transparentize(0.32);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2200,20 +2200,20 @@ slint::slint! {
                                     Text {
                                         text: "Review and learning are on by default. Review uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application, plus bounded metadata-only checks of firewall-rule program paths on the review worker; it is deterministic, local, never reads file contents or hashes those files for review, and never uploads network data. Turning Review off stops new reviews and hides stale results. Learning records normal application destinations, connection counts, hourly byte totals when capture evidence exists, file size/modified time, application network-use/port/country history, and inventory-device history locally; it also keeps bounded memory-only rolling short-rate connection windows that are never written to SQLite. Turning it off stops new learning, clears those rolling windows, and keeps existing rows until cleared.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                     SelectableText {
                                         text: root.assistant_settings_status_text;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         height: 46px;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Adjust buttons open existing editors or settings surfaces with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, safe-apply confirmation, or the separate Confirm mute step.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2246,10 +2246,10 @@ slint::slint! {
                                     Text {
                                         text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards stay hidden: this is active for the dual-use/remote-access catalog cards and the purpose series. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
-                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; font-weight: 700; }
                                     HorizontalLayout {
                                         spacing: 8px;
                                         VerticalLayout {
@@ -2274,7 +2274,7 @@ slint::slint! {
                                     Text {
                                         text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, Purpose, and the wired DT27b Network/Rules batch cards are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2289,7 +2289,7 @@ slint::slint! {
                                     SelectableText {
                                         text: root.assistant_data_status_text;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         height: 38px;
                                     }
                                     HorizontalLayout {
@@ -2314,13 +2314,13 @@ slint::slint! {
                                     Text {
                                         text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, learned baseline rows, network-history rows, daily DNS/threat-counter rows, status-history rows, memory-only rolling observations, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : root.assistant_clear_learned_confirm ? "Click Confirm clear again within a few seconds to erase learned normal-behaviour baseline rows, network-history rows, daily DNS/threat counters, assistant status history, and memory-only rolling observations on this computer. Review dismissals, feedback, coverage, settings, and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data. Clear learned data asks for confirmation and removes the normal-behaviour baseline, network history, daily DNS/threat counters, assistant status history, and memory-only rolling observations.";
                                         color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : root.assistant_clear_learned_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Retention is local and automatic: learned destinations are kept at most 30 days, hourly baseline totals at most 14 days, application/port network history at most 90 days, inventory-device history at most 180 days, daily DNS/threat counters at most 7 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. Rolling short-rate observations are process memory only, have no SQLite retention, and are cleared when learning is turned off, learned data is cleared, Assistant data is reset, or the app exits. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest learned-baseline rows, oldest network-history rows, oldest daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant baselines, network history, daily counters, status history, memory-only rolling observations, feedback, coverage, dismissals, and app mutes never leave this device.";
                                         color: ItSpaceTheme.foreground.transparentize(0.36);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2334,7 +2334,7 @@ slint::slint! {
                                     Text {
                                         text: "Mute for this app stores a normalized basename-based application key after an explicit click and hides exact-key findings across destinations. It is not signature-proof identity and never changes firewall, catalog, Scorecard, or general settings. Unmute removes only that one stored key; findings can appear again after the next review.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                     if root.assistant_pending_mute_visible: Rectangle {
@@ -2349,14 +2349,14 @@ slint::slint! {
                                             Text {
                                                 text: "Confirm application mute: " + root.assistant_pending_mute_display;
                                                 color: ItSpaceTheme.foreground;
-                                                font-size: 11.5px;
+                                                font-size: 12px;
                                                 font-weight: 700;
                                                 overflow: elide;
                                             }
                                             Text {
                                                 text: root.assistant_pending_mute_detail;
                                                 color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                font-size: 10.5px;
+                                                font-size: 12px;
                                                 wrap: word-wrap;
                                             }
                                             HorizontalLayout {
@@ -2379,7 +2379,7 @@ slint::slint! {
                                     if root.assistant_muted_rows.length == 0: Text {
                                         text: "No applications are muted.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                     if root.assistant_muted_rows.length > 0: Rectangle {
@@ -2518,7 +2518,7 @@ slint::slint! {
                                     Text {
                                         text: "Linux only: forwarded (routed) traffic from these sources skips threat drops; the forwarding policy and local enforcement still apply. `if=`/`mac=` pins tighten matching but are not spoof-proof device identity.";
                                         color: ItSpaceTheme.foreground.transparentize(0.35);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2624,21 +2624,21 @@ slint::slint! {
                                         height: 15px;
                                         text: root.protection_service_state_hint_text;
                                         color: ItSpaceTheme.foreground.transparentize(0.34);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 15px;
                                         text: root.adblock_notice_text;
                                         color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 15px;
                                         text: root.adblock_error_text;
                                         color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                 }
@@ -2654,14 +2654,14 @@ slint::slint! {
                                         height: 18px;
                                         text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 18px;
                                         text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Rectangle {
@@ -2708,7 +2708,7 @@ slint::slint! {
                                                     height: parent.height;
                                                     text: row.category;
                                                     color: ItSpaceTheme.accent;
-                                                    font-size: 11px;
+                                                    font-size: 12px;
                                                     font-weight: 800;
                                                     vertical-alignment: center;
                                                 }
@@ -2718,7 +2718,7 @@ slint::slint! {
                                                     height: parent.height;
                                                     text: row.description;
                                                     color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                    font-size: 10px;
+                                                    font-size: 11.5px;
                                                     horizontal-alignment: right;
                                                     vertical-alignment: center;
                                                 }
@@ -2727,10 +2727,10 @@ slint::slint! {
                                                 y: 0px;
                                                 height: 32px;
                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                RowText { text: row.name; width: 210px; font-size: 11.5px; }
-                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.2); }
-                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
-                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                RowText { text: row.name; width: 210px; font-size: 12px; }
+                                                RowText { text: row.category; width: 118px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                                RowText { text: row.license; width: 112px; font-size: 12px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
+                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                 Rectangle {
                                                     width: 82px;
                                                     if !row.installed && !row.pending: ToolbarButton {
@@ -2745,7 +2745,7 @@ slint::slint! {
                                                         y: 2px;
                                                         text: "Adding…";
                                                         color: ItSpaceTheme.accent;
-                                                        font-size: 10.5px;
+                                                        font-size: 12px;
                                                         font-weight: 700;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -2756,7 +2756,7 @@ slint::slint! {
                                                         y: 2px;
                                                         text: "Installed";
                                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                                        font-size: 10.5px;
+                                                        font-size: 12px;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
                                                     }
@@ -2844,14 +2844,14 @@ slint::slint! {
                                         height: 17px;
                                         text: root.adblock_encrypted_status_text;
                                         color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 16px;
                                         text: root.adblock_encrypted_test_result_text;
                                         color: ItSpaceTheme.info;
-                                        font-size: 11px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     HorizontalLayout {
@@ -2882,13 +2882,13 @@ slint::slint! {
                                         height: 17px;
                                         text: root.dns_bypass_status;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         overflow: elide;
                                     }
                                     Text {
                                         text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
                                         color: ItSpaceTheme.foreground.transparentize(0.28);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2927,12 +2927,12 @@ slint::slint! {
                                             HorizontalLayout {
                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
                                                 RowText { text: row.name; width: 160px; font-size: 12px; }
-                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
-                                                RowText { text: row.category; width: 92px; font-size: 11px; }
-                                                RowText { text: row.license; width: 72px; font-size: 11px; }
-                                                RowText { text: row.rules; width: 72px; font-size: 11px; horizontal-alignment: right; }
-                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
-                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
+                                                RowText { text: row.category; width: 92px; font-size: 12px; }
+                                                RowText { text: row.license; width: 72px; font-size: 12px; }
+                                                RowText { text: row.rules; width: 72px; font-size: 12px; horizontal-alignment: right; }
+                                                RowText { text: row.unsupported; width: 58px; font-size: 12px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
+                                                RowText { text: row.updated; width: 122px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                 Rectangle {
                                                     width: 76px;
                                                     ToolbarSwitch {
@@ -3013,7 +3013,7 @@ slint::slint! {
                                 height: 40px;
                                 text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
                                 color: ItSpaceTheme.foreground.transparentize(0.34);
-                                font-size: 11.5px;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
                         }
@@ -3073,7 +3073,7 @@ slint::slint! {
                                     Text {
                                         text: "Default order: installed application icon, bundled catalog brand mark, category or process glyph, then letter tile. Prefer built-in icons tries bundled icons first for a uniform look but still uses an installed icon when no bundled match exists. Show brand logos off uses glyphs only. Changes clear the decoded-icon cache and refresh rows immediately; both settings are stored locally. Logos are trademarks of their owners and are shown only to identify the software being run.";
                                         color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3182,7 +3182,7 @@ slint::slint! {
                                         height: 82px;
                                         text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
                                         color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3206,7 +3206,7 @@ slint::slint! {
                                     Text {
                                         text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history. Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 11.5px;
+                                        font-size: 12px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3280,7 +3280,7 @@ slint::slint! {
                                             height: parent.height - 12px;
                                             text: root.about_changelog;
                                             read-only: true;
-                                            font-size: 11px;
+                                            font-size: 12px;
                                         }
                                     }
                                 }
@@ -4121,7 +4121,7 @@ slint::slint! {
                         Text {
                             text: root.country_filter_text;
                             color: ItSpaceTheme.info;
-                            font-size: 11px;
+                            font-size: 12px;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
@@ -4138,7 +4138,7 @@ slint::slint! {
                             Text {
                                 text: "✕";
                                 color: chip_clear_touch.has-hover ? #ffffff : ItSpaceTheme.foreground.transparentize(0.4);
-                                font-size: 10px;
+                                font-size: 11.5px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 width: parent.width;
@@ -4178,8 +4178,8 @@ slint::slint! {
                     if root.assistant_badge_text != "": Rectangle {
                         x: assistant_review_button.width - 5px;
                         y: -3px;
-                        width: max(18px, assistant_badge.preferred-width + 9px);
-                        height: 17px;
+                        width: max(21px, assistant_badge.preferred-width + 14px);
+                        height: 18px;
                         border-radius: 8px;
                         border-width: 1px;
                         border-color: ItSpaceTheme.surface-opaque;
@@ -4189,7 +4189,7 @@ slint::slint! {
                             height: parent.height;
                             text: root.assistant_badge_text;
                             color: #ffffff;
-                            font-size: 9px;
+                            font-size: 11px;
                             font-weight: 750;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -4218,13 +4218,13 @@ slint::slint! {
                         Text {
                             text: root.selected_interface_text;
                             color: root.interface_dropdown_open ? ItSpaceTheme.info : ItSpaceTheme.foreground;
-                            font-size: 11px;
+                            font-size: 12px;
                             font-weight: 700;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        Text { text: "▾"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
+                        Text { text: "▾"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11.5px; vertical-alignment: center; }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -4552,7 +4552,7 @@ slint::slint! {
                                     padding-right: 11px;
                                     Text { text: root.zoom_text; color: ItSpaceTheme.download; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "Reset from the chart"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                    Text { text: "Reset from the chart"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 12px; vertical-alignment: center; }
                                 }
                             }
                             Rectangle {
@@ -4757,7 +4757,7 @@ slint::slint! {
                                                             text: row.expandable ? (row.expanded ? "▾" : "▸") : "";
                                                             width: 14px;
                                                             color: ItSpaceTheme.accent;
-                                                            font-size: 11px;
+                                                            font-size: 12px;
                                                             vertical-alignment: center;
                                                         }
                                                         Rectangle {
@@ -4873,7 +4873,7 @@ slint::slint! {
                                         Text { text: root.favorite_group_title; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
                                         Text { text: root.favorite_group_subtitle; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 12.5px; overflow: elide; }
                                     }
-                                    Text { text: "selected favorite group"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 11.5px; vertical-alignment: center; }
+                                    Text { text: "selected favorite group"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; vertical-alignment: center; }
                                 }
                                 Rectangle {
                                     height: 29px;
@@ -5061,7 +5061,7 @@ slint::slint! {
                                                 text: row.code;
                                                 width: 46px;
                                                 color: ItSpaceTheme.foreground.transparentize(0.45);
-                                                font-size: 11.5px;
+                                                font-size: 12px;
                                                 font-weight: 600;
                                                 vertical-alignment: center;
                                             }
@@ -5110,14 +5110,14 @@ slint::slint! {
                                                 text: row.first-seen;
                                                 width: 76px;
                                                 color: ItSpaceTheme.foreground.transparentize(0.3);
-                                                font-size: 11px;
+                                                font-size: 12px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.last-seen;
                                                 width: 76px;
                                                 color: ItSpaceTheme.foreground.transparentize(0.3);
-                                                font-size: 11px;
+                                                font-size: 12px;
                                                 vertical-alignment: center;
                                             }
                                             SelectableText {
@@ -5151,7 +5151,7 @@ slint::slint! {
                                         height: 24px;
                                         Text { text: "LAN devices"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
-                                        Text { text: "passively discovered neighbor and mDNS devices"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "passively discovered neighbor and mDNS devices"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 12px; vertical-alignment: center; }
                                     }
                                     HorizontalLayout {
                                         vertical-stretch: 1;
@@ -5199,7 +5199,7 @@ slint::slint! {
                                                 height: 36px;
                                                 text: "No active private endpoints.";
                                                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                font-size: 11.5px;
+                                                font-size: 12px;
                                                 wrap: word-wrap;
                                             }
                                         }
@@ -5211,7 +5211,7 @@ slint::slint! {
                                                 height: 18px;
                                                 Text { text: "Neighbors and mDNS"; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                                 Rectangle { horizontal-stretch: 1; }
-                                                Text { text: "MAC"; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 10.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+                                                Text { text: "MAC"; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 12px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
                                             }
                                             Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.91); }
                                             ListView {
@@ -5260,7 +5260,7 @@ slint::slint! {
                                                 height: 36px;
                                                 text: "No neighbor entries available.";
                                                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                font-size: 11.5px;
+                                                font-size: 12px;
                                                 wrap: word-wrap;
                                             }
                                         }
@@ -5386,7 +5386,7 @@ slint::slint! {
                                             padding-right: 8px;
                                             Text { text: "Live matches"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.security_match_count + " active · click a row for details"; color: #f2555a; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
+                                            Text { text: root.security_match_count + " active · click a row for details"; color: #f2555a; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                         }
                                         HorizontalLayout {
                                             height: 25px;
@@ -5413,7 +5413,7 @@ slint::slint! {
                                                     RowText { text: row.app; width: 140px; color: #f2555a; font-weight: 700; }
                                                     SelectableText { text: row.endpoint; horizontal-stretch: 1; font-size: 12px; single-line: true; wrap: no-wrap; }
                                                     SelectableText { text: row.indicator; width: 176px; color: #f2555a; font-size: 12px; single-line: true; wrap: no-wrap; }
-                                                    RowText { text: row.source; width: 118px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 11.5px; }
+                                                    RowText { text: row.source; width: 118px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12px; }
                                                 }
                                             }
                                         }
@@ -5479,7 +5479,7 @@ slint::slint! {
                                             horizontal-alignment: center;
                                             text: "Import URL or file feeds in Settings → Threat intelligence.";
                                             color: ItSpaceTheme.foreground.transparentize(0.28);
-                                            font-size: 11.5px;
+                                            font-size: 12px;
                                         }
                                         Rectangle { vertical-stretch: 1; }
                                     }
@@ -5507,7 +5507,7 @@ slint::slint! {
                                     horizontal-stretch: 1;
                                     spacing: 2px;
                                     Rectangle { vertical-stretch: 1; }
-                                    Text { text: row.time; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11.5px; font-weight: 700; overflow: elide; }
+                                    Text { text: row.time; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; overflow: elide; }
                                     SelectableText { text: row.text; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.1); font-size: 13px; single-line: true; wrap: no-wrap; }
                                     Rectangle { vertical-stretch: 1; }
                                 }
@@ -5583,9 +5583,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Queries"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Queries"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                                     Text { text: root.adblock_queries_text; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
-                                    Text { text: "today"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "today"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                                 }
                             }
                             Panel {
@@ -5593,9 +5593,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                                     Text { text: root.adblock_blocked_text; color: #f2555a; font-size: 21px; font-weight: 700; }
-                                    Text { text: root.adblock_percent_text + " of queries"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: root.adblock_percent_text + " of queries"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                                 }
                             }
                             Panel {
@@ -5603,9 +5603,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Active domains"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Active domains"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                                     Text { text: root.adblock_active_domains_text; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
-                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                                 }
                             }
                             Panel {
@@ -5613,9 +5613,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Top blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Top blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                                     Text { text: root.adblock_top_blocked_text; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; overflow: elide; }
-                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                                 }
                             }
                             Panel {
@@ -5623,9 +5623,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Last update"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Last update"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                                     Text { text: root.adblock_last_update_text; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
-                                    Text { text: root.adblock_rules_text + " compiled"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
+                                    Text { text: root.adblock_rules_text + " compiled"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; overflow: elide; }
                                 }
                             }
                         }
@@ -5788,7 +5788,7 @@ slint::slint! {
                             height: 34px;
                             text: "DNS blocking cannot remove advertisements served from the same domain as the content. Applications using their own encrypted DNS can bypass it unless the optional DNS-bypass protection below is enabled (Linux firewall).";
                             color: ItSpaceTheme.foreground.transparentize(0.38);
-                            font-size: 11.5px;
+                            font-size: 12px;
                             wrap: word-wrap;
                         }
                     }
@@ -6123,7 +6123,7 @@ slint::slint! {
                             height: 22px;
                             text: "Live connection starts appear first, followed by alerts, imports, GeoIP updates, and lifecycle messages. The live log is memory-only; alert and settings events are stored locally.";
                             color: ItSpaceTheme.foreground.transparentize(0.38);
-                            font-size: 11.5px;
+                            font-size: 12px;
                             vertical-alignment: center;
                         }
                     }
@@ -6395,7 +6395,7 @@ slint::slint! {
                 Text {
                     text: "Select any combination of adapters. Bandwidth history uses the union of selected interfaces.";
                     color: ItSpaceTheme.foreground.transparentize(0.36);
-                    font-size: 9px;
+                    font-size: 11px;
                     wrap: word-wrap;
                 }
                 Rectangle {
@@ -6442,17 +6442,17 @@ slint::slint! {
                                 horizontal-stretch: 1;
                                 spacing: 1px;
                                 Rectangle { height: 5px; }
-                                Text { text: row.name; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; overflow: elide; }
-                                Text { text: row.addresses; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9px; overflow: elide; }
+                                Text { text: row.name; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 700; overflow: elide; }
+                                Text { text: row.addresses; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 11px; overflow: elide; }
                             }
-                            Text { text: row.rate; color: ItSpaceTheme.download; font-size: 9px; width: 72px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.rate; color: ItSpaceTheme.download; font-size: 11px; width: 72px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                         }
                     }
                 }
                 Text {
                     text: "The list stays open while selecting multiple adapters.";
                     color: ItSpaceTheme.foreground.transparentize(0.48);
-                    font-size: 8px;
+                    font-size: 10.5px;
                 }
             }
         }
@@ -6749,7 +6749,7 @@ slint::slint! {
                                         Text {
                                             text: offer.scope + " · " + offer.detail;
                                             color: ItSpaceTheme.foreground.transparentize(0.2);
-                                            font-size: 11px;
+                                            font-size: 12px;
                                             overflow: elide;
                                         }
                                     }
@@ -6945,26 +6945,26 @@ slint::slint! {
                     VerticalLayout {
                         padding: 9px;
                         spacing: 4px;
-                        Text { text: "Program: " + root.path_text; color: ItSpaceTheme.foreground.transparentize(0.16); font-size: 11.5px; overflow: elide; }
-                        Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 11px; overflow: elide; }
-                        Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
-                        Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
-                        Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
-                        if root.metadata_fallback_text != "": Text { text: root.metadata_fallback_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
-                        Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
-                        if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Program: " + root.path_text; color: ItSpaceTheme.foreground.transparentize(0.16); font-size: 12px; overflow: elide; }
+                        Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 12px; overflow: elide; }
+                        Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; overflow: elide; }
+                        Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 12px; wrap: word-wrap; }
+                        Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 12px; overflow: elide; }
+                        if root.metadata_fallback_text != "": Text { text: root.metadata_fallback_text; color: ItSpaceTheme.warning-text; font-size: 12px; wrap: word-wrap; }
+                        Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 12px; overflow: elide; }
+                        if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 12px; wrap: word-wrap; }
                     }
                 }
                 HorizontalLayout {
                     height: 29px;
                     spacing: 7px;
-                    Text { width: 58px; text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 58px; text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
                     AppComboBox {
                         horizontal-stretch: 1;
                         model: ["Once", "Until app exits", "5 minutes", "1 hour", "Until reboot", "Forever"];
                         current-index <=> root.duration_index;
                     }
-                    Text { width: 38px; text: "Scope"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 38px; text: "Scope"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
                     AppComboBox {
                         horizontal-stretch: 1;
                         model: ["This host", "Whole domain", "This IP", "Any destination"];
@@ -6974,13 +6974,13 @@ slint::slint! {
                 HorizontalLayout {
                     height: 29px;
                     spacing: 7px;
-                    Text { width: 58px; text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 58px; text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
                     AppComboBox {
                         horizontal-stretch: 1;
                         model: ["This port", "Any port"];
                         current-index <=> root.port_scope_index;
                     }
-                    Text { width: 38px; text: "Group"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 38px; text: "Group"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
                     AppComboBox {
                         horizontal-stretch: 1;
                         model: root.group_model;
@@ -7003,7 +7003,7 @@ slint::slint! {
                         horizontal-stretch: 1;
                         text: "Timeout: " + root.remaining_text + " · " + root.queue_text + " · Esc denies once";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                        font-size: 10.5px;
+                        font-size: 12px;
                         vertical-alignment: center;
                     }
                     AppButton {
@@ -7147,7 +7147,7 @@ slint::slint! {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
                             Text { text: "▼"; color: ItSpaceTheme.download; font-size: 12.5px; }
-                            Text { text: "DOWNLOAD"; color: ItSpaceTheme.download; font-size: 10.5px; font-weight: 700; }
+                            Text { text: "DOWNLOAD"; color: ItSpaceTheme.download; font-size: 12px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Text { text: root.download_rate_text; color: ItSpaceTheme.download; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
@@ -7164,7 +7164,7 @@ slint::slint! {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
                             Text { text: "▲"; color: ItSpaceTheme.teal; font-size: 12.5px; }
-                            Text { text: "UPLOAD"; color: ItSpaceTheme.teal; font-size: 10.5px; font-weight: 700; }
+                            Text { text: "UPLOAD"; color: ItSpaceTheme.teal; font-size: 12px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Text { text: root.upload_rate_text; color: ItSpaceTheme.teal; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
@@ -7185,7 +7185,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_connections; color: ItSpaceTheme.download; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.28); font-size: 11.5px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -7198,7 +7198,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_threats; color: root.insight_threats == "0" ? ItSpaceTheme.teal : #f2555a; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "threat matches"; color: root.insight_threats == "0" ? ItSpaceTheme.teal.transparentize(0.28) : #f2555a.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "threat matches"; color: root.insight_threats == "0" ? ItSpaceTheme.teal.transparentize(0.28) : #f2555a.transparentize(0.28); font-size: 11.5px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -7211,7 +7211,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_volume; color: ItSpaceTheme.primary; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                        Text { text: "long-term volume"; color: ItSpaceTheme.primary.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "long-term volume"; color: ItSpaceTheme.primary.transparentize(0.28); font-size: 11.5px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
             }
@@ -7228,15 +7228,15 @@ slint::slint! {
                         Text { horizontal-stretch: 1; text: "Protection"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
                         CheckBox { width: 76px; text: "Adblock"; checked: root.protection_adblock_enabled; toggled => { root.protection_adblock_toggled(self.checked); } }
                         CheckBox { width: 76px; text: "Firewall"; checked: root.protection_firewall_enabled; toggled => { root.protection_firewall_toggled(self.checked); } }
-                        Text { text: root.protection_pending_text; color: root.protection_pending_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: root.protection_pending_text; color: root.protection_pending_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                     }
-                    Text { height: 16px; text: root.protection_detail_text; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 10.5px; overflow: elide; }
+                    Text { height: 16px; text: root.protection_detail_text; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 12px; overflow: elide; }
                     if root.scorecard_review_visible: HorizontalLayout {
                         height: 16px;
                         spacing: 5px;
-                        Text { text: "◆"; color: ItSpaceTheme.warning-text; font-size: 10px; font-weight: 800; vertical-alignment: center; }
-                        Text { text: root.scorecard_review_text; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                        Text { text: "scorecard advice"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; }
+                        Text { text: "◆"; color: ItSpaceTheme.warning-text; font-size: 11.5px; font-weight: 800; vertical-alignment: center; }
+                        Text { text: root.scorecard_review_text; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                        Text { text: "scorecard advice"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 11px; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                     }
                     ScrollView {
@@ -7247,14 +7247,14 @@ slint::slint! {
                                 height: 11px;
                                 text: row;
                                 color: #f2555a.transparentize(0.08);
-                                font-size: 9.5px;
+                                font-size: 11px;
                                 overflow: elide;
                             }
                             if root.protection_block_rows.length == 0: Text {
                                 height: 11px;
                                 text: "No blocked DNS/firewall entries recorded yet.";
                                 color: ItSpaceTheme.foreground.transparentize(0.46);
-                                font-size: 10px;
+                                font-size: 11.5px;
                                 overflow: elide;
                             }
                         }
@@ -7287,7 +7287,7 @@ slint::slint! {
                         height: 20px;
                         Text { text: "Most active applications"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
-                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.25); font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.25); font-size: 12px; font-weight: 700; vertical-alignment: center; }
                     }
                     for row in root.top_rows: VerticalLayout {
                         height: 29px;
@@ -7327,7 +7327,7 @@ slint::slint! {
                     for row in root.event_rows: Text {
                         text: row.time + "  " + row.text;
                         color: row.kind == "connection" ? ItSpaceTheme.download.transparentize(0.08) : (row.kind == "alert" || row.kind == "security" || row.kind == "blacklist" ? #f2555a.transparentize(0.05) : ItSpaceTheme.foreground.transparentize(0.18));
-                        font-size: 11px;
+                        font-size: 12px;
                         overflow: elide;
                     }
                     if root.event_rows.length == 0: Text {
@@ -7399,7 +7399,7 @@ slint::slint! {
             if root.detail != "": Text {
                 text: root.detail;
                 color: root.danger ? #f2555a.transparentize(0.24) : ItSpaceTheme.foreground.transparentize(0.38);
-                font-size: 10.5px;
+                font-size: 12px;
                 vertical-alignment: center;
                 overflow: elide;
             }

@@ -72,13 +72,13 @@ component ScoreChip inherits Rectangle {
         chip_symbol := Text {
             text: root.symbol;
             color: root.selected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.35);
-            font-size: 10px;
+            font-size: 11.5px;
             vertical-alignment: center;
         }
         chip_text := Text {
             text: root.text;
             color: ItSpaceTheme.foreground;
-            font-size: 11px;
+            font-size: 12px;
             font-weight: root.selected ? 700 : 550;
             vertical-alignment: center;
         }
@@ -105,7 +105,7 @@ component ScoreTextButton inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         color: ItSpaceTheme.foreground;
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 700;
     }
 }
@@ -127,7 +127,7 @@ component ScoreFindingsBadge inherits Rectangle {
         Text {
             text: root.count_text;
             color: ItSpaceTheme.foreground;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
@@ -135,7 +135,7 @@ component ScoreFindingsBadge inherits Rectangle {
         Text {
             text: root.severity_text;
             color: root.severity_rank == 2 ? ItSpaceTheme.danger : root.severity_rank == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.info;
-            font-size: 9px;
+            font-size: 11px;
             font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
@@ -158,14 +158,14 @@ component ScoreBandBadge inherits Rectangle {
             width: 12px;
             text: root.band == 2 ? "▲" : root.band == 1 ? "◆" : "●";
             color: root.band == 2 ? ItSpaceTheme.danger : root.band == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
-            font-size: 9px;
+            font-size: 11px;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         Text {
             text: root.band == 2 ? "High attention" : root.band == 1 ? "Review" : "Low";
             color: root.band == 2 ? ItSpaceTheme.danger : root.band == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.success;
-            font-size: 10.5px;
+            font-size: 12px;
             font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
@@ -224,9 +224,9 @@ export component ScorecardTab inherits Rectangle {
                 VerticalLayout {
                     padding: 9px;
                     spacing: 3px;
-                    Text { text: "▲ High attention"; color: ItSpaceTheme.danger; font-size: 11px; font-weight: 700; }
+                    Text { text: "▲ High attention"; color: ItSpaceTheme.danger; font-size: 12px; font-weight: 700; }
                     Text { text: root.high_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
-                    Text { text: "worth a look first"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                    Text { text: "worth a look first"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                 }
             }
             ScorePanel {
@@ -234,9 +234,9 @@ export component ScorecardTab inherits Rectangle {
                 VerticalLayout {
                     padding: 9px;
                     spacing: 3px;
-                    Text { text: "◆ Review"; color: ItSpaceTheme.warning-text; font-size: 11px; font-weight: 700; }
+                    Text { text: "◆ Review"; color: ItSpaceTheme.warning-text; font-size: 12px; font-weight: 700; }
                     Text { text: root.review_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
-                    Text { text: "advice, not a verdict"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                    Text { text: "advice, not a verdict"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                 }
             }
             ScorePanel {
@@ -244,9 +244,9 @@ export component ScorecardTab inherits Rectangle {
                 VerticalLayout {
                     padding: 9px;
                     spacing: 3px;
-                    Text { text: "● Low"; color: ItSpaceTheme.success; font-size: 11px; font-weight: 700; }
+                    Text { text: "● Low"; color: ItSpaceTheme.success; font-size: 12px; font-weight: 700; }
                     Text { text: root.low_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
-                    Text { text: "routine awareness"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                    Text { text: "routine awareness"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; }
                 }
             }
             ScorePanel {
@@ -254,9 +254,9 @@ export component ScorecardTab inherits Rectangle {
                 VerticalLayout {
                     padding: 9px;
                     spacing: 3px;
-                    Text { text: "Learning status"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                    Text { text: "Learning status"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; font-weight: 700; }
                     Text { text: root.learning_status; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 650; overflow: elide; }
-                    Text { text: "Advice only — the scorecard does not block anything."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
+                    Text { text: "Advice only — the scorecard does not block anything."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; overflow: elide; }
                 }
             }
         }
@@ -271,12 +271,12 @@ export component ScorecardTab inherits Rectangle {
                     spacing: 7px;
                     AppButton { text: "Refresh"; prominent: true; clicked => { root.refresh_requested(); } }
                     AppButton { text: "Export CSV"; clicked => { root.export_requested(); } }
-                    Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                     ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_index = 0; root.sort_selected(0); } }
                     ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_index = 1; root.sort_selected(1); } }
                     ScoreChip { text: "Last seen"; symbol: "◷"; selected: root.sort_index == 2; clicked => { root.sort_index = 2; root.sort_selected(2); } }
                     ScoreChip { text: root.newest_sort_label; symbol: ""; selected: root.sort_index == 3; clicked => { root.sort_index = 3; root.sort_selected(3); } }
-                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                     AppComboBox {
                         width: 132px;
                         model: ["Applications", "Destinations"];
@@ -304,7 +304,7 @@ export component ScorecardTab inherits Rectangle {
                         horizontal-stretch: 2;
                         text: root.status_text;
                         color: ItSpaceTheme.foreground.transparentize(0.28);
-                        font-size: 11px;
+                        font-size: 12px;
                         vertical-alignment: center;
                         horizontal-alignment: right;
                         overflow: elide;
@@ -313,7 +313,7 @@ export component ScorecardTab inherits Rectangle {
                 HorizontalLayout {
                     height: 30px;
                     spacing: 6px;
-                    Text { text: "Band"; width: 34px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    Text { text: "Band"; width: 34px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                     ScoreChip { text: "All"; symbol: "○"; selected: root.band_filter == 0; clicked => { root.band_filter = 0; root.band_selected(0); } }
                     ScoreChip { text: "High"; symbol: "▲"; selected: root.band_filter == 2; clicked => { root.band_filter = 2; root.band_selected(2); } }
                     ScoreChip { text: "Review"; symbol: "◆"; selected: root.band_filter == 1; clicked => { root.band_filter = 1; root.band_selected(1); } }
@@ -331,7 +331,7 @@ export component ScorecardTab inherits Rectangle {
                     Text {
                         text: "Score is advice only. Missing inputs are shown as not checked in details.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                        font-size: 10.5px;
+                        font-size: 12px;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -364,7 +364,7 @@ export component ScorecardTab inherits Rectangle {
                     height: 58px;
                     text: "No app or destination marks. Use Looks fine in a scorecard detail panel to add one.";
                     color: ItSpaceTheme.foreground.transparentize(0.4);
-                    font-size: 11.5px;
+                    font-size: 12px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     wrap: word-wrap;
@@ -524,7 +524,7 @@ export component ScorecardTab inherits Rectangle {
                                                         height: parent.height;
                                                         text: root.new_tag_label;
                                                         color: ItSpaceTheme.info;
-                                                        font-size: 9px;
+                                                        font-size: 11px;
                                                         font-weight: 700;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -555,7 +555,7 @@ export component ScorecardTab inherits Rectangle {
                                                 height: 14px;
                                                 text: row.review_text;
                                                 color: ItSpaceTheme.foreground.transparentize(0.32);
-                                                font-size: 10px;
+                                                font-size: 11.5px;
                                                 vertical-alignment: center;
                                                 overflow: elide;
                                             }
@@ -587,7 +587,7 @@ export component ScorecardTab inherits Rectangle {
                         height: parent.height;
                         text: root.more_text;
                         color: ItSpaceTheme.warning-text;
-                        font-size: 11px;
+                        font-size: 12px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }

@@ -76,7 +76,7 @@ component GraphBadge inherits Rectangle {
         height: parent.height;
         text: root.label;
         color: root.text_color;
-        font-size: 7.2px;
+        font-size: 9.5px;
         font-weight: 800;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -111,7 +111,7 @@ component GraphListHeader inherits Rectangle {
         height: parent.height;
         text: root.title + (root.active_column == root.column ? (root.ascending ? " ↑" : " ↓") : "");
         color: root.active_column == root.column ? ItSpaceTheme.accent : ItSpaceTheme.foreground;
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 750;
         vertical-alignment: center;
         overflow: elide;
@@ -120,7 +120,7 @@ component GraphListHeader inherits Rectangle {
 
 component GraphListText inherits Text {
     color: ItSpaceTheme.foreground;
-    font-size: 11px;
+    font-size: 12px;
     vertical-alignment: center;
     overflow: elide;
 }
@@ -203,7 +203,7 @@ export component NetworkGraphTab inherits Rectangle {
                         text: "Legend";
                         clicked => { root.legend_open = !root.legend_open; }
                     }
-                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                     AppButton {
                         text: "Graph";
                         compact: true;
@@ -220,7 +220,7 @@ export component NetworkGraphTab inherits Rectangle {
                     Text {
                         text: root.counts_text;
                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                        font-size: 11px;
+                        font-size: 12px;
                         vertical-alignment: center;
                         horizontal-alignment: right;
                         overflow: elide;
@@ -277,7 +277,7 @@ export component NetworkGraphTab inherits Rectangle {
                     height: 18px;
                     text: "Logical visibility only: directly attached networks visible to this computer. The graph cannot show physical wiring, switches, access points, or other subnets. Type labels are guesses with confidence; lines are not cabling.";
                     color: ItSpaceTheme.foreground.transparentize(0.38);
-                    font-size: 10px;
+                    font-size: 11.5px;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -358,7 +358,7 @@ export component NetworkGraphTab inherits Rectangle {
                         height: 10px;
                         text: ">";
                         color: ItSpaceTheme.accent;
-                        font-size: 9px;
+                        font-size: 11px;
                         font-weight: 900;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -438,7 +438,7 @@ export component NetworkGraphTab inherits Rectangle {
                         height: 15px;
                         text: node.ip;
                         color: node.offline ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.info;
-                        font-size: 9.5px;
+                        font-size: 11px;
                         font-weight: 700;
                         horizontal-alignment: center;
                         overflow: elide;
@@ -466,7 +466,7 @@ export component NetworkGraphTab inherits Rectangle {
                         height: 17px;
                         text: node.name;
                         color: ItSpaceTheme.foreground;
-                        font-size: 10.5px;
+                        font-size: 12px;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -482,7 +482,7 @@ export component NetworkGraphTab inherits Rectangle {
                             horizontal-stretch: 1;
                             text: node.kind_label + (node.confidence.is-empty ? "" : " · " + node.confidence);
                             color: ItSpaceTheme.foreground.transparentize(0.4);
-                            font-size: 8.5px;
+                            font-size: 9.5px;
                             horizontal-alignment: node.offline ? left : center;
                             vertical-alignment: center;
                             overflow: elide;
@@ -498,7 +498,7 @@ export component NetworkGraphTab inherits Rectangle {
                                 height: parent.height;
                                 text: node.offline_label;
                                 color: ItSpaceTheme.warning-text;
-                                font-size: 7.5px;
+                                font-size: 9.5px;
                                 font-weight: 800;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -554,7 +554,7 @@ export component NetworkGraphTab inherits Rectangle {
                             height: parent.height - 14px;
                             text: root.hover_card_text;
                             color: ItSpaceTheme.foreground;
-                            font-size: 9.5px;
+                            font-size: 11px;
                             vertical-alignment: top;
                             overflow: elide;
                         }
@@ -586,13 +586,13 @@ export component NetworkGraphTab inherits Rectangle {
                         Text {
                             text: "Legend";
                             color: ItSpaceTheme.foreground;
-                            font-size: 11px;
+                            font-size: 12px;
                             font-weight: 800;
                         }
-                        Text { text: root.legend_new_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
-                        Text { text: root.legend_unmanaged_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
-                        Text { text: root.legend_dashed_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
-                        Text { text: root.legend_thickness_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10px; wrap: word-wrap; }
+                        Text { text: root.legend_new_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11.5px; wrap: word-wrap; }
+                        Text { text: root.legend_unmanaged_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11.5px; wrap: word-wrap; }
+                        Text { text: root.legend_dashed_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11.5px; wrap: word-wrap; }
+                        Text { text: root.legend_thickness_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11.5px; wrap: word-wrap; }
                     }
                 }
 
@@ -669,13 +669,13 @@ export component NetworkGraphTab inherits Rectangle {
                                 spacing: 5px;
                                 GraphListText { text: row.name; width: root.list_col_name; font-weight: 700; }
                                 GraphListText { text: row.ip; width: root.list_col_ip; color: ItSpaceTheme.info; }
-                                GraphListText { text: row.mac; width: root.list_col_mac; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
-                                GraphListText { text: row.vendor; width: root.list_col_vendor; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
-                                GraphListText { text: row.kind_label; width: root.list_col_type; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 10.5px; }
-                                GraphListText { text: row.status; width: root.list_col_status; color: row.status == "online" ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.42); font-weight: 700; font-size: 10.5px; }
-                                GraphListText { text: row.last_seen; width: root.list_col_last_seen; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 10.5px; }
-                                GraphListText { text: row.findings; width: root.list_col_findings; color: row.findings == "0" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.warning-text; font-weight: row.findings == "0" ? 500 : 750; font-size: 10.5px; }
-                                GraphListText { text: row.traffic; width: root.list_col_traffic; color: row.traffic == "not measured" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.foreground; font-size: 10px; }
+                                GraphListText { text: row.mac; width: root.list_col_mac; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 12px; }
+                                GraphListText { text: row.vendor; width: root.list_col_vendor; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 12px; }
+                                GraphListText { text: row.kind_label; width: root.list_col_type; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 12px; }
+                                GraphListText { text: row.status; width: root.list_col_status; color: row.status == "online" ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.42); font-weight: 700; font-size: 12px; }
+                                GraphListText { text: row.last_seen; width: root.list_col_last_seen; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12px; }
+                                GraphListText { text: row.findings; width: root.list_col_findings; color: row.findings == "0" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.warning-text; font-weight: row.findings == "0" ? 500 : 750; font-size: 12px; }
+                                GraphListText { text: row.traffic; width: root.list_col_traffic; color: row.traffic == "not measured" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.foreground; font-size: 11.5px; }
                             }
                         }
                     }
@@ -687,7 +687,7 @@ export component NetworkGraphTab inherits Rectangle {
                             height: parent.height;
                             text: root.list_more_text;
                             color: ItSpaceTheme.warning-text;
-                            font-size: 11px;
+                            font-size: 12px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -700,7 +700,7 @@ export component NetworkGraphTab inherits Rectangle {
             height: 20px;
             text: root.status_text;
             color: ItSpaceTheme.foreground.transparentize(0.34);
-            font-size: 11px;
+            font-size: 12px;
             vertical-alignment: center;
             overflow: elide;
         }
