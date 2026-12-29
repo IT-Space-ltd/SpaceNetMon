@@ -31,7 +31,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       publish: ${{ steps.meta.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Resolve and validate release version
@@ -92,7 +92,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install Linux GUI build dependencies
@@ -118,7 +118,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/spacenetmon" "artifacts/linux-${{ matrix.arch }}/"
           cp "target/${{ matrix.target }}/release/spacenetmond" "artifacts/linux-${{ matrix.arch }}/"
           chmod 0755 "artifacts/linux-${{ matrix.arch }}/spacenetmon" "artifacts/linux-${{ matrix.arch }}/spacenetmond"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: linux-${{ matrix.arch }}
           path: artifacts/linux-${{ matrix.arch }}/
@@ -128,10 +128,10 @@ jobs:
     needs: [prepare, linux-build]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: linux-*
           path: downloaded-linux
@@ -176,7 +176,7 @@ jobs:
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip"
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'catalog/catalog.sqlite'
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'catalog/catalog-ccbysa.sqlite'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-linux
           path: dist/release/*.zip
@@ -186,7 +186,7 @@ jobs:
     needs: prepare
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install NSIS
@@ -229,7 +229,7 @@ jobs:
           if (!(Test-Path "$payload/assets/catalog-ccbysa.sqlite")) { throw 'catalog-ccbysa.sqlite was not staged' }
           if (!(Test-Path 'dist/windows/NetMoninstall.exe')) { throw 'NetMoninstall.exe was not produced' }
           Get-Item dist/windows/NetMoninstall.exe | Format-List Name,Length,FullName
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-windows
           path: dist/windows/NetMoninstall.exe
@@ -239,7 +239,7 @@ jobs:
     needs: prepare
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Configure Rust targets
@@ -299,7 +299,7 @@ jobs:
           test -s "$app/Contents/Resources/catalog/catalog-ccbysa.sqlite"
           test -s "$root/release/spacenetmon-${version}-macos-universal.dmg"
           hdiutil imageinfo "$root/release/spacenetmon-${version}-macos-universal.dmg" | head -30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-macos
           path: dist/macos/release/*.dmg
@@ -311,7 +311,7 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Build and package in FreeBSD
@@ -357,7 +357,7 @@ jobs:
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | head -80
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | grep -F 'catalog/catalog.sqlite'
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | grep -F 'catalog/catalog-ccbysa.sqlite'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-freebsd
           path: dist/freebsd-release/*.zip
@@ -368,10 +368,10 @@ jobs:
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: downloaded-release
