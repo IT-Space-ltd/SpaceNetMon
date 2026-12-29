@@ -408,12 +408,12 @@ fn install_macos() -> Result<(), String> {
             &["bootout", "system/com.spacenetmon.daemon"],
             false,
         );
-        if let Err(e) = fs::remove_file(LEGACY_INSTALL_BIN) {
-            if e.kind() != io::ErrorKind::NotFound {
-                eprintln!(
-                    "spacenetmond install warning: cannot remove legacy daemon binary {LEGACY_INSTALL_BIN}: {e}"
-                );
-            }
+        if let Err(e) = fs::remove_file(LEGACY_INSTALL_BIN)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "spacenetmond install warning: cannot remove legacy daemon binary {LEGACY_INSTALL_BIN}: {e}"
+            );
         }
     }
 
