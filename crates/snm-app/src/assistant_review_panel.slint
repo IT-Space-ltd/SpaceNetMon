@@ -73,7 +73,7 @@ component AssistantSeverityChip inherits Rectangle {
         height: parent.height;
         text: root.label;
         color: root.severity == 2 ? ItSpaceTheme.danger : root.severity == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.success;
-        font-size: 10.5px;
+        font-size: 12px;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -93,7 +93,7 @@ component AssistantConfidenceChip inherits Rectangle {
         height: parent.height;
         text: "Confidence: " + root.label;
         color: ItSpaceTheme.accent;
-        font-size: 9.5px;
+        font-size: 11px;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -114,7 +114,7 @@ component AssistantProtectionStateChip inherits Rectangle {
         height: parent.height;
         text: root.label;
         color: root.state_rank == 2 ? ItSpaceTheme.success : root.state_rank == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.32);
-        font-size: 9.5px;
+        font-size: 11px;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -124,14 +124,14 @@ component AssistantProtectionStateChip inherits Rectangle {
 
 component AssistantSectionHeading inherits Text {
     color: ItSpaceTheme.foreground;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 750;
     wrap: word-wrap;
 }
 
 component AssistantBodyText inherits Text {
     color: ItSpaceTheme.foreground.transparentize(0.14);
-    font-size: 11.5px;
+    font-size: 12px;
     wrap: word-wrap;
 }
 
@@ -142,7 +142,7 @@ component AssistantBodyText inherits Text {
 // a link is the mouse path; the row Glossary button is the keyboard path.
 component AssistantGlossaryText inherits StyledText {
     default-color: ItSpaceTheme.foreground.transparentize(0.14);
-    default-font-size: 11.5px;
+    default-font-size: 12px;
     link-color: ItSpaceTheme.accent;
     horizontal-alignment: left;
     vertical-alignment: top;
@@ -171,13 +171,13 @@ component AssistantSuggestionRow inherits VerticalLayout {
             Text {
                 text: root.consequence_label;
                 color: ItSpaceTheme.foreground.transparentize(0.28);
-                font-size: 10px;
+                font-size: 11.5px;
                 font-weight: 700;
                 wrap: word-wrap;
             }
             AssistantGlossaryText {
                 text: root.consequence;
-                default-font-size: 10.5px;
+                default-font-size: 12px;
                 link-clicked(link) => { root.link_clicked(link); }
             }
         }
@@ -238,7 +238,7 @@ export component AssistantReviewPanel inherits Rectangle {
                 Text {
                     text: root.last_review_text;
                     color: ItSpaceTheme.foreground.transparentize(0.34);
-                    font-size: 10.5px;
+                    font-size: 12px;
                     overflow: elide;
                 }
             }
@@ -263,7 +263,7 @@ export component AssistantReviewPanel inherits Rectangle {
         if root.status_text != "": Text {
             text: root.status_text;
             color: ItSpaceTheme.foreground.transparentize(0.32);
-            font-size: 10.5px;
+            font-size: 12px;
             wrap: word-wrap;
         }
 
@@ -286,7 +286,7 @@ export component AssistantReviewPanel inherits Rectangle {
                     height: 16px;
                     text: root.protection_title;
                     color: ItSpaceTheme.foreground;
-                    font-size: 11px;
+                    font-size: 12px;
                     font-weight: 750;
                     overflow: elide;
                 }
@@ -305,7 +305,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                 height: parent.height;
                                 text: row.label;
                                 color: ItSpaceTheme.foreground;
-                                font-size: 10.5px;
+                                font-size: 12px;
                                 font-weight: 650;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -340,7 +340,7 @@ export component AssistantReviewPanel inherits Rectangle {
             Text {
                 text: root.empty_detail_text;
                 color: ItSpaceTheme.foreground.transparentize(0.32);
-                font-size: 11px;
+                font-size: 12px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -386,7 +386,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                 Text {
                                     text: row.context;
                                     color: ItSpaceTheme.foreground.transparentize(0.38);
-                                    font-size: 10.5px;
+                                    font-size: 12px;
                                     overflow: elide;
                                 }
                             }
@@ -416,7 +416,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                     Text {
                                         text: "Underlined terms in this finding open definitions below.";
                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                        font-size: 10px;
+                                        font-size: 11.5px;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                         wrap: word-wrap;
@@ -450,7 +450,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                     AssistantBodyText {
                                         text: "Confidence describes the breadth of displayed deterministic evidence. It does not change severity, ordering, dismissal, or the approved explanation.";
                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                        font-size: 10px;
+                                        font-size: 11.5px;
                                     }
                                 }
                                 if row.suggest1_label != "": VerticalLayout {
@@ -488,7 +488,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                     AssistantBodyText {
                                         text: "Nothing here is applied automatically. Adjust choices open only the existing editor. Keep watching stores a local dismiss-once row. Mute for this app stores a separate local app-mute key after your click; Mute this item stores the exact always-for-item dismissal.";
                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                        font-size: 10px;
+                                        font-size: 11.5px;
                                     }
                                 }
 
@@ -542,7 +542,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                 AssistantBodyText {
                                     text: "Dismissal is stored only on this device and applies to every finding merged into this case. Once means the current occurrence; it can return if the finding disappears and later recurs. Mute for this app instead stores the normalized application key and hides matching future app findings across destinations; this basename-based identity is not signature-proof. Mute this item remains exact-item dismissal. Restore in Settings → Assistant clears stored dismissals and app mutes.";
                                     color: ItSpaceTheme.foreground.transparentize(0.45);
-                                    font-size: 10px;
+                                    font-size: 11.5px;
                                 }
 
                                 AssistantSectionHeading { text: "Feedback"; }
@@ -570,7 +570,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                 AssistantBodyText {
                                     text: "Feedback is local-only. It is never uploaded and does not change rules, blocking, or future review ordering.";
                                     color: ItSpaceTheme.foreground.transparentize(0.45);
-                                    font-size: 10px;
+                                    font-size: 11.5px;
                                 }
 
                                 if row.adjust1_label != "" || row.adjust2_label != "" || row.adjust3_label != "": VerticalLayout {
@@ -621,7 +621,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                     AssistantBodyText {
                                         text: "Buttons open the existing editor only. Review the normal preview or Save/Apply control there; the Assistant never applies a change by itself.";
                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                        font-size: 10px;
+                                        font-size: 11.5px;
                                     }
                                 }
                             }
@@ -656,7 +656,7 @@ export component AssistantReviewPanel inherits Rectangle {
                     Text {
                         text: root.glossary_callout_title;
                         color: ItSpaceTheme.foreground;
-                        font-size: 11.5px;
+                        font-size: 12px;
                         font-weight: 750;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -671,13 +671,13 @@ export component AssistantReviewPanel inherits Rectangle {
                 Text {
                     text: root.glossary_callout_body;
                     color: ItSpaceTheme.foreground.transparentize(0.14);
-                    font-size: 11px;
+                    font-size: 12px;
                     wrap: word-wrap;
                 }
                 Text {
                     text: "Definitions are fixed owner-approved text; they never change rules or review results.";
                     color: ItSpaceTheme.foreground.transparentize(0.45);
-                    font-size: 10px;
+                    font-size: 11.5px;
                     wrap: word-wrap;
                 }
             }
@@ -694,7 +694,7 @@ export component AssistantReviewPanel inherits Rectangle {
             Text {
                 text: "Review text is deterministic, local-only, and never changes settings or rules by itself.";
                 color: ItSpaceTheme.foreground.transparentize(0.38);
-                font-size: 10.5px;
+                font-size: 12px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 wrap: word-wrap;
