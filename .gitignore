@@ -33,6 +33,7 @@ docs/archive/model-evaluation/__pycache__/
 !.devin/task-inputs/catalog/
 !.devin/task-inputs/performance/
 !.devin/task-inputs/macos/
+!.devin/task-inputs/catalog-v3/
 
 # Lightweight probe build output
 .devin/pf15-qos-probe/target/

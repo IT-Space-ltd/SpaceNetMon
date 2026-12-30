@@ -174,6 +174,18 @@ Rules for the agent working this file:
 | MERGE01 | Merge feature/2.0.0 into main when all 2.0.0 work is done | done | 2 | done: owner-confirmed merge of feature/2.0.0 into main completed. Pre-merge main c74e09e had 0 unique commits and feature/2.0.0 cde7573 was 141 ahead; all 150 prior rows terminal (149 done plus PL03 architectural blocked). Clean no-ff merge with no conflicts, no rebase, no squash. First verification hit the 4GiB cgroup while compiling snm-app-ui tests; kernel evidence killed UI rustc opt cgu.000 at 4065196KiB anonymous RSS, so the large Settings tab was mechanically split into a non-exported SettingsTab Slint subcomponent with root property bindings/callback forwarding and no intended user-visible behavior change. Final external verification PASS 2026-12-28T17:52:27+01:00: cargo fmt --check PASS, cargo check --workspace PASS 35.95s, cargo test --workspace --no-fail-fast aggregate 1471 passed/0 failed/14 ignored/100 filtered across 23 targets, cargo check -p snm-fw --target x86_64-pc-windows-gnu PASS 0.77s, cargo build --release PASS 8m14s, check-leaks PASS with zero definite/indirect leaks, check-cpu PASS 2.73 percent average/+0.53pp growth/191336KiB peak RSS/35.27 steady-state scheduler events/s, cgroup peak exactly 4096MiB. Finalize updated HANDOVER/branch instructions/notes/worklog, normalized generated leak-report trailing whitespace, ran git diff --check PASS on the MERGE01-specific final delta before staging, and did not rerun heavyweight verification; the full inherited merge diff still contains intentional trailing whitespace in byte-locked golden/owner-input artifacts. No version tag, GitHub release, or release.yml dispatch created. Caveats: Linux compile/unit/harness evidence plus Windows snm-fw compile-only cross-check; PF15/WM02 owner-skipped so no Windows/macOS/FreeBSD/real-hardware runtime validation or energy measurement; compile memory headroom remains fragile because final cgroup peak exactly equaled the cap. |
 | CLEANUP01 | Post-merge repository cleanup of leftover unneeded artifacts | done | 2 | branch deletions pre-authorized by owner 2026-12-28 for merged branches only (hotfix/1.0.1, hotfix/1.0.2, firewall-message-1.0.2, feature/2.0.0); runs after MERGE01 |
 | RELEASE01 | Release 2.0.0 on GitHub: convert the changelog Unreleased section into a dated 2.0.0 release section, tag v2.0.0 on main, push the tag, monitor release.yml through artifact publication, verify the published GitHub release | done | 2 | done: owner-approved one-time 2.0.0 GitHub release completed. CHANGELOG.md heading converted to `## 2.0.0 — 2026-12-28` without rewriting owner-reviewed entries; release-note commit c10396441e4fbec910b6d6ab48ead009e7f685ae90fb4c210e10554b30c09b43 and clean-tree queue commit defac8d32798bf3e9847d3b3bb208a9ed4af9dab4735a3fb473ce6d4d0f9dbed precede the tag. Annotated v2.0.0 tag object 7c65ea0ff1884ad4f5c4e7a9872af42f8dd570f117abdd73bb2cafce21e7e44d targets defac8d32798bf3e9847d3b3bb208a9ed4af9dab4735a3fb473ce6d4d0f9dbed and is pushed remotely; all workspace crate manifests, both macOS Info.plist version fields, and the NSIS fallback are exactly 2.0.0. release.yml run 52351936719 completed success at 2026-12-28T18:17:18Z with prepare, Linux x86_64/aarch64, package-linux, windows-build, macos-build, freebsd-build, and publish successful; no extra tag/release/dispatch was created. Published non-draft/non-prerelease release https://github.com/IT-Space-ltd/SpaceNetMon/releases/tag/v2.0.0 has exactly 5 assets: NetMoninstall.exe 33947734 bytes, SHA256SUMS.txt 395 bytes, spacenetmon-2.0.0-freebsd-x86_64.zip 37472096 bytes, spacenetmon-2.0.0-linux-universal.zip 80138313 bytes, spacenetmon-2.0.0-macos-universal.dmg 73586717 bytes. SHA256SUMS contains exactly the four platform artifact names; finalize verified the checksum file shape but did not re-download/re-hash large payloads. The workflow-generated body starts `## Space Net Monitor 2.0.0` and accurately includes deterministic-Assistant, unsigned-binary, FreeBSD-experimental, Linux-measurement, and explicit no-Windows/macOS-runtime-validation boundaries. External verification PASS 2026-12-28T19:21:19+01:00: cargo fmt --check PASS, cargo check --workspace PASS 1.67s, tests/Windows cross-check/release correctly skipped because no Rust/Cargo source changed, cgroup peak 480MiB. Finalize rechecked implementation/API/tag/version evidence, updated HANDOVER plus the post-release freeze boundary in AGENTS, and did not rerun heavyweight workspace verification or quality gates. In-app help/status text required no change because release publication is not a runtime surface. Caveats: artifacts are unsigned/ad-hoc as designed, owner-skipped Windows/macOS runtime validation is not claimed, FreeBSD remains experimental, installation/runtime behavior awaits owner target-platform testing, and evidence is inherited Linux compile/test evidence plus CI build/publication success rather than non-Linux runtime validation. |
+| CAT00 | Catalog v3: licence research, baseline measurements, source verdicts | pending | 0 |  |
+| CAT01 | Catalog v3: link process entries to domain entries | pending | 0 |  |
+| CAT02 | Catalog v3: use links to reduce false alarms (suppress only) | pending | 0 |  |
+| CAT03 | Catalog v3: expected domains for the 254 named entries | pending | 0 |  |
+| CAT04 | Catalog v3: install-location hints for 250+ entries | pending | 0 |  |
+| CAT05 | Catalog v3: background class, dual-use, if_blocked profile facts | pending | 0 |  |
+| CAT06 | Catalog v3: identifier coverage on all three platforms | pending | 0 |  |
+| CAT07 | Catalog v3: new entries Windows +250, macOS +150, Linux +200 | pending | 0 |  |
+| CAT08 | Catalog v3: extend the expected-location check (code change) | pending | 0 |  |
+| CAT09 | Catalog v3: publisher profiles schema 6, data only | pending | 0 |  |
+| CAT10 | Catalog v3: bulk import from CAT00-usable sources | pending | 0 |  |
+| CAT11 | Catalog v3: refresh cadence and importable catalog asset | pending | 0 |  |
 
 ## Task details
 
@@ -2488,3 +2500,151 @@ Amendment per owner instruction 2026-12-28 (.devin/task-inputs/macos/06-OWNER-RE
 - If the release workflow fails, invoke the normal repair cycle; NEVER delete and recreate the tag on a different commit without owner confirmation — a moved tag is a rewrite of published history.
 - If any artifact is missing or the publish step fails after artifacts built, stop and block with the exact failure rather than hand-uploading artifacts.
 - Platform honesty: the release notes and release body must not claim Windows/macOS runtime validation — PF15/WM02 were skipped per owner decision; the changelog entries already avoid such claims, verify rather than assume.
+
+### CAT00
+
+## CAT00 — research and baseline (owner spec verbatim, 2026-12-30)
+
+**Deliverables:** `docs/catalog-source-research.md` and `docs/catalog-decisions.md`.
+1. For each candidate (Flathub and AppStream metadata, Homebrew cask definitions, winget manifests, Debian and Ubuntu package file lists, Wikidata): the licence **quoted from the project's own licence file** with URL, the retrieval date, which fields may be redistributed inside a shipped binary, the attribution needed, and a verdict.
+2. **Fixed verdict rule:**
+   - `usable` = the licence is CC0, MIT, BSD-2, BSD-3, Apache-2.0 or CC-BY-4.0 and clearly covers the fields we would take.
+   - `usable-share-alike` = CC-BY-SA, only into the existing `catalog-ccbysa.sqlite`.
+   - `not-usable` = anything else, any per-item or unclear licence, any licence text that could not be retrieved.
+3. **Baseline:** file size; cold load time; lookup p95 for process, exe name, bundle id and domain; idle RSS with the catalog loaded.
+4. Import nothing in this row.
+
+Series-wide rules in .devin/task-inputs/catalog-v3/01-CAT-SERIES-V3-SPEC-2026-12-30.md apply: autonomous, no blocked-manual, skip-not-stop, budgets recorded, no edits to frozen files under .devin/task-inputs/catalog/.
+
+Also perform the series-wide "verify first" items and record answers in the commit/PR notes:
+1. The builder lint limits for `if_blocked`, and the allowed `source_type` values.
+2. How the 3 existing `related` rows are built.
+3. The exact ids and logic of the catalog cards that use expected domains.
+4. Whether `unexpected_location` feeds a Scorecard factor.
+5. The format of `coverage-names.tsv`, and how `import_catalog_file` validates files.
+
+### CAT01
+
+## CAT01 — link process entries to domain entries (owner spec verbatim)
+
+**Background:** `related` has 3 rows, all `hosted_by`. The domain entries (1,554 from v2fly under MIT, 23 project-written) hold the domain suffixes. No process entry points to them.
+1. VERIFY how the 3 existing `related` rows are produced by the builder. Extend that mechanism with a source file `catalog-sources/core-related.tsv` (`entry_name`, `relation`, `related_entry_name`) if none exists. Add the relation value `uses_domains`, valid from a process entry to a domain entry.
+2. **Auto-link rule (no judgement calls):**
+   - exact match after lowercase and removal of punctuation (the 28 pairs, for example firefox, nordvpn, bitwarden, notion, plex, kodi, tidal, deezer);
+   - **or** first-word match (about 104 candidates) **and** the process entry's homepage host equals, or is a subdomain of, one of the domain entry's suffixes.
+   Anything else is skipped and logged. For example, `microsoft-*` apps are not linked to the generic `microsoft` entry unless the homepage rule passes.
+3. Builder lint: the relation target must exist and be a domain entry; no duplicate pair; no self links. Read-side validation as for the other relations.
+4. Add `Catalog::linked_service_domains(entry_name) -> Vec<String>` returning the linked entry's suffixes. Tests with fixture catalogs.
+5. Update `docs/catalog-contributing.md` with the relation and its rule.
+
+**Done when** at least 100 process entries are linked, or all that pass the rule if fewer.
+
+### CAT02
+
+## CAT02 — use the links to reduce false alarms, suppress only (owner spec verbatim)
+
+1. In the Assistant evaluators for the catalog cards that say "destination is not on the app's expected list" (C01 and C06; VERIFY the exact ids), if the destination matches a **linked** domain (CAT01) and not an expected-domain row, **do not fire**.
+2. This only removes alarms. It must never create a new finding, change card text, change any golden file, or touch scoring.
+3. Tests: with and without links; boundary on subdomains; unchanged output when no link exists. Add the fact to the fact report.
+
+Behaviour change pre-approved by owner: CAT02 changes when two approved cards fire, by removing alarms only. No card text or golden file changes.
+
+### CAT03
+
+## CAT03 — expected domains for the 254 named entries (owner spec verbatim)
+
+Enrich the process entries missing expected domains in these categories: update, cloud-sync, remote-access, vpn, password-manager, backup, web-browser, email, communication, file-sharing, streaming-media, gaming, productivity, development, file-transfer. Select them with a query on the SQLite file (process entries with no row in `entry_expected_domains`).
+- Add rows to `core-expected-domains.tsv` with the existing purposes only (`sync`, `update`, `licence`, `telemetry`, `auth`, `api`, `cdn`, `crash-report`).
+- Evidence: the vendor's published network-requirements or firewall page, or Apple's published enterprise network-requirements document for Apple daemons. Skip entries with no official page.
+- Batches of 50.
+
+**Done when** every one of the 254 is either enriched or in the skipped list with a reason.
+
+### CAT04
+
+## CAT04 — install-location hints (owner spec verbatim)
+
+- Add rows to `core-location-hints.tsv` for at least 250 entries (from 49), prioritising the same categories plus security and remote-access. One row per entry and OS, following the format rules in `docs/catalog-contributing.md`.
+- Evidence: the vendor's install documentation or a package file list.
+
+### CAT05
+
+## CAT05 — profile facts (owner spec verbatim)
+
+1. `background_class` for every process entry that has none (about 425), using the five existing values (interactive, on-demand, always-on, updater, scheduled), each with a source. If the behaviour can't be evidenced, leave it empty and log it.
+2. `dual_use` for the 126 entries in security, network-tools and remote-access that have none, set only where an official document describes the tool as an administration or testing tool. Otherwise leave empty.
+3. `if_blocked` (a short sourced "what stops" sentence) for at least 400 entries, within the existing builder lint limits.
+
+### CAT06
+
+## CAT06 — identifier coverage (owner spec verbatim)
+
+Targets from gap 4. Evidence rule 4 applies to every identifier.
+1. **macOS:** a bundle id for the 76 macOS entries that lack one, and a macOS process name for cross-platform entries that run on macOS (only 37 of 356 have one now).
+2. **Linux:** a systemd unit or path for the 108 Linux entries that lack both.
+3. **Windows:** a service name or path for the 37 Windows entries that lack both.
+4. **Single-identifier entries:** for the 151, add a second identifier where evidenced.
+5. Add coverage rows for every new identifier. Skip, don't guess.
+
+### CAT07
+
+## CAT07 — new entries (owner spec verbatim)
+
+Windows +250, macOS +150, Linux +200, in batches of 40 to 50, each entry with identifiers, aliases and a coverage row. Default order:
+- **Windows:** Microsoft 365 and Teams components; game launchers and anti-cheat components; PC-maker utilities and driver helpers; printer software; cloud-storage, chat and remote-access clients; developer tools and containers; network-visible Windows update, delivery and telemetry processes.
+- **macOS:** Apple background daemons that reach the network; third-party updaters and common Electron apps; developer and command-line tools.
+- **Linux:** desktop daemons (GNOME, KDE, Xfce); package managers and updaters; mail, database, web, DNS and file-sharing servers; telemetry helpers; container and virtualization tools.
+
+A first probe found these names absent. They are **starting points only**, verified under rule 4 before use:
+- **Windows:** onenote, gamingservices.
+- **macOS:** daemons `mediaremoted`, `nearbyd`, `remoted`; apps for Telegram, VS Code, Tailscale, qBittorrent, AnyDesk and Adobe asset-cache (the bundle ids).
+- **Linux:** `evolution-data-server`, `ntpd`, `named`, `unbound`, `wg-quick`, `ubuntu-advantage`, `zeitgeist-daemon`, `whoopsie`, `apport`, `kerneloops`, `colord`, `sddm`, `baloo_file`, `ibus-daemon`, `gvfsd`, `tumblerd`.
+
+### CAT08
+
+## CAT08 — extend the expected-location check, code change, tests required (owner spec verbatim)
+
+**Current behaviour** (`mark_unexpected_location` in `identify.rs`): Windows checks about 60 system process names against their expected folders; Linux checks 4 names; macOS checks nothing.
+
+1. **Refactor** the lists into one data structure keyed by platform: `(process name, allowed path prefixes)`. Keep the Windows rules exactly as they are (golden test of the current Windows results before and after).
+2. **Linux:**
+   - Extend the name list to the system daemons the catalog already has as `systemd_unit` or `exe_path` entries (for example `systemd-timesyncd`, `systemd-networkd`, `systemd-logind`, `NetworkManager`, `avahi-daemon`, `cupsd`, `chronyd`, `wpa_supplicant`, `polkitd`, `rsyslogd`, `cron`). Verify each name's real install path from distribution package file lists.
+   - Allowed prefixes: `/usr/`, `/lib/`, `/lib64/`, `/sbin/`, `/bin/`, plus `/nix/store/`, `/run/current-system/`, `/gnu/store/`, `/snap/`, `/var/lib/flatpak/` (so NixOS, Guix, snap and flatpak installs are not flagged).
+3. **macOS:** add the Apple background daemons that reach the network (for example `mDNSResponder`, `configd`, `rapportd`, `sharingd`, `apsd`, `trustd`, `nsurlsessiond`, `cloudd`, `symptomsd`, `networkserviceproxy`, `netbiosd`, `airportd`, `locationd`, `syspolicyd`, `softwareupdated`). Allowed prefixes: `/System/`, `/usr/libexec/`, `/usr/sbin/`, `/usr/bin/`, `/sbin/`, `/bin/`, `/Library/Apple/`. **Not** `/usr/local/`. Verify each name against Apple documentation or a macOS file listing.
+4. **FreeBSD:** the same structure with `/usr/`, `/sbin/`, `/bin/`, `/libexec/`.
+5. **Scoring impact must be reported, not silent.** VERIFY whether `unexpected_location` feeds a Scorecard factor. If it does, the new coverage changes scores only for matching processes found outside their expected folders, and that is the intended effect. Record this in `docs/catalog-decisions.md`, add a test with a fake process in `/tmp` that is flagged, and a test of each platform's normal install path that is not flagged. Do not add or reweight any factor.
+6. **If a Scorecard golden or test changes because of CAT08**, update it only for processes in the new name lists. Add a test for each changed expectation, record the diff in `docs/catalog-decisions.md`, and never loosen an existing assertion.
+7. Do not use the catalog's `entry_location_hints` for this check. Those are descriptive hints, not protection rules.
+
+Owner pre-approved: CAT08 changes code, not just data. It can change scores for processes found outside their expected folders if that flag is scored. Report the effect in docs/catalog-decisions.md.
+
+### CAT09
+
+## CAT09 — publisher profiles, schema 6, additive, data only (owner spec verbatim)
+
+1. New source `catalog-sources/publisher-profile.tsv` (`publisher_key`, `canonical_name`, `homepage_url`, `domain_suffix`, `purpose`, `source_type`, `source_ref`). Same suffix and purpose rules as expected domains.
+2. New table `publisher_profile`, schema version 6, additive: schema 1 to 5 files stay readable; exact version and table-shape validation on read; rows in the content checksum.
+3. Pure function `normalize_publisher_key(text)`: lowercase, strip punctuation, drop trailing legal words (inc, llc, ltd, gmbh, corp, corporation, co, sa, ag, bv), collapse spaces. At least 20 tested real-world forms.
+4. `Catalog::publisher_profile_for(publisher: &str)`.
+5. At least 80 publishers with official sources.
+6. **No UI and no strings.** Record in `docs/catalog-decisions.md` that display is intentionally out of scope.
+
+### CAT10
+
+## CAT10 — bulk import from usable sources only (owner spec verbatim)
+
+Import only sources CAT00 marked `usable` (into `catalog.sqlite`) or `usable-share-alike` (into `catalog-ccbysa.sqlite`). If none qualifies, mark the row `done` with the note "no source qualified".
+- Take only factual fields: names, publisher, homepage, identifiers, categories.
+- Descriptions come from the template "{name} is {category} software published by {publisher}." and never from source text.
+- Hand-written entries always win: no bulk row overwrites or merges into a `SRC-PROJECT` entry. Log duplicates.
+- Licence file and attribution go under `catalog-licenses/`.
+- Budgets apply (data rule 7).
+
+### CAT11
+
+## CAT11 — refresh cadence and delivery (owner spec verbatim)
+
+1. Add a **quarterly** refresh checklist to `HANDOVER.md` and `docs/catalog-contributing.md` (rebuild, gates, version date), so the catalog never reaches the 180-day "list is old" warning.
+2. In `release.yml`, publish the built catalog as a release asset `catalog-<version-date>.sqlite` with a `.sha256` file. No change to the app.
+3. Check that `import_catalog_file` rejects a bad checksum or unknown version. If it doesn't, fix it with the smallest change and add a test.
+4. Document the import steps in the README, using the existing "import catalog" feature.
