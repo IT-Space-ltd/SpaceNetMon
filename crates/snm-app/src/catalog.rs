@@ -499,6 +499,38 @@ impl Catalog {
         output
     }
 
+    /// Return domain suffixes from cloud-service entries linked to a process
+    /// through `uses_domains`. Relation rows with non-process sources or
+    /// non-cloud-service targets are ignored rather than trusted.
+    pub fn linked_service_domains(&self, entry_name: &str) -> Vec<String> {
+        let mut output = Vec::new();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT DISTINCT i.value FROM related r
+                 JOIN entry_compat process ON process.id=r.entry_id
+                 JOIN entry_compat service ON service.id=r.related_entry_id
+                 JOIN identifier i ON i.entry_id=service.id
+                 WHERE process.name=?1 AND process.kind='process'
+                   AND service.kind='cloud_app' AND r.relation='uses_domains'
+                   AND i.id_type='domain_suffix'
+                 ORDER BY i.value",
+            ) && let Ok(rows) = stmt.query_map([entry_name], |row| row.get::<_, String>(0))
+            {
+                for value in rows.flatten() {
+                    if !value.is_empty() && !output.contains(&value) {
+                        output.push(value);
+                    }
+                }
+            }
+        }
+        output.sort();
+        output.dedup();
+        output
+    }
+
     /// Fetch a catalog entry by its stable entry name (the `name` column,
     /// not an identifier lookup) with its display fields and domain
     /// identifiers. Used to show which domains a catalog service covers.
@@ -2475,6 +2507,81 @@ mod tests {
             ccbysa_conn: None,
             status: "ready".into(),
         }
+    }
+
+    fn write_linked_service_test_catalog(path: &Path) {
+        write_lookup_test_catalog(
+            path,
+            &[
+                ("test-process", "Test process"),
+                ("test-service", "Test service"),
+                ("other-process", "Other process"),
+                ("service-source", "Service source"),
+            ],
+            &[
+                (
+                    2,
+                    "domain_suffix".to_string(),
+                    "example.com".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    2,
+                    "domain_suffix".to_string(),
+                    "cdn.example.net".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    2,
+                    "domain".to_string(),
+                    "exact.example.com".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    3,
+                    "domain_suffix".to_string(),
+                    "invalid.example".to_string(),
+                    "any".to_string(),
+                ),
+            ],
+        );
+        {
+            let conn = Connection::open(path).expect("open linked-service fixture");
+            conn.execute("UPDATE entry SET kind='cloud_app' WHERE id IN (2,4)", [])
+                .expect("mark linked-service cloud app entries");
+            conn.execute("INSERT INTO related VALUES (1,2,'uses_domains')", [])
+                .expect("insert valid linked-service relation");
+            conn.execute("INSERT INTO related VALUES (1,3,'uses_domains')", [])
+                .expect("insert invalid process-target relation");
+            conn.execute("INSERT INTO related VALUES (4,2,'uses_domains')", [])
+                .expect("insert invalid cloud-source relation");
+            conn.execute("INSERT INTO related VALUES (1,2,'hosted_by')", [])
+                .expect("insert unrelated relation");
+            let checksum = catalog_content_checksum(&conn).expect("linked-service checksum");
+            conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+                .expect("update linked-service checksum");
+        }
+    }
+
+    #[test]
+    fn linked_service_domains_returns_valid_cloud_target_suffixes() {
+        let path = lookup_test_path("linked-service-domains");
+        write_linked_service_test_catalog(&path);
+        let catalog = open_lookup_test_catalog(&path);
+        assert_eq!(
+            catalog.linked_service_domains("test-process"),
+            vec!["cdn.example.net".to_string(), "example.com".to_string()]
+        );
+    }
+
+    #[test]
+    fn linked_service_domains_is_empty_without_valid_link() {
+        let path = lookup_test_path("linked-service-domains-empty");
+        write_linked_service_test_catalog(&path);
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(catalog.linked_service_domains("missing").is_empty());
+        assert!(catalog.linked_service_domains("other-process").is_empty());
+        assert!(catalog.linked_service_domains("service-source").is_empty());
     }
 
     fn write_bundle_plist(bundle_root: &Path, identifier: &str) {

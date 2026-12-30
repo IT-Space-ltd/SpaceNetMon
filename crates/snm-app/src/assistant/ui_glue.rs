@@ -2684,7 +2684,8 @@ On this computer, rules cannot target a single program, so blocking applies to t
         let application_source = main_and_split_module_source();
         assert!(ui_source.contains("text: \"Assistant\";"));
         assert!(!ui_source.contains("text: \"AI\";"));
-        assert!(ui_source.contains("if root.assistant_badge_text != \"\": Rectangle"));
+        assert!(ui_source.contains("visible: root.assistant_badge_text != \"\";"));
+        assert!(ui_source.contains("text: root.assistant_badge_text;"));
         assert!(ui_source.contains("root.assistant_close();"));
         assert!(ui_source.contains("AssistantReviewPanel"));
         assert!(ui_source.contains("event.text == Key.Escape && root.assistant_review_visible"));

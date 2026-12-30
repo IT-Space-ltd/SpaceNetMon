@@ -22,6 +22,8 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
   `value`, `protocol`, and `platform`.
 - `core-process-aliases.tsv` — bounded process aliases with `alias`,
   `entry_name`, and `platform`.
+- `core-related.tsv` — curated base-catalog relation rows with `entry_name`,
+  `relation`, and `related_entry_name`.
 - `core-expected-domains.tsv` — schema-3 additive expected-domain facts with
   `entry_name`, `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
 - `core-location-hints.tsv` — schema-3 additive install-location facts with
@@ -54,6 +56,37 @@ description of at most 240 characters in one or two sentences ending in
 punctuation, and rejection of token-matched forbidden words such as `safe`,
 `secure`, `malware`, `recommended`, `best`, `fastest`, and similar marketing or
 verdict language.
+
+## Entry relations
+
+`core-related.tsv` records curated relations between catalog entries. The
+currently supported relation values are `hosted_by` and `uses_domains`.
+`uses_domains` is valid only from a `process` entry to a `cloud_app` domain
+entry. Both endpoints are lowercase-normalized stable entry names. Builder lint
+rejects rows whose source does not exist, rows whose target does not exist in
+the built catalog, non-domain `uses_domains` targets, duplicate normalized
+`(entry, relation, target)` pairs, and self links. When duplicate legacy source
+rows share one entry name, a curated relation is applied to each row for
+compatibility with the original `dnscache`/`svchost.exe` relation import.
+
+The builder also creates automatic `uses_domains` rows only by deterministic
+name evidence. It links a process to one unambiguous domain entry when their
+names are exactly equal after lowercasing and removing punctuation. If there is
+no exact match, it tries the process name's first alphanumeric word as the
+complete normalized domain-entry name, and uses that candidate only when the
+process entry's homepage host is the same as, or a subdomain of, one of the
+domain entry's `domain_suffix` identifiers. Multiple catalog rows with the same
+lowercase entry name are treated as rows for one logical domain entry and are
+linked together; punctuation-colliding or otherwise distinct candidates are
+ambiguous. Ambiguous candidates, missing homepage hosts, homepage/suffix
+mismatches, and domain entries without suffix identifiers are skipped and
+reported by the builder. This relation is catalog correlation evidence, not an
+expectation verdict, trust decision, or firewall input.
+
+Runtime code can read the valid domain-entry suffixes for a process with
+`Catalog::linked_service_domains(entry_name)`. The read side only returns
+`domain_suffix` identifiers from rows whose source is a process entry and whose
+target is a cloud-service domain entry.
 
 ## Additive schema-5 fact tables
 

@@ -116,6 +116,7 @@ aliases_header, aliases = read_tsv('core-process-aliases.tsv')
 expected_domains_header, expected_domains = read_tsv('core-expected-domains.tsv')
 location_hints_header, location_hints = read_tsv('core-location-hints.tsv')
 entry_profile_header, entry_profile = read_tsv('core-entry-profile.tsv')
+relations_header, relations = read_tsv('core-related.tsv')
 domain_tags_header, domain_tags = read_tsv('domain-purpose-tags.tsv')
 port_metadata_header, port_metadata = read_tsv('port-metadata.tsv')
 coverage_header, coverage = read_tsv('coverage-names.tsv')
@@ -126,6 +127,7 @@ expected_headers = {
     'core-expected-domains.tsv': (expected_domains_header, ['entry_name', 'domain_suffix', 'purpose', 'source_type', 'source_ref']),
     'core-location-hints.tsv': (location_hints_header, ['entry_name', 'os', 'install_folder', 'source_type', 'source_ref']),
     'core-entry-profile.tsv': (entry_profile_header, ['entry_name', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref']),
+    'core-related.tsv': (relations_header, ['entry_name', 'relation', 'related_entry_name']),
     'domain-purpose-tags.tsv': (domain_tags_header, ['domain_suffix', 'purpose', 'source_type', 'source_ref']),
     'port-metadata.tsv': (port_metadata_header, ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref']),
     'coverage-names.tsv': (coverage_header, ['platform', 'app_name', 'exe_name_or_bundle_id', 'expected_display_name']),
@@ -135,6 +137,7 @@ for name, (header, expected) in expected_headers.items():
         fail(f'{name}: header is {header!r}, expected {expected!r}')
 
 entry_names = set()
+entry_kinds = {}
 legacy_mixed_case_entries = {'com.apple.mDNSResponder', 'NetworkManager', 'ModemManager'}
 for line, row in enumerate(entries, 2):
     if len(row) != 13:
@@ -147,6 +150,7 @@ for line, row in enumerate(entries, 2):
     if name in entry_names:
         fail(f'core-entries.tsv line {line}: duplicate entry {name}')
     entry_names.add(name)
+    entry_kinds[name] = row[0]
 
 owners = {}
 for line, row in enumerate(identifiers, 2):
@@ -180,6 +184,30 @@ for line, row in enumerate(aliases, 2):
     alias_counts[entry] = alias_counts.get(entry, 0) + 1
     if alias_counts[entry] > 2:
         fail(f'core-process-aliases.tsv line {line}: entry {entry} exceeds two aliases')
+
+normalized_relations = []
+relation_keys = set()
+for line, row in enumerate(relations, 2):
+    if len(row) != 3:
+        fail(f'core-related.tsv line {line}: {len(row)} columns')
+        continue
+    entry, relation, target = (value.strip().lower() for value in row)
+    if not entry or not target:
+        fail(f'core-related.tsv line {line}: empty relation endpoint')
+        continue
+    if relation not in {'hosted_by', 'uses_domains'}:
+        fail(f'core-related.tsv line {line}: unsupported relation {relation}')
+    if entry not in entry_names:
+        fail(f'core-related.tsv line {line}: missing source entry {entry}')
+    elif relation == 'uses_domains' and entry_kinds.get(entry) != 'process':
+        fail(f'core-related.tsv line {line}: uses_domains source {entry} is not a process entry')
+    if entry == target:
+        fail(f'core-related.tsv line {line}: self relation for {entry}')
+    key = (entry, relation, target)
+    if key in relation_keys:
+        fail(f'core-related.tsv line {line}: duplicate relation pair')
+    relation_keys.add(key)
+    normalized_relations.append(key)
 
 coverage_keys = set()
 for line, row in enumerate(coverage, 2):
@@ -564,6 +592,25 @@ if main_path.is_file():
             f'tsv={sum(tsv_port_metadata.values())} sqlite={sum(db_port_metadata.values())} '
             f'tsv_only={sum((tsv_port_metadata - db_port_metadata).values())} sqlite_only={sum((db_port_metadata - tsv_port_metadata).values())}'
         )
+
+    for entry, relation, target in normalized_relations:
+        target_kinds = [
+            row[0]
+            for row in conn.execute(
+                'SELECT kind FROM entry WHERE lower(name)=?',
+                (target,),
+            )
+        ]
+        if not target_kinds:
+            fail(f'core-related.tsv target {target} is missing from catalog.sqlite')
+        elif relation == 'uses_domains' and any(kind != 'cloud_app' for kind in target_kinds):
+            fail(f'core-related.tsv uses_domains target {target} is not exclusively cloud_app rows')
+        relation_rows = conn.execute(
+            'SELECT COUNT(*) FROM related r JOIN entry source ON source.id=r.entry_id JOIN entry target ON target.id=r.related_entry_id WHERE lower(source.name)=? AND r.relation=? AND lower(target.name)=?',
+            (entry, relation, target),
+        ).fetchone()[0]
+        if relation_rows == 0:
+            fail(f'core-related.tsv row {entry}/{relation}/{target} has no catalog.sqlite relation row')
     conn.close()
 if sa_path.is_file():
     conn = sqlite3.connect(f'file:{sa_path}?mode=ro', uri=True)
@@ -658,7 +705,7 @@ for doc, required in {
         if needle not in text:
             fail(f'{doc} lacks required documentation marker {needle!r}')
 
-print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} coverage_rows={len(coverage)}')
+print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} relations={len(normalized_relations)} coverage_rows={len(coverage)}')
 print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)} port_metadata={len(normalized_port_metadata)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
 print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')

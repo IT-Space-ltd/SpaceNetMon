@@ -130,17 +130,24 @@ The allowed fact `source_type` values are exactly `official-doc` and
 are limited to 500 characters and may not contain whitespace or control
 characters.
 
-### 2. How the 3 existing `related` rows are built
+### 2. How the 3 original `related` rows are built
 
-`add_known_relations` in the catalog builder executes one INSERT/SELECT:
-entries whose names are `dnscache` or `dnscache/2` are related to the
-`svchost.exe` entry with relation `hosted_by`. In the current generated primary
-catalog this creates exactly three rows because three separate main-catalog
-entries are named `dnscache` (one `SRC-PROJECT` row and two `SRC-MSDOCS` rows)
-and all three match the predicate. No entry named `dnscache/2` exists in the
-current artifacts, so that alternative predicate currently matches nothing.
-The rows are hardcoded in the builder rather than loaded from a TSV. The
-CC BY-SA artifact has zero `related` rows.
+Before CAT01, `add_known_relations` in the catalog builder executed one
+INSERT/SELECT: entries whose names were `dnscache` or `dnscache/2` were related
+to the `svchost.exe` entry with relation `hosted_by`. That created exactly
+three rows because three separate main-catalog entries are named `dnscache`
+(one `SRC-PROJECT` row and two `SRC-MSDOCS` rows) and all three matched the
+predicate. No entry named `dnscache/2` exists in the current artifacts, so the
+alternative predicate matched nothing. The CC BY-SA artifact has zero `related`
+rows.
+
+CAT01 replaced that hardcoded mechanism without changing those three rows:
+`catalog-sources/core-related.tsv` now carries the curated row from `dnscache`
+to `svchost.exe` with relation `hosted_by`, and the builder applies a curated
+relation to every catalog row sharing the source entry name. The same file can
+carry curated `uses_domains` rows, while the builder separately generates
+automatic process-to-domain `uses_domains` rows under the exact-name or
+first-word-plus-homepage rule documented in `docs/catalog-contributing.md`.
 
 ### 3. Exact ids and logic of catalog cards that use expected domains
 

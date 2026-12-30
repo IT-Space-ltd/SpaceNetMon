@@ -1,0 +1,2 @@
+entry_name	relation	related_entry_name
+dnscache	hosted_by	svchost.exe

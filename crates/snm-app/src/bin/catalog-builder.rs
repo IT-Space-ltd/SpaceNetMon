@@ -60,7 +60,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = Vec::new();
     {
         let tx = conn.transaction()?;
-        let core_stats = import_core_entries(&tx, &sources, &icon_ids)?;
+        let core_import = import_core_entries(&tx, &sources, &icon_ids)?;
+        let core_stats = &core_import.stats;
         report.push(format!("SRC-PROJECT core entries: {}", core_stats.entries));
         report.push(format!(
             "SRC-PROJECT icon-mapped core entries: {}",
@@ -90,6 +91,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "SRC-PROJECT additive port metadata rows: {}",
             core_stats.port_metadata
         ));
+        report.push(format!(
+            "SRC-PROJECT curated relation rules: {}",
+            core_stats.relations
+        ));
         report.push("catalog schema version: before=4 after=5 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
@@ -107,7 +112,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         ));
         let v2fly_count = import_v2fly(&tx, &sources, &icon_ids)?;
         report.push(format!("SRC-V2FLY cloud entries: {v2fly_count}"));
-        add_known_relations(&tx)?;
+        let relation_report = add_catalog_relations(&tx, &core_import.relations)?;
+        report.push(format!(
+            "catalog manual relation rows: {}",
+            relation_report.manual_rows
+        ));
+        report.push(format!(
+            "catalog automatic uses_domains links: {} rows across {} process entries ({} exact-name, {} first-word/homepage)",
+            relation_report.automatic_rows,
+            relation_report.automatic_linked_processes,
+            relation_report.automatic_exact_processes,
+            relation_report.automatic_first_word_processes
+        ));
+        report.push(format!(
+            "catalog automatic uses_domains skips: {} detailed candidates, {} process entries without a candidate",
+            relation_report.skipped.len(),
+            relation_report.no_candidate_processes
+        ));
+        for skipped in &relation_report.skipped {
+            report.push(format!("catalog auto-link skip: {skipped}"));
+        }
         validate_sources(&tx)?;
         write_meta(&tx)?;
         tx.commit()?;
@@ -398,6 +422,12 @@ struct CoreImportStats {
     profiles: usize,
     domain_tags: usize,
     port_metadata: usize,
+    relations: usize,
+}
+
+struct CoreImportResult {
+    stats: CoreImportStats,
+    relations: Vec<CoreRelationSpec>,
 }
 
 struct CoreCatalog {
@@ -409,6 +439,7 @@ struct CoreCatalog {
     profiles: Vec<CoreEntryProfileSpec>,
     domain_tags: Vec<CoreDomainPurposeTagSpec>,
     port_metadata: Vec<CorePortMetadataSpec>,
+    relations: Vec<CoreRelationSpec>,
 }
 
 const EXPECTED_DOMAIN_PURPOSES: &[&str] = &[
@@ -535,6 +566,13 @@ struct CoreIdentifierSpec {
     value: String,
     protocol: String,
     platform: String,
+}
+
+#[derive(Debug)]
+struct CoreRelationSpec {
+    entry_name: String,
+    relation: String,
+    related_entry_name: String,
 }
 
 fn contains_forbidden_core_word(text: &str, word: &str) -> bool {
@@ -794,6 +832,88 @@ fn parse_core_identifiers(
         });
     }
     Ok(identifiers)
+}
+
+fn parse_core_relations(
+    text: &str,
+    entries: &[EntrySpec],
+) -> Result<Vec<CoreRelationSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "core-related.tsv",
+        text,
+        &["entry_name", "relation", "related_entry_name"],
+    )?;
+    let entry_kinds = entries
+        .iter()
+        .map(|entry| (normalize(&entry.name), entry.kind.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_number, columns) in rows {
+        let entry_name = normalize(&columns[0]);
+        let relation = columns[1].trim().to_lowercase();
+        let related_entry_name = normalize(&columns[2]);
+        if entry_name.is_empty()
+            || related_entry_name.is_empty()
+            || entry_name.chars().any(char::is_control)
+            || related_entry_name.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "core-related.tsv line {line_number}: relation endpoints must be non-empty without control characters"
+            )
+            .into());
+        }
+        if !matches!(relation.as_str(), "hosted_by" | "uses_domains") {
+            return Err(format!(
+                "core-related.tsv line {line_number}: unsupported relation {relation}"
+            )
+            .into());
+        }
+        let Some(source_kind) = entry_kinds.get(entry_name.as_str()) else {
+            return Err(format!(
+                "core-related.tsv line {line_number}: relation source references missing entry {entry_name}"
+            )
+            .into());
+        };
+        if relation == "uses_domains" && *source_kind != "process" {
+            return Err(format!(
+                "core-related.tsv line {line_number}: uses_domains source {entry_name} is a {source_kind} entry, not a process entry"
+            )
+            .into());
+        }
+        if entry_name == related_entry_name {
+            return Err(format!(
+                "core-related.tsv line {line_number}: self relation for {entry_name}"
+            )
+            .into());
+        }
+        if relation == "uses_domains"
+            && let Some(target_kind) = entry_kinds.get(related_entry_name.as_str())
+            && *target_kind != "cloud_app"
+        {
+            return Err(format!(
+                "core-related.tsv line {line_number}: uses_domains target {related_entry_name} is a {target_kind} entry, not a domain entry"
+            )
+            .into());
+        }
+        let key = (
+            entry_name.clone(),
+            relation.clone(),
+            related_entry_name.clone(),
+        );
+        if !seen.insert(key) {
+            return Err(format!(
+                "core-related.tsv line {line_number}: duplicate relation pair {entry_name} {relation} {related_entry_name}"
+            )
+            .into());
+        }
+        output.push(CoreRelationSpec {
+            entry_name,
+            relation,
+            related_entry_name,
+        });
+    }
+    Ok(output)
 }
 
 type ExactTsvRows = Vec<(usize, Vec<String>)>;
@@ -1746,6 +1866,7 @@ fn load_core_catalog(
     let profiles_text = fs::read_to_string(sources.join("core-entry-profile.tsv"))?;
     let domain_tags_text = fs::read_to_string(sources.join("domain-purpose-tags.tsv"))?;
     let port_metadata_text = fs::read_to_string(sources.join("port-metadata.tsv"))?;
+    let relations_text = fs::read_to_string(sources.join("core-related.tsv"))?;
     let (entries, names) =
         parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
     validate_entry_icons(&entries, pack_icon_ids)?;
@@ -1756,6 +1877,7 @@ fn load_core_catalog(
     let profiles = parse_core_entry_profiles(&profiles_text, &names)?;
     let domain_tags = parse_domain_purpose_tags(&domain_tags_text)?;
     let port_metadata = parse_port_metadata(&port_metadata_text)?;
+    let relations = parse_core_relations(&relations_text, &entries)?;
     validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
@@ -1766,6 +1888,7 @@ fn load_core_catalog(
         profiles,
         domain_tags,
         port_metadata,
+        relations,
     })
 }
 
@@ -1773,7 +1896,7 @@ fn import_core_entries(
     conn: &Connection,
     sources: &Path,
     pack_icon_ids: &HashSet<String>,
-) -> Result<CoreImportStats, Box<dyn Error>> {
+) -> Result<CoreImportResult, Box<dyn Error>> {
     let catalog = load_core_catalog(sources, pack_icon_ids)?;
     let stats = CoreImportStats {
         entries: catalog.entries.len(),
@@ -1788,6 +1911,7 @@ fn import_core_entries(
         profiles: catalog.profiles.len(),
         domain_tags: catalog.domain_tags.len(),
         port_metadata: catalog.port_metadata.len(),
+        relations: catalog.relations.len(),
     };
     let mut entry_ids = HashMap::new();
     for entry in &catalog.entries {
@@ -1903,7 +2027,10 @@ fn import_core_entries(
             ],
         )?;
     }
-    Ok(stats)
+    Ok(CoreImportResult {
+        stats,
+        relations: catalog.relations,
+    })
 }
 
 fn import_iana(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
@@ -2400,14 +2527,345 @@ fn import_wikipedia_services(conn: &Connection, sources: &Path) -> rusqlite::Res
     Ok(count)
 }
 
-fn add_known_relations(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO related (entry_id, related_entry_id, relation)
-         SELECT dns.id, host.id, 'hosted_by' FROM entry dns, entry host
-         WHERE dns.name IN ('dnscache','dnscache/2') AND host.name='svchost.exe'",
-        [],
+#[derive(Debug, Default)]
+struct RelationReport {
+    manual_rows: usize,
+    automatic_rows: usize,
+    automatic_linked_processes: usize,
+    automatic_exact_processes: usize,
+    automatic_first_word_processes: usize,
+    skipped: Vec<String>,
+    no_candidate_processes: usize,
+}
+
+struct RelationEntryRow {
+    id: i64,
+    kind: String,
+    name: String,
+    homepage_url: String,
+}
+
+fn load_relation_entries(conn: &Connection) -> rusqlite::Result<Vec<RelationEntryRow>> {
+    let mut stmt =
+        conn.prepare("SELECT id,kind,name,COALESCE(homepage_url,'') FROM entry ORDER BY id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(RelationEntryRow {
+            id: row.get(0)?,
+            kind: row.get(1)?,
+            name: row.get(2)?,
+            homepage_url: row.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
+fn load_relation_domain_suffixes(conn: &Connection) -> rusqlite::Result<HashMap<i64, Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT i.entry_id,i.value FROM identifier i
+         JOIN entry e ON e.id=i.entry_id
+         WHERE e.kind='cloud_app' AND i.id_type='domain_suffix'
+         ORDER BY i.entry_id,i.value",
     )?;
-    Ok(())
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut output: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (entry_id, value) = row?;
+        output.entry(entry_id).or_default().push(value);
+    }
+    Ok(output)
+}
+
+fn relation_name_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
+fn first_relation_word(value: &str) -> String {
+    let mut output = String::new();
+    for ch in value.chars() {
+        if ch.is_alphanumeric() {
+            output.extend(ch.to_lowercase());
+        } else if !output.is_empty() {
+            break;
+        }
+    }
+    output
+}
+
+fn homepage_host(value: &str) -> String {
+    let trimmed = value.trim().trim_end_matches('.').to_lowercase();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let without_scheme = trimmed
+        .rsplit_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed.as_str());
+    let without_auth = without_scheme
+        .rsplit_once('@')
+        .map(|(_, rest)| rest)
+        .unwrap_or(without_scheme);
+    let host_port = without_auth
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if host_port.starts_with('[') {
+        return String::new();
+    }
+    let host = host_port
+        .split_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(host_port)
+        .trim_end_matches('.');
+    if is_plausible_domain(host) {
+        host.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn host_matches_domain_suffix(host: &str, suffix: &str) -> bool {
+    let suffix = suffix.trim().trim_end_matches('.').to_lowercase();
+    !suffix.is_empty()
+        && (host == suffix
+            || (host.len() > suffix.len()
+                && host.ends_with(suffix.as_str())
+                && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'))
+}
+
+fn relation_matches_same_logical_entry(matches: &[&RelationEntryRow]) -> bool {
+    let Some(first) = matches.first() else {
+        return false;
+    };
+    let name = normalize(&first.name);
+    matches.iter().all(|entry| normalize(&entry.name) == name)
+}
+
+fn add_catalog_relations(
+    conn: &Connection,
+    curated: &[CoreRelationSpec],
+) -> Result<RelationReport, Box<dyn Error>> {
+    let entries = load_relation_entries(conn)?;
+    let suffixes = load_relation_domain_suffixes(conn)?;
+    let mut entries_by_name: HashMap<String, Vec<&RelationEntryRow>> = HashMap::new();
+    let mut cloud_by_key: HashMap<String, Vec<&RelationEntryRow>> = HashMap::new();
+    for entry in &entries {
+        entries_by_name
+            .entry(normalize(&entry.name))
+            .or_default()
+            .push(entry);
+        if entry.kind == "cloud_app" {
+            cloud_by_key
+                .entry(relation_name_key(&entry.name))
+                .or_default()
+                .push(entry);
+        }
+    }
+
+    let mut report = RelationReport::default();
+    let mut seen = HashSet::new();
+    let mut related_stmt =
+        conn.prepare("SELECT entry_id,related_entry_id,relation FROM related")?;
+    let related_rows = related_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(1)?,
+        ))
+    })?;
+    for row in related_rows {
+        seen.insert(row?);
+    }
+
+    for relation in curated {
+        let Some(sources) = entries_by_name.get(&relation.entry_name) else {
+            return Err(format!(
+                "core-related.tsv: relation source references missing entry {}",
+                relation.entry_name
+            )
+            .into());
+        };
+        let Some(targets) = entries_by_name.get(&relation.related_entry_name) else {
+            return Err(format!(
+                "core-related.tsv: relation target references missing entry {}",
+                relation.related_entry_name
+            )
+            .into());
+        };
+        if relation.relation == "uses_domains" {
+            if let Some(target) = targets.iter().find(|target| target.kind != "cloud_app") {
+                return Err(format!(
+                    "core-related.tsv: uses_domains target {} is a {} entry, not a domain entry",
+                    relation.related_entry_name, target.kind
+                )
+                .into());
+            }
+            if sources.iter().any(|source| source.kind != "process") {
+                return Err(format!(
+                    "core-related.tsv: uses_domains source {} is not exclusively a process entry",
+                    relation.entry_name
+                )
+                .into());
+            }
+        }
+        for source in sources {
+            for target in targets {
+                if source.id == target.id {
+                    return Err(format!(
+                        "core-related.tsv: self relation for {}",
+                        relation.entry_name
+                    )
+                    .into());
+                }
+                let key = (source.id, relation.relation.clone(), target.id);
+                if !seen.insert(key) {
+                    return Err(format!(
+                        "core-related.tsv: duplicate relation pair {} {} {}",
+                        relation.entry_name, relation.relation, relation.related_entry_name
+                    )
+                    .into());
+                }
+                conn.execute(
+                    "INSERT INTO related (entry_id,related_entry_id,relation) VALUES (?1,?2,?3)",
+                    params![source.id, target.id, relation.relation],
+                )?;
+                report.manual_rows += 1;
+            }
+        }
+    }
+
+    let mut processes = entries
+        .iter()
+        .filter(|entry| entry.kind == "process")
+        .collect::<Vec<_>>();
+    processes.sort_by(|left, right| {
+        normalize(&left.name)
+            .cmp(&normalize(&right.name))
+            .then(left.id.cmp(&right.id))
+    });
+    let mut linked_processes = HashSet::new();
+    let mut exact_processes = HashSet::new();
+    let mut first_word_processes = HashSet::new();
+    for process in processes {
+        let process_key = relation_name_key(&process.name);
+        let exact_matches = cloud_by_key.get(&process_key);
+        if exact_matches.is_some_and(|matches| {
+            matches.len() > 1 && !relation_matches_same_logical_entry(matches)
+        }) {
+            let names = exact_matches
+                .map(|matches| {
+                    matches
+                        .iter()
+                        .map(|entry| entry.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default();
+            report.skipped.push(format!(
+                "{}: exact-name domain candidates are ambiguous ({names})",
+                process.name
+            ));
+            continue;
+        }
+        let (targets, exact_match) = if let Some(matches) = exact_matches
+            && !matches.is_empty()
+        {
+            (matches.to_vec(), true)
+        } else {
+            let first_word = first_relation_word(&process.name);
+            let first_matches = if first_word.is_empty() {
+                None
+            } else {
+                cloud_by_key.get(&first_word)
+            };
+            let Some(matches) = first_matches else {
+                report.no_candidate_processes += 1;
+                continue;
+            };
+            if matches.len() > 1 && !relation_matches_same_logical_entry(matches) {
+                let names = matches
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                report.skipped.push(format!(
+                    "{}: first-word domain candidates are ambiguous ({names})",
+                    process.name
+                ));
+                continue;
+            }
+            if matches.is_empty() {
+                report.no_candidate_processes += 1;
+                continue;
+            }
+            let candidate_name = &matches[0].name;
+            let host = homepage_host(&process.homepage_url);
+            if host.is_empty() {
+                report.skipped.push(format!(
+                    "{} -> {}: process homepage has no usable host",
+                    process.name, candidate_name
+                ));
+                continue;
+            }
+            let mut candidate_suffixes = Vec::new();
+            for candidate in matches {
+                if let Some(values) = suffixes.get(&candidate.id) {
+                    candidate_suffixes.extend(values.iter().cloned());
+                }
+            }
+            candidate_suffixes.sort();
+            candidate_suffixes.dedup();
+            if candidate_suffixes.is_empty() {
+                report.skipped.push(format!(
+                    "{} -> {}: domain entry has no domain_suffix identifiers",
+                    process.name, candidate_name
+                ));
+                continue;
+            }
+            if !candidate_suffixes
+                .iter()
+                .any(|suffix| host_matches_domain_suffix(&host, suffix))
+            {
+                report.skipped.push(format!(
+                    "{} -> {}: homepage host {host} is not equal to or below a domain suffix",
+                    process.name, candidate_name
+                ));
+                continue;
+            }
+            (matches.to_vec(), false)
+        };
+
+        for target in targets {
+            let key = (process.id, "uses_domains".to_string(), target.id);
+            if seen.insert(key) {
+                conn.execute(
+                    "INSERT INTO related (entry_id,related_entry_id,relation) VALUES (?1,?2,'uses_domains')",
+                    params![process.id, target.id],
+                )?;
+                report.automatic_rows += 1;
+            } else {
+                report.skipped.push(format!(
+                    "{} -> {}: duplicate uses_domains pair skipped",
+                    process.name, target.name
+                ));
+            }
+        }
+        linked_processes.insert(process.id);
+        if exact_match {
+            exact_processes.insert(process.id);
+        } else {
+            first_word_processes.insert(process.id);
+        }
+    }
+    report.automatic_linked_processes = linked_processes.len();
+    report.automatic_exact_processes = exact_processes.len();
+    report.automatic_first_word_processes = first_word_processes.len();
+    Ok(report)
 }
 
 fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
@@ -2883,6 +3341,220 @@ mod tests {
                 "{platform} {path}: {error}"
             );
         }
+    }
+
+    fn relation_parse_entries() -> Vec<EntrySpec> {
+        vec![
+            entry_template(
+                "process",
+                "any",
+                "test-process",
+                "SRC-TEST",
+                "local:test",
+                "CC0",
+                "test",
+            ),
+            entry_template(
+                "cloud_app",
+                "any",
+                "test-service",
+                "SRC-TEST",
+                "local:test",
+                "CC0",
+                "test",
+            ),
+            entry_template(
+                "process",
+                "any",
+                "other-process",
+                "SRC-TEST",
+                "local:test",
+                "CC0",
+                "test",
+            ),
+        ]
+    }
+
+    #[test]
+    fn core_relations_parse_and_normalize_valid_rows() {
+        let entries = relation_parse_entries();
+        let relations = parse_core_relations(
+            "entry_name\trelation\trelated_entry_name\nTest-Process\tuses_domains\tTest-Service\n",
+            &entries,
+        )
+        .expect("valid core relation");
+        assert_eq!(relations.len(), 1);
+        assert_eq!(relations[0].entry_name, "test-process");
+        assert_eq!(relations[0].relation, "uses_domains");
+        assert_eq!(relations[0].related_entry_name, "test-service");
+    }
+
+    #[test]
+    fn core_relations_reject_duplicate_self_unknown_and_wrong_source_rows() {
+        let entries = relation_parse_entries();
+        let duplicate = "entry_name\trelation\trelated_entry_name\ntest-process\tuses_domains\ttest-service\ntest-process\tuses_domains\ttest-service\n";
+        assert!(
+            parse_core_relations(duplicate, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate relation pair")
+        );
+        let self_link =
+            "entry_name\trelation\trelated_entry_name\ntest-process\tuses_domains\ttest-process\n";
+        assert!(
+            parse_core_relations(self_link, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("self relation")
+        );
+        let missing_source =
+            "entry_name\trelation\trelated_entry_name\nmissing\tuses_domains\ttest-service\n";
+        assert!(
+            parse_core_relations(missing_source, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("missing entry")
+        );
+        let wrong_source =
+            "entry_name\trelation\trelated_entry_name\ntest-service\tuses_domains\ttest-service\n";
+        assert!(
+            parse_core_relations(wrong_source, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("not a process entry")
+        );
+        let wrong_target =
+            "entry_name\trelation\trelated_entry_name\ntest-process\tuses_domains\tother-process\n";
+        assert!(
+            parse_core_relations(wrong_target, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("not a domain entry")
+        );
+    }
+
+    fn insert_relation_test_entry(
+        conn: &Connection,
+        kind: &str,
+        name: &str,
+        homepage: &str,
+        identifiers: &[(&str, &str, &str, &str)],
+    ) -> i64 {
+        let mut entry = entry_template(kind, "any", name, "SRC-TEST", "local:test", "CC0", "test");
+        entry.homepage_url = homepage.into();
+        insert_entry(conn, &entry, identifiers).expect("relation test entry");
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn automatic_relation_links_exact_and_homepage_confirmed_first_word_matches() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        insert_relation_test_entry(&conn, "process", "firefox", "", &[]);
+        insert_relation_test_entry(
+            &conn,
+            "cloud_app",
+            "firefox",
+            "",
+            &[("domain_suffix", "firefox.com", "", "any")],
+        );
+        insert_relation_test_entry(
+            &conn,
+            "process",
+            "acme-tool",
+            "https://www.acme.com/download",
+            &[],
+        );
+        insert_relation_test_entry(
+            &conn,
+            "cloud_app",
+            "acme",
+            "",
+            &[("domain_suffix", "acme.com", "", "any")],
+        );
+        insert_relation_test_entry(
+            &conn,
+            "cloud_app",
+            "acme",
+            "",
+            &[("domain_suffix", "cdn.acme.com", "", "any")],
+        );
+        insert_relation_test_entry(
+            &conn,
+            "process",
+            "contoso-tool",
+            "https://unrelated.example/",
+            &[],
+        );
+        insert_relation_test_entry(
+            &conn,
+            "cloud_app",
+            "contoso",
+            "",
+            &[("domain_suffix", "contoso.com", "", "any")],
+        );
+
+        let report = add_catalog_relations(&conn, &[]).expect("automatic relations");
+        assert_eq!(report.automatic_rows, 3);
+        assert_eq!(report.automatic_linked_processes, 2);
+        assert_eq!(report.automatic_exact_processes, 1);
+        assert_eq!(report.automatic_first_word_processes, 1);
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|skip| skip.contains("contoso-tool -> contoso"))
+        );
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM related WHERE relation='uses_domains'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count automatic rows");
+        assert_eq!(rows, 3);
+    }
+
+    #[test]
+    fn curated_relations_validate_domain_targets_and_apply_to_duplicate_source_rows() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        for _ in 0..3 {
+            insert_relation_test_entry(&conn, "os_service", "dnscache", "", &[]);
+        }
+        insert_relation_test_entry(&conn, "process", "svchost.exe", "", &[]);
+        let curated = vec![CoreRelationSpec {
+            entry_name: "dnscache".into(),
+            relation: "hosted_by".into(),
+            related_entry_name: "svchost.exe".into(),
+        }];
+        let report = add_catalog_relations(&conn, &curated).expect("curated relation");
+        assert_eq!(report.manual_rows, 3);
+
+        let bad_conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&bad_conn).expect("schema");
+        insert_relation_test_entry(&bad_conn, "process", "test-process", "", &[]);
+        insert_relation_test_entry(&bad_conn, "process", "not-a-domain", "", &[]);
+        let bad_curated = vec![CoreRelationSpec {
+            entry_name: "test-process".into(),
+            relation: "uses_domains".into(),
+            related_entry_name: "not-a-domain".into(),
+        }];
+        let error = add_catalog_relations(&bad_conn, &bad_curated)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a domain entry"), "{error}");
+    }
+
+    #[test]
+    fn relation_homepage_host_matching_requires_domain_boundary() {
+        assert_eq!(
+            homepage_host("https://www.example.com:443/path"),
+            "www.example.com"
+        );
+        assert!(host_matches_domain_suffix("www.example.com", "example.com"));
+        assert!(host_matches_domain_suffix("example.com", "example.com"));
+        assert!(!host_matches_domain_suffix("badexample.com", "example.com"));
     }
 
     #[test]
@@ -3647,6 +4319,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("port-metadata.tsv"), valid_port_metadata_text()).unwrap();
+        std::fs::write(
+            dir.join("core-related.tsv"),
+            "entry_name\trelation\trelated_entry_name\n",
+        )
+        .unwrap();
         dir
     }
 
@@ -3656,12 +4333,14 @@ mod tests {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         let icons = HashSet::from(["brand/example".to_string()]);
-        let stats = import_core_entries(&conn, &dir, &icons).expect("import additive rows");
+        let core_import = import_core_entries(&conn, &dir, &icons).expect("import additive rows");
+        let stats = core_import.stats;
         assert_eq!(stats.expected_domains, 1);
         assert_eq!(stats.location_hints, 1);
         assert_eq!(stats.profiles, 1);
         assert_eq!(stats.domain_tags, 1);
         assert_eq!(stats.port_metadata, 1);
+        assert_eq!(stats.relations, 0);
         let domain: (String, String, String) = conn
             .query_row(
                 "SELECT domain_suffix,purpose,source_ref FROM entry_expected_domains",
