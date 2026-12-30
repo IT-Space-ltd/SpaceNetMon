@@ -170,6 +170,7 @@ fn evaluate_expected_destination(
             .catalog_expected_domain_suffixes
             .iter()
             .any(|suffix| host_matches_exact_or_dot_boundary(&item.host_key, suffix))
+        || item.catalog_linked_service_domain_matches_destination
     {
         return;
     }
@@ -337,6 +338,7 @@ struct CollectedCatalogItem {
     catalog_category: String,
     catalog_entry_name: String,
     catalog_expected_domain_suffixes: Vec<String>,
+    catalog_linked_service_domain_matches_destination: bool,
     catalog_protected_path: bool,
     catalog_file_name_match: bool,
     catalog_dual_use: bool,
@@ -385,6 +387,11 @@ fn collected_catalog_items(snapshot: &FactSnapshot) -> Vec<CollectedCatalogItem>
                     &fields,
                     "catalog_expected_domain_suffixes",
                 ),
+                catalog_linked_service_domain_matches_destination: bool_field(
+                    &fields,
+                    "catalog_linked_service_domain_matches_destination",
+                )
+                .unwrap_or(false),
                 catalog_protected_path: bool_field(&fields, "catalog_protected_path")
                     .unwrap_or(false),
                 catalog_file_name_match: bool_field(&fields, "catalog_file_name_match")
@@ -441,6 +448,7 @@ mod tests {
             catalog_category: "productivity".into(),
             catalog_entry_name: "example-entry".into(),
             catalog_expected_domain_suffixes: vec!["example.com".into()],
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: true,
             catalog_dual_use: false,
@@ -596,6 +604,87 @@ mod tests {
         let mut looks_fine = item;
         looks_fine.decision = 0;
         assert!(catalog_finding(&evaluate_items(&[looks_fine]), "PB-C06").is_none());
+    }
+
+    #[test]
+    fn linked_service_domains_suppress_c01_and_c06_exact_or_dot_boundary_only() {
+        for security in [false, true] {
+            let kind = if security { "PB-C06" } else { "PB-C01" };
+            for host in [
+                "service.example",
+                "cdn.service.example",
+                "deep.cdn.service.example",
+                "CDN.SERVICE.EXAMPLE.",
+            ] {
+                let mut item = scored_item();
+                if security {
+                    item.catalog_category = "security".into();
+                }
+                item.catalog_linked_service_domain_suffixes = vec!["service.example".into()].into();
+                item.item_key = format!("example|{host}");
+                item.host_key = host.into();
+                item.destination = host.into();
+                let evaluation = evaluate_items(&[item]);
+                assert!(
+                    catalog_finding(&evaluation, "PB-C01").is_none(),
+                    "linked exact/dot-boundary host {host} must not fire PB-C01"
+                );
+                assert!(
+                    catalog_finding(&evaluation, "PB-C06").is_none(),
+                    "linked exact/dot-boundary host {host} must not fire PB-C06"
+                );
+            }
+
+            for host in ["badservice.example", "service.example.evil", "example"] {
+                let mut item = scored_item();
+                if security {
+                    item.catalog_category = "security".into();
+                }
+                item.catalog_linked_service_domain_suffixes = vec!["service.example".into()].into();
+                item.item_key = format!("example|{host}");
+                item.host_key = host.into();
+                item.destination = host.into();
+                let evaluation = evaluate_items(&[item]);
+                assert!(
+                    catalog_finding(&evaluation, kind).is_some(),
+                    "non-dot-boundary or parent host {host} still fires {kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linked_service_domains_are_suppress_only_and_empty_links_keep_existing_output() {
+        let item = scored_item();
+        let evaluation = evaluate_items(std::slice::from_ref(&item));
+        let finding =
+            catalog_finding(&evaluation, "PB-C01").expect("no links leave PB-C01 unchanged");
+        assert_eq!(finding.severity, Severity::Low);
+        assert_eq!(fact_text(finding, "entry"), Some("example-entry".into()));
+        assert_eq!(
+            fact_text(finding, "destination"),
+            Some("unexpected.example".into())
+        );
+        assert_eq!(evaluation.findings.len(), 1);
+
+        let mut nonmatching_link = item.clone();
+        nonmatching_link.catalog_linked_service_domain_suffixes =
+            vec!["unrelated.example".into()].into();
+        let with_nonmatching_link = evaluate_items(&[nonmatching_link]);
+        assert_eq!(
+            with_nonmatching_link.findings, evaluation.findings,
+            "a nonmatching link must leave the complete evaluator output unchanged"
+        );
+
+        let mut listless = scored_item();
+        listless.catalog_expected_domain_suffixes.clear();
+        listless.catalog_linked_service_domain_suffixes = vec!["unexpected.example".into()].into();
+        let evaluation = evaluate_items(&[listless]);
+        assert!(
+            catalog_finding(&evaluation, "PB-C01").is_none(),
+            "a linked destination must not create a finding for an entry with no expected list"
+        );
+        assert!(catalog_finding(&evaluation, "PB-C06").is_none());
     }
 
     #[test]

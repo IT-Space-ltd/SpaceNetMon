@@ -155,6 +155,7 @@ mod tests {
             catalog_category: String::new(),
             catalog_entry_name: "firefox".into(),
             catalog_expected_domain_suffixes: Vec::new(),
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: false,
             catalog_dual_use: false,

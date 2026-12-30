@@ -430,6 +430,7 @@ mod tests {
             catalog_category: "security".into(),
             catalog_entry_name: "example-entry".into(),
             catalog_expected_domain_suffixes: vec!["example.com".into()],
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: true,
             catalog_dual_use: true,

@@ -62,6 +62,13 @@ pub struct ScoredItem {
     /// They are copied after scoring, are not represented in ItemContext, and
     /// must never become score, firewall, automatic-rule, or default-decision input.
     pub catalog_expected_domain_suffixes: Vec<String>,
+    /// CAT01 process-to-cloud-service relation suffixes copied solely so the
+    /// deterministic PB-C01/PB-C06 evaluators can apply their suppress-only
+    /// linked-domain condition. They are copied after scoring, shared per
+    /// catalog entry because some offline service entries have many suffixes,
+    /// are not represented in ItemContext, and must never become
+    /// score, firewall, automatic-rule, or default-decision input.
+    pub catalog_linked_service_domain_suffixes: Arc<Vec<String>>,
     pub catalog_protected_path: bool,
     /// Strict executable-file-name identifier evidence for PB-C03. This is
     /// copied after scoring and deliberately excludes aliases, bundle IDs,
@@ -1749,6 +1756,7 @@ fn run_scoring(
     let mut additive_fact_cache =
         HashMap::<String, Option<crate::catalog::CatalogEntryAdditiveFacts>>::new();
     let mut file_name_match_cache = HashMap::<(String, String), bool>::new();
+    let mut linked_service_domain_cache = HashMap::<String, Arc<Vec<String>>>::new();
     let mut domain_purpose_cache =
         HashMap::<String, Vec<crate::catalog::CatalogDomainPurposeTag>>::new();
     let catalog_os = current_catalog_os();
@@ -1838,6 +1846,20 @@ fn run_scoring(
                         .collect()
                 })
                 .unwrap_or_default();
+            let catalog_linked_service_domain_suffixes = if catalog_entry_name.is_empty() {
+                Arc::default()
+            } else {
+                linked_service_domain_cache
+                    .entry(catalog_entry_name.clone())
+                    .or_insert_with(|| {
+                        Arc::new(
+                            resources
+                                .catalog
+                                .linked_service_domains(&catalog_entry_name),
+                        )
+                    })
+                    .clone()
+            };
             let prepared_install_folders = catalog_additive_facts
                 .map(|facts| {
                     prepare_install_folder_hints(
@@ -1939,6 +1961,7 @@ fn run_scoring(
                 catalog_category,
                 catalog_entry_name,
                 catalog_expected_domain_suffixes,
+                catalog_linked_service_domain_suffixes,
                 catalog_protected_path: context.catalog.as_ref().is_some_and(|catalog| {
                     catalog.confidence == CatalogConfidence::ProtectedExePath
                 }),
@@ -2049,6 +2072,7 @@ mod tests {
             catalog_category: String::new(),
             catalog_entry_name: String::new(),
             catalog_expected_domain_suffixes: Vec::new(),
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: false,
             catalog_dual_use: false,

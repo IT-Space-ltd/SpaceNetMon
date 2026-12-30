@@ -1,3 +1,4 @@
+use super::host_match::host_matches_exact_or_dot_boundary;
 use super::{AssistantTypeError, validate_lower_key};
 use crate::catalog::CatalogBuildDateEvidence;
 use serde::{Deserialize, Serialize};
@@ -3028,6 +3029,14 @@ fn collect_scorecard_facts(
                 )),
             ),
             (
+                "catalog_linked_service_domain_matches_destination",
+                FactValue::Boolean(
+                    item.catalog_linked_service_domain_suffixes
+                        .iter()
+                        .any(|suffix| host_matches_exact_or_dot_boundary(&item.host_key, suffix)),
+                ),
+            ),
+            (
                 "catalog_protected_path",
                 FactValue::Boolean(item.catalog_protected_path),
             ),
@@ -4263,6 +4272,7 @@ mod tests {
             catalog_category: "security".into(),
             catalog_entry_name: "example-entry".into(),
             catalog_expected_domain_suffixes: vec!["Example.COM".into(), "example.com".into()],
+            catalog_linked_service_domain_suffixes: vec!["HOST".into()].into(),
             catalog_protected_path: true,
             catalog_file_name_match: true,
             catalog_dual_use: true,
@@ -4344,6 +4354,16 @@ mod tests {
             ),
             Some(&FactValue::TextList(vec!["example.com".into()])),
             "expected suffix facts are lowercase-normalized by the evaluator boundary and deduplicated"
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_linked_service_domain_matches_destination"
+            ),
+            Some(&FactValue::Boolean(true)),
+            "the linked-service match fact is derived with case-normalized exact/dot-boundary matching"
         );
         assert_eq!(
             entity_value(
@@ -4552,6 +4572,7 @@ mod tests {
             catalog_category: String::new(),
             catalog_entry_name: String::new(),
             catalog_expected_domain_suffixes: Vec::new(),
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: false,
             catalog_dual_use: false,

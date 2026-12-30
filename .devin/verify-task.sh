@@ -407,6 +407,15 @@ if [ "$ID" = "CAT01" ]; then
     run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "CAT02" ]; then
+    run_step python3 ./.devin/check-cat02-linked-suppression.py || exit 1
+    run_step cargo test -p snm-app --lib assistant::catalog::tests::linked_service_domains -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::linked_service_domain_suffixes_change_scorecard_review_signature -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::linked_service_domains_returns_valid_cloud_target_suffixes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::linked_service_domains_is_empty_without_valid_link -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "DT08" ]; then
     echo
     echo "==> DT08 inspect catalog schema before rebuild"

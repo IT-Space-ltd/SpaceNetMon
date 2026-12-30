@@ -86,7 +86,11 @@ expectation verdict, trust decision, or firewall input.
 Runtime code can read the valid domain-entry suffixes for a process with
 `Catalog::linked_service_domains(entry_name)`. The read side only returns
 `domain_suffix` identifiers from rows whose source is a process entry and whose
-target is a cloud-service domain entry.
+target is a cloud-service domain entry. The deterministic Assistant uses these
+suffixes only as suppress-only evidence for the PB-C01/PB-C06 expected-list
+cards: a matching linked destination does not fire those cards, while the
+relation never creates a finding, changes scoring, affects firewall behavior,
+or suppresses any other card.
 
 ## Additive schema-5 fact tables
 

@@ -160,7 +160,12 @@ There are two distinct uses:
    a dot-boundary subdomain, neither card fires. If there is no match, a
    security-category entry fires `PB-C06` at Medium severity instead of the
    generic card; other entries fire `PB-C01` at Low severity. Entries with no
-   expected-domain rows do not fire either card.
+   expected-domain rows do not fire either card. CAT02 adds the CAT01 linked
+   service suffixes as a second suppress-only negative condition only inside
+   these two evaluators: exact or dot-boundary linked-service matches do not
+   fire, while nonmatching links behave exactly like missing links. Linked
+   suffixes never create a finding, never feed PB-T16/T17/T18 or any other
+   evaluator, and never enter scoring or firewall inputs.
 2. Threat evaluator suppression for scorecard-factor cards in
    `crates/snm-app/src/assistant/threats_dns_network_tls.rs`. Factor `S04`
    (new destination) maps to `PB-T16`, `S05` (new network owner) maps to

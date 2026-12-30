@@ -131,6 +131,14 @@ The requirements mention scorecard `decided_by`. The current `ScoredItem` has an
 - `TlsInspectionStatus.implementation_available`, `.enabled`, and `.proxy_running` are distinct. Missing implementation is explicitly Not available; a present implementation with inspection disabled or proxy stopped is Off.
 - Availability is controlled by the app's existing status-availability flags/cache clearing. The projection never treats a missing status as Off, never reuses a stale status after the existing daemon-error path marks it unavailable, and adds no polling or IPC to refresh itself.
 
+### CAT02 linked-service domain verification
+
+- CAT01 relation verification: `Catalog::linked_service_domains(entry_name)` reads sorted unique `domain_suffix` identifiers only from valid process-source/cloud-service-target `uses_domains` rows. The runtime copy is post-scoring `ScoredItem` metadata, cached and shared per catalog entry inside the existing scorecard worker so rows for the same entry do not duplicate broad offline catalog suffix lists; it is not present in `ItemContext`, preference features, score weights, firewall inputs, automatic rules, or default decisions.
+- Collector fact: each scorecard item emits `catalog_linked_service_domain_matches_destination` as a boolean derived from the post-scoring linked-service suffix list with the same case-normalized exact-or-dot-boundary matcher. An empty linked-service list means no valid link or no catalog entry; it is not negative proof about the real application and is not treated as unsafe or safe. The potentially broad suffix list itself is not copied into the fact snapshot.
+- Evaluator scope verification: the exact catalog cards are PB-C01 (`Known app, destination not on its expected list`) and PB-C06 (`Security program connecting outside its expected list`). Only `crates/snm-app/src/assistant/catalog.rs` consumes the new fact. An exact or dot-boundary destination match suppresses those two cards; PB-T16/T17/T18 and all other evaluators continue to use only the original expected-domain condition.
+- Suppression-only boundary: linked suffixes never create a finding and do not relax the existing no-expected-list behavior. Entries with no expected-domain rows already do not fire PB-C01/PB-C06; adding link metadata to such an entry must still produce no card. Nonmatching links leave the existing PB-C01/PB-C06 output unchanged, string lookalikes without a dot boundary still fire, and a parent domain does not match a more specific linked suffix.
+- Approved embedded card JSON, card text, evidence declarations, confidence rules, and golden renders are byte-unchanged. CAT02 adds collector/evaluator evidence plumbing and documentation only.
+
 ## Collector coverage implemented
 
 Implemented collectors cover:
@@ -139,7 +147,7 @@ Implemented collectors cover:
 - adblock status, list metadata, bounded recent-query aggregation and bounded per-row DNS behaviour facts, catalog DNS application metadata/expected-domain evidence, personal allow/block entries, encrypted-DNS runtime counters, and upstream error counters;
 - daemon version/uptime/capability status;
 - TLS inspection configuration/runtime status, scope entries, effective never-intercept list, and bounded flow decisions;
-- scorecard item identity, scores/bands, factor IDs, main factor, feedback decision, ports, destination, and timestamps;
+- scorecard item identity, scores/bands, factor IDs, main factor, feedback decision, ports, destination, timestamps, post-scoring catalog expected-domain suffixes, and CAT01 linked-service destination-match evidence derived after scoring;
 - network inventory devices, addresses, vendor/hostname/mDNS/SSDP evidence, open ports, kind/user labels, first/last seen, and gateway/cluster state;
 - DT19 Store A app-local protection status history: firewall on/off/unavailable transitions, daemon reachability transitions, computed temporary-rule expiry events, and remote adblock-list update outcomes/reason codes;
 - DT20 Store B network-use history: application first/last network-use times, day counts, metadata-only executable modification time, per-application protocol/port first/last/count rows, country first/last rows, inventory-device first/current IP/port history, and the store-start marker;

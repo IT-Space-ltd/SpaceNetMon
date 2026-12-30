@@ -15,9 +15,9 @@ This closeout report is generated only from repository source data. It is a cove
 | `macos-flagged-cards.txt` | owner-reviewed macOS no-program-rule note cards | `cac22c7073ebb8ca5b16bcc474adaf0a70ac6eaf070560c7c564060b4cc72d10` |
 | `macos-reviewed-not-flagged.txt` | reviewed heuristic matches not macOS-note flagged | `48b90f441b96b35a701b82cb10c565471ef5617d6bcc8c4032ae4399b7084a9d` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `48d4a56d5326dbb9ddfedd2664c530b5d60e8a73405c9cfd2c17f17ba0e6b05f` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `8479164f364290b70a9472338b0defb2977fcfa824a517851ce110eb3e9a9d20` |
-| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `fb3ed5abb659e19e7582a280e74ee71caa1400907889cb7fc943dbfb1eeb3f64` |
-| `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `fd503c8a961c662c549eee38ad65c29c4041575b217e597f3e41525a38c23b8d` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `eb94323ac50ca413f357a6d7afd48e364ed189858109b8f629b3f148cc2f9459` |
+| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `2724f76f630ef6f6989342d52b40d04209f21720d605f65c7b88b4e39b888343` |
+| `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `04c9c6386b12477d9b492443282144e26ece7dfbe0df9384074afcb495b59925` |
 | `crates/snm-app/src/assistant/app_health.rs` | app-health evaluator wired by DT28b | `adccc12981d7efab88dfa712dc2d3dc5a128b310569c0fc6d0d6db477b38a3a2` |
 | `crates/snm-app/src/assistant/playbooks/mod.rs` | embedded inventory and retired-duplicate evaluation guard | `bd7a43e09123c891689c5b39dd0e4fb573f304d94d0b2aebd739bfffc5c6a216` |
 | `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `7af1f505b1e6cecdedd2a68b79b707f5e6b36a643d2e184a4b0b82e9482bc636` |

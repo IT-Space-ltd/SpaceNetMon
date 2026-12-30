@@ -1425,6 +1425,7 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
         signature_update_text(&mut hasher, &item.catalog_category);
         signature_update_text(&mut hasher, &item.catalog_entry_name);
         signature_update_json(&mut hasher, &item.catalog_expected_domain_suffixes);
+        signature_update_json(&mut hasher, &*item.catalog_linked_service_domain_suffixes);
         signature_update_json(&mut hasher, &item.catalog_protected_path);
         signature_update_json(&mut hasher, &item.catalog_file_name_match);
         signature_update_json(&mut hasher, &item.catalog_dual_use);
@@ -1692,6 +1693,7 @@ mod tests {
             catalog_category: "remote-access".into(),
             catalog_entry_name: "example-entry".into(),
             catalog_expected_domain_suffixes: vec!["example.com".into()],
+            catalog_linked_service_domain_suffixes: Default::default(),
             catalog_protected_path: false,
             catalog_file_name_match: true,
             catalog_dual_use: true,
@@ -1756,6 +1758,7 @@ mod tests {
         item.catalog_category = String::new();
         item.catalog_entry_name = String::new();
         item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_linked_service_domain_suffixes = Default::default();
         item.catalog_file_name_match = false;
         item.catalog_dual_use = false;
         item.catalog_install_folders = Vec::new();
@@ -2363,6 +2366,17 @@ On this computer, rules cannot target a single program, so blocking applies to t
         let signature_a = scorecard_review_signature(&[]);
         let signature_b = scorecard_review_signature(&[]);
         assert_eq!(signature_a, signature_b);
+    }
+
+    #[test]
+    fn linked_service_domain_suffixes_change_scorecard_review_signature() {
+        let item = informational_catalog_item();
+        let mut linked = item.clone();
+        linked.catalog_linked_service_domain_suffixes = vec!["service.example".into()].into();
+        assert_ne!(
+            scorecard_review_signature(&[item]),
+            scorecard_review_signature(&[linked])
+        );
     }
 
     #[test]
@@ -3617,6 +3631,7 @@ On this computer, rules cannot target a single program, so blocking applies to t
         item.catalog_category = String::new();
         item.catalog_entry_name = String::new();
         item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_linked_service_domain_suffixes = Default::default();
         item.catalog_protected_path = false;
         item.catalog_file_name_match = false;
         item.catalog_dual_use = false;
@@ -3822,6 +3837,7 @@ On this computer, rules cannot target a single program, so blocking applies to t
         item.catalog_category = String::new();
         item.catalog_entry_name = String::new();
         item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_linked_service_domain_suffixes = Default::default();
         item.catalog_protected_path = false;
         item.catalog_file_name_match = false;
         item.catalog_dual_use = false;
@@ -4334,6 +4350,7 @@ On this computer, rules cannot target a single program, so blocking applies to t
             item.catalog_category = "productivity".into();
             item.catalog_entry_name = String::new();
             item.catalog_expected_domain_suffixes = Vec::new();
+            item.catalog_linked_service_domain_suffixes = Default::default();
             item.catalog_dual_use = false;
             item.catalog_install_folders = Vec::new();
             item.catalog_location_hint_count = 0;
@@ -4427,6 +4444,7 @@ On this computer, rules cannot target a single program, so blocking applies to t
         item.catalog_category = "productivity".into();
         item.catalog_entry_name = String::new();
         item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_linked_service_domain_suffixes = Default::default();
         item.catalog_dual_use = false;
         item.catalog_install_folders = Vec::new();
         item.catalog_location_hint_count = 0;
