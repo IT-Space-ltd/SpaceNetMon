@@ -1,0 +1,255 @@
+target_index	batch	entry_name	category	platform	description
+1	1	airmail	email	any	Airmail is a macOS email application that supports multiple mail accounts and workflow integrations.
+2	1	airplayuiagent	streaming-media	macos	AirPlayUIAgent provides the interface for sending AirPlay audio or video to another device. It runs in the user session when AirPlay routing is used.
+3	1	airplayxpchelper	streaming-media	macos	AirPlayXPCHelper supports AirPlay media playback in Safari and other WebKit applications. It runs on demand for AirPlay-related system services.
+4	1	alfred	productivity	any	Alfred is a macOS launcher for opening applications and files, searching the web, and running user-configured workflows.
+5	1	amazon-music	streaming-media	any	Amazon Music is Amazon's music streaming service. The desktop application streams music purchases and subscription catalogues tied to the user's Amazon account.
+6	1	ampartworkagent	streaming-media	macos	AMPArtworkAgent manages artwork for Music, TV and device syncing. Artwork for library items can be downloaded or prepared in the background.
+7	1	android-studio	development	any	Android Studio is Google's integrated development environment for Android applications.
+8	1	ansible	development	any	Ansible runs automation playbooks against local or remote systems, commonly over SSH or WinRM.
+9	1	anydesk	remote-access	any	Remote control and screen sharing. Connects to AnyDesk servers to arrange sessions.
+10	1	apple-books	productivity	macos	Reads ebooks and audiobooks. It downloads Book Store titles and can sync library and reading position when signed in.
+11	1	apple-calendar	productivity	macos	Displays calendars and events. It syncs events with configured calendar accounts when those accounts are enabled.
+12	1	apple-contacts	productivity	macos	Displays and edits contacts. It syncs contacts with configured contact accounts when those accounts are enabled.
+13	1	apple-facetime	communication	macos	Makes calls through Apple's services.
+14	1	apple-mail	email	macos	Connects to the mail servers of your accounts.
+15	1	apple-maps	productivity	macos	Shows maps, navigation and place information. It downloads map, search, traffic and directions data and can sync places across devices.
+16	1	apple-messages	communication	macos	Sends and receives iMessage and text messages through Apple's services.
+17	1	apple-music-app	streaming-media	macos	Streams and syncs music from Apple Music and the iTunes Store.
+18	1	apple-news	productivity	macos	Shows Apple News articles. It downloads News content and can sync followed channels and saved stories when signed in.
+19	1	apple-notes	productivity	macos	Creates and organizes notes. It stores notes locally and syncs them through configured internet accounts when sync is enabled.
+20	1	apple-photos	productivity	macos	Organizes photo and video libraries. It can upload and download library items when iCloud Photos is enabled.
+21	1	apple-podcasts	streaming-media	macos	Plays and organizes podcasts. It downloads catalog data and episodes and can sync listening state across devices.
+22	1	apple-reminders	productivity	macos	Creates and organizes reminders. It stores reminders locally and syncs them through configured internet accounts when sync is enabled.
+23	1	apple-shortcuts	productivity	macos	Runs user-created automation shortcuts. It can sync shortcuts through iCloud, and each action determines whether a shortcut uses the network.
+24	1	apple-smb-server	file-sharing	macos	smbd shares files and folders from the Mac with SMB clients when File Sharing uses SMB. Apple provides this server as part of macOS.
+25	1	apple-stocks	productivity	macos	Shows market quotes, charts and business news. It downloads quote and news data for watched symbols.
+26	1	apple-tv	streaming-media	macos	Plays Apple TV and local video libraries. It streams or downloads video and can sync watch progress when signed in.
+27	1	apple-weather	productivity	macos	Shows weather forecasts and maps. It downloads conditions, forecasts and weather alerts for selected locations.
+28	1	applevncserver	remote-access	macos	AppleVNCServer is the user-session VNC component used by Screen Sharing. Remote Management shares this VNC server infrastructure.
+29	1	arc	web-browser	any	Arc is a Chromium-based web browser from The Browser Company with workspace, tab organization, and account synchronization features.
+30	1	ardagent	remote-access	macos	ARDAgent is the Remote Management agent for Apple Remote Desktop. Remote Management shares the VNC server used by Screen Sharing.
+31	1	aria2	file-transfer	any	aria2 downloads files over HTTP, HTTPS, FTP, SFTP and BitTorrent, including segmented transfers.
+32	1	asus-myasus	update	any	MyASUS provides system diagnostics, customer support access and driver updates for ASUS computers. Its functions run through ASUS system services such as ASUS Software Manager and ASUS System Diagnosis.
+33	1	battle-net	gaming	any	Downloads and updates Blizzard games and handles sign-in and friends.
+34	1	bbedit	development	any	BBEdit is a macOS text, markup and source-code editor from Bare Bones Software.
+35	1	betterbird	email	any	Betterbird is a desktop email, calendar and chat client derived from the Thunderbird codebase.
+36	1	bookassetd	productivity	macos	bookassetd manages downloadable assets for the Books library. It runs when book or audiobook content is retrieved or updated.
+37	1	borgbackup	backup	any	BorgBackup creates compressed, encrypted and deduplicated backup archives from the command line.
+38	1	brave-browser	web-browser	any	Web browser based on the Chromium engine.
+39	1	bruno	development	any	Bruno stores API collections in local files and sends HTTP requests without requiring a cloud account.
+40	1	calaccessd	productivity	macos	calaccessd coordinates access to calendar data and posts calendar notifications. Account refresh and invitations can involve network access.
+41	1	calibre	productivity	any	calibre is an e-book management application that organizes e-book libraries, converts formats and transfers books to e-readers. Its content server shares libraries over the network.
+42	1	chromium	web-browser	any	Chromium web browser. Network connections may include browsing, updates, sync and web content.
+43	1	cloudd	cloud-sync	macos	Synchronises app and system data with iCloud through CloudKit.
+44	1	cloudpaird	cloud-sync	macos	cloudpaird handled iCloud pairing in macOS 10.12. On recent macOS versions the cloud-pairing launchd job starts audioaccessoryd instead.
+45	1	cloudphotod	cloud-sync	macos	cloudphotod uploads and downloads iCloud Photos library content on macOS. Its traffic depends on the size and frequency of photo library changes.
+46	1	contactsd	productivity	macos	contactsd manages the contacts database for apps that use the Contacts API. Contacts from internet accounts can involve network synchronization.
+47	1	coteditor	development	any	CotEditor is a macOS plain-text editor intended for source code and structured text.
+48	1	curl	development	any	Transfers data to or from a URL given on its command line or in a script.
+49	1	cursor	development	any	Cursor is a desktop code editor based on Visual Studio Code with integrated agent and editing features.
+50	1	cyberduck	file-transfer	any	Cyberduck transfers files to remote servers and cloud-storage services through protocols including SFTP, FTP and WebDAV.
+51	2	dashlane	password-manager	any	Dashlane stores and synchronises passwords and passkeys through a subscription service. Desktop access uses browser extensions, with a macOS companion application.
+52	2	dataaccessd	cloud-sync	macos	dataaccessd synchronizes Exchange, CardDAV and CalDAV account data. It runs for apps and system services that use those accounts.
+53	2	deezer	streaming-media	any	Deezer is a subscription music streaming service. The desktop application streams its music catalogue and synchronizes playlists with the user's account.
+54	2	dell-command-update	update	any	Dell Command Update checks supported Dell commercial client systems for BIOS, firmware, driver, and Dell application updates.
+55	2	dell-supportassist	update	any	Dell SupportAssist scans supported Dell PCs for hardware issues, software updates and support cases. The SupportAssistAgent background service performs monitoring and update tasks.
+56	2	deluge	file-sharing	any	Deluge is a BitTorrent client with graphical, console, web, and daemon components. It downloads and uploads data using the BitTorrent protocol.
+57	2	deno	development	any	Deno runs JavaScript and TypeScript programs and includes dependency, formatting, testing and packaging commands.
+58	2	deskflow	remote-access	linux	Deskflow shares keyboard and mouse input between computers over a network connection.
+59	2	devin	development	any	Devin command-line agent process. Network traffic is used for the Devin service and software-engineering tasks.
+60	2	devin-desktop	development	any	Devin desktop application used to run and supervise software-engineering agent sessions.
+61	2	duckduckgo-browser	web-browser	any	DuckDuckGo Private Browser is a desktop web browser with DuckDuckGo search, tracker blocking, and privacy controls.
+62	2	duplicacy	backup	any	Duplicacy provides deduplicated backups through command-line and web-based desktop editions for Windows, macOS and Linux.
+63	2	duplicati	backup	any	Duplicati creates encrypted and compressed backups to local storage and cloud services. It can run as a background service or tray application.
+64	2	ea-app	gaming	windows	Downloads and updates Electronic Arts games.
+65	2	element	communication	any	Element is a messaging and collaboration application built on the decentralized Matrix protocol. It connects to user-chosen Matrix homeservers.
+66	2	em-client	email	any	eM Client is a Windows and macOS application for email, calendars, contacts and chat accounts.
+67	2	emacs	development	any	GNU Emacs edits text and runs package, mail, remote-file and other network-enabled extensions.
+68	2	emby-server	streaming-media	any	Emby Server indexes local media libraries and streams them to Emby client applications over the local network or the internet.
+69	2	evernote	productivity	any	Evernote is a note-taking and archiving application that syncs notes, documents and web clippings with the Evernote cloud service.
+70	2	evolution	email	any	Evolution provides email, calendar, contacts and task management for GNOME-based Linux desktops.
+71	2	exchangenotesd	cloud-sync	macos	exchangenotesd synchronizes notes stored in Exchange accounts. It runs on demand for configured accounts.
+72	2	exchangesyncd	cloud-sync	macos	exchangesyncd synchronizes data for Exchange accounts. It runs in the background for configured accounts.
+73	2	expressvpn	vpn	any	ExpressVPN connects a device to ExpressVPN servers through its desktop applications, services and command-line control.
+74	2	filezilla	file-transfer	any	FileZilla transfers files between a computer and remote servers using FTP, FTPS and SFTP.
+75	2	flameshot	productivity	any	Flameshot is a cross-platform screenshot capture and annotation application. It can upload images to configured services when requested.
+76	2	freerdp	remote-access	linux	FreeRDP connects to Remote Desktop Protocol servers. Versioned Linux packages use xfreerdp or xfreerdp3 and corresponding Wayland client names.
+77	2	geary	email	any	Geary is a desktop email application for GNOME-based Linux systems.
+78	2	git-scm	development	any	Fetches and pushes repositories over HTTPS, SSH or the git protocol.
+79	2	gitkraken	development	any	GitKraken Desktop manages Git repositories and remote hosting integrations through a graphical interface.
+80	2	gnome-boxes	remote-access	linux	GNOME Boxes runs virtual machines and can download operating-system images or connect to remote virtual machines.
+81	2	gnome-connections	remote-access	linux	GNOME Connections opens remote desktop sessions using supported RDP and VNC servers.
+82	2	gnome-remote-desktop-daemon	remote-access	linux	Shares or connects the desktop session using GNOME remote-desktop protocols when remote access is enabled.
+83	2	gnome-user-share-webdav	file-sharing	linux	GNOME User Share can publish selected files over WebDAV when personal file sharing is enabled.
+84	2	gog-galaxy	gaming	any	GOG Galaxy is CD Projekt's game library management application that installs and launches games and aggregates libraries from multiple stores when connected.
+85	2	google-update	update	any	Google Update installs and updates Google desktop applications. Current updater implementations differ by platform and may retain legacy Omaha or Keystone-compatible components.
+86	2	gvfs-afp	file-sharing	linux	The GVfs AFP backend gives GNOME applications access to shares served with the Apple Filing Protocol.
+87	2	gvfs-dav	file-sharing	linux	The GVfs WebDAV backend gives GNOME applications access to files on WebDAV and compatible HTTP-based servers.
+88	2	gvfs-ftp	file-sharing	linux	The GVfs FTP backend gives GNOME applications access to files on FTP and FTPS servers.
+89	2	gvfs-google	file-sharing	linux	The GVfs Google backend exposes files from a configured Google account to GNOME applications.
+90	2	gvfs-network	file-sharing	linux	The GVfs network backend browses network locations advertised or configured for the desktop.
+91	2	gvfs-nfs	file-sharing	linux	The GVfs NFS backend gives GNOME applications access to exports on Network File System servers.
+92	2	gvfs-sftp	file-sharing	linux	The GVfs SFTP backend gives GNOME applications access to files on servers through SSH.
+93	2	gvfsd-smb	file-sharing	linux	Provides GNOME applications with access to SMB/CIFS network shares through the GNOME virtual file system.
+94	2	helm	development	any	Helm installs and manages Kubernetes application charts through cluster API operations.
+95	2	heroic	gaming	any	Heroic Games Launcher is a game launcher for Epic Games, GOG and Amazon Prime Gaming libraries on Linux, macOS and Windows. It downloads games through the stores' own services.
+96	2	hp-support-assistant	update	any	HP Support Assistant provides automated support, troubleshooting, and firmware or driver updates for supported HP PCs and printers.
+97	2	identityservicesd	communication	macos	Registers this device for iMessage and FaceTime and exchanges encryption keys.
+98	2	imagent	communication	macos	imagent is the per-user agent behind Messages and iMessage on macOS. Message service traffic can appear under this process.
+99	2	input-leap	remote-access	any	Input Leap shares one keyboard and mouse between multiple computers over a network. It is a community continuation of the Barrier codebase.
+100	2	insomnia	development	any	Insomnia organizes and sends HTTP, GraphQL and gRPC requests for API development and debugging.
+101	3	insync	cloud-sync	any	Synchronizes local files with cloud storage services such as Google Drive, OneDrive and Dropbox.
+102	3	intego-netupdate	update	macos	Intego NetUpdate downloads program and filter updates for installed Intego applications. The background daemon contacts the update service configured by the product installation.
+103	3	itunescloudd	cloud-sync	macos	itunescloudd supports Apple Music and iTunes Match cloud library features. It synchronizes media library information for the signed-in account.
+104	3	java-runtime	development	any	Runs Java programs. What it connects to depends on the program.
+105	3	java-updater	update	any	Java Update is Oracle's Windows update scheduler for supported Java runtime installations. Its scheduler and checker processes check for newer Java releases.
+106	3	jellyfin-media-player	streaming-media	any	Jellyfin Media Player is a desktop playback application that streams media from a Jellyfin server using an embedded mpv playback engine.
+107	3	jellyfin-server	streaming-media	any	Jellyfin Media Server indexes local media libraries and streams them to client devices. It is a community-developed alternative to proprietary media servers.
+108	3	joplin	productivity	any	Joplin is a note-taking and to-do application that stores Markdown notes locally and synchronizes them with user-chosen cloud services or Joplin Server.
+109	3	keepass	password-manager	any	KeePass stores account credentials in encrypted local database files on Windows and compatible desktop environments.
+110	3	keepassxc	password-manager	any	KeePassXC stores account credentials in encrypted local database files on Windows, macOS and Linux.
+111	3	kindle	productivity	any	Kindle for PC is Amazon's e-book reading application, synchronizing purchased books, annotations and reading positions with the user's Amazon account.
+112	3	kmail	email	any	KMail is the KDE email application and integrates with calendars, contacts and Akonadi account agents.
+113	3	kodi	streaming-media	any	Kodi is a media center application that plays and organizes local and network media libraries. Add-ons can extend it with streaming services.
+114	3	kopia	backup	any	Kopia creates encrypted and deduplicated snapshot backups through a command-line program or desktop application.
+115	3	krdc	remote-access	linux	KRDC connects to remote desktop sessions using supported RDP and VNC servers.
+116	3	krdpserver	remote-access	linux	krdpserver accepts Remote Desktop Protocol connections to a Plasma session when RDP sharing is enabled.
+117	3	krfb	remote-access	linux	KRFB shares the KDE desktop with VNC clients when desktop sharing is enabled.
+118	3	krfb-virtualmonitor	remote-access	linux	KRFB virtual monitor exposes a virtual desktop monitor to VNC clients when configured.
+119	3	ktorrent	file-sharing	linux	KTorrent downloads and uploads files with BitTorrent peers and trackers.
+120	3	kubectl	development	any	kubectl communicates with Kubernetes API servers to inspect and manage cluster resources.
+121	3	lastpass	password-manager	any	LastPass stores and synchronises passwords and account credentials through a subscription service.
+122	3	league-client	gaming	any	Lobby, store, chat and matchmaking client for League of Legends.
+123	3	league-of-legends-game	gaming	any	Connects to the game server during a match.
+124	3	lenovo-system-update	update	any	Lenovo System Update checks supported Lenovo computers for driver, BIOS, application, and system updates and can install selected packages.
+125	3	lenovo-vantage	update	any	Lenovo Vantage manages hardware settings, diagnostics and system updates on supported Lenovo computers. The LenovoVantageService background service performs privileged tasks for the app.
+126	3	librewolf	web-browser	any	LibreWolf is a Firefox-based browser that changes default telemetry, search, and privacy settings and distributes builds without Mozilla branding.
+127	3	line	communication	any	LINE is a messaging and voice-calling application operated by LY Corporation, widely used in Japan and other Asian markets.
+128	3	logseq	productivity	any	Logseq is a local-first outliner and note-taking application that stores Markdown or Org files on disk, with optional sync through a paid service.
+129	3	lutris	gaming	any	Lutris is a game library manager and launcher for Linux that installs games from multiple stores using community-written installer scripts and Wine runners.
+130	3	maild	email	macos	maild handles Mail background work, including delivery of messages scheduled with Send Later. It can run while Mail is closed.
+131	3	mailspring	email	any	Mailspring is a desktop email client for multiple mail accounts on Windows, macOS and Linux.
+132	3	mapssyncd	cloud-sync	macos	mapssyncd supports synchronization of Maps data for the signed-in account. It runs on demand when Maps information is updated.
+133	3	mediasharingd	file-sharing	macos	mediasharingd manages sharing of the user's media library. Other devices can browse and play shared music, movies and TV shows when Media Sharing is enabled.
+134	3	microsoft-autoupdate	update	macos	Microsoft AutoUpdate checks for, downloads and installs updates for Microsoft applications on macOS. Microsoft Update Assistant performs background update work.
+135	3	microsoft-teams-updater	update	macos	TeamsUpdaterDaemon is the privileged update service installed with Microsoft Teams on macOS. It runs as a launchd job to update the Teams application.
+136	3	microsoftedgeupdate	update	windows	Checks for and installs updates for Microsoft Edge and the WebView2 runtime.
+137	3	minecraft-launcher	gaming	any	Minecraft Launcher installs, updates and launches Minecraft Java and Bedrock game instances tied to the user's Microsoft account.
+138	3	mobileassetd	update	macos	mobileassetd downloads macOS system assets such as fonts, dictionaries, voices and machine-learning models. Asset types depend on macOS version and enabled features.
+139	3	moonlight	remote-access	any	Moonlight is a client for streaming games and desktops from compatible Sunshine or NVIDIA GameStream hosts over a local or remote network.
+140	3	mozilla-maintenance	update	any	The Mozilla Maintenance Service applies updates to Mozilla applications such as Firefox so that updating does not require a user account control prompt each time.
+141	3	mozilla-thunderbird	email	any	Email and calendar client from Mozilla.
+142	3	mstreamd	cloud-sync	macos	mstreamd supports My Photo Stream and Shared Albums for Photos. It transfers photo library items for those features when they are enabled.
+143	3	mstsc	remote-access	windows	Connects to Remote Desktop servers and remote Windows sessions. It can redirect displays, input, audio, drives, printers, and clipboard data according to session settings.
+144	3	mullvad-vpn	vpn	any	Mullvad VPN connects a device to Mullvad servers through its graphical application, command-line interface and background daemon.
+145	3	musnotification	update	windows	Presents update status and restart notifications for Windows Update. The same executable name is not present in every current Windows image.
+146	3	neovim	development	any	Neovim edits text in terminal or graphical frontends and can load plugins that make network requests.
+147	3	newsd	productivity	macos	newsd supports Apple News background retrieval and synchronization. It runs when News data or related widgets need updated content.
+148	3	nextcloud-client	cloud-sync	any	Synchronises files with the Nextcloud server you configured.
+149	3	nodejs-app	development	any	Runs JavaScript programs, including servers and developer tools. What it connects to depends on the program.
+150	3	nordvpn	vpn	any	NordVPN connects a device to NordVPN servers through its desktop application and background service.
+151	4	notepadplusplus	development	any	Notepad++ is a Windows text and source-code editor with plugin and update components.
+152	4	obsidian	productivity	any	Obsidian is a note-taking editor that stores Markdown files in local folders called vaults. Optional paid services add cloud sync and publishing.
+153	4	officeclicktorun	update	windows	Installs and updates Microsoft 365 and Office applications.
+154	4	openssh-client	remote-access	any	Opens encrypted remote sessions and file transfers to the host given on its command line.
+155	4	openvpn	vpn	any	Creates VPN tunnels to the server in its configuration.
+156	4	opera-browser	web-browser	any	Web browser based on the Chromium engine.
+157	4	orion	web-browser	any	Orion is a macOS web browser from Kagi that supports Chrome and Firefox extension APIs alongside WebKit.
+158	4	parsec	remote-access	any	Parsec is a remote desktop application focused on low-latency interactive streaming for work, games, and shared access.
+159	4	pcloud-drive	cloud-sync	any	pCloud Drive mounts cloud storage as a local drive and can synchronize selected folders on desktop computers.
+160	4	phone-link	communication	windows	Connects a supported Android or iPhone device to Windows for messages, notifications, photos and calls. PhoneExperienceHost.exe is used on recent versions, while YourPhone.exe is the earlier name.
+161	4	playnite	gaming	any	Playnite is a Windows game library manager that aggregates games from multiple stores into one library and launches them.
+162	4	plex	streaming-media	any	Plex is a media playback application that streams video, music and photos from a Plex Media Server or hosted streaming services.
+163	4	plex-media-server	streaming-media	any	Plex Media Server indexes local video, music and photo libraries and streams them to Plex client devices over the local network or the internet.
+164	4	postbox	email	any	Postbox is a desktop email application for Windows and macOS with account, search and message organization features.
+165	4	postman	development	any	Postman builds, sends, documents and automates HTTP API requests through desktop and cloud-connected workspaces.
+166	4	powershell	development	any	What it connects to depends entirely on the script it runs. Unexpected connections deserve a closer look.
+167	4	powertoys	productivity	any	Microsoft PowerToys is a collection of Windows utilities for window management, keyboard customization, file operations, and other productivity tasks.
+168	4	private-internet-access	vpn	any	Private Internet Access connects a device to its VPN servers through an unprivileged client and privileged background daemon.
+169	4	proton-mail	email	any	The Proton Mail desktop application provides access to Proton Mail and Calendar account services on Windows, macOS and Linux.
+170	4	proton-mail-bridge	email	any	Proton Mail Bridge runs local IMAP and SMTP services so standard email clients can use a Proton Mail account.
+171	4	protonvpn	vpn	any	Proton VPN connects a device to Proton VPN servers using desktop applications, a Windows service and a Linux command-line client.
+172	4	putty	remote-access	any	PuTTY connects to remote systems with SSH, Telnet and serial links, and includes file-transfer and authentication-agent utilities.
+173	4	python-interpreter	development	any	Runs Python scripts. What it connects to depends on the script, so check the script path or parent application.
+174	4	qbittorrent	file-sharing	any	Downloads and uploads files using the BitTorrent peer-to-peer protocol.
+175	4	raycast	productivity	any	Raycast is a macOS launcher for opening applications, running commands, managing windows, and using built-in or third-party extensions.
+176	4	rclone	file-transfer	any	Rclone copies, synchronises and manages files on cloud storage services from the command line.
+177	4	rdpclip	remote-access	windows	Synchronizes clipboard data between the local session and a Remote Desktop session when clipboard redirection is enabled. It runs as a supporting process rather than a standalone client.
+178	4	remindd	productivity	macos	remindd manages reminder data, alarms and background changes for Reminders. Account synchronization can involve network access.
+179	4	remmina	remote-access	any	Remmina is a remote desktop client for Linux that supports RDP, VNC, SSH, SPICE, and other remote-access protocols.
+180	4	restic	backup	any	Restic creates encrypted, deduplicated backups to local or network storage from the command line.
+181	4	riot-client	gaming	windows	Signs in, patches and launches Riot Games titles such as League of Legends and VALORANT.
+182	4	rockstar-launcher	gaming	any	Rockstar Games Launcher is Rockstar's game distribution application for Windows. It installs and launches purchased Rockstar titles and handles activation.
+183	4	rsync	file-transfer	any	rsync copies and synchronizes files locally or over remote shells while transferring only changed data where possible.
+184	4	rustdesk	remote-access	any	RustDesk is remote desktop software for accessing and controlling computers over network connections, with optional self-hosted relay infrastructure.
+185	4	rygel	file-sharing	linux	Rygel publishes and streams local media on the network using DLNA and UPnP protocols when sharing is enabled.
+186	4	safari	web-browser	macos	Apple's web browser.
+187	4	samba-smbd	file-sharing	linux	Shares folders and printers with Windows and other SMB clients. Listens on TCP 445.
+188	4	screensharingd	remote-access	macos	screensharingd is the system Screen Sharing server. It accepts remote screen-sharing sessions when Screen Sharing is enabled.
+189	4	sharingd	file-sharing	macos	Supports AirDrop, file sharing and other sharing features.
+190	4	skype	communication	any	Skype was Microsoft's consumer messaging and voice-calling desktop application. The service was retired in May 2025, but installations can still appear on existing systems.
+191	4	softwareupdated	update	macos	Checks for, downloads and prepares macOS and Apple software updates.
+192	4	sourcetree	development	any	Sourcetree manages Git repositories and remote branches through a graphical desktop interface.
+193	4	spark-mail	email	any	Spark is a desktop and mobile email application for multiple mail accounts, developed by Readdle.
+194	4	spice-gtk-client	remote-access	linux	spicy is the spice-gtk client application used to connect to SPICE virtual-machine consoles.
+195	4	sportsd	productivity	macos	sportsd supplies sports scores and related information to Apple sports features. It runs on demand when sports data is requested.
+196	4	spotify-app	streaming-media	any	Streams music and podcasts from Spotify servers.
+197	4	sshd	remote-access	any	Accepts encrypted SSH remote-login and file-transfer connections.
+198	4	sublime-text	development	any	Sublime Text edits source code and can contact package and update services when those features are used.
+199	4	sunshine	remote-access	any	Sunshine is a self-hosted game-streaming host that serves compatible Moonlight clients over a network.
+200	4	surfshark	vpn	any	Surfshark connects a device to Surfshark servers through its desktop application and background service.
+201	5	synology-drive	cloud-sync	any	Synology Drive Client synchronises files and backs up desktop computers to a Synology storage system.
+202	5	tailscaled	vpn	linux	Connects the machine to a Tailscale mesh virtual private network.
+203	5	teamviewer-app	remote-access	any	Remote control and screen sharing. Connects to TeamViewer servers to arrange sessions.
+204	5	telegram-desktop	communication	any	Desktop client of the Telegram messenger.
+205	5	termius	remote-access	any	Termius provides a cross-platform SSH and SFTP client that synchronizes hosts, keys and connection settings through the user's account.
+206	5	terraform	development	any	Terraform plans and applies infrastructure changes through provider plugins and remote service APIs.
+207	5	thunar	file-sharing	linux	Thunar browses local files and network locations made available through GVfs and related desktop services.
+208	5	tidal	streaming-media	any	TIDAL is a subscription music streaming service. The desktop application streams lossless and high-resolution audio to the subscriber's devices.
+209	5	tigervnc	remote-access	any	TigerVNC is an implementation of the Virtual Network Computing remote-desktop protocol with server and viewer components.
+210	5	time-machine	backup	any	Time Machine creates automatic local backups to an external disk or network storage on macOS.
+211	5	timeshift	backup	any	Timeshift is a Linux system snapshot utility that creates filesystem snapshots for system recovery using rsync or Btrfs snapshots.
+212	5	tiworker	update	windows	Performs installation and maintenance work for the Windows component store on behalf of Windows Modules Installer. It can run from the component-store servicing location rather than System32.
+213	5	tor-browser	web-browser	any	Tor Browser is a Firefox-based browser configured to route browsing traffic through the Tor network and reduce browser fingerprinting.
+214	5	transmission-bittorrent	file-sharing	any	Shares files with other BitTorrent peers and accepts incoming peer connections.
+215	5	transmit	file-transfer	any	Transmit copies files between a Mac and remote servers or cloud-storage services using multiple transfer protocols.
+216	5	tresorit-daemon	cloud-sync	any	Synchronizes encrypted files with Tresorit cloud storage in the background.
+217	5	trustedinstaller-app	update	windows	Installs, changes and removes Windows updates and optional components.
+218	5	ubisoft-connect	gaming	any	Ubisoft Connect is Ubisoft's game distribution and account platform. The desktop application installs and launches purchased games and syncs save games and achievements.
+219	5	unattended-upgrades	update	linux	Downloads and installs package updates automatically on Debian and Ubuntu.
+220	5	uso-core-worker	update	windows	Performs scan, download, and installation work for the Update Session Orchestrator. UsoCoreWorker.exe is the older Windows 10 worker name, while MoUsoCoreWorker.exe is used on recent versions.
+221	5	usoclient	update	windows	Triggers Windows Update scans, downloads and installations.
+222	5	valorant-game	gaming	windows	Connects to the game server during a match.
+223	5	veeam-agent	backup	any	Veeam Agent creates image, volume and file backups of Windows or Linux computers and stores them on local, network or cloud targets.
+224	5	viber	communication	any	Viber is a consumer messaging and voice-calling application from Rakuten that syncs conversations between desktop and mobile devices.
+225	5	videosubscriptionsd	streaming-media	macos	videosubscriptionsd supports TV-provider subscription and authentication state for the Apple TV app. It runs when video subscription information is needed.
+226	5	vim	development	any	Vim edits text in terminal or graphical form and can run plugins or external tools that use the network.
+227	5	virt-viewer	remote-access	linux	virt-viewer and remote-viewer connect to virtual-machine consoles using supported SPICE and VNC protocols.
+228	5	vivaldi-browser	web-browser	any	Web browser based on the Chromium engine.
+229	5	vscodium	development	any	VSCodium editor based on the open-source Code OSS project. Network connections may include extensions, updates, synchronization, language services and user workloads.
+230	5	waterfox	web-browser	any	Waterfox is a Firefox-based web browser with privacy-focused defaults and support for Firefox extensions.
+231	5	waypipe	remote-access	linux	waypipe forwards Wayland application windows between computers, commonly through an SSH transport.
+232	5	wayvnc	remote-access	linux	wayvnc shares a Wayland compositor session with VNC clients.
+233	5	weatherd	productivity	macos	weatherd supplies weather data to Weather, widgets and other system clients. It retrieves current conditions and forecasts for configured locations.
+234	5	webkit-networking	web-browser	macos	Performs network requests for Safari and other applications that use WebKit. The browser or app that owns it chose the destination.
+235	5	wechat	communication	any	WeChat is Tencent's messaging, calling and social platform application. The desktop client mirrors conversations from the mobile application.
+236	5	wget	development	any	Downloads files over HTTP, HTTPS and FTP.
+237	5	whatsapp-desktop	communication	any	Desktop client of the WhatsApp messenger.
+238	5	windows-terminal	development	any	Windows Terminal is Microsoft's terminal application for command-line shells and consoles, with tabs, panes, profiles, and GPU-accelerated rendering.
+239	5	windscribe	vpn	any	Windscribe connects a device to Windscribe servers through a graphical client, command-line interface and privileged helper service.
+240	5	winscp	file-transfer	any	WinSCP copies files between Windows computers and remote servers using SSH and other file-transfer protocols.
+241	5	wireguard	vpn	any	Creates VPN tunnels to the peers in its configuration.
+242	5	wuauclt	update	windows	Older command-line client for Windows Update; current versions use the Update Session Orchestrator.
+243	5	x11vnc	remote-access	linux	x11vnc shares an existing X11 display with VNC clients.
+244	5	x2x	remote-access	linux	x2x forwards keyboard and mouse input from one X11 display to another, including displays reached through network forwarding.
+245	5	xbox-game-bar	gaming	windows	Xbox Game Bar is the Windows gaming overlay for capture, performance widgets and Xbox social features. GameBarFTServer.exe is a full-trust helper used on recent versions.
+246	5	xcode	development	any	Xcode is Apple's integrated development environment for macOS, iOS and other Apple platform applications.
+247	5	xpra	remote-access	linux	Xpra runs or attaches to applications and forwards their display and input sessions over network connections.
+248	5	xrdp	remote-access	linux	Accepts Remote Desktop Protocol connections on TCP 3389.
+249	5	yt-dlp	file-transfer	any	yt-dlp downloads video and audio from supported websites using command-line selection and format controls.
+250	5	zed	development	any	Zed is a desktop code editor with language-server integration and network-connected collaboration features.
+251	6	zen-browser	web-browser	any	Zen Browser is a Firefox-based web browser with workspaces, split views, and interface customization.
+252	6	zerotier	vpn	any	ZeroTier One connects devices to virtual Ethernet networks using a background service and local management client.
+253	6	zoom-updater	update	macos	ZoomUpdater checks whether the installed Zoom client can be updated and can download update packages. ZoomAutoUpdater is a separate bundled update helper in some Zoom installations.
+254	6	zotero	productivity	any	Zotero collects, organizes and cites research references and PDF files. An optional account synchronizes libraries with the zotero.org service.

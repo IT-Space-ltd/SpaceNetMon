@@ -416,6 +416,14 @@ if [ "$ID" = "CAT02" ]; then
     run_step cargo test -p snm-app --lib catalog::tests::linked_service_domains_is_empty_without_valid_link -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "CAT03" ]; then
+    run_step python3 ./.devin/check-cat03-expected-domains.py || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "DT08" ]; then
     echo
     echo "==> DT08 inspect catalog schema before rebuild"
