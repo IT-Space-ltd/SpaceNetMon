@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.2 — 2026-12-30
+
+### Fixed
+
+- Enlarged text further in exactly the three surfaces the owner flagged after 2.0.1 real-macOS testing: Settings, Assistant, and Firewall. Every font size below 13px in those views was raised one step (11px to 12px, 11.5px to 12.5px, 12px to 13px), matching the 13px size of the owner-validated comfortable rows. Other surfaces are unchanged.
+- Fixed the toolbar Assistant review-count badge truncation for real: the 2.0.1 widening only made the pill wider without fixing the underlying clipping. The pill deliberately overlaps the Assistant button's right edge, but the container only reserved a flat 12px of extra width, so any pill wider than 17px extended past the container and was clipped regardless of font metrics. The container now sizes itself from the pill's actual right edge, making clipping structurally impossible at any digit count.
+- Overview "Top services" rows now resolve real process icons instead of always showing generated letter tiles. The rows previously hardcoded a letter tile for every service, while the details inspector resolved real application icons for the same traffic — the divergence the owner reported on macOS. Each service row now reuses the icon of a representative connection's process (preferring one with a known executable), falling back to the letter tile when no process icon resolves. The fix is platform-uniform.
+- macOS nested helper applications now resolve the outermost application bundle's icon. Helper executables such as `Vivaldi.app/.../Helpers/Vivaldi Helper.app/Contents/MacOS/Vivaldi Helper` live inside helper bundles that ship no icon of their own, producing blank generic icons; resolution now walks to the highest `.app` ancestor so helper traffic carries the parent application's real icon.
+
 ## 2.0.1 — 2026-12-28
 
 ### Fixed

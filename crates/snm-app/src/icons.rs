@@ -997,14 +997,18 @@ fn enclosing_app_bundle(exe: &str) -> Option<String> {
     if exe.is_empty() {
         return None;
     }
+    // Nested helper bundles (e.g. `Vivaldi.app/.../Helpers/Vivaldi Helper.app`)
+    // usually ship no icon of their own, while the user-facing identity is the
+    // outermost application bundle, so prefer the highest `.app` ancestor.
     Path::new(exe)
         .ancestors()
-        .find(|ancestor| {
+        .filter(|ancestor| {
             ancestor
                 .extension()
                 .and_then(|extension| extension.to_str())
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
         })
+        .last()
         .map(|path| path.to_string_lossy().into_owned())
 }
 

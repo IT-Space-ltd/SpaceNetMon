@@ -287,6 +287,7 @@ pub(crate) fn render_inner(
     let mut host_counts: HashMap<String, usize> = HashMap::new();
     let mut host_ips: HashMap<String, String> = HashMap::new();
     let mut service_counts: HashMap<(String, String), usize> = HashMap::new();
+    let mut service_reps: HashMap<(String, String), (String, String, u32)> = HashMap::new();
     for (app_name, conns) in grouped_for_apps {
         let dests: HashSet<String> = conns
             .iter()
@@ -321,7 +322,15 @@ pub(crate) fn render_inner(
             } else {
                 format!("{} ({})", conn.service, conn.remote_port)
             };
-            *service_counts.entry((service, port_key)).or_default() += 1;
+            *service_counts
+                .entry((service.clone(), port_key.clone()))
+                .or_default() += 1;
+            let rep = service_reps
+                .entry((service, port_key))
+                .or_insert_with(|| (conn.app.clone(), conn.exe.clone(), conn.pid));
+            if rep.1.is_empty() && !conn.exe.is_empty() {
+                *rep = (conn.app.clone(), conn.exe.clone(), conn.pid);
+            }
         }
         top_apps.push((app_name.clone(), conns.len()));
         let mut ports = ports;
@@ -545,7 +554,13 @@ pub(crate) fn render_inner(
         .iter()
         .map(|((name, key), count)| {
             let filter_key = if key.is_empty() { "unidentified" } else { key };
-            simple_row(state, "service", filter_key, name, *count)
+            let mut row = simple_row(state, "service", filter_key, name, *count);
+            if let Some((app_name, exe, pid)) = service_reps.get(&(name.clone(), key.clone()))
+                && !exe.is_empty()
+            {
+                row.icon = icon_for_process_cataloged(state, app_name, exe, *pid);
+            }
+            row
         })
         .collect::<Vec<_>>();
 
