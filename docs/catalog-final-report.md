@@ -73,6 +73,42 @@ cleartext/internal flags do not prove one connection's transport, create
 exposure verdicts, identify malware, or feed firewall, Scorecard,
 automatic-rule, or default-decision logic.
 
+## Catalog v3 CAT00 research and baseline note
+
+CAT00 added `docs/catalog-source-research.md` and
+`docs/catalog-decisions.md` on 2026-12-30. It imported nothing and changed no
+catalog source rows, generated SQLite bytes, runtime behavior, user-facing
+text, Scorecard logic, firewall behavior, or Assistant cards. The fixed-rule
+source verdicts are `usable` for Homebrew cask definitions (BSD-2-Clause),
+winget manifests (MIT), and Wikidata structured data (CC0); `not-usable` for
+Flathub metadata, AppStream metadata, Debian package file lists, and Ubuntu
+package file lists; and no `usable-share-alike` candidate. The measured CAT00
+baseline for the schema-5 artifacts is a primary catalog size of 14,172,160
+bytes (118,784 bytes for the CC BY-SA artifact), median fresh-process
+cache-invalidated `Catalog::load()` time of 367.116 ms in the explicitly
+debug-profile catalog-only harness, steady-state lookup p95 values recorded by
+hit/miss kind in the research document, and median minimal-harness idle RSS of
+8,008 KiB with both catalogs loaded. Those measurements are a consistent
+Linux comparison baseline, not release-binary or GUI idle-performance claims.
+
+External verification for CAT00 passed at 2026-12-30T18:18:07+01:00:
+`cargo fmt --check` passed, `cargo check --workspace` passed in 44.68 seconds,
+and workspace tests, the Windows `snm-fw` cross-check, and the release build
+were correctly skipped because the row changed no Rust/Cargo source. The
+verification cgroup memory peak was 4,004 MiB. Finalize did not rerun that
+standard compile verification. It additionally ran the read-only catalog
+series consistency evidence: `.devin/check-catalog-final.sh` passed with schema
+5, exact embedded checksums and project TSV/SQLite multisets, 14,464 main
+entries, 64,144 main identifiers, additive counts 235/49/300/300/120, zero
+normalized duplicate core identifiers, and the unchanged 14,172,160-byte main
+artifact. The read-only semantic fingerprints are main
+`fc1175ae7757846056205023de7d483fc242ab09e13dc9860299607b75c3b4d7` and CC
+BY-SA `98f8cb643150bc3e1a0ba870b1a1543868e543988d976bfe5c0dd41fd56ce814`.
+Finalize also spot-checked the three pinned upstream licence-file hashes
+quoted in the research document; Homebrew, winget, and AppStream all matched
+their recorded SHA-256 values. CAT00 has no batch-specific expected-TSV
+comparison or skipped-list artifact because it imported no entries or facts.
+
 ## Historical schema-2 catalog state after CB01l
 
 The authoritative 1.0.2 artifact at the historical end of CB01l was the
