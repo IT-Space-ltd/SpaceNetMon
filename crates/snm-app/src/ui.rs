@@ -1651,7 +1651,7 @@ slint::slint! {
                     height: 52px;
                     text: "Preferences and local data remain on this machine. Threat feeds are downloaded as lists only.";
                     color: ItSpaceTheme.foreground.transparentize(0.36);
-                    font-size: 12px;
+                    font-size: 13px;
                     wrap: word-wrap;
                 }
             }
@@ -1757,7 +1757,7 @@ slint::slint! {
 
                                     VerticalLayout {
                                         spacing: 6px;
-                                        Text { text: "Delivery & privacy"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Delivery & privacy"; color: ItSpaceTheme.accent; font-size: 13px; font-weight: 700; }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             NotificationSwitch {
@@ -1775,7 +1775,7 @@ slint::slint! {
 
                                     VerticalLayout {
                                         spacing: 6px;
-                                        Text { text: "Security alerts"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Security alerts"; color: ItSpaceTheme.accent; font-size: 13px; font-weight: 700; }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             NotificationSwitch {
@@ -1806,7 +1806,7 @@ slint::slint! {
 
                                     VerticalLayout {
                                         spacing: 6px;
-                                        Text { text: "Firewall"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Firewall"; color: ItSpaceTheme.accent; font-size: 13px; font-weight: 700; }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             NotificationSwitch {
@@ -1853,13 +1853,13 @@ slint::slint! {
                                                 checked: root.notify_forwarded_device;
                                                 toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
                                             }
-                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; overflow: elide; }
                                         }
                                     }
 
                                     VerticalLayout {
                                         spacing: 6px;
-                                        Text { text: "Adblock & protection"; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; }
+                                        Text { text: "Adblock & protection"; color: ItSpaceTheme.accent; font-size: 13px; font-weight: 700; }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             NotificationSwitch {
@@ -1900,7 +1900,7 @@ slint::slint! {
                                     Text {
                                         text: "Privacy: Hide names removes application, host and endpoint names from desktop notifications. Sound uses the operating-system audio player when available.";
                                         color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2063,23 +2063,23 @@ slint::slint! {
                                         AppButton { text: "Stop"; clicked => { root.lan_discovery_stop_scan(); } }
                                     }
                                     SelectableText { text: root.lan_discovery_status_text; color: ItSpaceTheme.accent; font-size: 12.5px; font-weight: 700; height: 21px; single-line: true; wrap: no-wrap; }
-                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 12px; height: 20px; single-line: true; wrap: no-wrap; }
+                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 13px; height: 20px; single-line: true; wrap: no-wrap; }
                                     Text {
                                         text: "Passive discovery is the default and uses only the neighbour table plus mDNS. Active mode is opt-in, never scans public ranges, and is limited to directly attached RFC1918, ULA, or link-local networks (at most one /24-equivalent per interface). Probes are unprivileged ICMP echo where the OS permits it, short TCP connects to common ports, and SSDP/UPnP M-SEARCH. Scan only networks you own or administer. Results, hostnames, and MAC addresses stay local.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                         AppComboBox {
                                             width: 100px;
                                             model: ["Off", "5 min", "15 min", "30 min", "60 min"];
                                             current-index <=> root.lan_discovery_interval_index;
                                             selected(_) => { root.lan_discovery_interval_selected(self.current-index); }
                                         }
-                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                         AppComboBox {
                                             width: 104px;
                                             model: ["7 days", "30 days", "90 days", "Keep"];
@@ -2090,7 +2090,7 @@ slint::slint! {
                                         AppButton { text: "Export devices"; clicked => { root.lan_discovery_export_devices(); } }
                                         AppButton { text: "Clear devices"; clicked => { root.lan_discovery_clear_devices(); } }
                                     }
-                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; font-weight: 700; }
+                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; font-weight: 700; }
                                     Rectangle {
                                         height: 116px;
                                         border-radius: 7px;
@@ -2118,13 +2118,13 @@ slint::slint! {
                                                         width: 128px;
                                                         background: transparent;
                                                         clip: true;
-                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; overflow: elide; }
                                                     }
                                                     Text {
                                                         text: row.addresses;
                                                         horizontal-stretch: 1;
                                                         color: ItSpaceTheme.foreground.transparentize(0.32);
-                                                        font-size: 11.5px;
+                                                        font-size: 12.5px;
                                                         vertical-alignment: center;
                                                         overflow: elide;
                                                     }
@@ -2132,7 +2132,7 @@ slint::slint! {
                                                         text: row.rate;
                                                         width: 205px;
                                                         color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                        font-size: 11px;
+                                                        font-size: 12px;
                                                         vertical-alignment: center;
                                                         overflow: elide;
                                                     }
@@ -2166,13 +2166,13 @@ slint::slint! {
                                     Text {
                                         text: "The graph shows only devices visible on networks directly attached to this computer. Logical lines are not physical wiring: switches, access-point topology, upstream routers, and other subnets cannot be inferred. Type labels are local guesses with confidence unless overridden. Dragged node positions are stored locally; automatic layout is deterministic.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Device-joined notification is optional and off by default. When enabled, the first inventory observed while it is on is a baseline; later first sightings create a local Events row, and graph plus forwarded-path observations share one cooldown-deduplicated desktop notification. IP/MAC addresses are network identifiers, never proof of physical identity.";
                                         color: ItSpaceTheme.foreground.transparentize(0.32);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2200,20 +2200,20 @@ slint::slint! {
                                     Text {
                                         text: "Review and learning are on by default. Review uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application, plus bounded metadata-only checks of firewall-rule program paths on the review worker; it is deterministic, local, never reads file contents or hashes those files for review, and never uploads network data. Turning Review off stops new reviews and hides stale results. Learning records normal application destinations, connection counts, hourly byte totals when capture evidence exists, file size/modified time, application network-use/port/country history, and inventory-device history locally; it also keeps bounded memory-only rolling short-rate connection windows that are never written to SQLite. Turning it off stops new learning, clears those rolling windows, and keeps existing rows until cleared.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     SelectableText {
                                         text: root.assistant_settings_status_text;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         height: 46px;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Adjust buttons open existing editors or settings surfaces with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, safe-apply confirmation, or the separate Confirm mute step.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2246,10 +2246,10 @@ slint::slint! {
                                     Text {
                                         text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards stay hidden: this is active for the dual-use/remote-access catalog cards and the purpose series. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
-                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; font-weight: 700; }
+                                    Text { text: "Finding groups"; color: root.assistant_settings_focus == 2 ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; font-weight: 700; }
                                     HorizontalLayout {
                                         spacing: 8px;
                                         VerticalLayout {
@@ -2274,7 +2274,7 @@ slint::slint! {
                                     Text {
                                         text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, Purpose, and the wired DT27b Network/Rules batch cards are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred or pending wiring.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2289,7 +2289,7 @@ slint::slint! {
                                     SelectableText {
                                         text: root.assistant_data_status_text;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         height: 38px;
                                     }
                                     HorizontalLayout {
@@ -2314,13 +2314,13 @@ slint::slint! {
                                     Text {
                                         text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, learned baseline rows, network-history rows, daily DNS/threat-counter rows, status-history rows, memory-only rolling observations, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : root.assistant_clear_learned_confirm ? "Click Confirm clear again within a few seconds to erase learned normal-behaviour baseline rows, network-history rows, daily DNS/threat counters, assistant status history, and memory-only rolling observations on this computer. Review dismissals, feedback, coverage, settings, and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data. Clear learned data asks for confirmation and removes the normal-behaviour baseline, network history, daily DNS/threat counters, assistant status history, and memory-only rolling observations.";
                                         color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : root.assistant_clear_learned_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     Text {
                                         text: "Retention is local and automatic: learned destinations are kept at most 30 days, hourly baseline totals at most 14 days, application/port network history at most 90 days, inventory-device history at most 180 days, daily DNS/threat counters at most 7 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. Rolling short-rate observations are process memory only, have no SQLite retention, and are cleared when learning is turned off, learned data is cleared, Assistant data is reset, or the app exits. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest learned-baseline rows, oldest network-history rows, oldest daily-counter rows, oldest status-history rows, oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant baselines, network history, daily counters, status history, memory-only rolling observations, feedback, coverage, dismissals, and app mutes never leave this device.";
                                         color: ItSpaceTheme.foreground.transparentize(0.36);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2334,7 +2334,7 @@ slint::slint! {
                                     Text {
                                         text: "Mute for this app stores a normalized basename-based application key after an explicit click and hides exact-key findings across destinations. It is not signature-proof identity and never changes firewall, catalog, Scorecard, or general settings. Unmute removes only that one stored key; findings can appear again after the next review.";
                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     if root.assistant_pending_mute_visible: Rectangle {
@@ -2349,14 +2349,14 @@ slint::slint! {
                                             Text {
                                                 text: "Confirm application mute: " + root.assistant_pending_mute_display;
                                                 color: ItSpaceTheme.foreground;
-                                                font-size: 12px;
+                                                font-size: 13px;
                                                 font-weight: 700;
                                                 overflow: elide;
                                             }
                                             Text {
                                                 text: root.assistant_pending_mute_detail;
                                                 color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                font-size: 12px;
+                                                font-size: 13px;
                                                 wrap: word-wrap;
                                             }
                                             HorizontalLayout {
@@ -2379,7 +2379,7 @@ slint::slint! {
                                     if root.assistant_muted_rows.length == 0: Text {
                                         text: "No applications are muted.";
                                         color: ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     if root.assistant_muted_rows.length > 0: Rectangle {
@@ -2397,7 +2397,7 @@ slint::slint! {
                                                     Text {
                                                         text: row.display;
                                                         color: ItSpaceTheme.foreground;
-                                                        font-size: 12px;
+                                                        font-size: 13px;
                                                         vertical-alignment: center;
                                                         horizontal-stretch: 1;
                                                         overflow: elide;
@@ -2518,7 +2518,7 @@ slint::slint! {
                                     Text {
                                         text: "Linux only: forwarded (routed) traffic from these sources skips threat drops; the forwarding policy and local enforcement still apply. `if=`/`mac=` pins tighten matching but are not spoof-proof device identity.";
                                         color: ItSpaceTheme.foreground.transparentize(0.35);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2588,7 +2588,7 @@ slint::slint! {
                                     Text {
                                         text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
                                         color: ItSpaceTheme.foreground.transparentize(0.2);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                     HorizontalLayout {
@@ -2624,21 +2624,21 @@ slint::slint! {
                                         height: 15px;
                                         text: root.protection_service_state_hint_text;
                                         color: ItSpaceTheme.foreground.transparentize(0.34);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 15px;
                                         text: root.adblock_notice_text;
                                         color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 15px;
                                         text: root.adblock_error_text;
                                         color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                 }
@@ -2654,14 +2654,14 @@ slint::slint! {
                                         height: 18px;
                                         text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 18px;
                                         text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Rectangle {
@@ -2698,7 +2698,7 @@ slint::slint! {
                                                     height: parent.height;
                                                     text: row.collapsed ? "▸" : "▾";
                                                     color: ItSpaceTheme.accent;
-                                                    font-size: 12px;
+                                                    font-size: 13px;
                                                     font-weight: 800;
                                                     vertical-alignment: center;
                                                 }
@@ -2708,7 +2708,7 @@ slint::slint! {
                                                     height: parent.height;
                                                     text: row.category;
                                                     color: ItSpaceTheme.accent;
-                                                    font-size: 12px;
+                                                    font-size: 13px;
                                                     font-weight: 800;
                                                     vertical-alignment: center;
                                                 }
@@ -2718,7 +2718,7 @@ slint::slint! {
                                                     height: parent.height;
                                                     text: row.description;
                                                     color: ItSpaceTheme.foreground.transparentize(0.42);
-                                                    font-size: 11.5px;
+                                                    font-size: 12.5px;
                                                     horizontal-alignment: right;
                                                     vertical-alignment: center;
                                                 }
@@ -2727,10 +2727,10 @@ slint::slint! {
                                                 y: 0px;
                                                 height: 32px;
                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                RowText { text: row.name; width: 210px; font-size: 12px; }
-                                                RowText { text: row.category; width: 118px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.2); }
-                                                RowText { text: row.license; width: 112px; font-size: 12px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
-                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                RowText { text: row.name; width: 210px; font-size: 13px; }
+                                                RowText { text: row.category; width: 118px; font-size: 13px; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                                RowText { text: row.license; width: 112px; font-size: 13px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
+                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 13px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                 Rectangle {
                                                     width: 82px;
                                                     if !row.installed && !row.pending: ToolbarButton {
@@ -2745,7 +2745,7 @@ slint::slint! {
                                                         y: 2px;
                                                         text: "Adding…";
                                                         color: ItSpaceTheme.accent;
-                                                        font-size: 12px;
+                                                        font-size: 13px;
                                                         font-weight: 700;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -2756,7 +2756,7 @@ slint::slint! {
                                                         y: 2px;
                                                         text: "Installed";
                                                         color: ItSpaceTheme.foreground.transparentize(0.45);
-                                                        font-size: 12px;
+                                                        font-size: 13px;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
                                                     }
@@ -2834,7 +2834,7 @@ slint::slint! {
                                             text <=> root.adblock_encrypted_exceptions_text;
                                             placeholder-text: "local, lan, home.arpa, corp.example";
                                         }
-                                        Text { text: "Failover ms"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "Failover ms"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                         LineEdit {
                                             width: 66px;
                                             text <=> root.adblock_encrypted_timeout_text;
@@ -2844,14 +2844,14 @@ slint::slint! {
                                         height: 17px;
                                         text: root.adblock_encrypted_status_text;
                                         color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Text {
                                         height: 16px;
                                         text: root.adblock_encrypted_test_result_text;
                                         color: ItSpaceTheme.info;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     HorizontalLayout {
@@ -2882,13 +2882,13 @@ slint::slint! {
                                         height: 17px;
                                         text: root.dns_bypass_status;
                                         color: ItSpaceTheme.accent;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         overflow: elide;
                                     }
                                     Text {
                                         text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
                                         color: ItSpaceTheme.foreground.transparentize(0.28);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -2926,13 +2926,13 @@ slint::slint! {
                                             background: row.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.88) : transparent;
                                             HorizontalLayout {
                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
-                                                RowText { text: row.name; width: 160px; font-size: 12px; }
-                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
-                                                RowText { text: row.category; width: 92px; font-size: 12px; }
-                                                RowText { text: row.license; width: 72px; font-size: 12px; }
-                                                RowText { text: row.rules; width: 72px; font-size: 12px; horizontal-alignment: right; }
-                                                RowText { text: row.unsupported; width: 58px; font-size: 12px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
-                                                RowText { text: row.updated; width: 122px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.28); }
+                                                RowText { text: row.name; width: 160px; font-size: 13px; }
+                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 13px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
+                                                RowText { text: row.category; width: 92px; font-size: 13px; }
+                                                RowText { text: row.license; width: 72px; font-size: 13px; }
+                                                RowText { text: row.rules; width: 72px; font-size: 13px; horizontal-alignment: right; }
+                                                RowText { text: row.unsupported; width: 58px; font-size: 13px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
+                                                RowText { text: row.updated; width: 122px; font-size: 13px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                 Rectangle {
                                                     width: 76px;
                                                     ToolbarSwitch {
@@ -2959,7 +2959,7 @@ slint::slint! {
                                         height: 34px;
                                         text: "No daemon adblock subscriptions installed yet.";
                                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
                                     }
@@ -3013,7 +3013,7 @@ slint::slint! {
                                 height: 40px;
                                 text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
                                 color: ItSpaceTheme.foreground.transparentize(0.34);
-                                font-size: 12px;
+                                font-size: 13px;
                                 wrap: word-wrap;
                             }
                         }
@@ -3073,7 +3073,7 @@ slint::slint! {
                                     Text {
                                         text: "Default order: installed application icon, bundled catalog brand mark, category or process glyph, then letter tile. Prefer built-in icons tries bundled icons first for a uniform look but still uses an installed icon when no bundled match exists. Show brand logos off uses glyphs only. Changes clear the decoded-icon cache and refresh rows immediately; both settings are stored locally. Logos are trademarks of their owners and are shown only to identify the software being run.";
                                         color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3182,7 +3182,7 @@ slint::slint! {
                                         height: 82px;
                                         text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
                                         color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3206,7 +3206,7 @@ slint::slint! {
                                     Text {
                                         text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history. Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3230,7 +3230,7 @@ slint::slint! {
                                     Text {
                                         text: "The scorecard helps you decide. It does not block anything and can be wrong.";
                                         color: ItSpaceTheme.warning-text;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         font-weight: 650;
                                         wrap: word-wrap;
                                     }
@@ -3258,7 +3258,7 @@ slint::slint! {
                                         height: 188px;
                                         text: "• Live local TCP/UDP connection monitoring with process attribution, grouping, icons, filtering, charts, history, and export\n• Offline GeoIP/ASN enrichment, threat-indicator matching, and a validated offline application/service catalog\n• LAN device inventory, mDNS/OUI enrichment, consent-gated active discovery, and an interactive logical network graph\n• Optional packet capture with exact process byte attribution and passive DNS, TLS SNI, and plaintext HTTP metadata correlation\n• Advisory local Scorecard with explainable factors, opt-in learning, feedback suggestions, tray integration, and default-off notifications\n• Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection\n• Catalog coverage reporting and display-only local application metadata for uncatalogued programs\n• Windows, macOS, Linux, and experimental FreeBSD packages with local-only storage and published checksums";
                                         color: ItSpaceTheme.foreground.transparentize(0.08);
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -3280,7 +3280,7 @@ slint::slint! {
                                             height: parent.height - 12px;
                                             text: root.about_changelog;
                                             read-only: true;
-                                            font-size: 12px;
+                                            font-size: 13px;
                                         }
                                     }
                                 }
@@ -4165,7 +4165,7 @@ slint::slint! {
                     clicked => { root.hide_to_tray(); }
                 }
                 Rectangle {
-                    width: assistant_review_button.width + (root.assistant_badge_text != "" ? 12px : 0px);
+                    width: root.assistant_badge_text != "" ? badge_pill.x + badge_pill.width + 2px : assistant_review_button.width;
                     height: 32px;
                     background: transparent;
                     assistant_review_button := ToolbarButton {
@@ -4175,7 +4175,8 @@ slint::slint! {
                         prominent: root.assistant_review_visible;
                         clicked => { root.assistant_toggle(); }
                     }
-                    if root.assistant_badge_text != "": Rectangle {
+                    badge_pill := Rectangle {
+                        visible: root.assistant_badge_text != "";
                         x: assistant_review_button.width - 5px;
                         y: -3px;
                         width: max(21px, assistant_badge.preferred-width + 14px);
