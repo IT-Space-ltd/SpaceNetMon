@@ -210,6 +210,30 @@ if [ "$ID" = "DEP02" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/dep02-gui-smoke" || exit 1
 fi
 
+if [ "$ID" = "COV00" ]; then
+    # Coverage baseline evidence. This row is tooling/documentation-only: the
+    # implementation must not alter product Rust source or shipped Cargo
+    # metadata merely to improve the measurement. The heavyweight instrumented
+    # build/test sequence is deliberately executed here, after the agent exits,
+    # inside the fresh capped verification cgroup.
+    if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
+        echo "COV00 read-only product gate failed: Rust source or Cargo metadata changed"
+        exit 1
+    fi
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV00"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py || exit 1
+    run_step test -f docs/coverage-decisions.md || exit 1
+    run_step grep -q 'cargo-llvm-cov' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'At least 85% of instrumented source functions' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'excluded from the 85% product target' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'Linux x86_64' docs/coverage-decisions.md || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure --write-docs || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --check || exit 1
+    run_step grep -q 'None; every required COV00 measurement completed' docs/coverage-baseline.md || exit 1
+    run_step grep -q 'snm-app-ui generated Slint expansion' docs/coverage-baseline.md || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

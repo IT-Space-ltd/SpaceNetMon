@@ -13,6 +13,7 @@
 
 - Check: `cargo check --workspace`
 - Test: `cargo test --workspace`
+- Coverage baseline: `.devin/run-capped.sh python3 .devin/coverage-baseline.py --measure --write-docs`; this is heavyweight external-phase instrumentation, and implementation/repair/finalize agents must not run the snm-app/snm-app-ui measurements themselves. Scope/metric decisions live in `docs/coverage-decisions.md`, generated measurements in `docs/coverage-baseline.md`.
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
 - Lint embedded assistant playbooks: `cargo run -p snm-app --bin playbook-lint --no-default-features`; the utility exercises only the Slint-independent library, and omitting the flag needlessly compiles the giant generated UI crate through the default `ui` feature (implementation agents still defer this app-linked target to external verification)

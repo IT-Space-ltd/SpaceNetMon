@@ -1,0 +1,109 @@
+# Coverage decisions
+
+This document records the COV00 scope and tooling decisions required before COV01-COV07 raise coverage. It is intentionally explicit because the owner's requirement — “a minimum of 85% coverage on all functions” — is not the name of a standard Rust coverage metric.
+
+## Tooling decision
+
+The project uses **cargo-llvm-cov 0.9.1** as a development-time measurement tool only.
+
+Rationale:
+
+- It uses rustc/LLVM source-based instrumentation (`-Cinstrument-coverage`) and LLVM's own coverage counter semantics, including explicit function counts in machine-readable JSON output.
+- It is not a runtime or shipped crate dependency. Only the maintainer host needs the `cargo-llvm-cov` executable; the workspace `Cargo.toml`/`Cargo.lock` do not gain a coverage dependency.
+- It can select package targets and feature combinations accurately enough to separate the `snm-app` library target (`--no-default-features`) from the heavyweight `spacenetmon` binary target.
+- It emits per-file function/line/region summaries in JSON, which lets `.devin/coverage-baseline.py` produce a reproducible gap table instead of copying numbers from terminal output.
+- It is compatible with the repository's sequential memory-capped workflow. The measurement wrapper sets one Cargo job and one test thread and must itself be launched through `.devin/run-capped.sh`.
+
+`cargo-tarpaulin` was not selected. It is not installed in the current maintainer environment, its traditional Linux/ptrace mode is platform narrower and primarily line oriented, and installing a second coverage implementation would not improve the required per-function measurement. If cargo-tarpaulin's LLVM mode is evaluated in the future, that evaluation must compare the same LLVM counters rather than mixing incompatible metrics.
+
+No coverage tool or coverage runtime is shipped in the application.
+
+## Metric interpretation
+
+For this series, “85% coverage on all functions” means:
+
+> **At least 85% of instrumented source functions in each required crate/scope are executed at least once, as reported by cargo-llvm-cov/LLVM function coverage after the documented scope exclusions.**
+
+This is a per-crate/per-scope function-count metric. It does **not** mean that every individual function is 85% line covered; “per-function percentage line coverage” is not the metric being gated. A function is counted as covered when its LLVM execution count is non-zero, even if some branches or lines inside it remain uncovered.
+
+The COV00 report also prints line and region percentages as diagnostic context, but COV01-COV05 are seeded by function coverage. COV07 owns final gate wiring and may tighten implementation details, but it must not silently change the owner-visible meaning of the target.
+
+### Counting caveat: inline test functions
+
+LLVM source-based coverage counts Rust functions that live in the measured source file. Because many product modules contain `#[cfg(test)] mod tests`, inline test functions in the same file are visible in the same file summary. This is an accounting artifact of the standard cargo-llvm-cov function metric, not a substitute for behavior testing.
+
+COV01-COV05 must therefore write meaningful assertions on observable behavior. Tests that merely invoke code, mutate test-only scaffolding, or exploit this accounting artifact do not satisfy the series rules. Where practical, new integration tests under `tests/` or tests already in separate files reduce this artifact because their functions are outside the measured production-file summary.
+
+## Required scopes and successor-row mapping
+
+| COV00 scope | Successor row | Measurement selection |
+| --- | --- | --- |
+| `snm-core` | COV01 | `cargo llvm-cov -p snm-core --tests` |
+| `snm-ipc` | COV01 | `cargo llvm-cov -p snm-ipc --tests` |
+| `snm-dns` | COV02 | `cargo llvm-cov -p snm-dns --tests` |
+| `snm-fw` | COV02 | `cargo llvm-cov -p snm-fw --tests` |
+| `snm-daemon` | COV03 | `cargo llvm-cov -p snm-daemon --tests` |
+| `snm-app` library target | COV04 | `cargo llvm-cov -p snm-app --tests --no-default-features` |
+| `snm-app` binary modules | COV05 | `cargo llvm-cov -p snm-app -p snm-app-ui --bin spacenetmon` |
+
+The exact full commands, output paths, memory-capped top-level invocation, and generated gap tables are in `docs/coverage-baseline.md`.
+
+### snm-app library/binary boundary
+
+The app library scope contains Slint-independent modules under `crates/snm-app/src/` reachable from `lib.rs` (for example collector, capture, persistence, catalog, assistant, scorecard, network, OUI, mDNS, and flow logic).
+
+The app binary scope contains `main.rs` and the private modules declared directly by `main.rs` (for example rendering, details panel, connections view, scorecard panel, tray popover, startup wiring, and related view/state logic). Nested files beneath a directory module declared by `main.rs` are included in that binary-module scope.
+
+This boundary mirrors the repository's load-bearing compile partitioning. It avoids charging generated Slint expansion or library modules to the binary scope merely because the binary links them.
+
+## Generated Slint UI exclusion
+
+`snm-app-ui` is measured for honesty, but it is **excluded from the 85% product target**.
+
+Reasons:
+
+1. The crate is a compiler-generated expansion of declarative Slint markup. Its “functions” are generated layout/rendering glue rather than hand-written product behavior.
+2. Trying to cover generated compiler output primarily tests the Slint compiler and code generator, not SpaceNetMon behavior.
+3. The generated expansion is very large and is the repository's established rustc-memory bottleneck; treating it as a coverage target would encourage low-value invocation-only tests and increase heavyweight compile cost without improving product assurance.
+4. Hand-written UI-adjacent behavior is still in scope where it lives in `snm-app` library modules or binary modules. Extracting testable logic from UI shuttle code remains preferred over broad exclusions.
+
+The baseline report keeps a separate generated-UI row so the measurement remains inspectable while the exclusion is explicit. The binary measurement passes both `-p snm-app` and `-p snm-app-ui` because cargo-llvm-cov otherwise reports only the selected package's own files and omits path-dependency coverage from the JSON.
+
+## Utility binaries
+
+The utility binaries under `crates/snm-app/src/bin/` (`catalog-builder`, `icon-pack-builder`, `oui-builder`, and `playbook-lint`) are outside the owner's COV00 crate/scope list and are not separate 85% scopes. Their test execution may still cover shared library code during the app-library measurement, but their binary entrypoint files are not counted as product binary modules.
+
+If a future owner instruction requires utility-entrypoint coverage, add a separate explicitly named scope rather than silently widening COV05.
+
+## Platform scope and honesty
+
+The baseline is measured on Linux x86_64. LLVM coverage can count only code compiled into the measured objects:
+
+- Linux-specific runtime code that compiles and executes on the host is counted.
+- Host-independent Windows/macOS planners, parsers, decision tables, and fixtures that compile on Linux are counted and should be tested normally.
+- Windows-only and macOS-only implementation code behind inoperative `cfg(target_os)` branches is not present in Linux objects. It is therefore neither counted as covered nor counted as uncovered in this baseline.
+- No Windows or macOS runtime coverage/support claim is made from this Linux measurement.
+
+COV01-COV05 may document additional narrow exclusions only when a function cannot execute meaningfully on Linux or is pure UI value shuttling with no behavior. Each exclusion must name the function/module and the reason. Platform fakery, weakening assertions, or pretending cross-platform runtime validation occurred is not acceptable.
+
+## Ignored and externally gated tests
+
+The ordinary coverage run uses the same default test selection as `cargo test`: ignored tests are not executed unless the test harness itself explicitly chooses otherwise. Network-dependent and release-performance tests marked `ignored` therefore do not contribute to baseline coverage.
+
+The existing daemon/network-namespace integration tests may require privileges or environment support. Their behavior is not changed by COV00; failures are still failures because the measurement commands use `--no-fail-fast` only to collect as much coverage as possible before surfacing failure, not to declare failing tests acceptable.
+
+## Reproducibility and artifacts
+
+The supported measurement invocation is:
+
+```bash
+.devin/run-capped.sh python3 .devin/coverage-baseline.py --measure --write-docs
+```
+
+The wrapper is deliberately sequential. It writes ignored artifacts under `target/coverage-baseline/`, including JSON reports, instrumented target directories, and generation metadata. Those artifacts are local evidence, not committed releases.
+
+The implementation-phase partial report is allowed to say “not measured” for heavyweight app scopes. A complete COV00 verification report must contain measurements for all seven rows in the scope table plus the separate generated-UI measurement row, and `.devin/coverage-baseline.py --check` validates that the rendered summary matches the JSON.
+
+## Gherkin decision ownership
+
+COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.
