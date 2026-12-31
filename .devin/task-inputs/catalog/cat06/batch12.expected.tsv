@@ -1,0 +1,12 @@
+entry_name	id_type	value	protocol	platform
+wayvnc	exe_path	/usr/bin/wayvnc		linux
+webkitgtk-network-process	exe_path	/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess		linux
+weston	exe_path	/usr/bin/weston		linux
+whois	exe_path	/usr/bin/whois		linux
+wsl	exe_path	C:\Windows\System32\wsl.exe		windows
+wsl	win_service	WSLService		windows
+x11vnc	exe_path	/usr/bin/x11vnc		linux
+x2x	exe_path	/usr/bin/x2x		linux
+xfce4-panel	exe_path	/usr/bin/xfce4-panel		linux
+xorg-server	exe_path	/usr/lib/xorg/Xorg		linux
+xwayland	exe_path	/usr/bin/Xwayland		linux

@@ -78,6 +78,12 @@ def protected_path(platform, value):
         if value.startswith('c:/windows/'):
             rest = value[len('c:/windows/'):]
             return bool(rest) and '/' not in rest
+    if platform.lower() == 'linux':
+        if not value.startswith('/'):
+            return False
+        return any(value.startswith(directory + '/') and len(value) > len(directory) + 1 for directory in (
+            '/usr/bin', '/usr/sbin', '/usr/libexec', '/usr/lib', '/usr/games',
+            '/bin', '/sbin', '/lib', '/lib64', '/libexec'))
     return False
 
 def rows_checksum(conn):

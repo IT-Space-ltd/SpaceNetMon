@@ -1130,3 +1130,161 @@ linux	iftop	iftop	iftop
 linux	bmon	bmon	bmon
 linux	cloudflared	cloudflared	cloudflared
 linux	wireshark	capinfos	Wireshark
+linux	aide	/usr/bin/aide	AIDE
+linux	aircrack-ng	/usr/bin/aircrack-ng	Aircrack-ng
+linux	akonadi-control	/usr/bin/akonadi_control	Akonadi control service
+linux	akonadi-davgroupware	/usr/bin/akonadi_davgroupware_resource	Akonadi DAV resource
+linux	akonadi-ews-resource	/usr/bin/akonadi_ews_resource	Akonadi EWS resource
+linux	akonadi-ewsmta-resource	/usr/bin/akonadi_ewsmta_resource	Akonadi EWS transport
+linux	akonadi-google-resource	/usr/bin/akonadi_google_resource	Akonadi Google resource
+linux	akonadi-imap-resource	/usr/bin/akonadi_imap_resource	Akonadi IMAP resource
+linux	akonadi-kolab-resource	/usr/bin/akonadi_kolab_resource	Akonadi Kolab resource
+linux	akonadi-maildispatcher	/usr/bin/akonadi_maildispatcher_agent	Akonadi mail dispatcher
+linux	akonadi-openxchange	/usr/bin/akonadi_openxchange_resource	Akonadi Open-Xchange resource
+linux	akonadi-pop3-resource	/usr/bin/akonadi_pop3_resource	Akonadi POP3 resource
+linux	akonadi-server	/usr/bin/akonadiserver	Akonadi server
+linux	akregator	/usr/bin/akregator	Akregator
+linux	alligator	/usr/bin/alligator	Alligator
+linux	arp-scan	/usr/sbin/arp-scan	arp-scan
+linux	bmon	/usr/bin/bmon	bmon
+linux	cockpit	/usr/lib/cockpit/cockpit-ws	Cockpit
+linux	darkstat	/usr/sbin/darkstat	darkstat
+linux	deskflow	/usr/bin/deskflow	Deskflow
+linux	dig	/usr/bin/dig	dig
+linux	elisa	/usr/bin/elisa	Elisa
+linux	epiphany-web	/usr/bin/epiphany	GNOME Web
+linux	ettercap	/usr/bin/ettercap	Ettercap
+linux	evolution	/usr/bin/evolution	Evolution
+linux	falkon	/usr/bin/falkon	Falkon
+linux	flatpak-app	/usr/bin/flatpak	Flatpak
+linux	fping	/usr/bin/fping	fping
+linux	freerdp	/usr/bin/xfreerdp3	FreeRDP
+linux	geary	/usr/bin/geary	Geary
+linux	gnome-boxes	/usr/bin/gnome-boxes	GNOME Boxes
+linux	gnome-builder	/usr/bin/gnome-builder	GNOME Builder
+linux	gnome-calculator	/usr/bin/gnome-calculator	GNOME Calculator
+linux	gnome-calendar	/usr/bin/gnome-calendar	GNOME Calendar
+linux	gnome-calls	/usr/bin/gnome-calls	GNOME Calls
+linux	gnome-connections	/usr/bin/gnome-connections	GNOME Connections
+linux	gnome-contacts	/usr/bin/gnome-contacts	GNOME Contacts
+linux	gnome-control-center	/usr/bin/gnome-control-center	GNOME Settings
+linux	gnome-photos	/usr/bin/gnome-photos	GNOME Photos
+linux	gnome-podcasts	/usr/bin/gnome-podcasts	GNOME Podcasts
+linux	gnome-session	gnome-session-binary	GNOME session manager
+linux	gnome-session	/usr/libexec/gnome-session-binary	GNOME session manager
+linux	gnome-shell	/usr/bin/gnome-shell	GNOME Shell
+linux	goa-daemon	/usr/libexec/goa-daemon	GNOME Online Accounts
+linux	gsd-datetime	/usr/libexec/gsd-datetime	GNOME date and time daemon
+linux	gsd-print-notifications	/usr/libexec/gsd-print-notifications	GNOME print notification daemon
+linux	gsd-printer	/usr/libexec/gsd-printer	GNOME printer settings daemon
+linux	gsd-sharing	/usr/libexec/gsd-sharing	GNOME sharing settings daemon
+linux	gvfs-afp	/usr/libexec/gvfsd-afp	GVfs AFP backend
+linux	gvfs-dav	/usr/libexec/gvfsd-dav	GVfs WebDAV backend
+linux	gvfs-dnssd	/usr/libexec/gvfsd-dnssd	GVfs DNS-SD backend
+linux	gvfs-ftp	/usr/libexec/gvfsd-ftp	GVfs FTP backend
+linux	gvfs-google	/usr/libexec/gvfsd-google	GVfs Google backend
+linux	gvfs-network	/usr/libexec/gvfsd-network	GVfs network browser backend
+linux	gvfs-nfs	/usr/libexec/gvfsd-nfs	GVfs NFS backend
+linux	gvfs-sftp	/usr/libexec/gvfsd-sftp	GVfs SFTP backend
+linux	gvfs-wsdd	/usr/libexec/gvfsd-wsdd	GVfs WS-Discovery backend
+linux	gvfsd-smb	/usr/libexec/gvfsd-smb	GVfs SMB backend
+linux	host	/usr/bin/host	host
+linux	hping3	/usr/sbin/hping3	hping3
+linux	iftop	/usr/sbin/iftop	iftop
+linux	kasts	/usr/bin/kasts	Kasts
+linux	kde-inotify-survey	/usr/bin/kde-inotify-survey	KDE usage survey
+linux	kdeconnect	/usr/bin/kdeconnectd	KDE Connect
+linux	kget	/usr/bin/kget	KGet
+linux	kgpg	/usr/bin/kgpg	KGpg
+linux	kio-workers	/usr/lib/x86_64-linux-gnu/libexec/kf6/kiod6	KIO network workers
+linux	kleopatra	/usr/bin/kleopatra	Kleopatra
+linux	kmail	/usr/bin/kmail	KMail
+linux	konqueror	/usr/bin/konqueror	Konqueror
+linux	kontact	/usr/bin/kontact	Kontact
+linux	konversation	/usr/bin/konversation	Konversation
+linux	korganizer	/usr/bin/korganizer	KOrganizer
+linux	krdc	/usr/bin/krdc	KRDC
+linux	krfb	/usr/bin/krfb	KRFB
+linux	krfb-virtualmonitor	/usr/bin/krfb-virtualmonitor	KRFB virtual monitor
+linux	ktorrent	/usr/bin/ktorrent	KTorrent
+linux	kweather	/usr/bin/kweather	KWeather
+linux	nautilus	/usr/bin/nautilus	GNOME Files
+linux	nbtscan	/usr/bin/nbtscan	NBTscan
+linux	neochat	/usr/bin/neochat	NeoChat
+linux	nethogs	/usr/sbin/nethogs	nethogs
+linux	ngrep	/usr/bin/ngrep	ngrep
+linux	parole	/usr/bin/parole	Parole
+linux	plasma-discover	/usr/bin/plasma-discover	KDE Discover
+linux	plasma-discover-notifier	/usr/lib/x86_64-linux-gnu/libexec/DiscoverNotifier	Discover update notifier
+linux	plasma-discover-update	/usr/bin/plasma-discover-update	Discover update helper
+linux	prometheus	/usr/bin/prometheus	Prometheus
+linux	qbittorrent	/usr/bin/qbittorrent	qBittorrent
+linux	qtwebengineprocess	/usr/lib/qt6/libexec/QtWebEngineProcess	Qt WebEngine process
+linux	remmina	/usr/bin/remmina	Remmina
+linux	rhythmbox	/usr/bin/rhythmbox	Rhythmbox
+linux	signon-ui	/usr/bin/signon-ui	signon-ui authentication dialog
+linux	signond	/usr/bin/signond	signond authentication daemon
+linux	smbclient	/usr/bin/smbclient	smbclient
+linux	spice-gtk-client	/usr/bin/spicy	spice-gtk client
+linux	systemd-resolved	/usr/lib/systemd/systemd-resolved	systemd-resolved
+linux	tcpdump	/usr/bin/tcpdump	tcpdump
+linux	tcpflow	/usr/bin/tcpflow	tcpflow
+linux	thunar	/usr/bin/thunar	Thunar
+linux	tokodon	/usr/bin/tokodon	Tokodon
+linux	totem	/usr/bin/totem	GNOME Videos
+linux	virt-viewer	/usr/bin/virt-viewer	virt-viewer
+linux	waypipe	/usr/bin/waypipe	waypipe
+linux	wayvnc	/usr/bin/wayvnc	wayvnc
+linux	webkitgtk-network-process	/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess	WebKitGTK network process
+linux	weston	/usr/bin/weston	Weston
+linux	whois	/usr/bin/whois	whois
+linux	x11vnc	/usr/bin/x11vnc	x11vnc
+linux	x2x	/usr/bin/x2x	x2x
+linux	xfce4-panel	/usr/bin/xfce4-panel	Xfce panel
+linux	xorg-server	/usr/lib/xorg/Xorg	Xorg
+linux	xwayland	/usr/bin/Xwayland	Xwayland
+macos	alfred	Alfred	Alfred
+macos	appcleaner	AppCleaner	AppCleaner
+macos	bartender	Bartender 7	Bartender
+macos	bbedit	BBEdit	BBEdit
+macos	bettertouchtool	BetterTouchTool	BetterTouchTool
+macos	coteditor	CotEditor	CotEditor
+macos	duckduckgo-browser	DuckDuckGo	DuckDuckGo Private Browser
+macos	figma	Figma	Figma
+macos	gimp	gimp-3.2	GIMP
+macos	handbrake	HandBrake	HandBrake
+macos	istat-menus	iStat Menus	iStat Menus
+macos	jellyfin-media-player	Jellyfin Media Player	Jellyfin Media Player
+macos	kopia	KopiaUI	Kopia
+macos	lastpass	LastPass	LastPass
+macos	logseq	Logseq	Logseq
+macos	mattermost	Mattermost	Mattermost
+macos	notion	Notion	Notion
+macos	parallels-desktop	prl_client_app	Parallels Desktop
+macos	postbox	postbox	Postbox
+macos	proton-mail-bridge	Proton Mail Bridge	Proton Mail Bridge
+macos	raycast	Raycast	Raycast
+macos	rectangle	Rectangle	Rectangle
+macos	resilio-sync	Resilio Sync	Resilio Sync
+macos	roblox	RobloxPlayer	Roblox
+macos	sourcetree	Sourcetree	Sourcetree
+macos	spark-mail	Spark Desktop	Spark
+macos	tidal	TIDAL	TIDAL
+macos	tigervnc	vncviewer	TigerVNC
+macos	transmit	Transmit	Transmit
+macos	viber	Viber	Viber
+macos	chromium	org.chromium.Chromium	Chromium
+macos	insync	com.insynchq.insync	Insync
+macos	qbittorrent	org.qbittorrent.qBittorrent	qBittorrent
+macos	telegram-desktop	com.tdesktop.Telegram	Telegram Desktop
+windows	compattelrunner	C:\Windows\System32\CompatTelRunner.exe	Microsoft Compatibility Telemetry
+windows	msmpeng	MdCoreSvc	Microsoft Defender Antivirus engine
+windows	officeclicktorun	ClickToRunSvc	Microsoft Office Click-to-Run
+windows	riot-vanguard	vgc	Riot Vanguard
+windows	wsl	WSLService	Windows Subsystem for Linux
+windows	wsl	C:\Windows\System32\wsl.exe	Windows Subsystem for Linux
+macos	orion	Orion	Orion
+macos	the-unarchiver	The Unarchiver	The Unarchiver
+macos	utm	UTM	UTM
+macos	devin-desktop	com.exafunction.windsurf	Devin Desktop
+macos	the-unarchiver	com.macpaw.site.theunarchiver	The Unarchiver

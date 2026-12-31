@@ -1,0 +1,545 @@
+target_index	batch	entry_name	category	platform	target_gaps	outcome	added_identifiers	skip_code	reason
+1	1	1password	password-manager	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+2	1	7zip	file-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+3	1	accountsd	user-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+4	1	adobe-acrobat	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+5	1	adobe-updaters	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+6	1	advanced-ip-scanner	network-tools	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+7	1	aide	security	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/aide		
+8	1	aircrack-ng	network-tools	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/aircrack-ng		
+9	1	airmail	email	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+10	1	airplayuiagent	streaming-media	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+11	1	airplayxpchelper	streaming-media	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+12	1	airportd	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+13	1	akd	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+14	1	akonadi-control	session-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_control		
+15	1	akonadi-davgroupware	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_davgroupware_resource		
+16	1	akonadi-ews-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_ews_resource		
+17	1	akonadi-ewsmta-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_ewsmta_resource		
+18	1	akonadi-google-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_google_resource		
+19	1	akonadi-imap-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_imap_resource		
+20	1	akonadi-kolab-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_kolab_resource		
+21	1	akonadi-maildispatcher	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_maildispatcher_agent		
+22	1	akonadi-openxchange	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_openxchange_resource		
+23	1	akonadi-pop3-resource	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadi_pop3_resource		
+24	1	akonadi-server	session-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akonadiserver		
+25	1	akregator	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/akregator		
+26	1	alfred	productivity	any	macos-process|single-identifier	enriched	exe_name:Alfred		
+27	1	alligator	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/alligator		
+28	1	amass	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+29	1	amazon-music	streaming-media	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+30	1	amd-software	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+31	1	amfid	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+32	1	ampartworkagent	streaming-media	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+33	1	analyticsd	telemetry	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+34	1	android-studio	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+35	1	angry-ip-scanner	network-tools	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+36	1	ansible	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+37	1	anydesk	remote-access	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+38	1	appcleaner	system-management	any	macos-process	enriched	exe_name:AppCleaner		
+39	1	apple-keynote	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+40	1	apple-mail	email	macos	single-identifier	skipped		no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+41	1	apple-messages	communication	macos	single-identifier	skipped		no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+42	1	apple-music-app	streaming-media	macos	single-identifier	skipped		no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+43	1	apple-numbers	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+44	1	apple-pages	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+45	1	apple-parsecd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+46	1	apple-smb-server	file-sharing	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+47	2	applevncserver	remote-access	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+48	2	apsd	notifications	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+49	2	arc	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+50	2	ardagent	remote-access	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+51	2	aria2	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+52	2	arp-scan	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/sbin/arp-scan		
+53	2	assistantd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+54	2	asus-armoury-crate	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+55	2	asus-myasus	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+56	2	audacity	audio-video	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+57	2	auditbeat	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+58	2	autohotkey	desktop-integration	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+59	2	avast	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+60	2	avg-antivirus	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+61	2	avira-security	security	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+62	2	azure-monitor-agent	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+63	2	bartender	desktop-integration	any	macos-process	enriched	exe_name:Bartender 7		
+64	2	battle-net	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+65	2	bbedit	development	any	macos-process|single-identifier	enriched	exe_name:BBEdit		
+66	2	betterbird	email	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+67	2	bettercap	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+68	2	bettertouchtool	desktop-integration	any	macos-process|single-identifier	enriched	exe_name:BetterTouchTool		
+69	2	bitwarden	password-manager	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+70	2	blender	creative	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+71	2	bmon	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/bmon		
+72	2	bookassetd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+73	2	borgbackup	backup	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+74	2	bruno	development	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+75	2	bun	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+76	2	burp-suite	network-tools	macos	single-identifier	skipped		no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+77	2	calaccessd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+78	2	calibre	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+79	2	carbon-black-cloud	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+80	2	cargo	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+81	2	ccleaner	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+82	2	chromium	web-browser	any	macos-process	partial	bundle_id:org.chromium.Chromium	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Chromium normalizes to the existing chromium exe_name identifier; duplicating it would not add a distinct catalog key
+83	2	cisco-secure-endpoint	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+84	2	clamav	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+85	2	cleanmymac	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+86	2	clion	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+87	2	cloudd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+88	2	cloudflare-warp	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+89	2	cloudflared	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+90	2	cloudpaird	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+91	2	cloudphotod	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+92	2	cockpit	system-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/cockpit/cockpit-ws		
+93	3	code	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+94	3	comodo-internet-security	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+95	3	compattelrunner	telemetry	windows	windows-service-or-path	enriched	exe_path:C:\Windows\System32\CompatTelRunner.exe		
+96	3	configd	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+97	3	contactsd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+98	3	corsair-icue	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+99	3	coteditor	development	any	macos-process|single-identifier	enriched	exe_name:CotEditor		
+100	3	crowdsec	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+101	3	crowdstrike-falcon	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+102	3	cryptomator	security	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+103	3	curl	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+104	3	cursor	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+105	3	cyberduck	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+106	3	cylance-optics	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+107	3	cylance-protect	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+108	3	darkstat	system-management	any	macos-process|single-identifier	partial	exe_path:/usr/sbin/darkstat	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+109	3	dashlane	password-manager	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+110	3	dataaccessd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+111	3	datadog-agent	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+112	3	davinci-resolve	creative	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+113	3	deezer	streaming-media	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+114	3	dell-command-update	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+115	3	dell-supportassist	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+116	3	deluge	file-sharing	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+117	3	deno	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+118	3	deskflow	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/deskflow		
+119	3	destinationd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+120	3	devin	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+121	3	devin-desktop	development	any	macos-process|single-identifier	partial	bundle_id:com.exafunction.windsurf	separate-catalog-process-entry	extracted CFBundleExecutable Devin collides with the separate existing devin CLI catalog entry, so the desktop app process name was not added
+122	3	diagnosticd	logging	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+123	3	dig	network-tools	any	macos-process|single-identifier	partial	exe_path:/usr/bin/dig	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+124	3	discord-app	communication	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+125	3	dnf-package-manager	software-management	linux	linux-unit-or-path	skipped		script-or-interpreter-entry	/usr/bin/dnf-3 is an interpreter-launched packaging front end rather than a native runtime path identifier
+126	3	docker-desktop	containers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+127	3	dropbox-client	cloud-sync	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+128	3	drweb-enterprise-agent	security	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+129	3	drweb-security-space	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+130	3	duckduckgo-browser	web-browser	any	macos-process	enriched	exe_name:DuckDuckGo		
+131	3	duplicati	backup	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+132	3	ea-app	gaming	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+133	3	elastic-agent	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+134	3	elastic-defend	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+135	3	element	communication	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+136	3	elisa	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/elisa		
+137	3	em-client	email	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+138	3	emacs	development	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+139	4	emby-server	streaming-media	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+140	4	epiphany-web	desktop	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/epiphany		
+141	4	eset	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+142	4	ettercap	network-tools	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/ettercap		
+143	4	evernote	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+144	4	everything	file-management	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+145	4	evolution	email	any	macos-process|single-identifier	partial	exe_path:/usr/bin/evolution	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+146	4	exchangenotesd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+147	4	exchangesyncd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+148	4	expressvpn	vpn	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+149	4	falkon	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/falkon		
+150	4	feedback-hub	operating-system	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+151	4	feroxbuster	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+152	4	ffuf	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+153	4	figma	creative	any	macos-process	enriched	exe_name:Figma		
+154	4	filebeat	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+155	4	filezilla	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+156	4	findmydeviced	privacy	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+157	4	firefox	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+158	4	flameshot	productivity	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+159	4	flatpak-app	software-management	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/flatpak		
+160	4	fluent-bit	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+161	4	fping	network-tools	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/fping		
+162	4	freerdp	remote-access	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/xfreerdp3		
+163	4	gdata-security-client	security	linux	linux-unit-or-path	skipped		outside-protected-path-boundary	reviewed vendor Linux deployment uses distributionless locations outside the protected root-owned executable boundary
+164	4	gdata-total-security	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+165	4	geary	email	any	macos-process|single-identifier	partial	exe_path:/usr/bin/geary	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+166	4	gimp	creative	any	macos-process	enriched	exe_name:gimp-3.2		
+167	4	git-scm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+168	4	github-cli	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+169	4	github-desktop	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+170	4	gitkraken	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+171	4	gnome-boxes	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-boxes		
+172	4	gnome-builder	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-builder		
+173	4	gnome-calculator	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-calculator		
+174	4	gnome-calendar	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-calendar		
+175	4	gnome-calls	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-calls		
+176	4	gnome-connections	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-connections		
+177	4	gnome-contacts	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-contacts		
+178	4	gnome-control-center	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-control-center		
+179	4	gnome-maps	desktop	linux	linux-unit-or-path|single-identifier	skipped		script-or-interpreter-entry	Debian trixie packaging makes /usr/bin/gnome-maps a symlink to a gjs script under /usr/share, so no protected native executable path or systemd unit was evidenced
+180	4	gnome-photos	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-photos		
+181	4	gnome-podcasts	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-podcasts		
+182	4	gnome-session	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_name:gnome-session-binary;exe_path:/usr/libexec/gnome-session-binary		
+183	4	gnome-shell	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/gnome-shell		
+184	4	go	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+185	5	goa-daemon	desktop-integration	linux	linux-unit-or-path	enriched	exe_path:/usr/libexec/goa-daemon		
+186	5	gobuster	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+187	5	gog-galaxy	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+188	5	goland	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+189	5	google-chrome	web-browser	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+190	5	gping	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+191	5	gradle	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no inspectable macOS application evidence produced a distinct process identifier; reviewed Linux package evidence is an interpreter-launched script rather than protected native executable evidence
+192	5	grafana-alloy	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+193	5	graylog-sidecar	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+194	5	gsd-datetime	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gsd-datetime		
+195	5	gsd-print-notifications	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gsd-print-notifications		
+196	5	gsd-printer	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gsd-printer		
+197	5	gsd-sharing	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gsd-sharing		
+198	5	gvfs-afp	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-afp		
+199	5	gvfs-dav	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-dav		
+200	5	gvfs-dnssd	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-dnssd		
+201	5	gvfs-ftp	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-ftp		
+202	5	gvfs-google	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-google		
+203	5	gvfs-network	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-network		
+204	5	gvfs-nfs	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-nfs		
+205	5	gvfs-sftp	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-sftp		
+206	5	gvfs-wsdd	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-wsdd		
+207	5	gvfsd-smb	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/libexec/gvfsd-smb		
+208	5	handbrake	audio-video	any	macos-process	enriched	exe_name:HandBrake		
+209	5	hashcat	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+210	5	helm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+211	5	heroic	gaming	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+212	5	homebrew	software-management	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+213	5	homed	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+214	5	host	network-tools	any	macos-process|single-identifier	partial	exe_path:/usr/bin/host	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+215	5	hp-support-assistant	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+216	5	hping3	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/sbin/hping3		
+217	5	identityservicesd	communication	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+218	5	iftop	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/sbin/iftop		
+219	5	imagent	communication	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+220	5	inkscape	creative	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+221	5	input-leap	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+222	5	insomnia	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+223	5	installd	software-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+224	5	insync	cloud-sync	any	macos-process|single-identifier	partial	bundle_id:com.insynchq.insync	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Insync normalizes to the existing insync exe_name identifier; duplicating it would not add a distinct catalog key
+225	5	intel-driver-support-assistant	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+226	5	intellij-idea	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+227	5	iperf2	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+228	5	iperf3	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+229	5	istat-menus	system-management	any	macos-process	enriched	exe_name:iStat Menus		
+230	5	itunescloudd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+231	6	java-runtime	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+232	6	java-updater	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+233	6	jellyfin-media-player	streaming-media	any	macos-process	enriched	exe_name:Jellyfin Media Player		
+234	6	jellyfin-server	streaming-media	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+235	6	joplin	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+236	6	karabiner-elements	desktop-integration	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+237	6	kaspersky	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+238	6	kaspersky-network-agent	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+239	6	kasts	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kasts		
+240	6	kde-inotify-survey	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kde-inotify-survey		
+241	6	kdeconnect	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kdeconnectd		
+242	6	keepass	password-manager	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+243	6	keepassxc	password-manager	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+244	6	kget	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kget		
+245	6	kgpg	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kgpg		
+246	6	kindle	productivity	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+247	6	kio-workers	desktop-integration	linux	linux-unit-or-path	enriched	exe_path:/usr/lib/x86_64-linux-gnu/libexec/kf6/kiod6		
+248	6	kismet	network-tools	linux	linux-unit-or-path	skipped		no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+249	6	kleopatra	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kleopatra		
+250	6	kmail	email	any	macos-process|single-identifier	partial	exe_path:/usr/bin/kmail	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+251	6	kodi	streaming-media	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+252	6	konqueror	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/konqueror		
+253	6	kontact	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kontact		
+254	6	konversation	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/konversation		
+255	6	kopia	backup	any	macos-process	enriched	exe_name:KopiaUI		
+256	6	korganizer	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/korganizer		
+257	6	krdc	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/krdc		
+258	6	krfb	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/krfb		
+259	6	krfb-virtualmonitor	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/krfb-virtualmonitor		
+260	6	krita	creative	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+261	6	ktorrent	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/ktorrent		
+262	6	kubectl	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+263	6	kweather	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/kweather		
+264	6	lastpass	password-manager	any	macos-process|single-identifier	enriched	exe_name:LastPass		
+265	6	league-client	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+266	6	league-of-legends-game	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+267	6	lenovo-system-update	update	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+268	6	lenovo-vantage	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+269	6	libreoffice	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+270	6	librewolf	web-browser	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+271	6	libvirt	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+272	6	locationd	privacy	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+273	6	logitech-g-hub	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+274	6	logseq	productivity	any	macos-process	enriched	exe_name:Logseq		
+275	6	lutris	gaming	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no inspectable macOS application evidence produced a distinct process identifier; reviewed Linux package evidence is an interpreter-launched script rather than protected native executable evidence
+276	6	maild	email	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+277	7	mailspring	email	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+278	7	malwarebytes	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+279	7	mapspushd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+280	7	mapssyncd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+281	7	masscan	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+282	7	mattermost	collaboration	any	macos-process	enriched	exe_name:Mattermost		
+283	7	maven	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no inspectable macOS application evidence produced a distinct process identifier; reviewed Linux package evidence is an interpreter-launched script rather than protected native executable evidence
+284	7	mdmclient	system-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+285	7	mdnsresponderhelper	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+286	7	mediasharingd	file-sharing	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+287	7	megasync	cloud-sync	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+288	7	metricbeat	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+289	7	microsoft-onedrive	cloud-sync	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+290	7	microsoft-store	software-management	windows	windows-service-or-path	represented		separate-catalog-service-entry	InstallService identity is already owned by the separate installservice catalog entry
+291	7	microsoft-teams-updater	update	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+292	7	minecraft-launcher	gaming	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+293	7	mitmproxy	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+294	7	mobileassetd	update	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+295	7	moonlight	remote-access	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+296	7	mozilla-maintenance	update	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+297	7	mozilla-thunderbird	email	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+298	7	mpcmdrun	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+299	7	mpv	audio-video	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+300	7	msedgewebview2	runtime	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+301	7	msi-center	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+302	7	msmpeng	security	windows	windows-service-or-path	enriched	win_service:MdCoreSvc		
+303	7	mstreamd	cloud-sync	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+304	7	mtr	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+305	7	mullvad-vpn	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+306	7	multipass	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+307	7	nagios-nrpe	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+308	7	nautilus	file-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/nautilus		
+309	7	navd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+310	7	nbtscan	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/nbtscan		
+311	7	neochat	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/neochat		
+312	7	neovim	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+313	7	nessus	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+314	7	net-snmp-agent	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+315	7	net-snmp-trap-receiver	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+316	7	netbiosd	network-discovery	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+317	7	netcat	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+318	7	netdata	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+319	7	nethogs	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/sbin/nethogs		
+320	7	networkserviceproxy	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+321	7	newsd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+322	7	nextcloud-client	cloud-sync	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+323	8	ngrep	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/ngrep		
+324	8	nissrv	security	windows	windows-service-or-path	represented		separate-catalog-service-entry	wdnissvc service identity is already owned by the separate wdnissvc catalog entry
+325	8	nmap	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+326	8	node-exporter	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+327	8	nodejs-app	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+328	8	nordvpn	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+329	8	norton-360	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+330	8	notepadplusplus	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+331	8	notion	productivity	any	macos-process	enriched	exe_name:Notion		
+332	8	npm	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no inspectable macOS application evidence produced a distinct process identifier; reviewed Linux package evidence is an interpreter-launched script rather than protected native executable evidence
+333	8	nsurlsessiond	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+334	8	nsurlstoraged	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+335	8	ntopng	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+336	8	nuclei	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+337	8	nuttcp	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+338	8	nvidia-app	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+339	8	nvidia-container	drivers	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+340	8	obs-studio	audio-video	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+341	8	obsidian	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+342	8	officeclicktorun	update	windows	windows-service-or-path	enriched	win_service:ClickToRunSvc		
+343	8	onlyoffice	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+344	8	openssh-client	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+345	8	openssl	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+346	8	openvas-scanner	security	linux	linux-unit-or-path|single-identifier	skipped		no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+347	8	openvasd	security	linux	linux-unit-or-path|single-identifier	skipped		no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+348	8	openvpn	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+349	8	opera-browser	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+350	8	orion	web-browser	any	macos-process|single-identifier	enriched	exe_name:Orion		
+351	8	osquery	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+352	8	ossec-hids	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+353	8	owasp-zap	network-tools	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+354	8	packetbeat	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+355	8	parallels-desktop	virtualization	any	macos-process|single-identifier	enriched	exe_name:prl_client_app		
+356	8	parole	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/parole		
+357	8	parsec	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+358	8	phone-link	communication	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+359	8	photolibraryd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+360	8	phpstorm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+361	8	pip	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+362	8	plasma-discover	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/plasma-discover		
+363	8	plasma-discover-notifier	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/x86_64-linux-gnu/libexec/DiscoverNotifier		
+364	8	plasma-discover-update	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/plasma-discover-update		
+365	8	playnite	gaming	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+366	8	plex-media-server	streaming-media	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+367	8	pnpm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+368	8	podman	containers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+369	9	postbox	email	any	macos-process	enriched	exe_name:postbox		
+370	9	postman	development	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+371	9	powershell	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+372	9	powertoys	productivity	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+373	9	private-internet-access	vpn	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+374	9	process-explorer	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+375	9	profiles	system-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+376	9	prometheus	system-management	any	macos-process|single-identifier	partial	exe_path:/usr/bin/prometheus	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+377	9	proton-mail	email	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+378	9	proton-mail-bridge	email	any	macos-process	enriched	exe_name:Proton Mail Bridge		
+379	9	proton-pass	password-manager	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+380	9	protonvpn	vpn	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+381	9	proxyman	network-tools	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+382	9	putty	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+383	9	pycharm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+384	9	python-interpreter	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+385	9	qbittorrent	file-sharing	any	macos-process|single-identifier	partial	bundle_id:org.qbittorrent.qBittorrent;exe_path:/usr/bin/qbittorrent	already-represented-by-normalized-exe-name	extracted CFBundleExecutable qbittorrent normalizes to the existing qbittorrent exe_name identifier; duplicating it would not add a distinct catalog key
+386	9	qemu	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+387	9	qtwebengineprocess	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/qt6/libexec/QtWebEngineProcess		
+388	9	rapportd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+389	9	raycast	productivity	any	macos-process|single-identifier	enriched	exe_name:Raycast		
+390	9	razer-synapse	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+391	9	rclone	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+392	9	rectangle	desktop-integration	any	macos-process|single-identifier	enriched	exe_name:Rectangle		
+393	9	remindd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+394	9	remmina	remote-access	any	macos-process|single-identifier	partial	exe_path:/usr/bin/remmina	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+395	9	remotemanagementd	system-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+396	9	reportcrash	logging	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+397	9	resilio-sync	cloud-sync	any	macos-process	enriched	exe_name:Resilio Sync		
+398	9	restic	backup	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+399	9	rhythmbox	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/rhythmbox		
+400	9	rider	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+401	9	riot-client	gaming	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+402	9	riot-vanguard	security	windows	windows-service-or-path	enriched	win_service:vgc		
+403	9	roblox	gaming	any	macos-process	enriched	exe_name:RobloxPlayer		
+404	9	rockstar-launcher	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+405	9	rsync	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+406	9	rufus	storage	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+407	9	rustdesk	remote-access	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+408	9	rustscan	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+409	9	rustup	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+410	9	screensharingd	remote-access	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+411	9	searchhost	operating-system	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+412	9	searchpartyd	privacy	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+413	9	securityd	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+414	9	sentinelone	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+415	10	sharingd	file-sharing	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+416	10	shellexperiencehost	desktop	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+417	10	signal-desktop	communication	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+418	10	signon-ui	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/signon-ui		
+419	10	signond	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/signond		
+420	10	siriknowledged	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+421	10	skype	communication	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+422	10	slack-app	collaboration	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+423	10	smartscreen	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+424	10	smbclient	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/smbclient		
+425	10	snort	security	linux	linux-unit-or-path|single-identifier	skipped		no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+426	10	socat	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+427	10	softwareupdated	update	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+428	10	sourcetree	development	any	macos-process	enriched	exe_name:Sourcetree		
+429	10	spark-mail	email	any	macos-process	enriched	exe_name:Spark Desktop		
+430	10	spice-gtk-client	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/spicy		
+431	10	splunk	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+432	10	sportsd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+433	10	spotify-app	streaming-media	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+434	10	startmenuexperiencehost	desktop	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+435	10	steelseries-gg	drivers	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+436	10	storeassetd	software-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+437	10	storedownloadd	software-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+438	10	sublime-text	development	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+439	10	submitdiaginfo	telemetry	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+440	10	suggestd	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+441	10	sunshine	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+442	10	surfshark	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+443	10	suricata	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+444	10	symantec-endpoint-protection	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+445	10	symptomsd	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+446	10	syncthing	file-sharing	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+447	10	syslog-ng	logging	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+448	10	sysmon	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+449	10	syspolicyd	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+450	10	systemd-resolved	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/systemd/systemd-resolved		
+451	10	tailscale	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+452	10	tcpdump	network-tools	any	macos-process|single-identifier	partial	exe_path:/usr/bin/tcpdump	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+453	10	tcpflow	network-tools	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/tcpflow		
+454	10	teamviewer-app	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+455	10	telegraf	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+456	10	telegram-desktop	communication	any	macos-process	partial	bundle_id:com.tdesktop.Telegram	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Telegram normalizes to the existing Telegram exe_name identifier; duplicating it would not add a distinct catalog key
+457	10	termius	remote-access	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+458	10	termshark	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+459	10	terraform	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+460	10	teslad	system-management	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+461	11	textinputhost	desktop-integration	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+462	11	the-unarchiver	file-management	any	macos-process|single-identifier	enriched	bundle_id:com.macpaw.site.theunarchiver;exe_name:The Unarchiver		
+463	11	thunar	file-sharing	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/thunar		
+464	11	tidal	streaming-media	any	macos-process	enriched	exe_name:TIDAL		
+465	11	tigervnc	remote-access	any	macos-process	enriched	exe_name:vncviewer		
+466	11	timed	time-synchronization	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+467	11	timeshift	backup	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+468	11	tiworker	update	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+469	11	tokodon	networking	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/tokodon		
+470	11	tor	privacy	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+471	11	tor-browser	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+472	11	totem	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/totem		
+473	11	transmit	file-transfer	any	macos-process|single-identifier	enriched	exe_name:Transmit		
+474	11	treesize-free	storage	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+475	11	trellix-agent	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+476	11	trellix-endpoint-security	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+477	11	trend-micro-apex-one	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+478	11	trend-micro-security	security	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+479	11	tresorit-daemon	cloud-sync	any	macos-process|single-identifier	skipped		app-daemon-identity-mismatch	the inspectable Tresorit.app manifest identifies the outer user application, not the tresorit-daemon background service represented by this entry
+480	11	trippy	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+481	11	tripwire	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+482	11	trustd	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+483	11	ubisoft-connect	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+484	11	universalcontrol	desktop-integration	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+485	11	utm	virtualization	any	macos-process|single-identifier	enriched	exe_name:UTM		
+486	11	vagrant	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+487	11	valorant-game	gaming	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+488	11	veeam-agent	backup	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+489	11	velociraptor	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+490	11	ventoy	storage	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+491	11	viber	communication	any	macos-process	enriched	exe_name:Viber		
+492	11	videosubscriptionsd	streaming-media	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+493	11	vim	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+494	11	virt-viewer	remote-access	linux	linux-unit-or-path	enriched	exe_path:/usr/bin/virt-viewer		
+495	11	virtualbox	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+496	11	vivaldi-browser	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+497	11	vlc-media-player	audio-video	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+498	11	vmware-workstation	virtualization	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+499	11	vnstat	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+500	11	vscodium	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+501	11	waterfox	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+502	11	waypipe	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/waypipe		
+503	12	wayvnc	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/wayvnc		
+504	12	wazuh-agent	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+505	12	weatherd	productivity	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+506	12	webex	collaboration	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+507	12	webkitgtk-network-process	desktop-integration	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess		
+508	12	webroot-endpoint-protection	security	windows	windows-service-or-path|single-identifier	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+509	12	webstorm	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+510	12	wechat	communication	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+511	12	weston	session-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/weston		
+512	12	wget	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+513	12	whatsapp-desktop	communication	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+514	12	whois	network-tools	any	macos-process|single-identifier	partial	exe_path:/usr/bin/whois	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+515	12	wifiagent	networking	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+516	12	wifianalyticsd	telemetry	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+517	12	windows-security	security	windows	windows-service-or-path	represented		separate-catalog-service-entry	SecurityHealthService identity is already owned by the separate securityhealthservice catalog entry
+518	12	windows-terminal	development	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+519	12	windows-widgets	operating-system	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+520	12	windscribe	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+521	12	winget	software-management	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+522	12	winrar	file-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+523	12	winscp	file-transfer	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+524	12	wireguard	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+525	12	wps-office	office	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+526	12	wsl	virtualization	windows	windows-service-or-path	enriched	exe_path:C:\Windows\System32\wsl.exe;win_service:WSLService		
+527	12	x11vnc	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/x11vnc		
+528	12	x2x	remote-access	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/x2x		
+529	12	xbox-app	gaming	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+530	12	xbox-game-bar	gaming	windows	windows-service-or-path	skipped		no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+531	12	xfce4-panel	desktop	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/xfce4-panel		
+532	12	xorg-server	session-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/lib/xorg/Xorg		
+533	12	xprotectservice	security	macos	macos-bundle	skipped		no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+534	12	xwayland	session-management	linux	linux-unit-or-path|single-identifier	enriched	exe_path:/usr/bin/Xwayland		
+535	12	yarn	development	any	macos-process|single-identifier	skipped		no-inspectable-macos-app-evidence	no inspectable macOS application evidence produced a distinct process identifier; reviewed Linux package evidence is an interpreter-launched script rather than protected native executable evidence
+536	12	yt-dlp	file-transfer	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+537	12	zabbix-agent	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+538	12	zabbix-agent-2	system-management	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+539	12	zed	development	any	macos-process	represented		already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+540	12	zeek	security	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+541	12	zen-browser	web-browser	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+542	12	zerotier	vpn	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+543	12	zmap	network-tools	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+544	12	zotero	productivity	any	macos-process	skipped		no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier

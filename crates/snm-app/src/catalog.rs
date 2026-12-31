@@ -279,11 +279,12 @@ impl Catalog {
     }
 
     pub fn lookup_exe_path(&self, path: &str) -> Option<CatalogMatch> {
-        self.lookup_exe_path_for_platform(path, current_catalog_platform())
+        let platform = current_protected_path_platform()?;
+        self.lookup_exe_path_for_platform(path, platform)
     }
 
     fn lookup_exe_path_for_platform(&self, path: &str, platform: &str) -> Option<CatalogMatch> {
-        if !matches!(platform, "macos" | "windows") {
+        if !matches!(platform, "linux" | "macos" | "windows") {
             return None;
         }
         let normalized = snm_core::catalog_path::normalize_catalog_exe_path(platform, path);
@@ -364,7 +365,7 @@ impl Catalog {
             app,
             exe,
             bundle_id,
-            current_catalog_platform(),
+            current_protected_path_platform().unwrap_or("unsupported"),
         )
     }
 
@@ -1163,6 +1164,22 @@ fn current_catalog_platform() -> &'static str {
         "macos"
     } else {
         "linux"
+    }
+}
+
+/// Protected executable-path evidence is explicit per operating system. In
+/// particular, other Unix-like platforms must not inherit Linux distribution
+/// package paths merely because process-alias fallback historically treats
+/// non-Windows/non-macOS inventory as Linux-shaped.
+fn current_protected_path_platform() -> Option<&'static str> {
+    if cfg!(target_os = "windows") {
+        Some("windows")
+    } else if cfg!(target_os = "macos") {
+        Some("macos")
+    } else if cfg!(target_os = "linux") {
+        Some("linux")
+    } else {
+        None
     }
 }
 
@@ -2107,7 +2124,7 @@ mod tests {
             .prepare(
                 "SELECT e.name,i.id_type,COALESCE(i.platform,'') FROM identifier i
                  JOIN entry_compat e ON e.id=i.entry_id
-                 WHERE (i.value=?1 AND i.id_type IN ('exe_name','bundle_id'))
+                 WHERE (i.value=?1 AND i.id_type IN ('exe_name','bundle_id','systemd_unit','win_service'))
                     OR (i.value=?2 AND i.id_type='exe_path')
                     OR (i.value=?3 AND i.id_type='launchd_label')",
             )
@@ -2170,7 +2187,7 @@ mod tests {
             let identifier_rows = coverage_identifier_rows(conn, &row.exe_or_bundle_id);
             assert!(
                 !identifier_rows.is_empty(),
-                "coverage line {}: {} is not an existing process, bundle, launchd, or path identifier",
+                "coverage line {}: {} is not an existing process, bundle, service, launchd, or path identifier",
                 row.line_number,
                 row.exe_or_bundle_id
             );
@@ -2189,9 +2206,13 @@ mod tests {
             let is_path_row = identifier_rows
                 .iter()
                 .any(|(_, id_type, _)| id_type == "exe_path");
-            let is_launchd_row = identifier_rows
-                .iter()
-                .any(|(_, id_type, _)| id_type == "launchd_label");
+            let service_row_type = identifier_rows.iter().find_map(|(_, id_type, _)| {
+                matches!(
+                    id_type.as_str(),
+                    "launchd_label" | "systemd_unit" | "win_service"
+                )
+                .then_some(id_type.as_str())
+            });
             let is_bundle_row = identifier_rows
                 .iter()
                 .any(|(_, id_type, _)| id_type == "bundle_id");
@@ -2203,8 +2224,8 @@ mod tests {
                     "",
                     Some(&row.exe_or_bundle_id),
                 )
-            } else if is_launchd_row {
-                catalog.lookup_service_identifier("launchd_label", &row.exe_or_bundle_id)
+            } else if let Some(service_id_type) = service_row_type {
+                catalog.lookup_service_identifier(service_id_type, &row.exe_or_bundle_id)
             } else {
                 catalog.lookup_process(&row.app_name, &row.exe_or_bundle_id)
             };
@@ -2649,6 +2670,44 @@ mod tests {
     }
 
     #[test]
+    fn linux_protected_path_lookup_is_limited_to_system_locations() {
+        let path = lookup_test_path("linux-protected-path");
+        write_lookup_test_catalog(
+            &path,
+            &[("linux-entry", "Linux entry")],
+            &[(
+                1,
+                "exe_path".to_string(),
+                "/usr/lib/systemd/systemd-resolved".to_string(),
+                "linux".to_string(),
+            )],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        let found = catalog
+            .lookup_process_with_bundle_id_for_platform(
+                "systemd-resolved",
+                "/usr/lib/systemd/systemd-resolved",
+                None,
+                "linux",
+            )
+            .expect("linux protected path match");
+        assert_eq!(found.name, "linux-entry");
+        assert_eq!(found.confidence, "protected_path");
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform("/tmp/systemd-resolved", "linux")
+                .is_none()
+        );
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform("/usr/local/bin/systemd-resolved", "linux")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn strict_exe_file_name_match_excludes_alias_bundle_wrong_entry_and_platform() {
         let path = lookup_test_path("strict-exe-name-evidence");
         write_lookup_test_catalog(
@@ -2784,6 +2843,22 @@ mod tests {
         );
         drop(catalog);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn protected_path_platform_helper_is_explicit_for_the_host() {
+        #[cfg(target_os = "linux")]
+        assert_eq!(current_protected_path_platform(), Some("linux"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(current_protected_path_platform(), Some("macos"));
+        #[cfg(target_os = "windows")]
+        assert_eq!(current_protected_path_platform(), Some("windows"));
+        #[cfg(all(
+            not(target_os = "linux"),
+            not(target_os = "macos"),
+            not(target_os = "windows")
+        ))]
+        assert_eq!(current_protected_path_platform(), None);
     }
 
     #[test]

@@ -1,0 +1,436 @@
+entry_name	target_gap	skip_code	reason
+1password	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+7zip	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+accountsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+adobe-acrobat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+adobe-updaters	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+advanced-ip-scanner	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+airmail	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+airmail	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+airplayuiagent	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+airplayxpchelper	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+airportd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+akd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+amass	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+amazon-music	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+amd-software	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+amfid	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+ampartworkagent	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+analyticsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+android-studio	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+angry-ip-scanner	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+angry-ip-scanner	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+ansible	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+anydesk	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+apple-keynote	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+apple-mail	single-identifier	no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+apple-messages	single-identifier	no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+apple-music-app	single-identifier	no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+apple-numbers	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+apple-pages	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+apple-parsecd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+apple-smb-server	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+applevncserver	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+apsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+arc	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+ardagent	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+aria2	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+assistantd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+asus-armoury-crate	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+asus-myasus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+audacity	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+auditbeat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+autohotkey	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+avast	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+avg-antivirus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+avira-security	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+avira-security	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+azure-monitor-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+battle-net	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+betterbird	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+bettercap	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+bitwarden	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+blender	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+bookassetd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+borgbackup	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+bruno	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+bun	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+burp-suite	single-identifier	no-second-identifier-evidence	no additional official document, package file list, or app-manifest identifier was evidenced
+calaccessd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+calibre	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+carbon-black-cloud	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cargo	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+ccleaner	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+chromium	macos-process	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Chromium normalizes to the existing chromium exe_name identifier; duplicating it would not add a distinct catalog key
+cisco-secure-endpoint	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+clamav	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cleanmymac	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+clion	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cloudd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+cloudflare-warp	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cloudflared	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cloudpaird	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+cloudphotod	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+code	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+comodo-internet-security	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+configd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+contactsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+corsair-icue	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+crowdsec	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+crowdstrike-falcon	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cryptomator	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+curl	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cursor	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cyberduck	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cylance-optics	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+cylance-protect	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+darkstat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dashlane	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dashlane	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dataaccessd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+datadog-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+davinci-resolve	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+deezer	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dell-command-update	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dell-supportassist	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+deluge	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+deno	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+destinationd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+devin	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+devin	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+devin-desktop	macos-process	separate-catalog-process-entry	extracted CFBundleExecutable Devin collides with the separate existing devin CLI catalog entry, so the desktop app process name was not added
+diagnosticd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+dig	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+discord-app	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+dnf-package-manager	linux-unit-or-path	script-or-interpreter-entry	/usr/bin/dnf-3 is an interpreter-launched packaging front end rather than a native runtime path identifier
+docker-desktop	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+dropbox-client	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+drweb-enterprise-agent	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+drweb-enterprise-agent	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+drweb-security-space	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+duplicati	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+ea-app	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+elastic-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+elastic-defend	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+element	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+em-client	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+emacs	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+emby-server	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+eset	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+evernote	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+everything	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+everything	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+evolution	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+exchangenotesd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+exchangesyncd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+expressvpn	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+feedback-hub	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+feedback-hub	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+feroxbuster	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+ffuf	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+filebeat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+filezilla	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+findmydeviced	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+firefox	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+flameshot	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+fluent-bit	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gdata-security-client	linux-unit-or-path	outside-protected-path-boundary	reviewed vendor Linux deployment uses distributionless locations outside the protected root-owned executable boundary
+gdata-total-security	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+geary	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+git-scm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+github-cli	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+github-desktop	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gitkraken	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gnome-maps	linux-unit-or-path	script-or-interpreter-entry	Debian trixie packaging makes /usr/bin/gnome-maps a symlink to a gjs script under /usr/share, so no protected native executable path or systemd unit was evidenced
+gnome-maps	single-identifier	script-or-interpreter-entry	Debian trixie packaging makes /usr/bin/gnome-maps a symlink to a gjs script under /usr/share, so no protected native executable path or systemd unit was evidenced
+go	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gobuster	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gog-galaxy	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+goland	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+google-chrome	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+google-chrome	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gping	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gradle	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+gradle	single-identifier	script-or-interpreter-entry	reviewed Linux package evidence resolves the front end to an interpreter-launched script rather than protected native executable evidence, and no other distinct identifier was evidenced
+grafana-alloy	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+graylog-sidecar	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+hashcat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+helm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+heroic	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+homebrew	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+homebrew	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+homed	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+host	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+hp-support-assistant	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+identityservicesd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+imagent	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+inkscape	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+input-leap	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+insomnia	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+installd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+insync	macos-process	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Insync normalizes to the existing insync exe_name identifier; duplicating it would not add a distinct catalog key
+intel-driver-support-assistant	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+intellij-idea	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+iperf2	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+iperf3	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+itunescloudd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+java-runtime	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+java-updater	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+jellyfin-server	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+joplin	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+karabiner-elements	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kaspersky	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kaspersky-network-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+keepass	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+keepass	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+keepassxc	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+kindle	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kindle	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kismet	linux-unit-or-path	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+kmail	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kodi	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+krita	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+kubectl	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+league-client	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+league-of-legends-game	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+lenovo-system-update	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+lenovo-system-update	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+lenovo-vantage	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+libreoffice	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+librewolf	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+libvirt	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+locationd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+logitech-g-hub	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+lutris	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+lutris	single-identifier	script-or-interpreter-entry	reviewed Linux package evidence resolves the front end to an interpreter-launched script rather than protected native executable evidence, and no other distinct identifier was evidenced
+maild	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+mailspring	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+malwarebytes	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mapspushd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+mapssyncd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+masscan	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+maven	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+maven	single-identifier	script-or-interpreter-entry	reviewed Linux package evidence resolves the front end to an interpreter-launched script rather than protected native executable evidence, and no other distinct identifier was evidenced
+mdmclient	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+mdnsresponderhelper	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+mediasharingd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+megasync	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+metricbeat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+microsoft-onedrive	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+microsoft-store	windows-service-or-path	separate-catalog-service-entry	InstallService identity is already owned by the separate installservice catalog entry
+microsoft-teams-updater	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+minecraft-launcher	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+mitmproxy	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mobileassetd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+moonlight	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+mozilla-maintenance	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mozilla-thunderbird	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mpcmdrun	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+mpv	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+msedgewebview2	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+msi-center	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mstreamd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+mtr	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+mullvad-vpn	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+multipass	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nagios-nrpe	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+navd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+neovim	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nessus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+net-snmp-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+net-snmp-trap-receiver	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+netbiosd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+netcat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+netdata	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+networkserviceproxy	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+newsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+nextcloud-client	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nissrv	windows-service-or-path	separate-catalog-service-entry	wdnissvc service identity is already owned by the separate wdnissvc catalog entry
+nmap	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+node-exporter	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nodejs-app	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nordvpn	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+norton-360	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+notepadplusplus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+notepadplusplus	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+npm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+npm	single-identifier	script-or-interpreter-entry	reviewed Linux package evidence resolves the front end to an interpreter-launched script rather than protected native executable evidence, and no other distinct identifier was evidenced
+nsurlsessiond	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+nsurlstoraged	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+ntopng	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nuclei	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nuttcp	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nvidia-app	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+nvidia-container	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+obs-studio	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+obsidian	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+onlyoffice	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+openssh-client	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+openssl	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+openvas-scanner	linux-unit-or-path	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+openvas-scanner	single-identifier	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+openvasd	linux-unit-or-path	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+openvasd	single-identifier	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+openvpn	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+opera-browser	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+osquery	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+ossec-hids	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+owasp-zap	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+owasp-zap	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+packetbeat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+parsec	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+phone-link	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+photolibraryd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+phpstorm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+pip	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+playnite	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+playnite	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+plex-media-server	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+pnpm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+podman	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+postman	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+powershell	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+powertoys	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+powertoys	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+private-internet-access	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+process-explorer	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+profiles	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+prometheus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+proton-mail	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+proton-pass	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+protonvpn	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+proxyman	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+putty	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+pycharm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+python-interpreter	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+qbittorrent	macos-process	already-represented-by-normalized-exe-name	extracted CFBundleExecutable qbittorrent normalizes to the existing qbittorrent exe_name identifier; duplicating it would not add a distinct catalog key
+qemu	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rapportd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+razer-synapse	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rclone	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+remindd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+remmina	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+remotemanagementd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+reportcrash	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+restic	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rider	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+riot-client	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+rockstar-launcher	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rsync	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rufus	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rustdesk	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+rustscan	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+rustup	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+screensharingd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+searchhost	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+searchpartyd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+securityd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+sentinelone	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+sharingd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+shellexperiencehost	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+signal-desktop	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+siriknowledged	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+skype	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+slack-app	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+smartscreen	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+snort	linux-unit-or-path	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+snort	single-identifier	no-reviewed-package-file-list	no usable Debian trixie or reachable Ubuntu package file list was reviewed for a protected executable path
+socat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+softwareupdated	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+splunk	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+sportsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+spotify-app	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+startmenuexperiencehost	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+steelseries-gg	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+storeassetd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+storedownloadd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+sublime-text	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+submitdiaginfo	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+suggestd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+sunshine	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+surfshark	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+suricata	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+symantec-endpoint-protection	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+symptomsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+syncthing	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+syslog-ng	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+sysmon	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+syspolicyd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+tailscale	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+tcpdump	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+teamviewer-app	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+telegraf	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+telegram-desktop	macos-process	already-represented-by-normalized-exe-name	extracted CFBundleExecutable Telegram normalizes to the existing Telegram exe_name identifier; duplicating it would not add a distinct catalog key
+termius	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+termshark	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+terraform	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+teslad	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+textinputhost	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+timed	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+timeshift	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+tiworker	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+tor	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+tor-browser	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+treesize-free	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+treesize-free	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+trellix-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+trellix-endpoint-security	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+trend-micro-apex-one	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+trend-micro-security	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+tresorit-daemon	macos-process	app-daemon-identity-mismatch	the inspectable Tresorit.app manifest identifies the outer user application, not the tresorit-daemon background service represented by this entry
+tresorit-daemon	single-identifier	app-daemon-identity-mismatch	the inspectable Tresorit.app manifest identifies the outer user application, not the tresorit-daemon background service represented by this entry
+trippy	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+tripwire	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+trustd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+ubisoft-connect	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+universalcontrol	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+vagrant	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+valorant-game	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+veeam-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+velociraptor	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+ventoy	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+videosubscriptionsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+vim	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+virtualbox	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+vivaldi-browser	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+vlc-media-player	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+vmware-workstation	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+vnstat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+vscodium	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+waterfox	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wazuh-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+weatherd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+webex	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+webroot-endpoint-protection	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+webroot-endpoint-protection	single-identifier	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+webstorm	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wechat	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wget	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+whatsapp-desktop	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+whois	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wifiagent	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+wifianalyticsd	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+windows-security	windows-service-or-path	separate-catalog-service-entry	SecurityHealthService identity is already owned by the separate securityhealthservice catalog entry
+windows-terminal	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+windows-widgets	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+windscribe	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+winget	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+winrar	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+winscp	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+winscp	single-identifier	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wireguard	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+wps-office	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+xbox-app	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+xbox-game-bar	windows-service-or-path	no-exact-service-or-protected-path-evidence	no official evidence named an exact Windows service identity or a protected System32 executable path; ordinary install folders remain outside the protected boundary
+xprotectservice	macos-bundle	no-app-bundle-manifest-evidence	system daemon/agent review found no official document, package file list, or inspectable app manifest naming a bundle id
+yarn	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+yarn	single-identifier	script-or-interpreter-entry	reviewed Linux package evidence resolves the front end to an interpreter-launched script rather than protected native executable evidence, and no other distinct identifier was evidenced
+yt-dlp	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zabbix-agent	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zabbix-agent-2	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zed	macos-process	already-represented-by-normalized-exe-name	validated macOS CFBundleExecutable normalizes to an existing exe_name identifier; duplicating it would not add a distinct catalog key
+zeek	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zen-browser	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zerotier	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zmap	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier
+zotero	macos-process	no-inspectable-macos-app-evidence	no official document, package file list, or inspectable current app manifest produced a distinct macOS process identifier

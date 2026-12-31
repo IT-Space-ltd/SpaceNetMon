@@ -99,6 +99,30 @@ pub fn is_protected_macos_exe_path(path: &str) -> bool {
     .any(|directory| under_posix_directory(path, directory))
 }
 
+/// True only for root-owned Linux system executable locations. The input must
+/// already be normalized. This remains path-shape evidence only: user,
+/// portable, Homebrew, distributionless `/opt`, snap, Flatpak, and `/usr/local`
+/// installations are deliberately outside the protected boundary.
+pub fn is_protected_linux_exe_path(path: &str) -> bool {
+    if has_component_traversal_or_control(path) || !path.starts_with('/') {
+        return false;
+    }
+    [
+        "/usr/bin",
+        "/usr/sbin",
+        "/usr/libexec",
+        "/usr/lib",
+        "/usr/games",
+        "/bin",
+        "/sbin",
+        "/lib",
+        "/lib64",
+        "/libexec",
+    ]
+    .iter()
+    .any(|directory| under_posix_directory(path, directory))
+}
+
 /// True only for the Windows System32/SysWOW64/direct-Windows locations
 /// allowed by CAT-61. The input must already be normalized to lowercase
 /// forward-slash form.
@@ -123,6 +147,8 @@ pub fn is_protected_catalog_exe_path(platform: &str, normalized_path: &str) -> b
         is_protected_macos_exe_path(normalized_path)
     } else if platform.eq_ignore_ascii_case("windows") {
         is_protected_windows_exe_path(normalized_path)
+    } else if platform.eq_ignore_ascii_case("linux") {
+        is_protected_linux_exe_path(normalized_path)
     } else {
         false
     }
@@ -188,5 +214,38 @@ mod tests {
         assert!(!is_protected_macos_exe_path("/System"));
         assert!(!is_protected_macos_exe_path("/usr/libexec/"));
         assert!(!is_protected_macos_exe_path("/usr/libexec/../tmp/configd"));
+    }
+
+    #[test]
+    fn protected_linux_locations_are_exactly_bounded() {
+        for path in [
+            "/usr/bin/firefox",
+            "/usr/sbin/sshd",
+            "/usr/libexec/accounts-daemon",
+            "/usr/lib/systemd/systemd-resolved",
+            "/usr/games/lutris",
+            "/bin/systemctl",
+            "/sbin/ip",
+            "/lib/udev/udevd",
+            "/lib64/ld-linux-x86-64.so.2",
+            "/libexec/polkitd",
+        ] {
+            assert!(is_protected_linux_exe_path(path), "{path}");
+        }
+        for path in [
+            "/usr/local/bin/brew",
+            "/opt/vendor/tool",
+            "/snap/bin/firefox",
+            "/var/lib/flatpak/app/org.example.Runner",
+            "/home/alice/.local/bin/tool",
+            "/tmp/systemd-resolved",
+            "/usr/bin/../tmp/tool",
+            "/usr/bin",
+            "usr/bin/firefox",
+        ] {
+            assert!(!is_protected_linux_exe_path(path), "{path}");
+        }
+        assert!(is_protected_catalog_exe_path("linux", "/usr/bin/firefox"));
+        assert!(!is_protected_catalog_exe_path("any", "/usr/bin/firefox"));
     }
 }

@@ -1,0 +1,14 @@
+entry_name	id_type	value	protocol	platform
+postbox	exe_name	postbox		macos
+prometheus	exe_path	/usr/bin/prometheus		linux
+proton-mail-bridge	exe_name	Proton Mail Bridge		macos
+qbittorrent	bundle_id	org.qbittorrent.qBittorrent		macos
+qbittorrent	exe_path	/usr/bin/qbittorrent		linux
+qtwebengineprocess	exe_path	/usr/lib/qt6/libexec/QtWebEngineProcess		linux
+raycast	exe_name	Raycast		macos
+rectangle	exe_name	Rectangle		macos
+remmina	exe_path	/usr/bin/remmina		linux
+resilio-sync	exe_name	Resilio Sync		macos
+rhythmbox	exe_path	/usr/bin/rhythmbox		linux
+riot-vanguard	win_service	vgc		windows
+roblox	exe_name	RobloxPlayer		macos

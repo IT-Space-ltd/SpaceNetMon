@@ -1,0 +1,8 @@
+entry_name	id_type	value	protocol	platform
+arp-scan	exe_path	/usr/sbin/arp-scan		linux
+bartender	exe_name	Bartender 7		macos
+bbedit	exe_name	BBEdit		macos
+bettertouchtool	exe_name	BetterTouchTool		macos
+bmon	exe_path	/usr/bin/bmon		linux
+chromium	bundle_id	org.chromium.Chromium		macos
+cockpit	exe_path	/usr/lib/cockpit/cockpit-ws		linux

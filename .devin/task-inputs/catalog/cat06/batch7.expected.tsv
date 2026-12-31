@@ -1,0 +1,7 @@
+entry_name	id_type	value	protocol	platform
+mattermost	exe_name	Mattermost		macos
+msmpeng	win_service	MdCoreSvc		windows
+nautilus	exe_path	/usr/bin/nautilus		linux
+nbtscan	exe_path	/usr/bin/nbtscan		linux
+neochat	exe_path	/usr/bin/neochat		linux
+nethogs	exe_path	/usr/sbin/nethogs		linux

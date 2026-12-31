@@ -1,0 +1,10 @@
+entry_name	id_type	value	protocol	platform
+ngrep	exe_path	/usr/bin/ngrep		linux
+notion	exe_name	Notion		macos
+officeclicktorun	win_service	ClickToRunSvc		windows
+orion	exe_name	Orion		macos
+parallels-desktop	exe_name	prl_client_app		macos
+parole	exe_path	/usr/bin/parole		linux
+plasma-discover	exe_path	/usr/bin/plasma-discover		linux
+plasma-discover-notifier	exe_path	/usr/lib/x86_64-linux-gnu/libexec/DiscoverNotifier		linux
+plasma-discover-update	exe_path	/usr/bin/plasma-discover-update		linux

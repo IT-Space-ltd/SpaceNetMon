@@ -3328,6 +3328,9 @@ mod tests {
             ("windows", r"C:\Program Files\Example\example.exe"),
             ("windows", r"C:\Users\alice\svchost.exe"),
             ("windows", r"C:\Windows\Temp\svchost.exe"),
+            ("linux", "/usr/local/bin/brew"),
+            ("linux", "/opt/vendor/tool"),
+            ("linux", "/usr/share/maven/bin/mvn"),
             ("any", "/usr/libexec/configd"),
         ] {
             let text = format!(
@@ -3573,6 +3576,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(windows[0].value, "c:/windows/system32/svchost.exe");
+
+        let linux = parse_core_identifiers(
+            "entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_path\t/usr/lib//systemd/systemd-resolved\t\tlinux\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(linux[0].value, "/usr/lib/systemd/systemd-resolved");
     }
 
     #[test]

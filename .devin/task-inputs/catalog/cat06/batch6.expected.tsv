@@ -1,0 +1,22 @@
+entry_name	id_type	value	protocol	platform
+jellyfin-media-player	exe_name	Jellyfin Media Player		macos
+kasts	exe_path	/usr/bin/kasts		linux
+kde-inotify-survey	exe_path	/usr/bin/kde-inotify-survey		linux
+kdeconnect	exe_path	/usr/bin/kdeconnectd		linux
+kget	exe_path	/usr/bin/kget		linux
+kgpg	exe_path	/usr/bin/kgpg		linux
+kio-workers	exe_path	/usr/lib/x86_64-linux-gnu/libexec/kf6/kiod6		linux
+kleopatra	exe_path	/usr/bin/kleopatra		linux
+kmail	exe_path	/usr/bin/kmail		linux
+konqueror	exe_path	/usr/bin/konqueror		linux
+kontact	exe_path	/usr/bin/kontact		linux
+konversation	exe_path	/usr/bin/konversation		linux
+kopia	exe_name	KopiaUI		macos
+korganizer	exe_path	/usr/bin/korganizer		linux
+krdc	exe_path	/usr/bin/krdc		linux
+krfb	exe_path	/usr/bin/krfb		linux
+krfb-virtualmonitor	exe_path	/usr/bin/krfb-virtualmonitor		linux
+ktorrent	exe_path	/usr/bin/ktorrent		linux
+kweather	exe_path	/usr/bin/kweather		linux
+lastpass	exe_name	LastPass		macos
+logseq	exe_name	Logseq		macos

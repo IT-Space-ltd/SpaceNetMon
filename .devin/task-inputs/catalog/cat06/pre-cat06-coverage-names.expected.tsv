@@ -1,0 +1,1132 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	systemd-resolved	systemd-resolved	systemd-resolved
+linux	gnome-software	gnome-software	GNOME Software
+linux	NetworkManager	NetworkManager	NetworkManager
+linux	sshd	sshd	OpenSSH server
+linux	tailscaled	tailscaled	Tailscale daemon
+windows	msmpeng	MsMpEng.exe	Microsoft Defender Antivirus engine
+windows	nissrv	NisSrv.exe	Microsoft Defender network inspection
+windows	explorer	explorer.exe	Windows Explorer
+windows	runtimebroker	RuntimeBroker.exe	Runtime Broker
+windows	lsass	lsass.exe	Local Security Authority
+windows	services	services.exe	Service Control Manager
+windows	officeclicktorun	OfficeClickToRun.exe	Microsoft Office Click-to-Run
+windows	microsoft-teams	ms-teams.exe	Microsoft Teams
+windows	microsoft-onedrive	OneDrive.exe	Microsoft OneDrive
+windows	microsoft-word	WINWORD.EXE	Microsoft Word
+windows	microsoft-excel	EXCEL.EXE	Microsoft Excel
+windows	microsoft-powerpoint	POWERPNT.EXE	Microsoft PowerPoint
+windows	microsoft-outlook	OUTLOOK.EXE	Microsoft Outlook
+windows	microsoft-edge	msedge.exe	Microsoft Edge
+windows	powershell	powershell.exe	PowerShell
+windows	wsl	wsl.exe	Windows Subsystem for Linux
+windows	docker-desktop	Docker Desktop.exe	Docker Desktop
+windows	steam-client	steam.exe	Steam
+windows	epic-games-launcher	EpicGamesLauncher.exe	Epic Games Launcher
+any	firefox	firefox	Firefox
+any	chromium	chromium	Chromium
+any	code	code	Visual Studio Code
+any	vscodium	codium	VSCodium
+any	microsoft-onedrive	OneDrive	Microsoft OneDrive
+any	microsoft-edge	msedge	Microsoft Edge
+any	powershell	pwsh	PowerShell
+any	docker-desktop	Docker Desktop	Docker Desktop
+any	league-client	LeagueClient	League of Legends client
+any	steam-client	steam	Steam
+any	brave-browser	brave	Brave
+any	opera-browser	opera	Opera
+any	vivaldi-browser	vivaldi	Vivaldi
+any	google-chrome-browser	chrome	Google Chrome
+any	mozilla-thunderbird	thunderbird	Thunderbird
+any	discord-app	Discord	Discord
+any	slack-app	slack	Slack
+any	zoom-app	Zoom	Zoom
+any	spotify-app	Spotify	Spotify
+any	signal-desktop	Signal	Signal Desktop
+any	telegram-desktop	Telegram	Telegram Desktop
+any	dropbox-client	Dropbox	Dropbox
+any	syncthing	syncthing	Syncthing
+any	vlc-media-player	vlc	VLC media player
+macos	microsoft-teams	com.microsoft.teams2	Microsoft Teams
+macos	microsoft-onedrive	com.microsoft.OneDrive	Microsoft OneDrive
+macos	microsoft-word	com.microsoft.Word	Microsoft Word
+macos	microsoft-edge	com.microsoft.edgemac	Microsoft Edge
+macos	docker-desktop	com.docker.docker	Docker Desktop
+macos	steam-client	com.valvesoftware.steam	Steam
+macos	brave-browser	com.brave.Browser	Brave
+macos	mozilla-thunderbird	org.mozilla.thunderbird	Thunderbird
+macos	discord-app	com.hnc.Discord	Discord
+macos	slack-app	com.tinyspeck.slackmacgap	Slack
+macos	zoom-app	us.zoom.xos	Zoom
+macos	spotify-app	com.spotify.client	Spotify
+any	rclone	rclone	rclone
+windows	rclone	rclone.exe	rclone
+any	restic	restic	restic
+windows	restic	restic.exe	restic
+any	borgbackup	borg	BorgBackup
+windows	borgbackup	borg.exe	BorgBackup
+windows	duplicati	Duplicati.GUI.TrayIcon.exe	Duplicati
+macos	duplicati	com.duplicati.app	Duplicati
+linux	duplicacy	duplicacy	Duplicacy
+windows	duplicacy	DuplicacyGUI64.exe	Duplicacy
+macos	duplicacy	com.duplicacy.web	Duplicacy
+any	kopia	kopia	Kopia
+windows	kopia	KopiaUI.exe	Kopia
+macos	kopia	io.kopia.ui	Kopia
+windows	resilio-sync	Resilio Sync.exe	Resilio Sync
+linux	resilio-sync	rslsync	Resilio Sync
+macos	resilio-sync	com.resilio.Sync	Resilio Sync
+windows	megasync	MEGAsync.exe	MEGAsync
+linux	megasync	megasync	MEGAsync
+macos	megasync	mega.mac	MEGAsync
+windows	pcloud-drive	pCloud.exe	pCloud Drive
+linux	pcloud-drive	pcloud	pCloud Drive
+macos	pcloud-drive	com.pcloud.pcloud.macos	pCloud Drive
+windows	backblaze	bztransmit64.exe	Backblaze Computer Backup
+macos	backblaze	bztransmit	Backblaze Computer Backup
+windows	icloud	iCloud.exe	iCloud
+macos	icloud	bird	iCloud
+windows	cryptomator	Cryptomator.exe	Cryptomator
+linux	cryptomator	cryptomator	Cryptomator
+macos	cryptomator	org.cryptomator	Cryptomator
+windows	veeam-agent	Veeam.EndPoint.Service.exe	Veeam Agent
+linux	veeam-agent	veeamservice	Veeam Agent
+windows	synology-drive	cloud-drive-ui.exe	Synology Drive Client
+linux	synology-drive	cloud-drive-ui	Synology Drive Client
+macos	synology-drive	com.synology.CloudStation	Synology Drive Client
+macos	time-machine	backupd	Time Machine
+windows	em-client	emclient.exe	eM Client
+macos	em-client	com.emclient.mail.client	eM Client
+windows	mailspring	mailspring.exe	Mailspring
+linux	mailspring	mailspring	Mailspring
+macos	mailspring	com.mailspring.mailspring	Mailspring
+linux	evolution	evolution	Evolution
+windows	postbox	postbox.exe	Postbox
+macos	postbox	com.postbox-inc.postbox	Postbox
+macos	airmail	it.bloop.airmail2	Airmail
+windows	spark-mail	Spark Desktop.exe	Spark
+macos	spark-mail	com.readdle.SparkDesktop	Spark
+windows	betterbird	betterbird.exe	Betterbird
+linux	betterbird	betterbird	Betterbird
+macos	betterbird	org.mozilla.betterbird	Betterbird
+linux	kmail	kmail	KMail
+linux	geary	geary	Geary
+windows	proton-mail	Proton Mail.exe	Proton Mail
+linux	proton-mail	proton-mail	Proton Mail
+macos	proton-mail	ch.protonmail.desktop	Proton Mail
+windows	proton-mail-bridge	proton-bridge.exe	Proton Mail Bridge
+linux	proton-mail-bridge	protonmail-bridge	Proton Mail Bridge
+macos	proton-mail-bridge	com.protonmail.bridge	Proton Mail Bridge
+windows	1password	1Password.exe	1Password
+linux	1password	1password	1Password
+macos	1password	com.1password.1password	1Password
+windows	bitwarden	Bitwarden.exe	Bitwarden
+linux	bitwarden	bitwarden	Bitwarden
+macos	bitwarden	com.bitwarden.desktop	Bitwarden
+windows	keepass	KeePass.exe	KeePass
+any	keepassxc	keepassxc	KeePassXC
+windows	keepassxc	KeePassXC.exe	KeePassXC
+macos	keepassxc	org.keepassxc.keepassxc	KeePassXC
+macos	lastpass	com.lastpass.lastpassmacdesktop	LastPass
+macos	dashlane	com.dashlane.dashlanephonefinal	Dashlane
+windows	proton-pass	Proton Pass.exe	Proton Pass
+linux	proton-pass	proton-pass	Proton Pass
+macos	proton-pass	me.proton.pass.electron	Proton Pass
+windows	malwarebytes	mbamservice.exe	Malwarebytes
+any	clamav	clamd	ClamAV
+windows	clamav	clamd.exe	ClamAV
+windows	avast	AvastSvc.exe	Avast Antivirus
+windows	avg-antivirus	AVGSvc.exe	AVG Antivirus
+windows	kaspersky	avp.exe	Kaspersky
+windows	norton-360	N360.exe	Norton 360
+windows	bitdefender	bdservicehost.exe	Bitdefender
+macos	bitdefender	BDLDaemon	Bitdefender
+windows	eset	ekrn.exe	ESET Endpoint Security
+macos	eset	com.eset.protection	ESET Endpoint Security
+windows	sophos-endpoint	SEDService.exe	Sophos Endpoint
+windows	crowdstrike-falcon	CSFalconService.exe	CrowdStrike Falcon
+linux	crowdstrike-falcon	falcon-sensor	CrowdStrike Falcon
+macos	crowdstrike-falcon	com.crowdstrike.falcon.Agent	CrowdStrike Falcon
+windows	sentinelone	SentinelAgent.exe	SentinelOne
+windows	filezilla	filezilla.exe	FileZilla
+linux	filezilla	filezilla	FileZilla
+macos	filezilla	org.filezilla-project.filezilla	FileZilla
+windows	winscp	WinSCP.exe	WinSCP
+windows	putty	putty.exe	PuTTY
+any	putty	plink	PuTTY
+any	putty	pscp	PuTTY
+windows	cyberduck	Cyberduck.exe	Cyberduck
+macos	cyberduck	ch.sudo.cyberduck	Cyberduck
+macos	transmit	com.panic.Transmit	Transmit
+windows	termius	Termius.exe	Termius
+linux	termius	termius-app	Termius
+macos	termius	com.termius-dmg.mac	Termius
+any	rsync	rsync	rsync
+windows	nmap	nmap.exe	Nmap
+any	nmap	nmap	Nmap
+any	nmap	ncat	Nmap
+windows	wireshark	Wireshark.exe	Wireshark
+any	wireshark	wireshark	Wireshark
+any	wireshark	tshark	Wireshark
+macos	wireshark	org.wireshark.Wireshark	Wireshark
+any	tcpdump	tcpdump	tcpdump
+any	mtr	mtr	mtr
+windows	iperf3	iperf3.exe	iperf3
+any	iperf3	iperf3	iperf3
+windows	aria2	aria2c.exe	aria2
+any	aria2	aria2c	aria2
+windows	yt-dlp	yt-dlp.exe	yt-dlp
+any	yt-dlp	yt-dlp	yt-dlp
+windows	postman	Postman.exe	Postman
+linux	postman	Postman	Postman
+macos	postman	com.postmanlabs.mac	Postman
+windows	insomnia	Insomnia.exe	Insomnia
+linux	insomnia	insomnia	Insomnia
+macos	insomnia	com.insomnia.app	Insomnia
+windows	bruno	Bruno.exe	Bruno
+linux	bruno	bruno	Bruno
+macos	bruno	com.usebruno.app	Bruno
+windows	tor	tor.exe	Tor
+any	tor	tor	Tor
+windows	tailscale	tailscale-ipn.exe	Tailscale
+any	tailscale	tailscale	Tailscale
+macos	tailscale	io.tailscale.ipn.macsys	Tailscale
+windows	zerotier	zerotier-one_x64.exe	ZeroTier One
+any	zerotier	zerotier-one	ZeroTier One
+macos	zerotier	com.zerotier.ZeroTier-One	ZeroTier One
+windows	cloudflare-warp	warp-svc.exe	Cloudflare WARP
+linux	cloudflare-warp	warp-cli	Cloudflare WARP
+macos	cloudflare-warp	com.cloudflare.1dot1dot1dot1.macos	Cloudflare WARP
+windows	nordvpn	NordVPN.exe	NordVPN
+linux	nordvpn	nordvpn	NordVPN
+macos	nordvpn	com.nordvpn.macos	NordVPN
+windows	expressvpn	expressvpnctl.exe	ExpressVPN
+linux	expressvpn	expressvpnctl	ExpressVPN
+macos	expressvpn	com.express.vpn	ExpressVPN
+windows	protonvpn	ProtonVPN.exe	Proton VPN
+linux	protonvpn	protonvpn	Proton VPN
+macos	protonvpn	ch.protonvpn.mac	Proton VPN
+windows	mullvad-vpn	mullvad-daemon.exe	Mullvad VPN
+linux	mullvad-vpn	mullvad-daemon	Mullvad VPN
+macos	mullvad-vpn	net.mullvad.vpn	Mullvad VPN
+windows	surfshark	Surfshark.Service.exe	Surfshark
+macos	surfshark	com.surfshark.vpnclient.macos	Surfshark
+windows	private-internet-access	pia-client.exe	Private Internet Access
+linux	private-internet-access	pia-daemon	Private Internet Access
+macos	private-internet-access	com.privateinternetaccess.vpn	Private Internet Access
+windows	windscribe	Windscribe.exe	Windscribe
+any	windscribe	windscribe-cli	Windscribe
+macos	windscribe	com.windscribe.gui.macos	Windscribe
+windows	intellij-idea	idea64.exe	IntelliJ IDEA
+macos	intellij-idea	com.jetbrains.intellij	IntelliJ IDEA
+windows	webstorm	webstorm64.exe	WebStorm
+macos	webstorm	com.jetbrains.WebStorm	WebStorm
+windows	pycharm	pycharm64.exe	PyCharm
+macos	pycharm	com.jetbrains.pycharm	PyCharm
+windows	goland	goland64.exe	GoLand
+macos	goland	com.jetbrains.goland	GoLand
+windows	phpstorm	phpstorm64.exe	PhpStorm
+macos	phpstorm	com.jetbrains.PhpStorm	PhpStorm
+windows	rider	rider64.exe	JetBrains Rider
+macos	rider	com.jetbrains.rider	JetBrains Rider
+windows	clion	clion64.exe	CLion
+macos	clion	com.jetbrains.CLion	CLion
+windows	android-studio	studio64.exe	Android Studio
+macos	android-studio	com.google.android.studio	Android Studio
+macos	xcode	com.apple.dt.Xcode	Xcode
+windows	github-desktop	GitHubDesktop.exe	GitHub Desktop
+macos	github-desktop	com.github.GitHubClient	GitHub Desktop
+windows	github-cli	gh.exe	GitHub CLI
+any	github-cli	gh	GitHub CLI
+windows	gitkraken	gitkraken.exe	GitKraken Desktop
+linux	gitkraken	gitkraken	GitKraken Desktop
+macos	gitkraken	com.axosoft.gitkraken	GitKraken Desktop
+windows	sourcetree	SourceTree.exe	Sourcetree
+macos	sourcetree	com.torusknot.SourceTreeNotMAS	Sourcetree
+windows	cargo	cargo.exe	Cargo
+any	cargo	cargo	Cargo
+windows	rustup	rustup.exe	rustup
+any	rustup	rustup	rustup
+windows	go	go.exe	Go toolchain
+any	go	go	Go toolchain
+windows	deno	deno.exe	Deno
+any	deno	deno	Deno
+windows	bun	bun.exe	Bun
+any	bun	bun	Bun
+linux	npm	npm	npm
+windows	pnpm	pnpm.exe	pnpm
+any	pnpm	pnpm	pnpm
+any	yarn	yarn	Yarn
+linux	pip	pip3	pip
+any	gradle	gradle	Gradle
+any	maven	mvn	Apache Maven
+windows	kubectl	kubectl.exe	kubectl
+any	kubectl	kubectl	kubectl
+windows	helm	helm.exe	Helm
+any	helm	helm	Helm
+windows	terraform	terraform.exe	Terraform
+any	terraform	terraform	Terraform
+any	ansible	ansible-playbook	Ansible
+windows	vagrant	vagrant.exe	Vagrant
+any	vagrant	vagrant	Vagrant
+windows	podman	podman.exe	Podman
+any	podman	podman	Podman
+windows	cursor	Cursor.exe	Cursor
+macos	cursor	com.todesktop.230313mzl4w4u92	Cursor
+windows	zed	zed.exe	Zed
+linux	zed	zed	Zed
+macos	zed	dev.zed.Zed	Zed
+windows	sublime-text	sublime_text.exe	Sublime Text
+linux	sublime-text	sublime_text	Sublime Text
+macos	sublime-text	com.sublimetext.4	Sublime Text
+windows	notepadplusplus	notepad++.exe	Notepad++
+windows	neovim	nvim.exe	Neovim
+any	neovim	nvim	Neovim
+windows	vim	gvim.exe	Vim
+any	vim	vim	Vim
+linux	vim	vim.basic	Vim
+windows	emacs	runemacs.exe	GNU Emacs
+any	emacs	emacs	GNU Emacs
+macos	emacs	org.gnu.Emacs	GNU Emacs
+macos	coteditor	com.coteditor.CotEditor	CotEditor
+macos	bbedit	com.barebones.bbedit	BBEdit
+windows	virtualbox	VBoxSVC.exe	Oracle VirtualBox
+any	virtualbox	VirtualBoxVM	Oracle VirtualBox
+macos	virtualbox	org.virtualbox.app.VirtualBox	Oracle VirtualBox
+windows	vmware-workstation	vmware-vmx.exe	VMware desktop hypervisor
+linux	vmware-workstation	vmware-vmx	VMware desktop hypervisor
+macos	vmware-workstation	com.vmware.vmware-vmx	VMware desktop hypervisor
+macos	parallels-desktop	com.parallels.desktop.console	Parallels Desktop
+macos	utm	com.utmapp.UTM	UTM
+windows	qemu	qemu-system-x86_64.exe	QEMU
+any	qemu	qemu-system-x86_64	QEMU
+linux	libvirt	libvirtd	libvirt
+windows	multipass	multipassd.exe	Multipass
+any	multipass	multipass	Multipass
+any	multipass	multipassd	Multipass
+linux	intellij-idea	idea	IntelliJ IDEA
+linux	webstorm	webstorm	WebStorm
+linux	pycharm	pycharm	PyCharm
+linux	goland	goland	GoLand
+linux	phpstorm	phpstorm	PhpStorm
+linux	rider	rider	JetBrains Rider
+linux	clion	clion	CLion
+linux	android-studio	studio	Android Studio
+any	putty	puttygen	PuTTY
+macos	surfshark	com.surfshark.vpnclient.macos.direct	Surfshark
+macos	multipass	com.canonical.multipassGui	Multipass
+windows	notion	Notion.exe	Notion
+macos	notion	notion.id	Notion
+windows	obsidian	Obsidian.exe	Obsidian
+linux	obsidian	obsidian	Obsidian
+macos	obsidian	md.obsidian	Obsidian
+windows	evernote	Evernote.exe	Evernote
+macos	evernote	com.evernote.Evernote	Evernote
+windows	joplin	Joplin.exe	Joplin
+macos	joplin	net.cozic.joplin-desktop	Joplin
+windows	logseq	Logseq.exe	Logseq
+macos	logseq	com.logseq.logseq	Logseq
+windows	zotero	zotero.exe	Zotero
+linux	zotero	zotero	Zotero
+macos	zotero	org.zotero.zotero	Zotero
+windows	libreoffice	soffice.exe	LibreOffice
+linux	libreoffice	soffice	LibreOffice
+macos	libreoffice	org.libreoffice.script	LibreOffice
+windows	onlyoffice	DesktopEditors.exe	ONLYOFFICE
+macos	onlyoffice	asc.onlyoffice.ONLYOFFICE	ONLYOFFICE
+windows	wps-office	wpsoffice.exe	WPS Office
+linux	wps-office	wps	WPS Office
+macos	wps-office	com.kingsoft.wpsoffice.mac.global	WPS Office
+macos	apple-pages	com.apple.Pages	Pages
+macos	apple-numbers	com.apple.Numbers	Numbers
+macos	apple-keynote	com.apple.Keynote	Keynote
+windows	adobe-acrobat	Acrobat.exe	Adobe Acrobat
+windows	adobe-acrobat	AcroRd32.exe	Adobe Acrobat
+macos	adobe-acrobat	com.adobe.Reader	Adobe Acrobat
+windows	adobe-creative-cloud	Creative Cloud.exe	Adobe Creative Cloud
+macos	adobe-creative-cloud	com.adobe.acc.AdobeCreativeCloud	Adobe Creative Cloud
+windows	figma	Figma.exe	Figma
+macos	figma	com.figma.Desktop	Figma
+windows	skype	Skype.exe	Skype
+linux	skype	skypeforlinux	Skype
+macos	skype	com.skype.skype	Skype
+windows	webex	CiscoCollabHost.exe	Webex
+macos	webex	Cisco-Systems.Spark	Webex
+windows	element	Element.exe	Element
+linux	element	element-desktop	Element
+macos	element	im.riot.app	Element
+windows	viber	Viber.exe	Viber
+macos	viber	com.viber.osx	Viber
+windows	line	LINE.exe	LINE
+macos	line	jp.naver.line.mac	LINE
+windows	wechat	WeChat.exe	WeChat
+windows	wechat	Weixin.exe	WeChat
+macos	wechat	com.tencent.xinWeChat	WeChat
+windows	mattermost	Mattermost.exe	Mattermost
+linux	mattermost	mattermost-desktop	Mattermost
+macos	mattermost	Mattermost.Desktop	Mattermost
+windows	plex	Plex.exe	Plex
+macos	plex	tv.plex.desktop	Plex
+windows	plex-media-server	Plex Media Server.exe	Plex Media Server
+linux	plex-media-server	Plex Media Server	Plex Media Server
+macos	plex-media-server	com.plexapp.plexmediaserver	Plex Media Server
+windows	jellyfin-server	jellyfin.exe	Jellyfin Media Server
+linux	jellyfin-server	jellyfin	Jellyfin Media Server
+windows	jellyfin-media-player	JellyfinMediaPlayer.exe	Jellyfin Media Player
+linux	jellyfin-media-player	jellyfinmediaplayer	Jellyfin Media Player
+macos	jellyfin-media-player	tv.jellyfin.player	Jellyfin Media Player
+windows	kodi	kodi.exe	Kodi
+linux	kodi	kodi	Kodi
+macos	kodi	org.xbmc.kodi	Kodi
+windows	emby-server	EmbyServer.exe	Emby Server
+linux	emby-server	EmbyServer	Emby Server
+windows	mpv	mpv.exe	mpv
+linux	mpv	mpv	mpv
+windows	handbrake	HandBrake.exe	HandBrake
+linux	handbrake	ghb	HandBrake
+macos	handbrake	fr.handbrake.HandBrake	HandBrake
+windows	audacity	Audacity.exe	Audacity
+linux	audacity	audacity	Audacity
+macos	audacity	org.audacityteam.audacity	Audacity
+windows	gimp	gimp-3.2.exe	GIMP
+linux	gimp	gimp	GIMP
+macos	gimp	org.gimp.gimp	GIMP
+windows	inkscape	inkscape.exe	Inkscape
+linux	inkscape	inkscape	Inkscape
+macos	inkscape	org.inkscape.Inkscape	Inkscape
+windows	blender	blender.exe	Blender
+linux	blender	blender	Blender
+macos	blender	org.blenderfoundation.blender	Blender
+windows	krita	krita.exe	Krita
+linux	krita	krita	Krita
+macos	krita	org.krita	Krita
+windows	davinci-resolve	Resolve.exe	DaVinci Resolve
+linux	davinci-resolve	resolve	DaVinci Resolve
+macos	davinci-resolve	com.blackmagic-design.DaVinciResolve	DaVinci Resolve
+windows	calibre	calibre.exe	calibre
+linux	calibre	calibre	calibre
+macos	calibre	net.kovidgoyal.calibre	calibre
+windows	kindle	Kindle.exe	Kindle
+windows	tidal	TIDAL.exe	TIDAL
+macos	tidal	com.tidal.desktop	TIDAL
+windows	deezer	Deezer.exe	Deezer
+macos	deezer	com.deezer.deezer-desktop	Deezer
+windows	amazon-music	Amazon Music.exe	Amazon Music
+macos	amazon-music	com.amazon.music	Amazon Music
+windows	gog-galaxy	GalaxyClient.exe	GOG Galaxy
+macos	gog-galaxy	com.gog.galaxy	GOG Galaxy
+windows	ubisoft-connect	upc.exe	Ubisoft Connect
+windows	minecraft-launcher	Minecraft.exe	Minecraft Launcher
+linux	minecraft-launcher	minecraft-launcher	Minecraft Launcher
+macos	minecraft-launcher	com.mojang.minecraftlauncher	Minecraft Launcher
+windows	roblox	RobloxPlayerBeta.exe	Roblox
+macos	roblox	com.roblox.RobloxPlayer	Roblox
+windows	heroic	Heroic.exe	Heroic Games Launcher
+linux	heroic	heroic	Heroic Games Launcher
+macos	heroic	com.heroicgameslauncher.hgl	Heroic Games Launcher
+linux	lutris	lutris	Lutris
+windows	playnite	Playnite.DesktopApp.exe	Playnite
+windows	xbox-app	Xbox.exe	Xbox app
+windows	rockstar-launcher	Launcher.exe	Rockstar Games Launcher
+macos	keka	Keka	Keka
+macos	keka	com.aone.keka	Keka
+macos	the-unarchiver	cx.c3.theunarchiver	The Unarchiver
+macos	alfred	com.runningwithcrayons.Alfred	Alfred
+macos	raycast	com.raycast.macos	Raycast
+macos	rectangle	com.knollsoft.Rectangle	Rectangle
+macos	cleanmymac	com.macpaw.CleanMyMac5	CleanMyMac
+macos	bartender	com.surteesstudios.Bartender	Bartender
+macos	istat-menus	com.bjango.istatmenus	iStat Menus
+linux	homebrew	brew	Homebrew
+macos	homebrew	brew	Homebrew
+macos	appcleaner	net.freemacsoft.AppCleaner	AppCleaner
+macos	karabiner-elements	org.pqrs.Karabiner-Elements.Settings	Karabiner-Elements
+macos	bettertouchtool	com.hegenberg.BetterTouchTool	BetterTouchTool
+windows	7zip	7zFM.exe	7-Zip
+windows	7zip	7z.exe	7-Zip
+windows	winrar	WinRAR.exe	WinRAR
+windows	everything	Everything.exe	Everything
+windows	powertoys	PowerToys.exe	Microsoft PowerToys
+windows	process-explorer	procexp64.exe	Process Explorer
+windows	process-explorer	procexp64a.exe	Process Explorer
+windows	treesize-free	TreeSizeFree.exe	TreeSize Free
+windows	ccleaner	CCleaner64.exe	CCleaner
+windows	rufus	rufus.exe	Rufus
+windows	ventoy	Ventoy2Disk_x64.exe	Ventoy
+windows	ventoy	Ventoy2Disk.exe	Ventoy
+windows	autohotkey	AutoHotkey64.exe	AutoHotkey
+windows	autohotkey	AutoHotkey32.exe	AutoHotkey
+windows	windows-terminal	WindowsTerminal.exe	Windows Terminal
+windows	windows-terminal	wt.exe	Windows Terminal
+linux	timeshift	timeshift	Timeshift
+linux	timeshift	timeshift-gtk	Timeshift
+linux	flameshot	flameshot	Flameshot
+windows	flameshot	flameshot.exe	Flameshot
+macos	flameshot	org.flameshot.flameshot	Flameshot
+linux	deluge	deluge	Deluge
+linux	deluge	deluged	Deluge
+linux	deluge	deluge-web	Deluge
+windows	deluge	deluge.exe	Deluge
+macos	deluge	org.deluge	Deluge
+linux	remmina	remmina	Remmina
+linux	tigervnc	Xtigervnc	TigerVNC
+linux	tigervnc	xtigervncviewer	TigerVNC
+macos	tigervnc	com.tigervnc.tigervnc	TigerVNC
+windows	rustdesk	RustDesk.exe	RustDesk
+linux	rustdesk	rustdesk	RustDesk
+macos	rustdesk	com.carriez.rustdesk	RustDesk
+windows	parsec	parsecd.exe	Parsec
+linux	parsec	parsecd	Parsec
+macos	parsec	tv.parsec.www	Parsec
+windows	moonlight	Moonlight.exe	Moonlight
+linux	moonlight	moonlight	Moonlight
+macos	moonlight	com.moonlight-stream.Moonlight	Moonlight
+windows	sunshine	sunshine.exe	Sunshine
+linux	sunshine	sunshine	Sunshine
+windows	input-leap	input-leap.exe	Input Leap
+windows	input-leap	input-leaps.exe	Input Leap
+linux	input-leap	input-leap	Input Leap
+linux	input-leap	input-leapc	Input Leap
+macos	input-leap	input-leap	Input Leap
+macos	tor-browser	org.torproject.torbrowser	Tor Browser
+windows	arc	Arc.exe	Arc
+macos	arc	company.thebrowser.Browser	Arc
+windows	zen-browser	zen.exe	Zen Browser
+linux	zen-browser	zen	Zen Browser
+macos	zen-browser	app.zen-browser.zen	Zen Browser
+windows	librewolf	librewolf.exe	LibreWolf
+linux	librewolf	librewolf	LibreWolf
+macos	librewolf	net.librewolf.librewolf	LibreWolf
+macos	librewolf	io.gitlab.librewolf-community.librewolf	LibreWolf
+windows	waterfox	waterfox.exe	Waterfox
+linux	waterfox	waterfox	Waterfox
+macos	waterfox	net.waterfox.waterfox	Waterfox
+macos	orion	com.kagi.kagimacOS	Orion
+windows	duckduckgo-browser	DuckDuckGo.exe	DuckDuckGo Private Browser
+macos	duckduckgo-browser	com.duckduckgo.macos.browser	DuckDuckGo Private Browser
+windows	google-update	GoogleUpdate.exe	Google Update
+windows	adobe-updaters	AdobeUpdateService.exe	Adobe update services
+windows	adobe-updaters	armsvc.exe	Adobe update services
+windows	java-updater	jusched.exe	Java Update
+windows	java-updater	jucheck.exe	Java Update
+windows	logitech-g-hub	LGHUB.exe	Logitech G HUB
+windows	logitech-g-hub	lghub_agent.exe	Logitech G HUB
+windows	razer-synapse	RazerAppEngine.exe	Razer Synapse
+windows	razer-synapse	Razer Synapse 3.exe	Razer Synapse
+windows	corsair-icue	iCUE.exe	Corsair iCUE
+windows	corsair-icue	Corsair.Service.exe	Corsair iCUE
+windows	nvidia-app	NVIDIA App.exe	NVIDIA app
+windows	nvidia-app	NVIDIA Overlay.exe	NVIDIA app
+windows	amd-software	RadeonSoftware.exe	AMD Software
+windows	amd-software	AMDRSServ.exe	AMD Software
+windows	dell-command-update	DellCommandUpdate.exe	Dell Command Update
+windows	dell-command-update	dcu-cli.exe	Dell Command Update
+windows	hp-support-assistant	HPSF.exe	HP Support Assistant
+windows	hp-support-assistant	HPSSFUpdater.exe	HP Support Assistant
+windows	lenovo-system-update	tvsu.exe	Lenovo System Update
+linux	epiphany-web	epiphany	GNOME Web
+linux	gnome-maps	gnome-maps	GNOME Maps
+linux	gnome-calendar	gnome-calendar	GNOME Calendar
+linux	gnome-contacts	gnome-contacts	GNOME Contacts
+linux	gnome-photos	gnome-photos	GNOME Photos
+linux	gnome-connections	gnome-connections	GNOME Connections
+linux	gnome-boxes	gnome-boxes	GNOME Boxes
+linux	gnome-calculator	gnome-calculator	GNOME Calculator
+linux	gnome-calls	gnome-calls	GNOME Calls
+linux	gnome-podcasts	gnome-podcasts	GNOME Podcasts
+linux	gnome-builder	gnome-builder	GNOME Builder
+linux	totem	totem	GNOME Videos
+linux	rhythmbox	rhythmbox	Rhythmbox
+linux	gnome-control-center	gnome-control-center	GNOME Settings
+linux	gnome-initial-setup	gnome-initial-setup	GNOME Initial Setup
+linux	gnome-user-share-webdav	gnome-user-share-webdav	GNOME User Share
+linux	gvfs-network	gvfsd-network	GVfs network browser backend
+linux	gvfs-ftp	gvfsd-ftp	GVfs FTP backend
+linux	gvfs-sftp	gvfsd-sftp	GVfs SFTP backend
+linux	gvfs-dav	gvfsd-dav	GVfs WebDAV backend
+linux	gvfs-afp	gvfsd-afp	GVfs AFP backend
+linux	gvfs-google	gvfsd-google	GVfs Google backend
+linux	gvfs-nfs	gvfsd-nfs	GVfs NFS backend
+linux	gvfs-dnssd	gvfsd-dnssd	GVfs DNS-SD backend
+linux	gvfs-wsdd	gvfsd-wsdd	GVfs WS-Discovery backend
+linux	evolution-calendar-factory	evolution-calendar-factory	Evolution calendar service
+linux	evolution-addressbook-factory	evolution-addressbook-factory	Evolution address book service
+linux	localsearch-indexer	localsearch-3	LocalSearch file indexer
+linux	localsearch-extractor	localsearch-extractor-3	LocalSearch metadata extractor
+linux	localsearch-writeback	localsearch-writeback-3	LocalSearch writeback service
+linux	gsd-sharing	gsd-sharing	GNOME sharing settings daemon
+linux	gsd-printer	gsd-printer	GNOME printer settings daemon
+linux	gsd-print-notifications	gsd-print-notifications	GNOME print notification daemon
+linux	gsd-datetime	gsd-datetime	GNOME date and time daemon
+linux	kded	kded5	KDE daemon
+linux	plasmashell	plasmashell	Plasma shell
+linux	plasma-discover	plasma-discover	KDE Discover
+linux	plasma-discover-notifier	DiscoverNotifier	Discover update notifier
+linux	plasma-discover-update	plasma-discover-update	Discover update helper
+linux	kio-workers	kiod5	KIO network workers
+linux	kio-fuse	kio-fuse	KIO FUSE service
+linux	akonadi-control	akonadi_control	Akonadi control service
+linux	akonadi-server	akonadiserver	Akonadi server
+linux	akonadi-imap-resource	akonadi_imap_resource	Akonadi IMAP resource
+linux	akonadi-pop3-resource	akonadi_pop3_resource	Akonadi POP3 resource
+linux	akonadi-maildispatcher	akonadi_maildispatcher_agent	Akonadi mail dispatcher
+linux	akonadi-davgroupware	akonadi_davgroupware_resource	Akonadi DAV resource
+linux	akonadi-google-resource	akonadi_google_resource	Akonadi Google resource
+linux	akonadi-ews-resource	akonadi_ews_resource	Akonadi EWS resource
+linux	akonadi-ewsmta-resource	akonadi_ewsmta_resource	Akonadi EWS transport
+linux	akonadi-kolab-resource	akonadi_kolab_resource	Akonadi Kolab resource
+linux	akonadi-openxchange	akonadi_openxchange_resource	Akonadi Open-Xchange resource
+linux	signond	signond	signond authentication daemon
+linux	signon-ui	signon-ui	signon-ui authentication dialog
+linux	krdc	krdc	KRDC
+linux	krfb	krfb	KRFB
+linux	krfb-virtualmonitor	krfb-virtualmonitor	KRFB virtual monitor
+linux	krdpserver	krdpserver	KDE RDP server
+linux	kget	kget	KGet
+linux	ktorrent	ktorrent	KTorrent
+linux	akregator	akregator	Akregator
+linux	konversation	konversation	Konversation
+linux	neochat	neochat	NeoChat
+linux	tokodon	tokodon	Tokodon
+linux	falkon	falkon	Falkon
+linux	konqueror	konqueror	Konqueror
+linux	kontact	kontact	Kontact
+linux	korganizer	korganizer	KOrganizer
+linux	kleopatra	kleopatra	Kleopatra
+linux	kgpg	kgpg	KGpg
+linux	kweather	kweather	KWeather
+linux	kasts	kasts	Kasts
+linux	alligator	alligator	Alligator
+linux	elisa	elisa	Elisa
+linux	kde-inotify-survey	kde-inotify-survey	KDE usage survey
+linux	drkonqi-sentry-postman	drkonqi-sentry-postman	DrKonqi crash report uploader
+linux	xfce4-panel	xfce4-panel	Xfce panel
+linux	thunar	thunar	Thunar
+linux	parole	parole	Parole
+linux	xorg-server	Xorg	Xorg
+linux	xwayland	Xwayland	Xwayland
+linux	xdm	xdm	XDM
+linux	gdm	gdm	GNOME Display Manager
+linux	lightdm	lightdm	LightDM
+linux	x11vnc	x11vnc	x11vnc
+linux	wayvnc	wayvnc	wayvnc
+linux	xpra	xpra	Xpra
+linux	waypipe	waypipe	waypipe
+linux	weston	weston	Weston
+linux	virt-viewer	virt-viewer	virt-viewer
+linux	spice-gtk-client	spicy	spice-gtk client
+linux	freerdp	xfreerdp	FreeRDP
+linux	deskflow	deskflow	Deskflow
+linux	x2x	x2x	x2x
+linux	geoclue	geoclue	GeoClue
+linux	dirmngr	dirmngr	dirmngr
+linux	rygel	rygel	Rygel
+linux	webkitgtk-network-process	WebKitNetworkProcess	WebKitGTK network process
+linux	qtwebengineprocess	QtWebEngineProcess	Qt WebEngine process
+macos	mdnsresponderhelper	mDNSResponderHelper	mDNSResponderHelper
+macos	configd	configd	configd
+macos	symptomsd	symptomsd	symptomsd
+macos	netbiosd	netbiosd	netbiosd
+macos	networkserviceproxy	networkserviceproxy	networkserviceproxy
+macos	nsurlstoraged	nsurlstoraged	nsurlstoraged
+macos	wifianalyticsd	wifianalyticsd	wifianalyticsd
+macos	wifiagent	WiFiAgent	WiFiAgent
+macos	airportd	airportd	airportd
+macos	cloudpaird	cloudpaird	cloudpaird
+macos	accountsd	accountsd	accountsd
+macos	imagent	imagent	imagent
+macos	searchpartyd	searchpartyd	searchpartyd
+macos	findmydeviced	findmydeviced	findmydeviced
+macos	photolibraryd	photolibraryd	photolibraryd
+macos	cloudphotod	cloudphotod	cloudphotod
+macos	assistantd	assistantd	assistantd
+macos	apple-parsecd	/System/Library/PrivateFrameworks/CoreParsec.framework/parsecd	parsecd
+macos	suggestd	suggestd	suggestd
+macos	siriknowledged	siriknowledged	siriknowledged
+macos	mobileassetd	mobileassetd	mobileassetd
+macos	installd	installd	installd
+macos	storeassetd	storeassetd	storeassetd
+macos	storedownloadd	storedownloadd	storedownloadd
+macos	diagnosticd	diagnosticd	diagnosticd
+macos	analyticsd	analyticsd	analyticsd
+macos	reportcrash	ReportCrash	ReportCrash
+macos	submitdiaginfo	SubmitDiagInfo	SubmitDiagInfo
+macos	xprotectservice	XprotectService	XprotectService
+macos	amfid	amfid	amfid
+macos	securityd	securityd	securityd
+macos	com.apple.mDNSResponder	/usr/sbin/mDNSResponder	mDNSResponder
+macos	configd	com.apple.configd	configd
+macos	icloud	com.apple.bird	iCloud
+macos	icloud	/System/Library/PrivateFrameworks/iCloudDriveCore.framework/Versions/A/Support/bird	iCloud
+macos	apple-parsecd	com.apple.parsecd	parsecd
+macos	mobileassetd	/usr/libexec/mobileassetd	mobileassetd
+macos	mobileassetd	com.apple.mobileassetd	mobileassetd
+macos	reportcrash	/System/Library/CoreServices/ReportCrash	ReportCrash
+macos	reportcrash	com.apple.ReportCrash.Root	ReportCrash
+macos	securityd	/usr/sbin/securityd	securityd
+macos	apple-news	News	News
+macos	apple-news	com.apple.news	News
+macos	apple-stocks	Stocks	Stocks
+macos	apple-stocks	com.apple.stocks	Stocks
+macos	apple-weather	Weather	Weather
+macos	apple-weather	com.apple.weather	Weather
+macos	apple-maps	Maps	Maps
+macos	apple-maps	com.apple.Maps	Maps
+macos	apple-podcasts	Podcasts	Podcasts
+macos	apple-podcasts	com.apple.podcasts	Podcasts
+macos	apple-tv	TV	TV
+macos	apple-tv	com.apple.TV	TV
+macos	apple-notes	Notes	Notes
+macos	apple-notes	com.apple.Notes	Notes
+macos	apple-reminders	Reminders	Reminders
+macos	apple-reminders	com.apple.reminders	Reminders
+macos	apple-calendar	Calendar	Calendar
+macos	apple-calendar	com.apple.iCal	Calendar
+macos	apple-contacts	Contacts	Contacts
+macos	apple-contacts	com.apple.AddressBook	Contacts
+macos	apple-photos	Photos	Photos
+macos	apple-photos	com.apple.Photos	Photos
+macos	apple-books	Books	Books
+macos	apple-books	com.apple.iBooksX	Books
+macos	apple-home	Home	Home
+macos	apple-home	com.apple.Home	Home
+macos	apple-shortcuts	Shortcuts	Shortcuts
+macos	apple-shortcuts	com.apple.shortcuts	Shortcuts
+macos	apple-system-settings	System Settings	System Settings
+macos	apple-system-settings	com.apple.systempreferences	System Settings
+macos	newsd	newsd	newsd
+macos	newsd	/System/Library/PrivateFrameworks/NewsDaemon.framework/newsd	newsd
+macos	newsd	com.apple.newsd	newsd
+macos	weatherd	weatherd	weatherd
+macos	weatherd	/System/Library/PrivateFrameworks/WeatherDaemon.framework/weatherd	weatherd
+macos	weatherd	com.apple.weatherd	weatherd
+macos	sportsd	sportsd	sportsd
+macos	sportsd	/usr/libexec/sportsd	sportsd
+macos	sportsd	com.apple.sportsd	sportsd
+macos	mapspushd	mapspushd	mapspushd
+macos	mapspushd	/System/Library/CoreServices/mapspushd	mapspushd
+macos	mapspushd	com.apple.Maps.mapspushd	mapspushd
+macos	mapssyncd	mapssyncd	mapssyncd
+macos	mapssyncd	/System/Library/PrivateFrameworks/MapsSync.framework/mapssyncd	mapssyncd
+macos	mapssyncd	com.apple.Maps.mapssyncd	mapssyncd
+macos	destinationd	destinationd	destinationd
+macos	destinationd	/System/Library/CoreServices/destinationd	destinationd
+macos	destinationd	com.apple.maps.destinationd	destinationd
+macos	navd	navd	navd
+macos	navd	/System/Library/CoreServices/navd	navd
+macos	navd	com.apple.navd	navd
+macos	homed	homed	homed
+macos	homed	/System/Library/PrivateFrameworks/HomeKitDaemon.framework/Support/homed	homed
+macos	homed	com.apple.homed	homed
+macos	calaccessd	calaccessd	calaccessd
+macos	calaccessd	/System/Library/PrivateFrameworks/CalendarDaemon.framework/Support/calaccessd	calaccessd
+macos	calaccessd	com.apple.calaccessd	calaccessd
+macos	contactsd	contactsd	contactsd
+macos	contactsd	/System/Library/Frameworks/Contacts.framework/Support/contactsd	contactsd
+macos	contactsd	com.apple.contactsd	contactsd
+macos	dataaccessd	dataaccessd	dataaccessd
+macos	dataaccessd	/System/Library/PrivateFrameworks/DataAccess.framework/Support/dataaccessd	dataaccessd
+macos	dataaccessd	com.apple.dataaccess.dataaccessd	dataaccessd
+macos	exchangesyncd	exchangesyncd	exchangesyncd
+macos	exchangesyncd	/System/Library/PrivateFrameworks/ExchangeSync.framework/Versions/Current/exchangesyncd	exchangesyncd
+macos	exchangesyncd	com.apple.exchange.exchangesyncd	exchangesyncd
+macos	exchangenotesd	exchangenotesd	exchangenotesd
+macos	exchangenotesd	/System/Library/PrivateFrameworks/ExchangeNotes.framework/Versions/Current/exchangenotesd	exchangenotesd
+macos	exchangenotesd	com.apple.notes.exchangenotesd	exchangenotesd
+macos	remindd	remindd	remindd
+macos	remindd	/usr/libexec/remindd	remindd
+macos	remindd	com.apple.remindd	remindd
+macos	maild	maild	maild
+macos	maild	/System/Library/PrivateFrameworks/EmailDaemon.framework/Versions/A/maild	maild
+macos	maild	com.apple.email.maild	maild
+macos	mstreamd	mstreamd	mstreamd
+macos	mstreamd	/System/Library/PrivateFrameworks/MediaStream.framework/Versions/A/Support/mstreamd	mstreamd
+macos	mstreamd	com.apple.mediastream.mstreamd	mstreamd
+macos	itunescloudd	itunescloudd	itunescloudd
+macos	itunescloudd	/System/Library/PrivateFrameworks/iTunesCloud.framework/Support/itunescloudd	itunescloudd
+macos	itunescloudd	com.apple.itunescloudd	itunescloudd
+macos	bookassetd	bookassetd	bookassetd
+macos	bookassetd	/System/Library/PrivateFrameworks/BookLibraryCore.framework/Support/bookassetd	bookassetd
+macos	bookassetd	com.apple.bookassetd	bookassetd
+macos	mediasharingd	mediasharingd	mediasharingd
+macos	mediasharingd	/System/Library/PrivateFrameworks/AMPSharing.framework/Versions/A/Support/mediasharingd	mediasharingd
+macos	mediasharingd	com.apple.amp.mediasharingd	mediasharingd
+macos	ampartworkagent	AMPArtworkAgent	AMPArtworkAgent
+macos	ampartworkagent	/System/Library/PrivateFrameworks/AMPLibrary.framework/Versions/A/Support/AMPArtworkAgent	AMPArtworkAgent
+macos	ampartworkagent	com.apple.AMPArtworkAgent	AMPArtworkAgent
+macos	videosubscriptionsd	videosubscriptionsd	videosubscriptionsd
+macos	videosubscriptionsd	/usr/libexec/videosubscriptionsd	videosubscriptionsd
+macos	videosubscriptionsd	com.apple.videosubscriptionsd	videosubscriptionsd
+macos	screensharingd	screensharingd	screensharingd
+macos	screensharingd	/System/Library/CoreServices/RemoteManagement/screensharingd.bundle/Contents/MacOS/screensharingd	screensharingd
+macos	screensharingd	com.apple.screensharing	screensharingd
+macos	applevncserver	AppleVNCServer	AppleVNCServer
+macos	applevncserver	/System/Library/CoreServices/RemoteManagement/AppleVNCServer.bundle/Contents/MacOS/AppleVNCServer	AppleVNCServer
+macos	applevncserver	com.apple.screensharing.MessagesAgent	AppleVNCServer
+macos	ardagent	ARDAgent	ARDAgent
+macos	ardagent	/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/MacOS/ARDAgent	ARDAgent
+macos	ardagent	com.apple.RemoteDesktop.agent	ARDAgent
+macos	apple-smb-server	/usr/sbin/smbd	macOS SMB server
+macos	apple-smb-server	com.apple.smbd	macOS SMB server
+macos	airplayxpchelper	AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayxpchelper	/usr/libexec/AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayxpchelper	com.apple.AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayuiagent	AirPlayUIAgent	AirPlayUIAgent
+macos	airplayuiagent	/System/Library/CoreServices/AirPlayUIAgent.app/Contents/MacOS/AirPlayUIAgent	AirPlayUIAgent
+macos	airplayuiagent	com.apple.AirPlayUIAgent	AirPlayUIAgent
+macos	universalcontrol	UniversalControl	UniversalControl
+macos	universalcontrol	/System/Library/CoreServices/UniversalControl.app/Contents/MacOS/UniversalControl	UniversalControl
+macos	universalcontrol	com.apple.ensemble	UniversalControl
+macos	mdmclient	mdmclient	mdmclient
+macos	mdmclient	/usr/libexec/mdmclient	mdmclient
+macos	mdmclient	com.apple.mdmclient.daemon	mdmclient
+macos	teslad	teslad	teslad
+macos	teslad	/usr/libexec/teslad	teslad
+macos	teslad	com.apple.devicemanagementclient.teslad	teslad
+macos	remotemanagementd	remotemanagementd	remotemanagementd
+macos	remotemanagementd	/System/Library/PrivateFrameworks/RemoteManagement.framework/remotemanagementd	remotemanagementd
+macos	remotemanagementd	com.apple.remotemanagementd	remotemanagementd
+macos	profiles	profiles	profiles
+macos	profiles	/usr/bin/profiles	profiles
+macos	sshd	/usr/sbin/sshd	OpenSSH server
+macos	sshd	com.openssh.sshd	OpenSSH server
+macos	google-update	GoogleUpdater	Google Update
+macos	google-update	com.google.GoogleUpdater	Google Update
+macos	google-update	com.google.keystone.agent	Google Update
+macos	adobe-creative-cloud	Creative Cloud	Adobe Creative Cloud
+macos	adobe-creative-cloud	com.adobe.acc.installer.v2	Adobe Creative Cloud
+macos	microsoft-autoupdate	Microsoft AutoUpdate	Microsoft AutoUpdate
+macos	microsoft-autoupdate	com.microsoft.autoupdate2	Microsoft AutoUpdate
+macos	microsoft-autoupdate	com.microsoft.update.agent	Microsoft AutoUpdate
+macos	zoom-updater	ZoomUpdater	Zoom updater
+macos	zoom-updater	us.zoom.ZoomAutoUpdater	Zoom updater
+macos	microsoft-teams-updater	TeamsUpdaterDaemon	Microsoft Teams updater
+macos	microsoft-teams-updater	com.microsoft.teams.TeamsUpdaterDaemon	Microsoft Teams updater
+macos	adobe-creative-cloud	Adobe Content Synchronizer	Adobe Creative Cloud
+macos	zoom-updater	us.zoom.updater.login.check	Zoom updater
+windows	wininit	wininit.exe	Windows Start-Up Application
+windows	wininit	C:\Windows\System32\wininit.exe	Windows Start-Up Application
+windows	winlogon	winlogon.exe	Windows Logon
+windows	winlogon	C:\Windows\System32\winlogon.exe	Windows Logon
+windows	csrss	csrss.exe	Client Server Runtime Process
+windows	csrss	C:\Windows\System32\csrss.exe	Client Server Runtime Process
+windows	smss	smss.exe	Windows Session Manager
+windows	smss	C:\Windows\System32\smss.exe	Windows Session Manager
+windows	taskhostw	taskhostw.exe	Host Process for Windows Tasks
+windows	taskhostw	C:\Windows\System32\taskhostw.exe	Host Process for Windows Tasks
+windows	sihost	sihost.exe	Shell Infrastructure Host
+windows	sihost	C:\Windows\System32\sihost.exe	Shell Infrastructure Host
+windows	ctfmon	ctfmon.exe	CTF Loader
+windows	ctfmon	C:\Windows\System32\ctfmon.exe	CTF Loader
+windows	ctfmon	C:\Windows\SysWOW64\ctfmon.exe	CTF Loader
+windows	dwm	dwm.exe	Desktop Window Manager
+windows	dwm	C:\Windows\System32\dwm.exe	Desktop Window Manager
+windows	fontdrvhost	fontdrvhost.exe	User-mode Font Driver Host
+windows	fontdrvhost	C:\Windows\System32\fontdrvhost.exe	User-mode Font Driver Host
+windows	fontdrvhost	C:\Windows\SysWOW64\fontdrvhost.exe	User-mode Font Driver Host
+windows	conhost	conhost.exe	Console Window Host
+windows	conhost	C:\Windows\System32\conhost.exe	Console Window Host
+windows	startmenuexperiencehost	startmenuexperiencehost.exe	Start Menu Experience Host
+windows	shellexperiencehost	shellexperiencehost.exe	Windows Shell Experience Host
+windows	textinputhost	textinputhost.exe	Text Input Host
+windows	backgroundtaskhost	backgroundtaskhost.exe	Background Task Host
+windows	backgroundtaskhost	C:\Windows\System32\backgroundtaskhost.exe	Background Task Host
+windows	backgroundtaskhost	C:\Windows\SysWOW64\backgroundtaskhost.exe	Background Task Host
+windows	applicationframehost	applicationframehost.exe	Application Frame Host
+windows	applicationframehost	C:\Windows\System32\applicationframehost.exe	Application Frame Host
+windows	securityhealthservice	securityhealthservice.exe	Windows Security Health Service
+windows	securityhealthservice	C:\Windows\System32\securityhealthservice.exe	Windows Security Health Service
+windows	dllhost	dllhost.exe	COM Surrogate
+windows	dllhost	C:\Windows\System32\dllhost.exe	COM Surrogate
+windows	dllhost	C:\Windows\SysWOW64\dllhost.exe	COM Surrogate
+windows	spoolsv	spoolsv.exe	Print Spooler
+windows	spoolsv	C:\Windows\System32\spoolsv.exe	Print Spooler
+windows	audiodg	audiodg.exe	Windows Audio Device Graph Isolation
+windows	audiodg	C:\Windows\System32\audiodg.exe	Windows Audio Device Graph Isolation
+windows	dashost	dashost.exe	Device Association Framework Provider Host
+windows	dashost	C:\Windows\System32\dashost.exe	Device Association Framework Provider Host
+windows	wudfhost	wudfhost.exe	Windows User-mode Driver Framework Host
+windows	wudfhost	C:\Windows\System32\wudfhost.exe	Windows User-mode Driver Framework Host
+windows	msdtc	msdtc.exe	Microsoft Distributed Transaction Coordinator
+windows	msdtc	C:\Windows\System32\msdtc.exe	Microsoft Distributed Transaction Coordinator
+windows	sppsvc	sppsvc.exe	Software Protection Platform Service
+windows	sppsvc	C:\Windows\System32\sppsvc.exe	Software Protection Platform Service
+windows	sgrmbroker	sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	sgrmbroker	C:\Windows\System32\sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	sgrmbroker	C:\Windows\System32\Sgrm\sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	werfault	werfault.exe	Windows Problem Reporting
+windows	werfault	C:\Windows\System32\werfault.exe	Windows Problem Reporting
+windows	werfault	C:\Windows\SysWOW64\werfault.exe	Windows Problem Reporting
+windows	consent	consent.exe	Consent UI for administrative applications
+windows	consent	C:\Windows\System32\consent.exe	Consent UI for administrative applications
+windows	logonui	logonui.exe	Windows Logon User Interface Host
+windows	logonui	C:\Windows\System32\logonui.exe	Windows Logon User Interface Host
+windows	tiworker	tiworker.exe	Windows Modules Installer Worker
+windows	uso-core-worker	usocoreworker.exe	Update Orchestrator worker
+windows	uso-core-worker	C:\Windows\System32\usocoreworker.exe	Update Orchestrator worker
+windows	uso-core-worker	C:\Windows\System32\mousocoreworker.exe	Update Orchestrator worker
+windows	musnotification	musnotification.exe	Windows Update notification broker
+windows	musnotification	C:\Windows\System32\musnotification.exe	Windows Update notification broker
+windows	msiexec	msiexec.exe	Windows Installer
+windows	msiexec	C:\Windows\System32\msiexec.exe	Windows Installer
+windows	msiexec	C:\Windows\SysWOW64\msiexec.exe	Windows Installer
+windows	winget	winget.exe	Windows Package Manager client
+windows	microsoft-store	winstore.app.exe	Microsoft Store
+windows	mstsc	mstsc.exe	Remote Desktop Connection
+windows	mstsc	C:\Windows\System32\mstsc.exe	Remote Desktop Connection
+windows	mstsc	C:\Windows\SysWOW64\mstsc.exe	Remote Desktop Connection
+windows	rdpclip	rdpclip.exe	RDP Clipboard Monitor
+windows	rdpclip	C:\Windows\System32\rdpclip.exe	RDP Clipboard Monitor
+windows	certutil	certutil.exe	CertUtil
+windows	certutil	C:\Windows\System32\certutil.exe	CertUtil
+windows	certutil	C:\Windows\SysWOW64\certutil.exe	CertUtil
+windows	bitsadmin	bitsadmin.exe	BITS administration utility
+windows	bitsadmin	C:\Windows\System32\bitsadmin.exe	BITS administration utility
+windows	bitsadmin	C:\Windows\SysWOW64\bitsadmin.exe	BITS administration utility
+windows	nslookup	nslookup.exe	nslookup
+windows	nslookup	C:\Windows\System32\nslookup.exe	nslookup
+windows	nslookup	C:\Windows\SysWOW64\nslookup.exe	nslookup
+windows	netsh	netsh.exe	Network Command Shell
+windows	netsh	C:\Windows\System32\netsh.exe	Network Command Shell
+windows	netsh	C:\Windows\SysWOW64\netsh.exe	Network Command Shell
+windows	w32tm	w32tm.exe	Windows Time diagnostic tool
+windows	w32tm	C:\Windows\System32\w32tm.exe	Windows Time diagnostic tool
+windows	w32tm	C:\Windows\SysWOW64\w32tm.exe	Windows Time diagnostic tool
+windows	svchost.exe	svchost.exe	Host Process for Windows Services
+windows	svchost.exe	C:\Windows\System32\svchost.exe	Host Process for Windows Services
+windows	svchost.exe	C:\Windows\SysWOW64\svchost.exe	Host Process for Windows Services
+windows	runtimebroker	C:\Windows\System32\runtimebroker.exe	Runtime Broker
+windows	wmiprvse	C:\Windows\System32\wbem\wmiprvse.exe	WMI Provider Host
+windows	lsass	C:\Windows\System32\lsass.exe	Local Security Authority
+windows	services	C:\Windows\System32\services.exe	Service Control Manager
+windows	explorer	C:\Windows\explorer.exe	Windows Explorer
+windows	usoclient	C:\Windows\System32\usoclient.exe	Update Session Orchestrator
+windows	wuauclt	C:\Windows\System32\wuauclt.exe	Windows Update client
+windows	openssh-client	C:\Windows\System32\OpenSSH\ssh.exe	OpenSSH client
+windows	curl	C:\Windows\System32\curl.exe	curl
+windows	curl	C:\Windows\SysWOW64\curl.exe	curl
+windows	svchost.exe	C:\Users\coverage-user\svchost.exe	<no protected-path match>
+windows	uso-core-worker	mousocoreworker.exe	Update Orchestrator worker
+windows	searchhost	searchhost.exe	Windows Search
+windows	searchhost	searchapp.exe	Windows Search
+windows	wmiprvse	wmiprvse.exe	WMI Provider Host
+windows	usoclient	usoclient.exe	Update Session Orchestrator
+windows	wuauclt	wuauclt.exe	Windows Update client
+windows	trustedinstaller-app	trustedinstaller.exe	Windows Modules Installer
+windows	openssh-client	ssh.exe	OpenSSH client
+windows	curl	curl.exe	curl
+windows	wmiprvse	C:\Windows\SysWOW64\wbem\wmiprvse.exe	WMI Provider Host
+windows	explorer	C:\Windows\SysWOW64\explorer.exe	Windows Explorer
+windows	windows-widgets	Widgets.exe	Windows Widgets
+windows	windows-widgets	WidgetService.exe	Windows Widgets
+windows	phone-link	PhoneExperienceHost.exe	Phone Link
+windows	phone-link	YourPhone.exe	Phone Link
+windows	xbox-game-bar	GameBar.exe	Xbox Game Bar
+windows	xbox-game-bar	GameBarFTServer.exe	Xbox Game Bar
+windows	feedback-hub	PilotshubApp.exe	Feedback Hub
+windows	windows-copilot	mscopilot.exe	Microsoft Copilot in Windows
+windows	windows-security	SecHealthUI.exe	Windows Security
+windows	intel-driver-support-assistant	DSAService.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAServiceHelper.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSATray.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAUpdateService.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAArcDetect64.exe	Intel Driver & Support Assistant
+windows	asus-armoury-crate	ArmouryCrate.Service.exe	Armoury Crate
+windows	asus-armoury-crate	ArmouryCrate.UserSessionHelper.exe	Armoury Crate
+windows	asus-myasus	AsusSoftwareManager.exe	MyASUS
+windows	asus-myasus	AsusSystemDiagnosis.exe	MyASUS
+windows	msi-center	MSI_Central_Service.exe	MSI Center
+windows	msi-center	MSI.CentralServer.exe	MSI Center
+windows	steelseries-gg	SteelSeriesGG.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesGGClient.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesGGEZClient.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesEngine.exe	SteelSeries GG
+windows	lenovo-vantage	LenovoVantageService.exe	Lenovo Vantage
+windows	dell-supportassist	SupportAssistAgent.exe	Dell SupportAssist
+windows	dell-supportassist	SupportAssist.exe	Dell SupportAssist
+windows	mozilla-maintenance	maintenanceservice.exe	Mozilla Maintenance Service
+windows	microsoft-outlook	olk.exe	Microsoft Outlook
+windows	xbox-app	XboxApp.exe	Xbox app
+windows	windows-copilot	C:\Windows\System32\Microsoft-Edge-WebView\mscopilot.exe	Microsoft Copilot in Windows
+windows	microsoft-defender-endpoint	MsSense.exe	Microsoft Defender for Endpoint
+macos	microsoft-defender-endpoint	wdavdaemon_enterprise	Microsoft Defender for Endpoint
+linux	microsoft-defender-endpoint	wdavdaemon	Microsoft Defender for Endpoint
+windows	cortex-xdr	cytool.exe	Cortex XDR
+linux	cortex-xdr	cytool	Cortex XDR
+macos	cortex-xdr	com.paloaltonetworks.traps.securityextension	Cortex XDR
+windows	carbon-black-cloud	RepMgr.exe	Carbon Black Cloud
+linux	carbon-black-cloud	cbagentd	Carbon Black Cloud
+windows	trend-micro-apex-one	TmListen.exe	Trend Micro Apex One
+windows	trellix-endpoint-security	mfetp.exe	Trellix Endpoint Security
+windows	trellix-agent	masvc.exe	Trellix Agent
+linux	trellix-agent	masvc	Trellix Agent
+windows	symantec-endpoint-protection	ccSvcHst.exe	Symantec Endpoint Protection
+linux	symantec-endpoint-protection	rtvscand	Symantec Endpoint Protection
+macos	cisco-secure-endpoint	ampcli	Cisco Secure Endpoint
+windows	elastic-defend	elastic-endpoint.exe	Elastic Defend
+linux	elastic-defend	elastic-endpoint	Elastic Defend
+macos	elastic-defend	co.elastic.systemextension	Elastic Defend
+macos	jamf-protect	com.jamf.protect.daemon	Jamf Protect
+macos	eset-management-agent	ERAAgent	ESET Management Agent
+windows	webroot-endpoint-protection	WRSA.exe	OpenText Core Endpoint Protection
+windows	gdata-total-security	avk.exe	G DATA Total Security
+linux	gdata-security-client	gdavclientd	G DATA Security Client
+windows	watchguard-endpoint-security	PSANHost.exe	WatchGuard Endpoint Security
+macos	watchguard-endpoint-security	AgentSvc	WatchGuard Endpoint Security
+windows	comodo-internet-security	cis.exe	Comodo Internet Security
+windows	drweb-security-space	dwscanner.exe	Dr.Web Security Space
+windows	drweb-enterprise-agent	es-service.exe	Dr.Web Enterprise Agent
+windows	microsoft-defender-endpoint	C:\Users\coverage-user\MsSense.exe	<no protected-path match>
+windows	cylance-protect	CylanceSvc.exe	Aurora Protect
+macos	cylance-protect	com.cylance.CylanceEndpointSecurity	Aurora Protect
+windows	cylance-optics	CyOptics.exe	Aurora Focus
+linux	cylance-optics	CyOptics	Aurora Focus
+windows	withsecure-endpoint-protection	fsscan.exe	WithSecure Endpoint Protection
+linux	withsecure-linux-protection	fsanalyze	WithSecure Linux Protection
+windows	trend-micro-security	ToolbarNativeMsgHost.exe	Trend Micro Security
+linux	drweb-server-security	drweb-ctl	Dr.Web Server Security Suite
+macos	intego-virusbarrier	virusbarrierd	Intego VirusBarrier
+macos	intego-virusbarrier	com.intego.virusbarrier.application	Intego VirusBarrier
+macos	intego-netupdate	com.intego.netupdated	Intego NetUpdate
+windows	avira-security	IPMgui.exe	Avira Security
+macos	cortex-xdr	com.paloaltonetworks.cortex.agent	Cortex XDR
+macos	carbon-black-cloud	repcli	Carbon Black Cloud
+windows	eset-management-agent	ERAAgent.exe	ESET Management Agent
+windows	trend-micro-security	coreServiceShell.exe	Trend Micro Security
+windows	comodo-internet-security	cmdagent.exe	Comodo Internet Security
+windows	kaspersky-network-agent	klnagent.exe	Kaspersky Network Agent
+linux	kaspersky-network-agent	klnagent	Kaspersky Network Agent
+linux	cortex-xdr	pmd	Cortex XDR
+windows	sysmon	Sysmon64.exe	Sysmon
+windows	wazuh-agent	wazuh-agent.exe	Wazuh Agent
+windows	ossec-hids	ossec-agent.exe	OSSEC HIDS
+windows	osquery	osqueryd.exe	osquery
+windows	velociraptor	Velociraptor.exe	Velociraptor
+windows	suricata	suricata.exe	Suricata
+windows	ntopng	ntopng.exe	ntopng
+windows	elastic-agent	elastic-agent.exe	Elastic Agent
+windows	filebeat	filebeat.exe	Filebeat
+windows	winlogbeat	winlogbeat.exe	Winlogbeat
+windows	metricbeat	metricbeat.exe	Metricbeat
+windows	splunk	splunkd.exe	Splunk
+windows	graylog-sidecar	graylog-sidecar.exe	Graylog Sidecar
+windows	fluent-bit	fluent-bit.exe	Fluent Bit
+windows	grafana-alloy	alloy-service-windows-amd64.exe	Grafana Alloy
+windows	zabbix-agent	zabbix_agentd.exe	Zabbix Agent
+windows	zabbix-agent-2	zabbix_agent2.exe	Zabbix Agent 2
+windows	netdata	netdata.exe	Netdata
+windows	net-snmp-agent	snmpd.exe	Net-SNMP Agent
+windows	net-snmp-trap-receiver	snmptrapd.exe	Net-SNMP Trap Receiver
+windows	microsoft-monitoring-agent	HealthService.exe	Microsoft Monitoring Agent
+windows	azure-monitor-agent	MonAgentHost.exe	Azure Monitor Agent
+windows	crowdsec	crowdsec.exe	CrowdSec
+windows	nessus	nessusd.exe	Tenable Nessus
+macos	wazuh-agent	com.wazuh.agent	Wazuh Agent
+macos	osquery	io.osquery.agent	osquery
+macos	velociraptor	com.velocidex.velociraptor	Velociraptor
+macos	tripwire	org.tripwire.Tripwire	Tripwire
+macos	ntopng	org.ntop.ntopng	ntopng
+macos	vnstat	net.humdi.vnstat	vnStat
+macos	elastic-agent	co.elastic.elastic-agent	Elastic Agent
+macos	fluent-bit	io.fluentbit.fluent-bit	Fluent Bit
+macos	syslog-ng	com.syslog-ng.syslog-ng	syslog-ng
+macos	datadog-agent	com.datadoghq.agent	Datadog Agent
+macos	node-exporter	io.prometheus.node_exporter	Prometheus Node Exporter
+macos	netdata	com.github.netdata	Netdata
+macos	nessus	com.tenablesecurity.nessusd	Tenable Nessus
+linux	falco	falco	Falco
+linux	tetragon	tetragon	Tetragon
+linux	aide	aide	AIDE
+linux	tripwire	tripwire	Tripwire
+linux	auditd	auditd	auditd
+linux	suricata	suricata	Suricata
+linux	snort	snort	Snort
+linux	zeek	zeek	Zeek
+linux	darkstat	darkstat	darkstat
+linux	vnstat	vnstatd	vnStat
+linux	packetbeat	packetbeat	Packetbeat
+linux	auditbeat	auditbeat	Auditbeat
+linux	prometheus	prometheus	Prometheus
+linux	node-exporter	node_exporter	Prometheus Node Exporter
+linux	nagios-nrpe	nrpe	Nagios NRPE
+linux	nagios-nrpe	check_nrpe	Nagios NRPE
+linux	crowdsec	crowdsec	CrowdSec
+linux	greenbone-vulnerability-manager	gvmd	Greenbone Vulnerability Manager
+linux	openvas-scanner	openvas	OpenVAS Scanner
+linux	openvasd	openvasd	OpenVAS Daemon
+windows	sysmon	C:\Users\coverage-user\Sysmon64.exe	<no protected-path match>
+windows	grafana-agent	grafana-agent-service-windows-amd64.exe	Grafana Agent
+linux	grafana-agent	grafana-agent-flow	Grafana Agent
+macos	grafana-agent	grafana-agent-darwin-arm64	Grafana Agent
+macos	grafana-alloy	sh.brew.alloy	Grafana Alloy
+windows	masscan	masscan.exe	masscan
+windows	rustscan	rustscan.exe	RustScan
+windows	nuclei	nuclei.exe	Nuclei
+windows	gobuster	gobuster.exe	Gobuster
+windows	ffuf	ffuf.exe	ffuf
+windows	feroxbuster	feroxbuster.exe	feroxbuster
+windows	amass	amass.exe	OWASP Amass
+windows	advanced-ip-scanner	advanced_ip_scanner.exe	Advanced IP Scanner
+windows	angry-ip-scanner	ipscan.exe	Angry IP Scanner
+windows	owasp-zap	ZAP.exe	OWASP ZAP
+windows	mitmproxy	mitmproxy.exe	mitmproxy
+windows	mitmproxy	mitmweb.exe	mitmproxy
+windows	charles-proxy	Charles.exe	Charles Proxy
+windows	fiddler-everywhere	Fiddler Everywhere.exe	Fiddler Everywhere
+windows	proxyman	Proxyman.exe	Proxyman
+windows	john-the-ripper	john-avx2-omp.exe	John the Ripper
+windows	hashcat	hashcat.exe	hashcat
+windows	bettercap	bettercap.exe	bettercap
+windows	termshark	termshark.exe	termshark
+windows	trippy	trip.exe	Trippy
+windows	gping	gping.exe	gping
+windows	openssl	openssl.exe	OpenSSL
+windows	psexec	PsExec.exe	PsExec
+windows	npcap	NpcapHelper.exe	Npcap
+windows	cloudflared	cloudflared.exe	cloudflared
+windows	wireshark	capinfos.exe	Wireshark
+windows	npcap	C:\Users\coverage-user\NpcapHelper.exe	<no protected-path match>
+macos	burp-suite	com.install4j.6592-1155-2163-3973.70	Burp Suite
+macos	mitmproxy	org.mitmproxy	mitmproxy
+macos	charles-proxy	com.xk72.Charles	Charles Proxy
+macos	fiddler-everywhere	com.progress-telerik.fiddler	Fiddler Everywhere
+macos	proxyman	com.proxyman.NSProxy	Proxyman
+macos	cloudflared	com.cloudflare.cloudflared	cloudflared
+macos	nuclei	nuclei	Nuclei
+macos	rustscan	rustscan	RustScan
+macos	trippy	trip	Trippy
+macos	gping	gping	gping
+macos	wireshark	androiddump	Wireshark
+macos	john-the-ripper	john-arm64	John the Ripper
+linux	masscan	masscan	masscan
+linux	zmap	zmap	ZMap
+linux	hping3	hping3	hping3
+linux	arp-scan	arp-scan	arp-scan
+linux	nbtscan	nbtscan	NBTscan
+linux	fping	fping	fping
+linux	gobuster	gobuster	Gobuster
+linux	john-the-ripper	john	John the Ripper
+linux	hashcat	hashcat	hashcat
+linux	aircrack-ng	aircrack-ng	Aircrack-ng
+linux	kismet	kismet	Kismet
+linux	bettercap	bettercap	bettercap
+linux	ettercap	ettercap	Ettercap
+linux	netcat	nc.openbsd	Netcat
+linux	socat	socat1	socat
+linux	dig	dig	dig
+linux	host	host	host
+linux	whois	whois	whois
+linux	openssl	openssl	OpenSSL
+linux	smbclient	smbclient	smbclient
+linux	iperf2	iperf	iPerf2
+linux	nuttcp	nuttcp	nuttcp
+linux	ngrep	ngrep	ngrep
+linux	tcpflow	tcpflow	tcpflow
+linux	termshark	termshark	termshark
+linux	trippy	trip	Trippy
+linux	gping	gping	gping
+linux	nethogs	nethogs	nethogs
+linux	iftop	iftop	iftop
+linux	bmon	bmon	bmon
+linux	cloudflared	cloudflared	cloudflared
+linux	wireshark	capinfos	Wireshark

@@ -36,7 +36,9 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
   `port`, `protocols`, `purpose`, `cleartext`, `usually_internal`, `note`,
   `source_type`, and `source_ref`.
 - `coverage-names.tsv` — regression rows with `platform`, `app_name`,
-  `exe_name_or_bundle_id`, and `expected_display_name`.
+  `exe_name_or_bundle_id`, and `expected_display_name`. The third column keeps
+  its legacy name but may contain a process, bundle, service, launchd, or
+  protected-path identifier accepted by the production coverage lookup.
 - `source-retrieval.tsv` — retrieval/snapshot dates for pinned inputs.
 
 Use LF line endings and exact tab counts. Empty trailing columns are still
@@ -278,7 +280,10 @@ program can imitate this name” caveat.
 to the operating-system-protected locations documented below. Security agents
 and monitoring products normally install under Program Files, `/Library`,
 `/Applications`, `/opt`, or `/usr/local`, so they must use executable,
-service, bundle, systemd, or launchd identifiers instead. A protected path is
+service, bundle, systemd, or launchd identifiers instead. The CAT06 Linux
+roots are narrow root-owned distribution/system executable locations; they do
+not make every packaged path eligible, and architecture/distribution-specific
+paths are evidence only for the reviewed package evidence. A protected path is
 path-shape evidence only; it is not signature verification and must never be
 used merely because a security or system vendor feels important.
 
@@ -324,13 +329,16 @@ Supported `id_type` values are:
   builder and runtime matching on every platform.
 - `exe_path` — only for operating-system-protected locations. macOS paths must
   be under `/System`, `/usr/libexec`, `/usr/sbin`, `/usr/bin`, `/sbin`, or
-  `/bin`; Windows paths must be in `C:\Windows\System32`,
-  `C:\Windows\SysWOW64`, or directly in `C:\Windows`. Never use `exe_path` for
-  `/Applications`, user libraries, `/usr/local`, Homebrew, Program Files,
-  AppData, ProgramData, or other writable locations. Windows paths normalize to
-  lowercase forward-slash form; POSIX paths keep case and collapse duplicate
-  slashes. A protected-path match means only “matches the protected system file
-  path”; it is not signature verification.
+  `/bin`; Linux paths must be under `/usr/bin`, `/usr/sbin`, `/usr/libexec`,
+  `/usr/lib`, `/usr/games`, `/bin`, `/sbin`, `/lib`, `/lib64`, or `/libexec`;
+  Windows paths must be in `C:\Windows\System32`, `C:\Windows\SysWOW64`, or
+  directly in `C:\Windows`. Never use `exe_path` for `/Applications`, user
+  libraries, `/usr/local`, Homebrew, `/opt` vendor installs, snap, Flatpak,
+  portable/user locations, Program Files, AppData, ProgramData, or other
+  writable locations. Windows paths normalize to lowercase forward-slash form;
+  POSIX paths keep case and collapse duplicate slashes. A protected-path match
+  means only “matches the protected system file path”; it is not signature
+  verification.
 - `bundle_id` — macOS bundle identifier. For nested helpers, identify the
   outermost `.app` (for example the outer Chrome/Electron application, not a
   nested helper bundle). Bundle-id matches remain name-only evidence because a

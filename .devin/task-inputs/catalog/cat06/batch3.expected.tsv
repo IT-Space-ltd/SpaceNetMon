@@ -1,0 +1,9 @@
+entry_name	id_type	value	protocol	platform
+compattelrunner	exe_path	C:\Windows\System32\CompatTelRunner.exe		windows
+coteditor	exe_name	CotEditor		macos
+darkstat	exe_path	/usr/sbin/darkstat		linux
+deskflow	exe_path	/usr/bin/deskflow		linux
+devin-desktop	bundle_id	com.exafunction.windsurf		macos
+dig	exe_path	/usr/bin/dig		linux
+duckduckgo-browser	exe_name	DuckDuckGo		macos
+elisa	exe_path	/usr/bin/elisa		linux

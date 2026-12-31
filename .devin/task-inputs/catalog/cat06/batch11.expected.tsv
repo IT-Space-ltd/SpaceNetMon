@@ -1,0 +1,13 @@
+entry_name	id_type	value	protocol	platform
+the-unarchiver	bundle_id	com.macpaw.site.theunarchiver		macos
+the-unarchiver	exe_name	The Unarchiver		macos
+thunar	exe_path	/usr/bin/thunar		linux
+tidal	exe_name	TIDAL		macos
+tigervnc	exe_name	vncviewer		macos
+tokodon	exe_path	/usr/bin/tokodon		linux
+totem	exe_path	/usr/bin/totem		linux
+transmit	exe_name	Transmit		macos
+utm	exe_name	UTM		macos
+viber	exe_name	Viber		macos
+virt-viewer	exe_path	/usr/bin/virt-viewer		linux
+waypipe	exe_path	/usr/bin/waypipe		linux

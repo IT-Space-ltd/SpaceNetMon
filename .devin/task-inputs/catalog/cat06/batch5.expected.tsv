@@ -1,0 +1,22 @@
+entry_name	id_type	value	protocol	platform
+goa-daemon	exe_path	/usr/libexec/goa-daemon		linux
+gsd-datetime	exe_path	/usr/libexec/gsd-datetime		linux
+gsd-print-notifications	exe_path	/usr/libexec/gsd-print-notifications		linux
+gsd-printer	exe_path	/usr/libexec/gsd-printer		linux
+gsd-sharing	exe_path	/usr/libexec/gsd-sharing		linux
+gvfs-afp	exe_path	/usr/libexec/gvfsd-afp		linux
+gvfs-dav	exe_path	/usr/libexec/gvfsd-dav		linux
+gvfs-dnssd	exe_path	/usr/libexec/gvfsd-dnssd		linux
+gvfs-ftp	exe_path	/usr/libexec/gvfsd-ftp		linux
+gvfs-google	exe_path	/usr/libexec/gvfsd-google		linux
+gvfs-network	exe_path	/usr/libexec/gvfsd-network		linux
+gvfs-nfs	exe_path	/usr/libexec/gvfsd-nfs		linux
+gvfs-sftp	exe_path	/usr/libexec/gvfsd-sftp		linux
+gvfs-wsdd	exe_path	/usr/libexec/gvfsd-wsdd		linux
+gvfsd-smb	exe_path	/usr/libexec/gvfsd-smb		linux
+handbrake	exe_name	HandBrake		macos
+host	exe_path	/usr/bin/host		linux
+hping3	exe_path	/usr/sbin/hping3		linux
+iftop	exe_path	/usr/sbin/iftop		linux
+insync	bundle_id	com.insynchq.insync		macos
+istat-menus	exe_name	iStat Menus		macos

@@ -1,0 +1,11 @@
+entry_name	id_type	value	protocol	platform
+signon-ui	exe_path	/usr/bin/signon-ui		linux
+signond	exe_path	/usr/bin/signond		linux
+smbclient	exe_path	/usr/bin/smbclient		linux
+sourcetree	exe_name	Sourcetree		macos
+spark-mail	exe_name	Spark Desktop		macos
+spice-gtk-client	exe_path	/usr/bin/spicy		linux
+systemd-resolved	exe_path	/usr/lib/systemd/systemd-resolved		linux
+tcpdump	exe_path	/usr/bin/tcpdump		linux
+tcpflow	exe_path	/usr/bin/tcpflow		linux
+telegram-desktop	bundle_id	com.tdesktop.Telegram		macos
