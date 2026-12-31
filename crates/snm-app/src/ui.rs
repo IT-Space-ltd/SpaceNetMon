@@ -4164,36 +4164,37 @@ slint::slint! {
                     text: "Tray";
                     clicked => { root.hide_to_tray(); }
                 }
-                Rectangle {
-                    width: root.assistant_badge_text != "" ? badge_pill.x + badge_pill.width + 2px : assistant_review_button.width;
+                HorizontalLayout {
+                    spacing: 4px;
                     height: 32px;
-                    background: transparent;
+                    horizontal-stretch: 0;
                     assistant_review_button := ToolbarButton {
-                        x: 0px;
-                        y: 0px;
                         text: "Assistant";
                         prominent: root.assistant_review_visible;
                         clicked => { root.assistant_toggle(); }
                     }
-                    badge_pill := Rectangle {
-                        visible: root.assistant_badge_text != "";
-                        x: assistant_review_button.width - 5px;
-                        y: -3px;
-                        width: max(21px, assistant_badge.preferred-width + 14px);
-                        height: 18px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: ItSpaceTheme.surface-opaque;
-                        background: ItSpaceTheme.danger;
-                        assistant_badge := Text {
-                            width: parent.width;
-                            height: parent.height;
-                            text: root.assistant_badge_text;
-                            color: #ffffff;
-                            font-size: 11px;
-                            font-weight: 750;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                    if root.assistant_badge_text != "": badge_slot := Rectangle {
+                        width: badge_pill.width;
+                        height: 32px;
+                        badge_pill := Rectangle {
+                            x: 0px;
+                            y: 7px;
+                            width: max(root.assistant_badge_text.character-count <= 1 ? 24px : root.assistant_badge_text.character-count == 2 ? 30px : root.assistant_badge_text.character-count == 3 ? 37px : 44px, assistant_badge.preferred-width + 18px);
+                            height: 18px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: ItSpaceTheme.surface-opaque;
+                            background: ItSpaceTheme.danger;
+                            assistant_badge := Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: root.assistant_badge_text;
+                                color: #ffffff;
+                                font-size: 11px;
+                                font-weight: 750;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }

@@ -1392,6 +1392,15 @@ if [ "$ID" = "HF102" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/hf102-gui" || exit 1
 fi
 
+if [ "$ID" = "UX01" ]; then
+    run_step cargo fmt --manifest-path .devin/ux01-badge-harness/Cargo.toml --check || exit 1
+    run_step python3 -m py_compile ./.devin/check-ux01-badge-harness.py ./.devin/ux01-badge-harness/capture.py || exit 1
+    run_step cargo build --manifest-path .devin/ux01-badge-harness/Cargo.toml --locked --target-dir target/ux01-harness || exit 1
+    run_step ./.devin/ux01-badge-harness/run-xvfb.sh "$ROOT/target/ux01-harness/debug/ux01-badge-harness" "$ROOT/.devin/verification/ux01-badge-harness" || exit 1
+    run_step python3 ./.devin/check-ux01-badge-harness.py "$ROOT/.devin/verification/ux01-badge-harness" || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::toolbar_badge_source_uses_bounded_nonoverlapping_layout -- --test-threads=1 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

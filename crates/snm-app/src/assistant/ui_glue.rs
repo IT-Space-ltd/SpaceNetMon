@@ -2689,6 +2689,37 @@ On this computer, rules cannot target a single program, so blocking applies to t
     }
 
     #[test]
+    fn toolbar_badge_source_uses_bounded_nonoverlapping_layout() {
+        let ui_source = include_str!("../ui.rs");
+        let button_start = ui_source
+            .find("assistant_review_button := ToolbarButton")
+            .expect("assistant toolbar button");
+        let fragment_start = ui_source[..button_start]
+            .rfind("HorizontalLayout {")
+            .expect("assistant badge toolbar layout");
+        let fragment_end = button_start
+            + ui_source[button_start..]
+                .find("toolbar_interface_button := Rectangle")
+                .expect("following interface selector");
+        let badge_source = &ui_source[fragment_start..fragment_end];
+        assert!(badge_source.contains("spacing: 4px;"));
+        assert!(
+            badge_source
+                .contains("if root.assistant_badge_text != \"\": badge_slot := Rectangle {")
+        );
+        assert!(badge_source.contains("width: badge_pill.width;"));
+        assert!(badge_source.contains("x: 0px;"));
+        assert!(badge_source.contains("y: 7px;"));
+        assert!(badge_source.contains("root.assistant_badge_text.character-count <= 1 ? 24px"));
+        assert!(badge_source.contains("assistant_badge.preferred-width + 18px"));
+        assert!(
+            !badge_source.contains("root.assistant_badge_text != \"\" ? badge_pill.width : 0px")
+        );
+        assert!(!badge_source.contains("x: assistant_review_button.width - 5px;"));
+        assert!(!badge_source.contains("y: -3px;"));
+    }
+
+    #[test]
     fn review_panel_source_keeps_required_boundaries_visible() {
         let ui_source = include_str!("../ui.rs");
         let panel_source = include_str!("../assistant_review_panel.slint");
@@ -2698,7 +2729,9 @@ On this computer, rules cannot target a single program, so blocking applies to t
         let application_source = main_and_split_module_source();
         assert!(ui_source.contains("text: \"Assistant\";"));
         assert!(!ui_source.contains("text: \"AI\";"));
-        assert!(ui_source.contains("visible: root.assistant_badge_text != \"\";"));
+        assert!(
+            ui_source.contains("if root.assistant_badge_text != \"\": badge_slot := Rectangle {")
+        );
         assert!(ui_source.contains("text: root.assistant_badge_text;"));
         assert!(ui_source.contains("root.assistant_close();"));
         assert!(ui_source.contains("AssistantReviewPanel"));

@@ -35,6 +35,8 @@ docs/archive/model-evaluation/__pycache__/
 !.devin/task-inputs/macos/
 !.devin/task-inputs/catalog-v3/
 
-# Lightweight probe build output
+# Lightweight probe build output and generated evidence
 .devin/pf15-qos-probe/target/
 .devin/mac11-capture-probe/target/
+.devin/ux01-badge-harness/evidence/
+.devin/ux01-badge-harness/__pycache__/
