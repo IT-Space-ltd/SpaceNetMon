@@ -9,7 +9,7 @@ on:
       version:
         description: "Version to build without creating a GitHub release"
         required: true
-        default: "2.0.2"
+        default: "2.0.3"
 
 permissions:
   contents: write
@@ -419,7 +419,20 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Space Net Monitor ${{ needs.prepare.outputs.version }}
 
-          Major release of the local-first Rust/Slint network visibility and opt-in enforcement application.
+          Release of the local-first Rust/Slint network visibility and opt-in enforcement application.
+
+          ### New in 2.0.3
+
+          - Expanded the offline schema-6 application/service catalog to 15,109 entries and 65,721 identifiers with additional process entries, identifiers, expected-domain facts, install-location hints, process-profile rows, publisher profiles, and a 45-row MIT-licensed winget factual import. Catalog rows remain advisory factual metadata, not signatures, trust verdicts, firewall inputs, or automatic decisions.
+          - Added deterministic process-to-cloud-service catalog relations. The deterministic Assistant uses those links only as suppress-only evidence for the PB-C01/PB-C06 expected-domain cards; links never create findings and do not affect threat-card suppression, scoring, firewall behavior, automatic rules, or defaults.
+          - Expanded platform-keyed expected-location process evidence in the details panel without adding a Scorecard factor, and constrained Linux protected-path catalog matches to documented system/package executable roots rather than user, portable, temporary, `/usr/local`, `/opt`, snap, or Flatpak locations.
+          - Reworked the toolbar Assistant review-count badge as a non-overlapping layout child and aligned Settings/Assistant/Firewall typography with owner-validated platform-uniform role sizes. Linux Xvfb evidence exists; the exact macOS badge root cause remains unproven and no macOS runtime validation is claimed.
+          - This release publishes the standalone primary offline catalog database and its `.sha256` download checksum alongside the platform packages for use with Settings → Data & storage → Import offline catalog.
+
+          ### Included from 2.0.1 and 2.0.2
+
+          - Raised readability font sizes across Firewall, Scorecard, Settings, Assistant, Events, and network-graph surfaces, followed by additional Settings/Assistant/Firewall enlargement; 2.0.3 completes the platform-uniform role-parity pass described above.
+          - Overview "Top services" rows resolve real process icons instead of always showing generated letter tiles, and macOS nested helper applications resolve the outermost application bundle's icon.
 
           ### New in 2.0.0
 
@@ -438,7 +451,7 @@ jobs:
           ### Offline catalog and local application identification
 
           - Improved offline catalog matching for application bundle identifiers, helper processes, versioned executable names, executable aliases, package aliases, platform-specific name casing, Linux user units, macOS launchd labels, Windows services, and protected system paths while keeping user overrides ahead of catalog matches.
-          - Expanded the curated offline application/service catalog across common desktop applications, browsers, network tools, VPNs, development tools, productivity and media software, Linux/macOS/Windows system processes, antivirus/endpoint-security products, defender-side monitoring/logging/vulnerability tools, and network/security-testing tools. The curated batch program added 572 project-written entries and also extended existing entries; the final main catalog database contains 14,464 entries and 64,144 identifiers.
+          - Expanded the curated offline application/service catalog across common desktop applications, browsers, network tools, VPNs, development tools, productivity and media software, Linux/macOS/Windows system processes, antivirus/endpoint-security products, defender-side monitoring/logging/vulnerability tools, and network/security-testing tools. The earlier curated batch program added 572 project-written entries and also extended existing entries; catalog v3 then added 600 curated process entries and 45 winget-derived factual rows. The 2.0.3 main catalog database contains 15,109 entries and 65,721 identifiers.
           - Added a local catalog coverage report (`spacenetmon --catalog-report`, exportable from Settings → Data & storage) showing retained local applications without offline catalog information. The report is generated locally and is never uploaded.
           - Added display-only application metadata fallback for uncatalogued programs. Locally stored metadata supplied by the application itself is explicitly marked unverified and is not used for trust, scoring, firewall, or rule decisions.
           - Strengthened catalog validation, final documentation, contributor rules, checksum/size gates, coverage regression rows, and collision checks. Catalog entries are factual identity metadata, not trust verdicts; they never automatically allow, block, or trust a program or change firewall/rule state by themselves. Generic catalog identity confidence remains advisory Scorecard evidence only.

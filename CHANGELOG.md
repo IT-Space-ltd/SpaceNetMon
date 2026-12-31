@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.3 — 2026-12-31
+
+### Added
+
+- Expanded the offline application/service catalog to schema 6 with 15,109 entries and 65,721 identifiers. The catalog v3 series added 600 project-curated Windows/macOS/Linux process entries with 1,067 identifiers, 45 MIT-licensed winget-derived Windows process rows, 158 additional identifiers for pre-existing entries, 255 evidence-backed process aliases, 255 expected-domain facts, 254 Linux install-location hints, and 311 sourced process-profile rows, bringing the additive totals to 490 expected-domain facts, 303 install-location hints, 611 process profiles, 300 domain-purpose rows, 120 port-metadata rows, and 84 officially sourced publisher profiles. These rows are factual offline identity and explanatory metadata only: they are not signatures, trust verdicts, firewall inputs, automatic decisions, or proof that software is safe.
+- Completed fixed-rule catalog-source licensing and evidence research before bulk import. Homebrew cask definitions (BSD-2-Clause), winget manifests (MIT), and Wikidata structured data (CC0) are usable sources; Flathub/AppStream metadata and Debian/Ubuntu package file-list indices are not usable for bulk copying, and no share-alike source qualified. The CAT10 Homebrew and Wikidata direct bulk lanes intentionally remain zero-row outcomes because they lack the required factual publisher/runtime-identifier evidence; the CC BY-SA artifact is unchanged.
+- Added deterministic process-to-cloud-service catalog relations. The final primary builder output records 137 automatic `uses_domains` rows from exact-name or homepage/suffix evidence while preserving the three existing `hosted_by` rows. The deterministic Assistant uses linked service suffixes only as suppress-only evidence for the two expected-domain catalog cards PB-C01 and PB-C06; a linked destination never creates a finding and does not affect PB-T16/T17/T18 threat-card suppression, Scorecard scoring, firewall behavior, automatic rules, or defaults.
+- Added schema-6 publisher-profile storage and validation with exact schema-shape and checksum coverage. Publisher profiles remain read-only explanatory metadata and intentionally have no user-interface, Scorecard, Assistant-card, firewall, or enforcement effect in this release.
+- Release automation now publishes the primary offline catalog as `catalog-<version-date>.sqlite` together with `catalog-<version-date>.sqlite.sha256`, includes it in `SHA256SUMS.txt`, and documents the existing Settings → Data & storage → Import offline catalog path. Import validation continues to reject unknown schemas and embedded-checksum corruption before copying anything.
+
+### Changed
+
+- Linux protected-path catalog matching is constrained to documented system/package executable roots such as `/usr/bin`, `/usr/sbin`, `/usr/libexec`, `/usr/lib`, `/usr/games`, `/bin`, `/sbin`, `/lib`, `/lib64`, and `/libexec`; `/usr/local`, `/opt`, user, portable, temporary, snap, Flatpak, relative, and traversal paths are outside that protected-path evidence boundary. This is path-shape/package evidence, not signature or trust proof, although exact matches can exercise the pre-existing protected-path presentation and advisory Scorecard evidence path.
+- Expanded the details panel's platform-keyed expected-location process table while preserving all 52 legacy Windows outcomes: Linux now covers 27 evidenced operating-system/service daemon names including NixOS, Guix, snap, and Flatpak roots; macOS covers 15 owner-listed Apple network daemons plus the pre-existing `sshd` rule; FreeBSD has a small base/ports daemon table. This remains a display-only unexpected-location warning input and does not add a Scorecard factor or weight.
+- Documented the quarterly offline-catalog refresh cadence: pinned inputs and redistribution terms are reviewed, both catalog artifacts are rebuilt and gated, the UTC catalog version date is confirmed, and release automation can publish the resulting primary catalog for manual import. This is a maintenance procedure, not an automatic network updater.
+
+### Fixed
+
+- Reworked the toolbar Assistant review-count badge as a non-overlapping layout child with character-count width floors and additional text-measurement slack. The owner-reported 2.0.2 truncation could not be reproduced on Linux Xvfb and its exact macOS-specific root cause remains unproven, so this is a robust layout fix rather than a claimed exact root-cause repair; the badge no longer depends on overlapping sibling paint order or conditional container-width arithmetic.
+- Aligned Settings, Assistant, and Firewall typography with the owner-validated role sizes without changing wording or adding platform-specific logic. Primary row/body/control/table text is 14px, ordinary secondary/status text is 13px, dense captions/chips are 12px, and tight containers and columns were widened instead of shrinking text. Evidence is Linux Xvfb plus source regression coverage; no macOS runtime validation is claimed.
+
+### Platform and validation notes
+
+- Catalog additions are offline source/document/package-evidence and Linux compile/unit/artifact validation. They are not runtime traffic validation, installation proof, or Windows/macOS/FreeBSD runtime validation.
+- The release workflow catalog sidecar is download-integrity evidence when the user verifies it; it is not a signature or trust proof, and the separately licensed CC BY-SA description catalog remains bundled rather than published as the standalone replacement artifact.
+
 ## 2.0.2 — 2026-12-30
 
 ### Fixed
