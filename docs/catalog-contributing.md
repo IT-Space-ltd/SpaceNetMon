@@ -461,6 +461,36 @@ validates shape/duplicates/platforms/ownership, opens the checksummed bundled
 catalog, and resolves rows through the same production lookup semantics used by
 the application.
 
+## Quarterly refresh checklist
+
+Refresh the catalog once every calendar quarter. This cadence keeps the
+`catalog_version` date normally no more than about 90 days old, leaving a wide
+margin before the application's 180-day "list is old" warning. Do not wait for
+that warning before refreshing.
+
+- [ ] Review `source-retrieval.tsv`, pinned upstream inputs, license payloads,
+  and the current coverage report. Update factual rows only with the evidence
+  and redistribution rules in this document; do not copy descriptive source
+  text or let bulk rows displace hand-written `SRC-PROJECT` entries.
+- [ ] Rebuild both generated artifacts with
+  `cargo run -p snm-app --bin catalog-builder` inside the repository's normal
+  memory-capped task workflow. Never edit SQLite artifacts by hand.
+- [ ] Check the version date written by the builder. Both
+  `crates/snm-app/assets/catalog.sqlite` and
+  `crates/snm-app/assets/catalog-ccbysa.sqlite` must expose the refresh build's
+  UTC `YYYY-MM-DD` value in `SELECT value FROM meta WHERE key='catalog_version'`.
+- [ ] Run the gates before commit: semantic snapshot/rebuild/compare with
+  `.devin/catalog-semantic-hash.py`, `.devin/check-catalog-final.sh`, any
+  applicable row-specific catalog gate, focused catalog and catalog-builder
+  tests, and the ordinary external workspace verification. Treat a semantic
+  mismatch, checksum mismatch, or shape validation failure as a build/input
+  regression, not as successful refresh output.
+- [ ] Commit source TSV changes, retrieval-date updates, license payload
+  changes, regenerated artifacts, and documentation together. The release
+  workflow uses the resulting primary artifact's metadata date for the
+  importable release asset names `catalog-<version-date>.sqlite` and
+  `catalog-<version-date>.sqlite.sha256`.
+
 ## Rebuild, lint, and test workflow
 
 After finishing a coherent source batch, rebuild both catalog artifacts with:

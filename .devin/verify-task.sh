@@ -1312,6 +1312,12 @@ if [ "$ID" = "CAT10" ]; then
     run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "CAT11" ]; then
+    run_step python3 ./.devin/check-cat11-release-catalog.py || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::import_catalog_file_rejects_unknown_schema_before_copying -- --exact --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::import_catalog_file_rejects_checksum_corruption_before_copying -- --exact --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "CB01j" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
     run_step ./.devin/check-catalog-final.sh || exit 1

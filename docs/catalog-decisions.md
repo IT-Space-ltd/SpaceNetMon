@@ -202,18 +202,20 @@ correct production lookup path. The special expected display value
 `<no protected-path match>` marks protected-path negative rows and asserts
 that a nonprotected path must not match.
 
-`import_catalog_file` in `crates/snm-app/src/catalog.rs` first calls
-`validate_catalog_file`. Validation opens the candidate read-only, reads
-`meta.schema_version`, requires the supported base and additive table/column
-name shape for schema 1, 2, 3, 4, or 5, and verifies the embedded content
-checksum. "Shape" here means exact table presence plus exact column-name lists
-and order through `PRAGMA table_info`; it does not compare SQLite column types,
-constraints, indexes, or triggers. It does not trust the version label alone:
-schema 1/2 must have none of the recognized additive tables; schema 3 must
-have exactly the three entry fact tables and no `domain_purpose_tags` or
-`port_metadata`; schema 4 additionally requires exact `domain_purpose_tags`
-and no `port_metadata`; and schema 5 additionally requires exact
-`port_metadata`. The checksum covers the base entry/identifier/related rows
+`import_catalog_file` in `crates/snm-app/src/catalog.rs` validates before
+copying through `validate_catalog_file`. Validation opens the candidate
+read-only, reads `meta.schema_version`, requires the supported base and
+additive table/column-name shape for schema 1, 2, 3, 4, 5, or 6, and verifies
+the embedded content checksum. "Shape" here means exact table presence plus
+exact column-name lists and order through `PRAGMA table_info`; it does not
+compare SQLite column types, constraints, indexes, or triggers. It does not
+trust the version label alone: schema 1/2 must have none of the recognized
+additive tables; schema 3 must have exactly the three entry fact tables and no
+`domain_purpose_tags`, `port_metadata`, or `publisher_profile`; schema 4
+additionally requires exact `domain_purpose_tags` and no `port_metadata` or
+`publisher_profile`; schema 5 additionally requires exact `port_metadata` and
+no `publisher_profile`; and schema 6 additionally requires exact
+`publisher_profile`. The checksum covers the base entry/identifier/related rows
 plus the recognized additive rows for that shape; unrelated extra tables are
 not part of the recognized shape or checksum calculation. Only after
 validation does import copy the file byte-for-byte to the user data directory
@@ -394,3 +396,18 @@ Why: this applies the evidence-first rule to the bulk row without weakening the 
 Implementation note: implementation-phase compile/test execution is deferred under the task-loop memory rules. External verification owns catalog rebuilds, semantic comparison, artifact totals/hash evidence, builder/catalog tests, and decision-boundary tests. CAT10 does not add UI/help/status text, Scorecard factors or weights, Assistant cards, firewall behavior, threads, polling, network access, or enforcement behavior.
 
 Finalize uncertainty decision — budget evidence: the series asks for load/lookup/RSS checks after every batch, but the single CAT10 batch was frozen before the implementation agent could run the app-linked catalog builder. The closest honest adaptation is the final-artifact same-method control now recorded in `docs/catalog-cat10-bulk-import-report.md`: a debug catalog-only harness alternating the original CAT00 artifact and the CAT10 artifact, fresh process loads, cache invalidation, and no compilation of `snm-app` or `snm-app-ui`. Cold-load median increased 3.61% and post-load harness RSS decreased 0.17%; every lookup p95 stayed within the CAT00-plus-10% envelope (the only increase was process miss +1.51%). This is final Linux debug catalog-only evidence, not exact after-every-batch evidence or release GUI idle CPU/wake-up validation. The primary file also shrank because SQLite page layout/packing changed during rebuild; that byte-size decrease is not evidence of removed logical rows.
+
+## 2026-12-31 — CAT11 — standalone primary catalog asset and checksum roles
+
+Choice: GitHub release automation publishes only the primary offline catalog as
+`catalog-<version-date>.sqlite`, with a separate `catalog-<version-date>.sqlite.sha256`
+download-integrity file. The CC BY-SA catalog remains a separately licensed bundled
+catalog and is not replaced by the primary-catalog import path.
+
+Why: the owner requirement names one importable catalog asset, and the existing
+**Import offline catalog** control imports the replacement primary catalog. The
+sidecar checksum verifies that the downloaded bytes were not corrupted in transit;
+it is separate from, and not a substitute for, the embedded content checksum that
+`validate_catalog_file` verifies before import. Catalog freshness maintenance is a
+quarterly documented rebuild/gate/version-date checklist rather than an automatic
+network update path.

@@ -1985,13 +1985,18 @@ pub fn validate_catalog_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn import_catalog_file(path: &Path) -> Result<PathBuf, String> {
+fn copy_validated_catalog_file(path: &Path, destination: &Path) -> Result<(), String> {
     validate_catalog_file(path)?;
-    let destination = imported_catalog_path();
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
-    std::fs::copy(path, &destination).map_err(|err| err.to_string())?;
+    std::fs::copy(path, destination).map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+pub fn import_catalog_file(path: &Path) -> Result<PathBuf, String> {
+    let destination = imported_catalog_path();
+    copy_validated_catalog_file(path, &destination)?;
     Ok(destination)
 }
 
@@ -3995,6 +4000,43 @@ mod tests {
             assert!(validate_catalog_file(&path).is_err());
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn import_catalog_file_rejects_unknown_schema_before_copying() {
+        let source = schema_test_path("import-unknown-schema-source");
+        let destination = schema_test_path("import-unknown-schema-destination");
+        write_schema_test_catalog(&source, "7", true);
+
+        let err = copy_validated_catalog_file(&source, &destination)
+            .expect_err("unknown schema catalog must be refused");
+
+        assert!(
+            err.contains("unsupported catalog schema version or table shape 7"),
+            "unexpected error: {err}"
+        );
+        assert!(!destination.exists());
+        let _ = std::fs::remove_file(source);
+        let _ = std::fs::remove_file(destination);
+    }
+
+    #[test]
+    fn import_catalog_file_rejects_checksum_corruption_before_copying() {
+        let source = schema_test_path("import-corrupt-checksum-source");
+        let destination = schema_test_path("import-corrupt-checksum-destination");
+        write_schema_test_catalog(&source, "2", true);
+        let conn = Connection::open(&source).expect("open checksum test catalog");
+        conn.execute("UPDATE entry SET summary='corrupted' WHERE id=1", [])
+            .unwrap();
+        drop(conn);
+
+        let err = copy_validated_catalog_file(&source, &destination)
+            .expect_err("checksum-corrupt catalog must be refused");
+
+        assert_eq!(err, "catalog checksum verification failed");
+        assert!(!destination.exists());
+        let _ = std::fs::remove_file(source);
+        let _ = std::fs::remove_file(destination);
     }
 
     #[test]
