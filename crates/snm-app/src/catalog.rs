@@ -1237,7 +1237,7 @@ fn lookup_process_alias_identifier(conn: &Connection, value: &str) -> Option<Cat
         "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
          FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
          WHERE i.id_type='process_alias' AND i.value=?1 AND (i.platform='any' OR i.platform=?2)
-         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 WHEN 'SRC-WINGET' THEN 7 ELSE 3 END, e.id LIMIT 1",
     ).ok()?;
     let mut rows = stmt
         .query(rusqlite::params![value, current_catalog_platform()])
@@ -1255,7 +1255,7 @@ fn lookup_protected_exe_path_identifier(
         "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
          FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
          WHERE i.id_type='exe_path' AND i.value=?1 AND i.platform=?2
-         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 WHEN 'SRC-WINGET' THEN 7 ELSE 3 END, e.id LIMIT 1",
     ).ok()?;
     let mut rows = stmt.query(rusqlite::params![value, platform]).ok()?;
     let row = rows.next().ok()??;
@@ -1273,7 +1273,7 @@ fn lookup_identifier(
         let mut stmt = conn.prepare_cached(
             "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
              FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
-             WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+             WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 WHEN 'SRC-WINGET' THEN 7 ELSE 3 END, e.id LIMIT 1",
         ).ok()?;
         let mut rows = stmt.query(rusqlite::params![id_type, value]).ok()?;
         let row = rows.next().ok()??;
@@ -1282,7 +1282,7 @@ fn lookup_identifier(
         let mut stmt = conn.prepare_cached(
             "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
              FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
-             WHERE i.id_type=?1 AND i.value=?2 AND i.protocol=?3 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+             WHERE i.id_type=?1 AND i.value=?2 AND i.protocol=?3 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 WHEN 'SRC-WINGET' THEN 7 ELSE 3 END, e.id LIMIT 1",
         ).ok()?;
         let mut rows = stmt
             .query(rusqlite::params![id_type, value, protocol])
@@ -1296,7 +1296,7 @@ fn lookup_identifier_all(conn: &Connection, id_type: &str, value: &str) -> Vec<C
     let mut stmt = match conn.prepare(
         "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
          FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
-         WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id",
+         WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 WHEN 'SRC-WINGET' THEN 7 ELSE 3 END, e.id",
     ) {
         Ok(stmt) => stmt,
         Err(_) => return Vec::new(),
@@ -1315,6 +1315,7 @@ fn catalog_source_rank(source_id: &str) -> usize {
         "SRC-V2FLY" => 2,
         "SRC-WIKI" => 3,
         "SRC-IANA" => 4,
+        "SRC-WINGET" => 5,
         _ => 2,
     }
 }
@@ -4024,6 +4025,16 @@ mod tests {
             .expect("source-tree fallback candidate");
         assert!(unix_share < source_tree);
         assert!(macos_resources < source_tree);
+    }
+
+    #[test]
+    fn bulk_winget_source_never_outranks_project_curated_rows() {
+        assert!(catalog_source_rank("SRC-PROJECT") < catalog_source_rank("SRC-WINGET"));
+        assert!(catalog_source_rank("SRC-WINGET") > catalog_source_rank("SRC-IANA"));
+        assert_eq!(
+            catalog_source_rank("SRC-UNKNOWN"),
+            catalog_source_rank("SRC-V2FLY")
+        );
     }
 
     #[test]

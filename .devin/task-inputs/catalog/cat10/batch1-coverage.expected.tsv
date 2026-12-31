@@ -1,0 +1,46 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	dnsproxy	dnsproxy.exe	DNS Proxy
+windows	mosdns	mosdns.exe	mosdns
+windows	smartdns	smartdns.exe	SmartDNS-rs (MSVC toolchain)
+windows	dnscontrol	dnscontrol.exe	DNSControl
+windows	duckdns	duckdns.exe	DuckDNS
+windows	nexttrace-tiny	nexttrace-tiny_windows_amd64.exe	NextTrace Tiny
+windows	pathprobe	pathprobe.exe	PathProbe
+windows	internetdata	internetdata.exe	InternetData CLI
+windows	mmdb	mmdb.exe	mmdb
+windows	hostctl	hostctl.exe	hostctl
+windows	netscli	netscli-windows-x86_64.exe	netscli
+windows	rping	rping.exe	rping
+windows	psnet	psnet.exe	psnet
+windows	sping	sping-v1.9.0-windows-x86_64.exe	sping
+windows	nexpinger	nexpinger.exe	NexPinger
+windows	pingalert	pingalert.exe	PingAlert
+windows	portalert	portalert.exe	PortAlert
+windows	nettracex	nettracex-v0.1.0-windows-amd64.exe	NetTraceX TUI
+windows	hodometer	hodometer.exe	Hodometer
+windows	sshm	sshm.exe	SSHM
+windows	sshc	sshc-windows-amd64.exe	sshc
+windows	opkssh	opkssh-windows-amd64.exe	OpenPubkey SSH
+windows	win-sshpass	win-sshpass.exe	win-sshpass
+windows	ssh-copy-id	ssh-copy-id.exe	SSH Copy ID
+windows	ferossh	ferossh.exe	FeroSSH
+windows	kamen-sshfs-manager	kamen.sshfs.manager.exe	Kamen SSHFS Manager
+windows	rdcman	rdcman.exe	Remote Desktop Connection Manager
+windows	resticprofile	resticprofile.exe	resticprofile
+windows	localsend-cli	localsend-cli-1.19.1-windows-arm-64.exe	LocalSend CLI
+windows	ffsend	ffsend-v0.2.76-windows-x64-static.exe	ffsend
+windows	copyparty	copyparty.exe	copyparty
+windows	cloudreve	cloudreve.exe	Cloudreve
+windows	fastdl	fastdl.exe	fastdl
+windows	warpdl	warpdl.exe	WarpDL
+windows	mfcmapi	mfcmapi.exe	MFCMapi
+windows	smtp-test-tool	smtp-test-tool.exe	SMTP Test Tool
+windows	mfctl	mfctl-0.8.0-win-x64.exe	MailFathom CLI
+windows	netmaker	nmctl-windows-amd64.exe	Netmaker
+windows	minimalfirewall	minimal.firewall.exe	Minimal Firewall
+windows	windowsspyblocker	windowsspyblocker.exe	WindowsSpyBlocker
+windows	az-firewall-watch	az-firewall-watch.exe	Azure Firewall Watch
+windows	trivy	trivy.exe	Trivy
+windows	gitleaks	gitleaks.exe	Gitleaks
+windows	sops	sops-v3.9.4.exe	Secrets OPerationS
+windows	ggshield	ggshield.exe	ggshield

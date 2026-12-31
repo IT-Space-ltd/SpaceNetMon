@@ -1,0 +1,37 @@
+source_id	source_record	display_name	reason	detail
+SRC-WINGET	DNSCrypt.dnscrypt-proxy	dnscrypt-proxy	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	NextTrace.NTR	NTR	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	bee-san.RustScan	RustScan	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	AlienHub.NetCheck	NetCheck	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	XLDevelopment.UPnPWizard	UPnP Wizard	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	MndpTray.Core	MndpTray.Core	missing-required-factual-field	publisher or HTTPS homepage is absent in reviewed winget metadata
+SRC-WINGET	SSHFS-Win.SSHFS-Win	SSHFS-Win	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Lynricsy.OneSSH		missing-required-factual-field	publisher or HTTPS homepage is absent in reviewed winget metadata
+SRC-WINGET	Termoso.Termoso	Termoso	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Tillitis.TKeySSHAgent	TKey SSH Agent	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	RoosteSSH.RoosteSSH	Rooste SSH	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	mRemoteNG.mRemoteNG	mRemoteNG	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Kopia.KopiaCLI	KopiaCLI	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	restic.restic	restic	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	Proton.ProtonDrive.CLI	Proton Drive CLI	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	VladyslavFedoniuk.FTPie	FTPie	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	PersepolisDownloadManager.Persepolis	Persepolis Download Manager	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	amir1376.ABDownloadManager	ABDownloadManager	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	subhra74.XtremeDownloadManager	Xtreme Download Manager	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	NexonicTechnologies.NexonicDownloadManager	Nexonic Download Manager	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	DeltaChat.DeltaChat	DeltaChat	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	RocketChat.RocketChat	Rocket.Chat	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Jitsi.Meet	Jitsi Meet	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Nextcloud.Talk	Nextcloud Talk	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	IVPN.IVPN	IVPN Client	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	XplicitTrust.Agent	XplicitTrust Network Access	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	BiniSoft.WindowsFirewallControl	Malwarebytes Windows Firewall Control	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	NodirTemirkhodjaev.FortFirewall	Fort Firewall	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Snyk.Snyk	Snyk	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	Urlscan.urlscan-cli	urlscan-cli	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	AgileBits.1Password.CLI	1Password CLI	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	Bitwarden.BWS	Bitwarden Secrets Manager CLI	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	GnuPG.GnuPG	GNU Privacy Guard	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence
+SRC-WINGET	Prometheus.Prometheus	Prometheus	duplicate-project-entry	hand-written SRC-PROJECT catalog entry or runtime identifier already covers this software
+SRC-WINGET	EasyTier.EasyTier	EasyTier	batch-cap-not-selected	eligible but lower-priority than the selected 45-row CAT10 batch; retained for a future curated batch
+SRC-WINGET	Octelium.Octeliumctl	octeliumctl	no-explicit-executable-evidence	manifest lacks explicit NestedInstallerFiles RelativeFilePath or portable .exe InstallerUrl evidence; Commands alone are not runtime evidence

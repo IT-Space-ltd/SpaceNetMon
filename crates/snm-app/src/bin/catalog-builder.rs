@@ -99,6 +99,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             "SRC-PROJECT curated relation rules: {}",
             core_stats.relations
         ));
+        let bulk_report = import_bulk_entries(&tx, &sources)?;
+        report.push(format!(
+            "bulk factual entries: {} candidates, {} imported, {} skipped for SRC-PROJECT precedence",
+            bulk_report.candidates, bulk_report.imported, bulk_report.skipped.len()
+        ));
+        for skipped in &bulk_report.skipped {
+            report.push(format!("bulk import skip: {skipped}"));
+        }
         report.push("catalog schema version: before=5 after=6 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
@@ -3031,6 +3039,537 @@ fn add_catalog_relations(
     Ok(report)
 }
 
+#[derive(Debug, Clone)]
+struct BulkEntryInput {
+    source_id: String,
+    source_record: String,
+    kind: String,
+    platform: String,
+    name: String,
+    display_name: String,
+    publisher: String,
+    category: String,
+    homepage_url: String,
+    source_url: String,
+    source_version: String,
+    licence: String,
+    attribution: String,
+}
+
+#[derive(Debug, Clone)]
+struct BulkIdentifierInput {
+    source_id: String,
+    source_record: String,
+    id_type: String,
+    value: String,
+    protocol: String,
+    platform: String,
+}
+
+#[derive(Default, Debug)]
+struct BulkImportReport {
+    candidates: usize,
+    imported: usize,
+    skipped: Vec<String>,
+}
+
+#[derive(Default)]
+struct ProjectCollisionState {
+    names: HashSet<String>,
+    display_names: HashSet<String>,
+    identifiers: HashSet<(String, String)>,
+}
+
+const BULK_ENTRY_HEADER: &str = "source_id\tsource_record\tkind\tplatform\tname\tdisplay_name\tpublisher\tcategory\thomepage_url\tsource_url\tsource_version\tlicence\tattribution";
+const BULK_IDENTIFIER_HEADER: &str = "source_id\tsource_record\tid_type\tvalue\tprotocol\tplatform";
+
+fn load_project_collision_state(conn: &Connection) -> rusqlite::Result<ProjectCollisionState> {
+    let mut state = ProjectCollisionState::default();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT name,COALESCE(display_name,'') FROM entry WHERE source_id='SRC-PROJECT'",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (name, display_name) = row?;
+            state.names.insert(normalize(&name));
+            let display_key = normalize_bulk_display_key(&display_name);
+            if !display_key.is_empty() {
+                state.display_names.insert(display_key);
+            }
+        }
+    }
+    {
+        let mut stmt = conn.prepare(
+            "SELECT i.id_type,i.value FROM identifier i JOIN entry e ON e.id=i.entry_id WHERE e.source_id='SRC-PROJECT'",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id_type, value) = row?;
+            state.identifiers.insert((id_type, value));
+        }
+    }
+    Ok(state)
+}
+
+fn normalize_bulk_display_key(value: &str) -> String {
+    value
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
+fn bulk_display_summary(platform: &str, category: &str) -> String {
+    let platform_label = match platform {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "freebsd" => "FreeBSD",
+        _ => "Cross-platform",
+    };
+    format!(
+        "{} {} application",
+        platform_label,
+        category.replace('-', " ")
+    )
+}
+
+fn bulk_description(display_name: &str, category: &str, publisher: &str) -> String {
+    format!("{display_name} is {category} software published by {publisher}.")
+}
+
+fn parse_bulk_entries(text: &str) -> Result<Vec<BulkEntryInput>, Box<dyn Error>> {
+    let mut lines = text.lines();
+    if lines.next() != Some(BULK_ENTRY_HEADER) {
+        return Err("bulk-import-entries.tsv has an unexpected header".into());
+    }
+    let mut entries = Vec::new();
+    for (line_index, line) in lines
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
+        let line_number = line_index + 2;
+        if line.contains('\r') {
+            return Err(
+                format!("bulk-import-entries.tsv line {line_number}: use LF line endings").into(),
+            );
+        }
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() != 13 {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: expected 13 columns, found {}",
+                c.len()
+            )
+            .into());
+        }
+        let entry = BulkEntryInput {
+            source_id: c[0].into(),
+            source_record: c[1].into(),
+            kind: c[2].into(),
+            platform: c[3].into(),
+            name: c[4].into(),
+            display_name: c[5].into(),
+            publisher: c[6].into(),
+            category: c[7].into(),
+            homepage_url: c[8].into(),
+            source_url: c[9].into(),
+            source_version: c[10].into(),
+            licence: c[11].into(),
+            attribution: c[12].into(),
+        };
+        for (value, label) in [
+            (&entry.source_id, "source_id"),
+            (&entry.source_record, "source_record"),
+            (&entry.kind, "kind"),
+            (&entry.platform, "platform"),
+            (&entry.name, "name"),
+            (&entry.display_name, "display_name"),
+            (&entry.publisher, "publisher"),
+            (&entry.category, "category"),
+            (&entry.homepage_url, "homepage_url"),
+            (&entry.source_url, "source_url"),
+            (&entry.source_version, "source_version"),
+            (&entry.licence, "licence"),
+            (&entry.attribution, "attribution"),
+        ] {
+            if value.trim().is_empty() {
+                return Err(
+                    format!("bulk-import-entries.tsv line {line_number}: empty {label}").into(),
+                );
+            }
+        }
+        if entry.source_id != "SRC-WINGET" {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: unsupported bulk source {}",
+                entry.source_id
+            )
+            .into());
+        }
+        if entry.kind != "process" {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: unsupported bulk kind {}",
+                entry.kind
+            )
+            .into());
+        }
+        if entry.platform != "windows" {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: unsupported bulk platform {}",
+                entry.platform
+            )
+            .into());
+        }
+        let normalized_name = normalize(&entry.name);
+        if normalized_name != entry.name
+            || !normalized_name
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
+            || !normalized_name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: invalid machine entry name {}",
+                entry.name
+            )
+            .into());
+        }
+        if !CORE_CATEGORY_VOCABULARY.contains(&entry.category.as_str()) {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: unknown category {}",
+                entry.category
+            )
+            .into());
+        }
+        if !entry
+            .homepage_url
+            .to_ascii_lowercase()
+            .starts_with("https://")
+        {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: homepage must use https"
+            )
+            .into());
+        }
+        if !entry
+            .source_url
+            .to_ascii_lowercase()
+            .starts_with("https://")
+        {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: source URL must use https"
+            )
+            .into());
+        }
+        if entry.licence != "MIT" {
+            return Err(format!(
+                "bulk-import-entries.tsv line {line_number}: unsupported bulk licence {}",
+                entry.licence
+            )
+            .into());
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+fn parse_bulk_identifiers(text: &str) -> Result<Vec<BulkIdentifierInput>, Box<dyn Error>> {
+    let mut lines = text.lines();
+    if lines.next() != Some(BULK_IDENTIFIER_HEADER) {
+        return Err("bulk-import-identifiers.tsv has an unexpected header".into());
+    }
+    let mut identifiers = Vec::new();
+    for (line_index, line) in lines
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
+        let line_number = line_index + 2;
+        if line.contains('\r') {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: use LF line endings"
+            )
+            .into());
+        }
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() != 6 {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: expected 6 columns, found {}",
+                c.len()
+            )
+            .into());
+        }
+        let identifier = BulkIdentifierInput {
+            source_id: c[0].into(),
+            source_record: c[1].into(),
+            id_type: c[2].into(),
+            value: c[3].into(),
+            protocol: c[4].into(),
+            platform: c[5].into(),
+        };
+        for (value, label) in [
+            (&identifier.source_id, "source_id"),
+            (&identifier.source_record, "source_record"),
+            (&identifier.id_type, "id_type"),
+            (&identifier.value, "value"),
+            (&identifier.platform, "platform"),
+        ] {
+            if value.trim().is_empty() {
+                return Err(format!(
+                    "bulk-import-identifiers.tsv line {line_number}: empty {label}"
+                )
+                .into());
+            }
+        }
+        if identifier.source_id != "SRC-WINGET" {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: unsupported bulk source {}",
+                identifier.source_id
+            )
+            .into());
+        }
+        if !matches!(identifier.id_type.as_str(), "exe_name" | "winget_package") {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: unsupported identifier type {}",
+                identifier.id_type
+            )
+            .into());
+        }
+        if identifier.platform != "windows" {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: unsupported identifier platform {}",
+                identifier.platform
+            )
+            .into());
+        }
+        if identifier.id_type == "winget_package" && identifier.value != identifier.source_record {
+            return Err(format!(
+                "bulk-import-identifiers.tsv line {line_number}: winget_package provenance must equal source_record"
+            )
+            .into());
+        }
+        if identifier.id_type == "exe_name" {
+            let normalized = normalize_identifier_for_platform(
+                &identifier.id_type,
+                &identifier.value,
+                &identifier.platform,
+            );
+            if !normalized.ends_with(".exe")
+                || normalized.contains('/')
+                || normalized.contains('\\')
+            {
+                return Err(format!(
+                    "bulk-import-identifiers.tsv line {line_number}: exe_name must be a Windows executable file name"
+                )
+                .into());
+            }
+        }
+        identifiers.push(identifier);
+    }
+    Ok(identifiers)
+}
+
+fn load_bulk_catalog(
+    sources: &Path,
+) -> Result<(Vec<BulkEntryInput>, Vec<BulkIdentifierInput>), Box<dyn Error>> {
+    let entries = parse_bulk_entries(&fs::read_to_string(
+        sources.join("bulk-import-entries.tsv"),
+    )?)?;
+    let identifiers = parse_bulk_identifiers(&fs::read_to_string(
+        sources.join("bulk-import-identifiers.tsv"),
+    )?)?;
+    let mut names = HashSet::new();
+    let mut display_names = HashSet::new();
+    let mut records = HashSet::new();
+    for entry in &entries {
+        if !names.insert(normalize(&entry.name)) {
+            return Err(format!("duplicate bulk entry name {}", entry.name).into());
+        }
+        let display_key = normalize_bulk_display_key(&entry.display_name);
+        if !display_names.insert(display_key) {
+            return Err(format!("duplicate bulk display name {}", entry.display_name).into());
+        }
+        if !records.insert((entry.source_id.clone(), entry.source_record.clone())) {
+            return Err(format!("duplicate bulk source record {}", entry.source_record).into());
+        }
+    }
+    let mut seen_identifiers = HashSet::new();
+    for identifier in &identifiers {
+        if !records.contains(&(
+            identifier.source_id.clone(),
+            identifier.source_record.clone(),
+        )) {
+            return Err(format!(
+                "bulk identifier references unknown source record {}",
+                identifier.source_record
+            )
+            .into());
+        }
+        let normalized = normalize_identifier_for_platform(
+            &identifier.id_type,
+            &identifier.value,
+            &identifier.platform,
+        );
+        let key = (
+            identifier.source_id.clone(),
+            identifier.id_type.clone(),
+            normalized,
+            identifier.platform.clone(),
+        );
+        if !seen_identifiers.insert(key) {
+            return Err(format!(
+                "duplicate bulk {} identifier {}",
+                identifier.id_type, identifier.value
+            )
+            .into());
+        }
+    }
+    for entry in &entries {
+        let row_identifiers = identifiers.iter().filter(|identifier| {
+            identifier.source_id == entry.source_id
+                && identifier.source_record == entry.source_record
+        });
+        let mut exe_count = 0usize;
+        let mut package_count = 0usize;
+        for identifier in row_identifiers {
+            match identifier.id_type.as_str() {
+                "exe_name" => exe_count += 1,
+                "winget_package" => package_count += 1,
+                _ => {}
+            }
+        }
+        if exe_count == 0 {
+            return Err(format!(
+                "bulk entry {} has no explicit executable identifier",
+                entry.source_record
+            )
+            .into());
+        }
+        if package_count != 1 {
+            return Err(format!(
+                "bulk entry {} must have exactly one winget_package provenance identifier",
+                entry.source_record
+            )
+            .into());
+        }
+    }
+    Ok((entries, identifiers))
+}
+
+fn project_collision_reason(
+    state: &ProjectCollisionState,
+    entry: &BulkEntryInput,
+    identifiers: &[&BulkIdentifierInput],
+) -> Option<String> {
+    let normalized_name = normalize(&entry.name);
+    if state.names.contains(&normalized_name) {
+        return Some(format!(
+            "{} ({}) skipped because SRC-PROJECT already owns entry name {}",
+            entry.source_record, entry.display_name, normalized_name
+        ));
+    }
+    let display_key = normalize_bulk_display_key(&entry.display_name);
+    if state.display_names.contains(&display_key) {
+        return Some(format!(
+            "{} ({}) skipped because SRC-PROJECT already owns display name {}",
+            entry.source_record, entry.display_name, entry.display_name
+        ));
+    }
+    for identifier in identifiers {
+        if identifier.id_type == "winget_package" {
+            continue;
+        }
+        let normalized = normalize_identifier_for_platform(
+            &identifier.id_type,
+            &identifier.value,
+            &identifier.platform,
+        );
+        if state
+            .identifiers
+            .contains(&(identifier.id_type.clone(), normalized.clone()))
+        {
+            return Some(format!(
+                "{} ({}) skipped because SRC-PROJECT already owns {} identifier {}",
+                entry.source_record, entry.display_name, identifier.id_type, normalized
+            ));
+        }
+    }
+    None
+}
+
+fn import_bulk_entries(
+    conn: &Connection,
+    sources: &Path,
+) -> Result<BulkImportReport, Box<dyn Error>> {
+    let (entries, identifiers) = load_bulk_catalog(sources)?;
+    let project = load_project_collision_state(conn)?;
+    let mut report = BulkImportReport {
+        candidates: entries.len(),
+        ..BulkImportReport::default()
+    };
+    for input in entries {
+        let row_identifiers = identifiers
+            .iter()
+            .filter(|identifier| {
+                identifier.source_id == input.source_id
+                    && identifier.source_record == input.source_record
+            })
+            .collect::<Vec<_>>();
+        if let Some(reason) = project_collision_reason(&project, &input, &row_identifiers) {
+            report.skipped.push(reason);
+            continue;
+        }
+        let entry = EntrySpec {
+            kind: input.kind.clone(),
+            platform: input.platform.clone(),
+            name: input.name.clone(),
+            display_name: input.display_name.clone(),
+            summary: bulk_display_summary(&input.platform, &input.category),
+            description: bulk_description(&input.display_name, &input.category, &input.publisher),
+            publisher: input.publisher.clone(),
+            category: input.category.clone(),
+            homepage_url: input.homepage_url.clone(),
+            source_id: input.source_id.clone(),
+            source_url: input.source_url.clone(),
+            source_version: input.source_version.clone(),
+            licence: input.licence.clone(),
+            attribution: input.attribution.clone(),
+            ..EntrySpec::default()
+        };
+        let owned = row_identifiers
+            .iter()
+            .map(|identifier| {
+                (
+                    identifier.id_type.clone(),
+                    identifier.value.clone(),
+                    identifier.protocol.clone(),
+                    identifier.platform.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let refs = owned
+            .iter()
+            .map(|(id_type, value, protocol, platform)| {
+                (
+                    id_type.as_str(),
+                    value.as_str(),
+                    protocol.as_str(),
+                    platform.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        insert_entry(conn, &entry, &refs)?;
+        report.imported += 1;
+    }
+    Ok(report)
+}
+
 fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
     let missing: i64 = conn.query_row(
         "SELECT COUNT(*) FROM entry WHERE source_id='' OR source_url='' OR source_version='' OR licence=''",
@@ -3325,6 +3864,11 @@ fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Erro
     if homebrew.exists() {
         fs::copy(homebrew, output.join("homebrew-cask-BSD-2-Clause.txt"))?;
     }
+    let winget = sources.join("winget-pkgs-LICENSE.txt");
+    if !winget.exists() {
+        return Err("catalog-sources/winget-pkgs-LICENSE.txt is required for the SRC-WINGET bulk import license payload".into());
+    }
+    fs::copy(winget, output.join("winget-pkgs-MIT.txt"))?;
     let zip_path = sources.join("v2fly-domain-list-community-master.zip");
     if zip_path.exists() {
         let file = fs::File::open(zip_path)?;
@@ -3418,7 +3962,7 @@ fn retrieval_date() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn missing_license_is_rejected() {
@@ -3435,6 +3979,145 @@ mod tests {
         );
         entry.summary = "test".into();
         assert!(insert_entry(&conn, &entry, &[("exe_name", "test", "", "any")]).is_err());
+    }
+
+    fn bulk_test_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!("snm-cat10-{label}-{}-{nanos}", std::process::id()))
+    }
+
+    fn write_bulk_fixture(dir: &Path, entries: &str, identifiers: &str) {
+        std::fs::create_dir_all(dir).expect("bulk fixture dir");
+        std::fs::write(dir.join("bulk-import-entries.tsv"), entries).unwrap();
+        std::fs::write(dir.join("bulk-import-identifiers.tsv"), identifiers).unwrap();
+    }
+
+    fn valid_bulk_entry_text() -> &'static str {
+        "source_id\tsource_record\tkind\tplatform\tname\tdisplay_name\tpublisher\tcategory\thomepage_url\tsource_url\tsource_version\tlicence\tattribution\nSRC-WINGET\tTest.Item\tprocess\twindows\ttest-item\tTest Item\tTest Publisher\tnetwork-tools\thttps://example.com/\thttps://github.com/microsoft/winget-pkgs/blob/1c8ed5cbb797bba59c375c683637ec2761df1a0d/manifests/t/Test/Item/1.0/Test.Item.installer.yaml\t1c8ed5cbb797bba59c375c683637ec2761df1a0d\tMIT\tmicrosoft/winget-pkgs contributors, MIT License manifest metadata\n"
+    }
+
+    fn valid_bulk_identifier_text() -> &'static str {
+        "source_id\tsource_record\tid_type\tvalue\tprotocol\tplatform\nSRC-WINGET\tTest.Item\twinget_package\tTest.Item\t\twindows\nSRC-WINGET\tTest.Item\texe_name\ttest-item.exe\t\twindows\n"
+    }
+
+    #[test]
+    fn bulk_import_generates_exact_template_text_and_provenance_identifier() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let dir = bulk_test_dir("template");
+        write_bulk_fixture(&dir, valid_bulk_entry_text(), valid_bulk_identifier_text());
+        let report = import_bulk_entries(&conn, &dir).expect("bulk import");
+        assert_eq!(report.candidates, 1);
+        assert_eq!(report.imported, 1);
+        assert!(report.skipped.is_empty());
+        let row: (String, String, String, String) = conn
+            .query_row(
+                "SELECT display_name,summary,description,publisher FROM entry WHERE source_id='SRC-WINGET'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "Test Item".to_string(),
+                "Windows network tools application".to_string(),
+                "Test Item is network-tools software published by Test Publisher.".to_string(),
+                "Test Publisher".to_string()
+            )
+        );
+        let identifier_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM identifier i JOIN entry e ON e.id=i.entry_id WHERE e.source_id='SRC-WINGET'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(identifier_count, 2);
+        let package_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM identifier i JOIN entry e ON e.id=i.entry_id WHERE e.source_id='SRC-WINGET' AND i.id_type='winget_package'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(package_count, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_import_skips_project_owned_runtime_identifier() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let mut project = entry_template(
+            "process",
+            "windows",
+            "project-test-item",
+            "SRC-PROJECT",
+            "local:test",
+            "CC0",
+            "Space Net Monitor project-curated factual summary",
+        );
+        project.display_name = "Project Test Item".into();
+        project.summary = "Windows network tools application".into();
+        project.description = "Project-authored factual description.".into();
+        project.publisher = "Project Publisher".into();
+        project.category = "network-tools".into();
+        project.homepage_url = "https://project.example/".into();
+        insert_entry(
+            &conn,
+            &project,
+            &[("exe_name", "test-item.exe", "", "windows")],
+        )
+        .unwrap();
+        let dir = bulk_test_dir("collision");
+        write_bulk_fixture(&dir, valid_bulk_entry_text(), valid_bulk_identifier_text());
+        let report = import_bulk_entries(&conn, &dir).expect("bulk import");
+        assert_eq!(report.candidates, 1);
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped.len(), 1);
+        assert!(report.skipped[0].contains("SRC-PROJECT already owns exe_name identifier"));
+        let winget_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM entry WHERE source_id='SRC-WINGET'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(winget_count, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_import_rejects_mismatched_package_provenance() {
+        let dir = bulk_test_dir("bad-provenance");
+        write_bulk_fixture(
+            &dir,
+            valid_bulk_entry_text(),
+            "source_id	source_record	id_type	value	protocol	platform
+SRC-WINGET	Test.Item	winget_package	Other.Item		windows
+SRC-WINGET	Test.Item	exe_name	test-item.exe		windows
+",
+        );
+        let error = load_bulk_catalog(&dir).unwrap_err().to_string();
+        assert!(error.contains("winget_package provenance must equal source_record"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_import_rejects_rows_without_executable_evidence() {
+        let dir = bulk_test_dir("missing-exe");
+        write_bulk_fixture(
+            &dir,
+            valid_bulk_entry_text(),
+            "source_id\tsource_record\tid_type\tvalue\tprotocol\tplatform\nSRC-WINGET\tTest.Item\twinget_package\tTest.Item\t\twindows\n",
+        );
+        let error = load_bulk_catalog(&dir).unwrap_err().to_string();
+        assert!(error.contains("no explicit executable identifier"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn valid_entries_text() -> &'static str {

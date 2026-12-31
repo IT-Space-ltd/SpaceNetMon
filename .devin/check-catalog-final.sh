@@ -131,6 +131,8 @@ relations_header, relations = read_tsv('core-related.tsv')
 domain_tags_header, domain_tags = read_tsv('domain-purpose-tags.tsv')
 port_metadata_header, port_metadata = read_tsv('port-metadata.tsv')
 publisher_profile_header, publisher_profiles = read_tsv('publisher-profile.tsv')
+bulk_entries_header, bulk_entries = read_tsv('bulk-import-entries.tsv')
+bulk_identifiers_header, bulk_identifiers = read_tsv('bulk-import-identifiers.tsv')
 coverage_header, coverage = read_tsv('coverage-names.tsv')
 expected_headers = {
     'core-entries.tsv': (entries_header, ['kind', 'platform', 'name', 'display_name', 'summary', 'description', 'publisher', 'category', 'homepage_url', 'source_id', 'licence', 'attribution', 'icon']),
@@ -143,6 +145,8 @@ expected_headers = {
     'domain-purpose-tags.tsv': (domain_tags_header, ['domain_suffix', 'purpose', 'source_type', 'source_ref']),
     'port-metadata.tsv': (port_metadata_header, ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref']),
     'publisher-profile.tsv': (publisher_profile_header, ['publisher_key', 'canonical_name', 'homepage_url', 'domain_suffix', 'purpose', 'source_type', 'source_ref']),
+    'bulk-import-entries.tsv': (bulk_entries_header, ['source_id', 'source_record', 'kind', 'platform', 'name', 'display_name', 'publisher', 'category', 'homepage_url', 'source_url', 'source_version', 'licence', 'attribution']),
+    'bulk-import-identifiers.tsv': (bulk_identifiers_header, ['source_id', 'source_record', 'id_type', 'value', 'protocol', 'platform']),
     'coverage-names.tsv': (coverage_header, ['platform', 'app_name', 'exe_name_or_bundle_id', 'expected_display_name']),
 }
 for name, (header, expected) in expected_headers.items():
@@ -181,6 +185,129 @@ for line, row in enumerate(identifiers, 2):
     owners[key] = normalized_entry
     if kind == 'exe_path' and not protected_path(platform, normalized_value):
         fail(f'core-identifiers.tsv line {line}: unprotected exe_path {normalized_value}')
+
+valid_bulk_categories = {
+    'audio', 'audio-video', 'backup', 'bluetooth', 'category', 'cloud-service', 'cloud-sync',
+    'collaboration', 'communication', 'connectivity-check', 'containers', 'creative', 'desktop',
+    'desktop-integration', 'development', 'dns', 'drivers', 'email', 'file-management',
+    'file-sharing', 'file-transfer', 'firmware-update', 'gaming', 'ipc', 'logging',
+    'network-discovery', 'network-tools', 'networking', 'notifications', 'office',
+    'operating-system', 'other', 'password-manager', 'power-management', 'printing', 'privacy',
+    'productivity', 'remote-access', 'runtime', 'scheduling', 'security', 'server',
+    'session-management', 'software-management', 'storage', 'streaming-media', 'system-management',
+    'telemetry', 'time-synchronization', 'update', 'user-management', 'virtualization', 'vpn',
+    'web-browser',
+}
+
+def bulk_display_key(value):
+    return ''.join(ch for ch in value.strip().lower() if ch.isalnum())
+
+def bulk_summary(platform, category):
+    platform_label = {'windows': 'Windows', 'macos': 'macOS', 'linux': 'Linux', 'freebsd': 'FreeBSD'}.get(platform, 'Cross-platform')
+    return f'{platform_label} {category.replace("-", " ")} application'
+
+def bulk_description(display_name, category, publisher):
+    return f'{display_name} is {category} software published by {publisher}.'
+
+bulk_records = {}
+bulk_names = set()
+bulk_display_names = set()
+for line, row in enumerate(bulk_entries, 2):
+    if len(row) != 13:
+        fail(f'bulk-import-entries.tsv line {line}: {len(row)} columns')
+        continue
+    source_id, source_record, kind, platform, name, display_name, publisher, category, homepage, source_url, source_version, licence, attribution = row
+    if source_id != 'SRC-WINGET':
+        fail(f'bulk-import-entries.tsv line {line}: unsupported source {source_id}')
+    if (kind, platform) != ('process', 'windows'):
+        fail(f'bulk-import-entries.tsv line {line}: unsupported kind/platform {kind}/{platform}')
+    if not name or name != name.lower() or not all(ch.isascii() and (ch.isalnum() or ch in '-_.') for ch in name):
+        fail(f'bulk-import-entries.tsv line {line}: invalid machine name {name!r}')
+    if name in bulk_names:
+        fail(f'bulk-import-entries.tsv line {line}: duplicate machine name {name}')
+    bulk_names.add(name)
+    display_key = bulk_display_key(display_name)
+    if display_key in bulk_display_names:
+        fail(f'bulk-import-entries.tsv line {line}: duplicate display name {display_name}')
+    bulk_display_names.add(display_key)
+    if not publisher or not homepage.startswith('https://') or not source_url.startswith('https://'):
+        fail(f'bulk-import-entries.tsv line {line}: missing publisher or non-HTTPS factual URL')
+    if category not in valid_bulk_categories:
+        fail(f'bulk-import-entries.tsv line {line}: invalid category {category}')
+    if licence != 'MIT' or 'microsoft/winget-pkgs' not in attribution:
+        fail(f'bulk-import-entries.tsv line {line}: incorrect licence/attribution')
+    key = (source_id, source_record)
+    if key in bulk_records:
+        fail(f'bulk-import-entries.tsv line {line}: duplicate source record {source_record}')
+    bulk_records[key] = row
+
+bulk_ids_by_record = {}
+bulk_identifier_keys = set()
+for line, row in enumerate(bulk_identifiers, 2):
+    if len(row) != 6:
+        fail(f'bulk-import-identifiers.tsv line {line}: {len(row)} columns')
+        continue
+    source_id, source_record, kind, value, protocol, platform = row
+    key = (source_id, source_record)
+    if key not in bulk_records:
+        fail(f'bulk-import-identifiers.tsv line {line}: unknown source record {source_record}')
+        continue
+    if kind not in {'exe_name', 'winget_package'}:
+        fail(f'bulk-import-identifiers.tsv line {line}: unsupported identifier type {kind}')
+    if platform != 'windows':
+        fail(f'bulk-import-identifiers.tsv line {line}: unsupported identifier platform {platform}')
+    normalized = normalize_identifier(kind, value, platform)
+    if kind == 'exe_name' and (not normalized.endswith('.exe') or '/' in normalized or '\\' in normalized):
+        fail(f'bulk-import-identifiers.tsv line {line}: invalid Windows executable identifier {value}')
+    if kind == 'winget_package' and value != source_record:
+        fail(f'bulk-import-identifiers.tsv line {line}: package identifier does not equal source record')
+    identity = (source_id, kind, normalized, platform)
+    if identity in bulk_identifier_keys:
+        fail(f'bulk-import-identifiers.tsv line {line}: duplicate identifier {kind}={normalized}')
+    bulk_identifier_keys.add(identity)
+    bulk_ids_by_record.setdefault(key, []).append((kind, normalized, protocol, platform))
+for key, row in bulk_records.items():
+    row_kinds = [kind for kind, *_ in bulk_ids_by_record.get(key, [])]
+    if 'exe_name' not in row_kinds:
+        fail(f'bulk-import-entries.tsv record {key[1]} has no executable identifier')
+    if row_kinds.count('winget_package') != 1:
+        fail(f'bulk-import-entries.tsv record {key[1]} does not have exactly one winget_package provenance identifier')
+
+# SRC-PROJECT precedence is part of the bulk contract. These sets reproduce the
+# builder's conservative collision check; currently curated CAT10 input has no
+# dynamic collisions, but future rows must disappear from expected bulk output
+# rather than tie with or overwrite hand-written project rows.
+project_display_names = {
+    bulk_display_key(row[3])
+    for row in entries
+    if len(row) == 13 and row[9] == 'SRC-PROJECT' and bulk_display_key(row[3])
+}
+project_runtime_identifiers = {
+    (row[1], normalize_identifier(row[1], row[2], row[4]))
+    for row in identifiers
+    if len(row) == 5 and row[1] != 'winget_package'
+}
+expected_bulk_rows = []
+bulk_project_skips = []
+for row in bulk_entries:
+    if len(row) != 13:
+        continue
+    source_id, source_record, kind, platform, name, display_name, publisher, category, homepage, source_url, source_version, licence, attribution = row
+    key = (source_id, source_record)
+    collision = None
+    if name.strip().lower() in entry_names:
+        collision = 'entry name'
+    elif bulk_display_key(display_name) in project_display_names:
+        collision = 'display name'
+    else:
+        for id_kind, normalized, _protocol, _platform in bulk_ids_by_record.get(key, []):
+            if id_kind != 'winget_package' and (id_kind, normalized) in project_runtime_identifiers:
+                collision = f'{id_kind} identifier'
+                break
+    if collision:
+        bulk_project_skips.append((source_record, collision))
+    else:
+        expected_bulk_rows.append(row)
 
 alias_names = set()
 alias_counts = {}
@@ -585,6 +712,57 @@ if main_path.is_file():
             f'tsv_only={sum((tsv_identifiers - db_identifiers).values())} sqlite_only={sum((db_identifiers - tsv_identifiers).values())}'
         )
 
+    bulk_tsv_entries = Counter(
+        (
+            row[1], row[2], row[3], row[4].strip().lower(), row[5],
+            bulk_summary(row[3], row[7]), bulk_description(row[5], row[7], row[6]),
+            row[6], row[7], row[8], row[0], row[9], row[10], row[11], row[12], ''
+        )
+        for row in expected_bulk_rows
+    )
+    db_bulk_rows = list(conn.execute(
+        "SELECT e.id,e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.source_id,e.source_url,e.source_version,e.licence,e.attribution,COALESCE(e.icon,'') FROM entry e WHERE e.source_id='SRC-WINGET'"
+    ))
+    bulk_package_by_entry = {
+        row[0]: row[1]
+        for row in conn.execute(
+            "SELECT i.entry_id,i.value FROM identifier i JOIN entry e ON e.id=i.entry_id WHERE e.source_id='SRC-WINGET' AND i.id_type='winget_package'"
+        )
+    }
+    db_bulk_entries = Counter(
+        (
+            bulk_package_by_entry.get(row[0], ''), row[1], row[2], row[3], str(row[4] or ''), str(row[5] or ''),
+            str(row[6] or ''), str(row[7] or ''), str(row[8] or ''), str(row[9] or ''), row[10], row[11], row[12], row[13], row[14], str(row[15] or '')
+        )
+        for row in db_bulk_rows
+    )
+    if bulk_tsv_entries != db_bulk_entries:
+        fail(
+            'catalog.sqlite bulk entry multiset differs from bulk-import-entries.tsv: '
+            f'tsv={sum(bulk_tsv_entries.values())} sqlite={sum(db_bulk_entries.values())} '
+            f'tsv_only={sum((bulk_tsv_entries - db_bulk_entries).values())} sqlite_only={sum((db_bulk_entries - bulk_tsv_entries).values())}'
+        )
+
+    bulk_tsv_identifiers = Counter(
+        (row[1], row[2], normalize_identifier(row[2], row[3], row[5]), row[4], row[5])
+        for row in bulk_identifiers
+        if len(row) == 6 and (row[0], row[1]) in {(r[0], r[1]) for r in expected_bulk_rows}
+    )
+    db_bulk_identifiers = Counter(
+        (
+            bulk_package_by_entry.get(row[0], ''), row[1], str(row[2] or ''), str(row[3] or ''), str(row[4] or '')
+        )
+        for row in conn.execute(
+            "SELECT i.entry_id,i.id_type,i.value,COALESCE(i.protocol,''),COALESCE(i.platform,'') FROM identifier i JOIN entry e ON e.id=i.entry_id WHERE e.source_id='SRC-WINGET'"
+        )
+    )
+    if bulk_tsv_identifiers != db_bulk_identifiers:
+        fail(
+            'catalog.sqlite bulk identifier multiset differs from bulk-import-identifiers.tsv: '
+            f'tsv={sum(bulk_tsv_identifiers.values())} sqlite={sum(db_bulk_identifiers.values())} '
+            f'tsv_only={sum((bulk_tsv_identifiers - db_bulk_identifiers).values())} sqlite_only={sum((db_bulk_identifiers - bulk_tsv_identifiers).values())}'
+        )
+
     tsv_aliases = Counter(
         (row[0].strip().lower(), row[1].strip().lower(), row[2].strip())
         for row in aliases
@@ -768,6 +946,19 @@ for label, batch_growth in (
     if batch_growth >= 150 * 1024:
         fail(f'{label} catalog growth budget exceeded: {batch_growth} bytes')
 
+winget_license = Path('catalog-sources/winget-pkgs-LICENSE.txt')
+winget_license_out = Path('crates/snm-app/assets/catalog-licenses/winget-pkgs-MIT.txt')
+if not winget_license.is_file():
+    fail('catalog-sources/winget-pkgs-LICENSE.txt is missing')
+elif not winget_license_out.is_file():
+    fail('catalog license payload lacks winget-pkgs-MIT.txt')
+elif winget_license.read_bytes() != winget_license_out.read_bytes():
+    fail('winget MIT license payload differs from catalog-sources/winget-pkgs-LICENSE.txt')
+else:
+    license_text = winget_license.read_text(encoding='utf-8')
+    if 'Copyright (c) Microsoft Corporation. All rights reserved.' not in license_text or 'Permission is hereby granted' not in license_text:
+        fail('winget MIT license payload lacks the copyright/permission notice')
+
 for doc, required in {
     'docs/catalog-contributing.md': (
         'Identifier verification standards',
@@ -783,6 +974,7 @@ for doc, required in {
         'Verification-source expectations',
         'Additive schema-6 fact tables',
         'Expected domains, install locations, and entry profiles',
+        'CAT10 bulk factual import',
     ),
     'docs/catalog-final-report.md': (
         'Entries and coverage added per batch',
@@ -796,6 +988,7 @@ for doc, required in {
         'RL102 remains the only row allowed',
         '126,976 bytes',
         'zero unresolved normalized',
+        'CAT10 bulk factual import closeout',
     ),
     'README.md': (
         'never automatically allows, blocks, trusts, or treats a program as safe',
@@ -818,6 +1011,7 @@ for doc, required in {
             fail(f'{doc} lacks required documentation marker {needle!r}')
 
 print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} relations={len(normalized_relations)} coverage_rows={len(coverage)}')
+print(f'catalog-final: bulk entries={len(bulk_entries)} expected_after_project_precedence={len(expected_bulk_rows)} dynamic_project_skips={len(bulk_project_skips)} identifiers={len(bulk_identifiers)}')
 print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)} port_metadata={len(normalized_port_metadata)} publisher_profiles={len(normalized_publisher_profiles)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
 print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')

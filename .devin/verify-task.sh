@@ -127,7 +127,7 @@ fi
 # schema-6 publisher data. Refresh those artifacts immediately after the compile
 # check so the ordinary workspace catalog tests below exercise the same current
 # asset as the focused gates.
-if [ "$ID" = "CAT06" ] || [ "$ID" = "CAT07" ] || [ "$ID" = "CAT09" ]; then
+if [ "$ID" = "CAT06" ] || [ "$ID" = "CAT07" ] || [ "$ID" = "CAT09" ] || [ "$ID" = "CAT10" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
 fi
 
@@ -1290,6 +1290,24 @@ if [ "$ID" = "CAT09" ]; then
     run_step cargo test -p snm-core catalog_publisher --lib -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "CAT10" ]; then
+    # The pre-test refresh above makes the artifact post-CAT10. Snapshot it,
+    # rebuild once more, and compare to prove deterministic semantic regeneration.
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cat10-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step python3 ./.devin/check-cat10-bulk-import.py || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::process_lookup_cache_misses_measure_below_one_millisecond -- --ignored --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
 fi

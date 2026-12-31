@@ -348,6 +348,16 @@ exist. Blog posts, forums, memory, and third-party process lists are not enough
 by themselves, although they may corroborate an official source when the batch
 report labels them as corroboration.
 
+## CAT10 bulk factual import
+
+CAT10 adds a separate bulk-import lane in `catalog-sources/bulk-import-entries.tsv` and `catalog-sources/bulk-import-identifiers.tsv`. Do not mix bulk rows into hand-written `core-entries.tsv`: project-curated rows remain the highest-priority factual corpus, while bulk rows are generated from externally licensed factual metadata. The current accepted bulk source is `SRC-WINGET` from `microsoft/winget-pkgs` under the MIT license; its exact copyright/permission notice is copied to the catalog license payload as `winget-pkgs-MIT.txt`.
+
+Bulk entry rows contain only factual fields: kind/platform, internal machine name, display name, publisher, fixed category, HTTPS homepage, source record URL/version, licence, and attribution. They deliberately do not contain source descriptions. The builder generates the exact owner-fixed description template `{name} is {category} software published by {publisher}.` and a project-authored category summary. Never copy winget, Homebrew, Wikidata, or other source prose into descriptions. The bulk lane is fail-closed: malformed/unsupported rows, non-HTTPS factual URLs, missing executable evidence, missing or mismatched package provenance, or a missing winget license input fail the catalog build rather than silently importing partial data.
+
+Runtime identifiers require explicit evidence. For winget, accept only `NestedInstallerFiles.RelativeFilePath` values that name `.exe` payloads or portable `InstallerUrl` leaf names that are themselves `.exe` artifacts. Winget `Commands` alone are post-install aliases and are not executable-image evidence. `winget_package` is a non-runtime provenance identifier only; do not use it in production lookup logic or treat package-manager IDs as process, service, domain, bundle, or path identity.
+
+Hand-written entries always win. Before curating a bulk row, compare its machine name, normalized display identity, and runtime identifiers against `SRC-PROJECT`; duplicates belong in the row's skipped log. The builder also skips and reports a future collision instead of overwriting or merging into a project row. Every bulk batch must stay within the series 40-50 entry size unless a documented evidence shortfall applies, must have frozen expected TSVs under `.devin/task-inputs/catalog/<row>/`, one evidence row per identifier fact, skipped-candidate records, positive coverage rows for runnable identifiers, a row-specific read-only gate, cumulative catalog-final validation, and honest size/performance evidence.
+
 ## Identifier verification standards
 
 Never add an identifier from memory or inference alone. Acceptable evidence
@@ -470,8 +480,8 @@ types and ownership, protected-path locations, Windows `.exe` shape, category
 and text lint, HTTPS homepages, at least one primary identifier per entry,
 bounded aliases, the existence of referenced icon ids, and the additive fact
 rules described above. It also writes schema and content checksum metadata; the
-current builder reports the additive schema transition as schema version 4 to
-schema version 5. `catalog_version` is the UTC date of the builder run, while
+current builder reports the additive schema transition as schema version 5 to
+schema version 6. `catalog_version` is the UTC date of the builder run, while
 `source-retrieval.tsv` records the pinned input dates. Commit source TSV
 changes, retrieval-date updates, and regenerated artifacts together; do not mix
 hand-edited database content with builder output.
