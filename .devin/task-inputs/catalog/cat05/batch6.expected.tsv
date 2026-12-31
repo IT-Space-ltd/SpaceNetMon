@@ -1,0 +1,37 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+msiexec				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec			
+msmpeng				always-on	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
+mysql-mariadb	Database client connections cannot be accepted.	official-doc	https://mariadb.org/	always-on	official-doc	https://mariadb.org/			
+nagios-nrpe	Remote monitoring checks cannot reach the agent.	official-doc	https://www.nagios.org/downloads/nagios-core-addons/	always-on	official-doc	https://www.nagios.org/downloads/nagios-core-addons/			
+nbtscan	NetBIOS name scans cannot reach remote targets.	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan	on-demand	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan	true	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan
+neochat	Matrix messages cannot be sent or received.	official-doc	https://apps.kde.org/neochat/	interactive	official-doc	https://apps.kde.org/neochat/			
+nessus	Remote vulnerability scans cannot reach targets.	official-doc	https://www.tenable.com/products/nessus	always-on	official-doc	https://www.tenable.com/products/nessus			
+net-snmp-agent	SNMP requests and notifications cannot be transported.	official-doc	https://www.net-snmp.org/	always-on	official-doc	https://www.net-snmp.org/			
+net-snmp-trap-receiver	SNMP trap and inform notifications cannot be received.	official-doc	https://www.net-snmp.org/	always-on	official-doc	https://www.net-snmp.org/			
+netcat	Network connections cannot be opened or accepted.	official-doc	https://man.openbsd.org/nc	on-demand	official-doc	https://man.openbsd.org/nc			
+netdata	Metrics cannot reach configured Netdata parents or cloud services.	official-doc	https://www.netdata.cloud/	always-on	official-doc	https://www.netdata.cloud/			
+nethogs				interactive	official-doc	https://github.com/raboof/nethogs			
+netsh				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh			
+networkmanager				always-on	official-doc	https://networkmanager.dev/			
+nginx-app	Web client connections cannot be accepted.	official-doc	https://nginx.org/	always-on	official-doc	https://nginx.org/			
+ngrep				on-demand	official-doc	https://github.com/jpr5/ngrep			
+nissrv				on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
+node-exporter	Prometheus scrapes cannot reach the exporter.	official-doc	https://prometheus.io/docs/guides/node-exporter/	always-on	official-doc	https://prometheus.io/docs/guides/node-exporter/			
+norton-360	Cloud management and protection updates stop.	official-doc	https://us.norton.com/products/norton-360	always-on	official-doc	https://us.norton.com/products/norton-360			
+npcap				always-on	official-doc	https://npcap.com/			
+nslookup	DNS lookups cannot reach remote resolvers.	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup	on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup			
+ntopng	Remote access to the monitoring web console stops.	official-doc	https://www.ntop.org/products/traffic-analysis/ntopng/	always-on	official-doc	https://www.ntop.org/products/traffic-analysis/ntopng/			
+nuclei	Security scan requests cannot reach remote targets.	official-doc	https://github.com/projectdiscovery/nuclei	on-demand	official-doc	https://github.com/projectdiscovery/nuclei	true	official-doc	https://github.com/projectdiscovery/nuclei
+nuttcp	Throughput tests cannot reach remote targets.	official-doc	https://www.nuttcp.net/nuttcp/	on-demand	official-doc	https://www.nuttcp.net/nuttcp/			
+nvidia-container				always-on	official-doc	https://www.nvidia.com/			
+officeclicktorun	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/microsoft-365	updater	official-doc	https://www.microsoft.com/microsoft-365			
+openssh-client	SSH sessions and file transfers cannot be established.	official-doc	https://www.openssh.com/	on-demand	official-doc	https://www.openssh.com/			
+openvas-scanner	Remote vulnerability scans cannot reach targets.	official-doc	https://github.com/greenbone/openvas-scanner	always-on	official-doc	https://github.com/greenbone/openvas-scanner			
+openvasd	Remote scan-control requests cannot be accepted.	official-doc	https://github.com/greenbone/openvas-scanner	always-on	official-doc	https://github.com/greenbone/openvas-scanner			
+osquery	Endpoint results cannot reach the configured management service.	official-doc	https://osquery.io/	always-on	official-doc	https://osquery.io/			
+ossec-hids	Security events cannot reach the configured OSSEC manager.	official-doc	https://www.ossec.net/	always-on	official-doc	https://www.ossec.net/			
+owasp-zap	Proxied web traffic cannot reach remote servers.	official-doc	https://www.zaproxy.org/	interactive	official-doc	https://www.zaproxy.org/	true	official-doc	https://www.zaproxy.org/
+packagekitd	Package downloads and updates stop.	official-doc	https://www.freedesktop.org/software/PackageKit/	always-on	official-doc	https://www.freedesktop.org/software/PackageKit/			
+packetbeat	Network transaction data cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+pipewire				always-on	official-doc	https://pipewire.org/			
+plasma-discover	Application metadata and package downloads fail.	official-doc	https://apps.kde.org/discover/	interactive	official-doc	https://apps.kde.org/discover/			

@@ -1,0 +1,427 @@
+target_index	batch	entry_name	source_entry_name	category	platform	homepage_url	background_class	if_blocked_populated	dual_use_fact	background_class_source_ref
+1	1	accounts-daemon	accounts-daemon	user-management	linux	https://www.freedesktop.org/wiki/Software/AccountsService/	always-on	false		https://www.freedesktop.org/wiki/Software/AccountsService/
+2	1	accountsd	accountsd	user-management	macos	https://www.apple.com/		false		
+3	1	advanced-ip-scanner	advanced-ip-scanner	network-tools	windows	https://www.advanced-ip-scanner.com/	interactive	true	true	https://www.advanced-ip-scanner.com/
+4	1	aide	aide	security	linux	https://aide.github.io/	on-demand	false		https://aide.github.io/
+5	1	aircrack-ng	aircrack-ng	network-tools	linux	https://www.aircrack-ng.org/	on-demand	false	true	https://www.aircrack-ng.org/
+6	1	airplayuiagent	airplayuiagent	streaming-media	macos	https://www.apple.com/		false		
+7	1	airplayxpchelper	airplayxpchelper	streaming-media	macos	https://www.apple.com/		false		
+8	1	airportd	airportd	networking	macos	https://www.apple.com/		false		
+9	1	akd	akd	security	macos	https://www.apple.com/		false		
+10	1	akonadi-control	akonadi-control	session-management	linux	https://invent.kde.org/pim/akonadi	always-on	false		https://invent.kde.org/pim/akonadi
+11	1	akonadi-davgroupware	akonadi-davgroupware	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+12	1	akonadi-ews-resource	akonadi-ews-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+13	1	akonadi-ewsmta-resource	akonadi-ewsmta-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+14	1	akonadi-google-resource	akonadi-google-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+15	1	akonadi-imap-resource	akonadi-imap-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+16	1	akonadi-kolab-resource	akonadi-kolab-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+17	1	akonadi-maildispatcher	akonadi-maildispatcher	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+18	1	akonadi-openxchange	akonadi-openxchange	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+19	1	akonadi-pop3-resource	akonadi-pop3-resource	desktop-integration	linux	https://invent.kde.org/pim/kdepim-runtime	always-on	true		https://invent.kde.org/pim/kdepim-runtime
+20	1	akonadi-server	akonadi-server	session-management	linux	https://invent.kde.org/pim/akonadi	always-on	false		https://invent.kde.org/pim/akonadi
+21	1	akregator	akregator	networking	linux	https://apps.kde.org/akregator/	interactive	true		https://apps.kde.org/akregator/
+22	1	alfred	alfred	productivity	any	https://www.alfredapp.com/	interactive	false		https://www.alfredapp.com/
+23	1	alligator	alligator	networking	linux	https://apps.kde.org/alligator/	interactive	true		https://apps.kde.org/alligator/
+24	1	amass	amass	network-tools	any	https://github.com/owasp-amass/amass	on-demand	true	true	https://github.com/owasp-amass/amass
+25	1	amfid	amfid	security	macos	https://www.apple.com/		false		
+26	1	ampartworkagent	ampartworkagent	streaming-media	macos	https://www.apple.com/		false		
+27	1	analyticsd	analyticsd	telemetry	macos	https://www.apple.com/		false		
+28	1	angry-ip-scanner	angry-ip-scanner	network-tools	windows	https://angryip.org/	interactive	true	true	https://angryip.org/
+29	1	apache-httpd	apache-httpd	server	linux	https://httpd.apache.org/	always-on	true		https://httpd.apache.org/
+30	1	apple-app-store	apple-app-store	software-management	macos	https://www.apple.com/		false		
+31	1	apple-home	apple-home	other	macos	https://www.apple.com/		false		
+32	1	apple-parsecd	apple-parsecd	desktop-integration	macos	https://www.apple.com/		false		
+33	1	apple-smb-server	apple-smb-server	file-sharing	macos	https://www.apple.com/		false		
+34	1	apple-system-settings	apple-system-settings	system-management	macos	https://www.apple.com/		false		
+35	1	applevncserver	applevncserver	remote-access	macos	https://www.apple.com/		false		
+36	1	applicationframehost	applicationframehost	desktop	windows	https://learn.microsoft.com/		false		
+37	1	apsd	apsd	notifications	macos	https://www.apple.com/		false		
+38	1	apt-package-manager	apt-package-manager	software-management	linux	https://wiki.debian.org/Apt	on-demand	true		https://wiki.debian.org/Apt
+39	1	ardagent	ardagent	remote-access	macos	https://www.apple.com/		false		
+40	1	arp-scan	arp-scan	network-tools	linux	https://github.com/royhills/arp-scan	on-demand	true	true	https://github.com/royhills/arp-scan
+41	1	assistantd	assistantd	desktop-integration	macos	https://www.apple.com/		false		
+42	1	asus-myasus	asus-myasus	update	any	https://www.asus.com/support/myasus-deeplink/	updater	true		https://www.asus.com/support/myasus-deeplink/
+43	1	audiodg	audiodg	audio	windows	https://learn.microsoft.com/		false		
+44	1	auditbeat	auditbeat	logging	any	https://www.elastic.co/beats	always-on	true		https://www.elastic.co/beats
+45	1	auditd	auditd	logging	linux	https://github.com/linux-audit/audit-userspace	always-on	false		https://github.com/linux-audit/audit-userspace
+46	1	autohotkey	autohotkey	desktop-integration	any	https://www.autohotkey.com/	always-on	false		https://www.autohotkey.com/
+47	1	avahi-daemon	avahi-daemon	network-discovery	linux	https://avahi.org/	always-on	true		https://avahi.org/
+48	2	avg-antivirus	avg-antivirus	security	any	https://www.avg.com/	always-on	true		https://www.avg.com/
+49	2	avira-security	avira-security	security	windows	https://www.avira.com/	always-on	true		https://www.avira.com/
+50	2	azure-monitor-agent	azure-monitor-agent	system-management	any	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview	always-on	true		https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview
+51	2	backgroundtaskhost	backgroundtaskhost	operating-system	windows	https://learn.microsoft.com/		false		
+52	2	bartender	bartender	desktop-integration	any	https://www.macbartender.com/	always-on	false		https://www.macbartender.com/
+53	2	bettercap	bettercap	network-tools	any	https://www.bettercap.org/	on-demand	true	true	https://www.bettercap.org/
+54	2	bettertouchtool	bettertouchtool	desktop-integration	any	https://folivora.ai/	always-on	false		https://folivora.ai/
+55	2	bitsadmin	bitsadmin	network-tools	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/bitsadmin	on-demand	false		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/bitsadmin
+56	2	bluetoothd	bluetoothd	bluetooth	linux	https://www.bluez.org/	always-on	false		https://www.bluez.org/
+57	2	bmon	bmon	network-tools	linux	https://github.com/tgraf/bmon	interactive	false		https://github.com/tgraf/bmon
+58	2	bookassetd	bookassetd	productivity	macos	https://www.apple.com/		false		
+59	2	burp-suite	burp-suite	network-tools	macos	https://portswigger.net/burp	interactive	true	true	https://portswigger.net/burp
+60	2	calaccessd	calaccessd	productivity	macos	https://www.apple.com/		false		
+61	2	carbon-black-cloud	carbon-black-cloud	security	any	https://www.carbonblack.com/	always-on	true		https://www.carbonblack.com/
+62	2	certutil	certutil	security	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil	on-demand	true		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil
+63	2	charles-proxy	charles-proxy	network-tools	any	https://www.charlesproxy.com/	interactive	true	true	https://www.charlesproxy.com/
+64	2	chronyd	chronyd	time-synchronization	linux	https://chrony-project.org/	always-on	true		https://chrony-project.org/
+65	2	cisco-secure-endpoint	cisco-secure-endpoint	security	any	https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html	always-on	true		https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html
+66	2	cloudd	cloudd	cloud-sync	macos	https://www.apple.com/		false		
+67	2	cloudflared	cloudflared	network-tools	any	https://github.com/cloudflare/cloudflared	always-on	true		https://github.com/cloudflare/cloudflared
+68	2	cloudpaird	cloudpaird	cloud-sync	macos	https://www.apple.com/		false		
+69	2	cloudphotod	cloudphotod	cloud-sync	macos	https://www.apple.com/		false		
+70	2	comodo-internet-security	comodo-internet-security	security	windows	https://www.comodo.com/home/internet-security/	always-on	true		https://www.comodo.com/home/internet-security/
+71	2	compattelrunner	compattelrunner	telemetry	windows	https://learn.microsoft.com/		false		
+72	2	configd	configd	networking	macos	https://www.apple.com/		false		
+73	2	conhost	conhost	operating-system	windows	https://learn.microsoft.com/		false		
+74	2	consent	consent	security	windows	https://learn.microsoft.com/		false		
+75	2	contactsd	contactsd	productivity	macos	https://www.apple.com/		false		
+76	2	containerd	containerd	containers	linux	https://containerd.io/	always-on	true		https://containerd.io/
+77	2	cortex-xdr	cortex-xdr	security	any	https://www.paloaltonetworks.com/cortex/cortex-xdr	always-on	true		https://www.paloaltonetworks.com/cortex/cortex-xdr
+78	2	cron	cron	scheduling	linux	https://savannah.nongnu.org/projects/cron	always-on	false		https://savannah.nongnu.org/projects/cron
+79	2	crowdsec	crowdsec	security	any	https://www.crowdsec.net/	always-on	true		https://www.crowdsec.net/
+80	2	crowdstrike-falcon	crowdstrike-falcon	security	any	https://www.crowdstrike.com/	always-on	true		https://www.crowdstrike.com/
+81	2	csrss	csrss	operating-system	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+82	2	ctfmon	ctfmon	desktop-integration	windows	https://learn.microsoft.com/		false		
+83	2	cups-browsed	cups-browsed	printing	linux	https://openprinting.github.io/cups/	always-on	true		https://openprinting.github.io/cups/
+84	2	cupsd	cupsd	printing	linux	https://openprinting.github.io/cups/	always-on	true		https://openprinting.github.io/cups/
+85	2	cylance-optics	cylance-optics	security	any	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	true		https://www.arcticwolf.com/products/aurora-endpoint-security/
+86	2	cylance-protect	cylance-protect	security	any	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	true		https://www.arcticwolf.com/products/aurora-endpoint-security/
+87	2	darkstat	darkstat	system-management	any	https://unix4lyfe.org/darkstat/	always-on	true		https://unix4lyfe.org/darkstat/
+88	2	dashost	dashost	network-discovery	windows	https://learn.microsoft.com/		false		
+89	2	dataaccessd	dataaccessd	cloud-sync	macos	https://www.apple.com/		false		
+90	2	datadog-agent	datadog-agent	system-management	any	https://www.datadoghq.com/product/infrastructure-monitoring/	always-on	true		https://www.datadoghq.com/product/infrastructure-monitoring/
+91	2	dbus-daemon	dbus-daemon	ipc	linux	https://www.freedesktop.org/wiki/Software/dbus/	always-on	false		https://www.freedesktop.org/wiki/Software/dbus/
+92	2	dell-command-update	dell-command-update	update	any	https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update	updater	true		https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update
+93	2	dell-supportassist	dell-supportassist	update	any	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home	updater	true		https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home
+94	2	deluge	deluge	file-sharing	any	https://deluge-torrent.org/	interactive	true		https://deluge-torrent.org/
+95	3	destinationd	destinationd	desktop-integration	macos	https://www.apple.com/		false		
+96	3	devin	devin	development	any	https://devin.ai/	on-demand	true		https://devin.ai/
+97	3	devin-desktop	devin-desktop	development	any	https://devin.ai/	interactive	true		https://devin.ai/
+98	3	diagnosticd	diagnosticd	logging	macos	https://www.apple.com/		false		
+99	3	dirmngr	dirmngr	desktop-integration	linux	https://gnupg.org/	on-demand	true		https://gnupg.org/
+100	3	dllhost	dllhost	ipc	windows	https://learn.microsoft.com/		false		
+101	3	dnf-package-manager	dnf-package-manager	software-management	linux	https://dnf.readthedocs.io/	on-demand	true		https://dnf.readthedocs.io/
+102	3	dnsmasq	dnsmasq	networking	linux	https://thekelleys.org.uk/dnsmasq/doc.html	always-on	true		https://thekelleys.org.uk/dnsmasq/doc.html
+103	3	dockerd	dockerd	containers	linux	https://www.docker.com/	always-on	true		https://www.docker.com/
+104	3	drkonqi-sentry-postman	drkonqi-sentry-postman	desktop-integration	linux	https://invent.kde.org/plasma/drkonqi	on-demand	true		https://invent.kde.org/plasma/drkonqi
+105	3	drweb-enterprise-agent	drweb-enterprise-agent	security	windows	https://www.drweb.com/products/enterprise_security_suite/	always-on	true		https://www.drweb.com/products/enterprise_security_suite/
+106	3	drweb-security-space	drweb-security-space	security	windows	https://free.drweb.com/	always-on	true		https://free.drweb.com/
+107	3	drweb-server-security	drweb-server-security	security	linux	https://www.drweb.com/products/server_security_suite/	always-on	true		https://www.drweb.com/products/server_security_suite/
+108	3	dwm	dwm	desktop	windows	https://learn.microsoft.com/		false		
+109	3	elastic-agent	elastic-agent	logging	any	https://www.elastic.co/elastic-agent	always-on	true		https://www.elastic.co/elastic-agent
+110	3	elastic-defend	elastic-defend	security	any	https://www.elastic.co/security/endpoint-security	always-on	true		https://www.elastic.co/security/endpoint-security
+111	3	eset	eset	security	any	https://www.eset.com/	always-on	true		https://www.eset.com/
+112	3	eset-management-agent	eset-management-agent	security	any	https://www.eset.com/business/endpoint-protection-platform/	always-on	true		https://www.eset.com/business/endpoint-protection-platform/
+113	3	ettercap	ettercap	network-tools	linux	https://ettercap.github.io/ettercap/	interactive	true	true	https://ettercap.github.io/ettercap/
+114	3	evolution-addressbook-factory	evolution-addressbook-factory	desktop-integration	linux	https://gitlab.gnome.org/GNOME/evolution-data-server	on-demand	false		https://gitlab.gnome.org/GNOME/evolution-data-server
+115	3	evolution-calendar-factory	evolution-calendar-factory	desktop-integration	linux	https://gitlab.gnome.org/GNOME/evolution-data-server	on-demand	false		https://gitlab.gnome.org/GNOME/evolution-data-server
+116	3	exchangenotesd	exchangenotesd	cloud-sync	macos	https://www.apple.com/		false		
+117	3	exchangesyncd	exchangesyncd	cloud-sync	macos	https://www.apple.com/		false		
+118	3	explorer	explorer	operating-system	windows	https://learn.microsoft.com/		false		
+119	3	falco	falco	security	linux	https://falco.org/	always-on	false		https://falco.org/
+120	3	falkon	falkon	networking	linux	https://www.falkon.org/	interactive	true		https://www.falkon.org/
+121	3	feedback-hub	feedback-hub	operating-system	windows	https://support.microsoft.com/windows	interactive	true		https://support.microsoft.com/windows
+122	3	feroxbuster	feroxbuster	network-tools	any	https://github.com/epi052/feroxbuster	on-demand	true	true	https://github.com/epi052/feroxbuster
+123	3	ffuf	ffuf	network-tools	any	https://github.com/ffuf/ffuf	on-demand	true	true	https://github.com/ffuf/ffuf
+124	3	fiddler-everywhere	fiddler-everywhere	network-tools	any	https://www.telerik.com/fiddler	interactive	true	true	https://www.telerik.com/fiddler
+125	3	filebeat	filebeat	logging	any	https://www.elastic.co/beats	always-on	true		https://www.elastic.co/beats
+126	3	findmydeviced	findmydeviced	privacy	macos	https://www.apple.com/		false		
+127	3	flatpak-app	flatpak-app	software-management	linux	https://flatpak.org/	on-demand	true		https://flatpak.org/
+128	3	fluent-bit	fluent-bit	logging	any	https://fluentbit.io/	always-on	true		https://fluentbit.io/
+129	3	fontdrvhost	fontdrvhost	drivers	windows	https://learn.microsoft.com/		false		
+130	3	fping	fping	network-tools	linux	https://www.fping.org/	on-demand	true	true	https://www.fping.org/
+131	3	fwupd	fwupd	firmware-update	linux	https://fwupd.org/	updater	true		https://fwupd.org/
+132	3	gdata-security-client	gdata-security-client	security	linux	https://www.gdata.de/business	always-on	true		https://www.gdata.de/business
+133	3	gdata-total-security	gdata-total-security	security	windows	https://www.gdata.de/	always-on	true		https://www.gdata.de/
+134	3	gdm	gdm	session-management	linux	https://wiki.gnome.org/Projects/GDM	always-on	false		https://wiki.gnome.org/Projects/GDM
+135	3	geoclue	geoclue	desktop-integration	linux	https://gitlab.freedesktop.org/geoclue/geoclue	always-on	true		https://gitlab.freedesktop.org/geoclue/geoclue
+136	3	gnome-builder	gnome-builder	desktop	linux	https://apps.gnome.org/Builder/	interactive	true		https://apps.gnome.org/Builder/
+137	3	gnome-calculator	gnome-calculator	desktop	linux	https://apps.gnome.org/Calculator/	interactive	true		https://apps.gnome.org/Calculator/
+138	3	gnome-calendar	gnome-calendar	desktop	linux	https://apps.gnome.org/Calendar/	interactive	true		https://apps.gnome.org/Calendar/
+139	3	gnome-contacts	gnome-contacts	desktop	linux	https://apps.gnome.org/Contacts/	interactive	true		https://apps.gnome.org/Contacts/
+140	3	gnome-control-center	gnome-control-center	desktop	linux	https://gitlab.gnome.org/GNOME/gnome-control-center	interactive	false		https://gitlab.gnome.org/GNOME/gnome-control-center
+141	3	gnome-initial-setup	gnome-initial-setup	session-management	linux	https://gitlab.gnome.org/GNOME/gnome-initial-setup	interactive	false		https://gitlab.gnome.org/GNOME/gnome-initial-setup
+142	4	gnome-keyring-daemon	gnome-keyring-daemon	security	linux	https://wiki.gnome.org/Projects/GnomeKeyring	always-on	false		https://wiki.gnome.org/Projects/GnomeKeyring
+143	4	gnome-maps	gnome-maps	desktop	linux	https://apps.gnome.org/Maps/	interactive	true		https://apps.gnome.org/Maps/
+144	4	gnome-photos	gnome-photos	desktop	linux	https://apps.gnome.org/Photos/	interactive	true		https://apps.gnome.org/Photos/
+145	4	gnome-remote-desktop-daemon	gnome-remote-desktop-daemon	remote-access	linux	https://gitlab.gnome.org/GNOME/gnome-remote-desktop	always-on	true		https://gitlab.gnome.org/GNOME/gnome-remote-desktop
+146	4	gnome-session	gnome-session	desktop	linux	https://gitlab.gnome.org/GNOME/gnome-session	always-on	false		https://gitlab.gnome.org/GNOME/gnome-session
+147	4	gnome-shell	gnome-shell	desktop	linux	https://www.gnome.org/	always-on	false		https://www.gnome.org/
+148	4	gnome-user-share-webdav	gnome-user-share-webdav	file-sharing	linux	https://gitlab.gnome.org/GNOME/gnome-user-share	always-on	true		https://gitlab.gnome.org/GNOME/gnome-user-share
+149	4	goa-daemon	goa-daemon	desktop-integration	linux	https://gitlab.gnome.org/GNOME/gnome-online-accounts	always-on	true		https://gitlab.gnome.org/GNOME/gnome-online-accounts
+150	4	gobuster	gobuster	network-tools	any	https://github.com/OJ/gobuster	on-demand	true	true	https://github.com/OJ/gobuster
+151	4	google-update	google-update	update	any	https://support.google.com/chrome/a/answer/6350036	updater	true		https://support.google.com/chrome/a/answer/6350036
+152	4	gping	gping	network-tools	any	https://github.com/orf/gping	interactive	true		https://github.com/orf/gping
+153	4	grafana-agent	grafana-agent	system-management	any	https://grafana.com/docs/agent/	always-on	true		https://grafana.com/docs/agent/
+154	4	grafana-alloy	grafana-alloy	system-management	any	https://grafana.com/oss/alloy/	always-on	true		https://grafana.com/oss/alloy/
+155	4	graylog-sidecar	graylog-sidecar	logging	any	https://graylog.org/	always-on	true		https://graylog.org/
+156	4	greenbone-vulnerability-manager	greenbone-vulnerability-manager	security	linux	https://github.com/greenbone/gvmd	always-on	true		https://github.com/greenbone/gvmd
+157	4	gsd-datetime	gsd-datetime	desktop-integration	linux	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	true		https://gitlab.gnome.org/GNOME/gnome-settings-daemon
+158	4	gsd-print-notifications	gsd-print-notifications	desktop-integration	linux	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	true		https://gitlab.gnome.org/GNOME/gnome-settings-daemon
+159	4	gsd-printer	gsd-printer	desktop-integration	linux	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	true		https://gitlab.gnome.org/GNOME/gnome-settings-daemon
+160	4	gsd-sharing	gsd-sharing	desktop-integration	linux	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	true		https://gitlab.gnome.org/GNOME/gnome-settings-daemon
+161	4	gvfs-afp	gvfs-afp	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+162	4	gvfs-dav	gvfs-dav	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+163	4	gvfs-dnssd	gvfs-dnssd	networking	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+164	4	gvfs-ftp	gvfs-ftp	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+165	4	gvfs-google	gvfs-google	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+166	4	gvfs-network	gvfs-network	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+167	4	gvfs-nfs	gvfs-nfs	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+168	4	gvfs-sftp	gvfs-sftp	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+169	4	gvfs-wsdd	gvfs-wsdd	networking	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+170	4	gvfsd-smb	gvfsd-smb	file-sharing	linux	https://wiki.gnome.org/Projects/gvfs	on-demand	true		https://wiki.gnome.org/Projects/gvfs
+171	4	hashcat	hashcat	network-tools	any	https://hashcat.net/hashcat/	on-demand	false	true	https://hashcat.net/hashcat/
+172	4	homed	homed	desktop-integration	macos	https://www.apple.com/		false		
+173	4	hp-support-assistant	hp-support-assistant	update	any	https://support.hp.com/us-en/help/hp-support-assistant	updater	true		https://support.hp.com/us-en/help/hp-support-assistant
+174	4	hping3	hping3	network-tools	linux	https://github.com/antirez/hping	on-demand	true	true	https://github.com/antirez/hping
+175	4	identityservicesd	identityservicesd	communication	macos	https://www.apple.com/		false		
+176	4	iftop	iftop	network-tools	linux	https://www.ex-parrot.com/pdw/iftop/	interactive	false		https://www.ex-parrot.com/pdw/iftop/
+177	4	imagent	imagent	communication	macos	https://www.apple.com/		false		
+178	4	installd	installd	software-management	macos	https://www.apple.com/		false		
+179	4	insync	insync	cloud-sync	any	https://www.insynchq.com/	always-on	true		https://www.insynchq.com/
+180	4	intego-netupdate	intego-netupdate	update	macos	https://www.intego.com/support/	updater	true		https://www.intego.com/support/
+181	4	intego-virusbarrier	intego-virusbarrier	security	macos	https://www.intego.com/virusbarrier	always-on	true		https://www.intego.com/virusbarrier
+182	4	iperf2	iperf2	network-tools	any	https://iperf2.sourceforge.net/	on-demand	true		https://iperf2.sourceforge.net/
+183	4	itunescloudd	itunescloudd	cloud-sync	macos	https://www.apple.com/		false		
+184	4	jamf-protect	jamf-protect	security	macos	https://www.jamf.com/products/jamf-protect/	always-on	true		https://www.jamf.com/products/jamf-protect/
+185	4	java-updater	java-updater	update	any	https://www.java.com/en/download/help/java_update.html	updater	true		https://www.java.com/en/download/help/java_update.html
+186	4	john-the-ripper	john-the-ripper	network-tools	any	https://www.openwall.com/john/	on-demand	false	true	https://www.openwall.com/john/
+187	4	karabiner-elements	karabiner-elements	desktop-integration	any	https://karabiner-elements.pqrs.org/	always-on	false		https://karabiner-elements.pqrs.org/
+188	4	kaspersky	kaspersky	security	any	https://www.kaspersky.com/	always-on	true		https://www.kaspersky.com/
+189	5	kaspersky-network-agent	kaspersky-network-agent	security	any	https://www.kaspersky.com/small-to-medium-business-security/security-center	always-on	true		https://www.kaspersky.com/small-to-medium-business-security/security-center
+190	5	kasts	kasts	networking	linux	https://apps.kde.org/kasts/	interactive	true		https://apps.kde.org/kasts/
+191	5	kde-inotify-survey	kde-inotify-survey	desktop-integration	linux	https://invent.kde.org/plasma/kde-inotify-survey	on-demand	true		https://invent.kde.org/plasma/kde-inotify-survey
+192	5	kdeconnect	kdeconnect	desktop-integration	linux	https://kdeconnect.kde.org/	always-on	true		https://kdeconnect.kde.org/
+193	5	kded	kded	session-management	linux	https://invent.kde.org/frameworks/kded	always-on	false		https://invent.kde.org/frameworks/kded
+194	5	kget	kget	networking	linux	https://apps.kde.org/kget/	interactive	true		https://apps.kde.org/kget/
+195	5	kgpg	kgpg	networking	linux	https://apps.kde.org/kgpg/	interactive	true		https://apps.kde.org/kgpg/
+196	5	kio-fuse	kio-fuse	desktop-integration	linux	https://invent.kde.org/system/kio-fuse	on-demand	true		https://invent.kde.org/system/kio-fuse
+197	5	kio-workers	kio-workers	desktop-integration	linux	https://invent.kde.org/frameworks/kio	on-demand	true		https://invent.kde.org/frameworks/kio
+198	5	kismet	kismet	network-tools	linux	https://www.kismetwireless.net/	interactive	false	true	https://www.kismetwireless.net/
+199	5	kleopatra	kleopatra	networking	linux	https://apps.kde.org/kleopatra/	interactive	true		https://apps.kde.org/kleopatra/
+200	5	konqueror	konqueror	networking	linux	https://apps.kde.org/konqueror/	interactive	true		https://apps.kde.org/konqueror/
+201	5	kontact	kontact	desktop	linux	https://apps.kde.org/kontact/	interactive	true		https://apps.kde.org/kontact/
+202	5	korganizer	korganizer	desktop	linux	https://apps.kde.org/korganizer/	interactive	true		https://apps.kde.org/korganizer/
+203	5	krdpserver	krdpserver	remote-access	linux	https://invent.kde.org/plasma/krdp	always-on	true		https://invent.kde.org/plasma/krdp
+204	5	krfb	krfb	remote-access	linux	https://apps.kde.org/krfb/	always-on	true		https://apps.kde.org/krfb/
+205	5	krfb-virtualmonitor	krfb-virtualmonitor	remote-access	linux	https://apps.kde.org/krfb/	always-on	true		https://apps.kde.org/krfb/
+206	5	ktorrent	ktorrent	file-sharing	linux	https://apps.kde.org/ktorrent/	interactive	true		https://apps.kde.org/ktorrent/
+207	5	kweather	kweather	networking	linux	https://apps.kde.org/kweather/	interactive	true		https://apps.kde.org/kweather/
+208	5	lenovo-system-update	lenovo-system-update	update	any	https://support.lenovo.com/us/en/solutions/ht003029	updater	true		https://support.lenovo.com/us/en/solutions/ht003029
+209	5	lenovo-vantage	lenovo-vantage	update	any	https://www.lenovo.com/us/en/software/vantage/	updater	true		https://www.lenovo.com/us/en/software/vantage/
+210	5	lightdm	lightdm	session-management	linux	https://github.com/canonical/lightdm	always-on	false		https://github.com/canonical/lightdm
+211	5	localsearch-extractor	localsearch-extractor	desktop-integration	linux	https://gitlab.gnome.org/GNOME/localsearch	always-on	false		https://gitlab.gnome.org/GNOME/localsearch
+212	5	localsearch-indexer	localsearch-indexer	desktop-integration	linux	https://gitlab.gnome.org/GNOME/localsearch	always-on	false		https://gitlab.gnome.org/GNOME/localsearch
+213	5	localsearch-writeback	localsearch-writeback	desktop-integration	linux	https://gitlab.gnome.org/GNOME/localsearch	always-on	false		https://gitlab.gnome.org/GNOME/localsearch
+214	5	locationd	locationd	privacy	macos	https://www.apple.com/		false		
+215	5	logonui	logonui	session-management	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+216	5	lsass	lsass	security	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+217	5	maild	maild	email	macos	https://www.apple.com/		false		
+218	5	mapspushd	mapspushd	desktop-integration	macos	https://www.apple.com/		false		
+219	5	mapssyncd	mapssyncd	cloud-sync	macos	https://www.apple.com/		false		
+220	5	masscan	masscan	network-tools	any	https://github.com/robertdavidgraham/masscan	on-demand	true	true	https://github.com/robertdavidgraham/masscan
+221	5	mdmclient	mdmclient	system-management	macos	https://www.apple.com/		false		
+222	5	mdnsresponderhelper	mdnsresponderhelper	networking	macos	https://www.apple.com/		false		
+223	5	mediasharingd	mediasharingd	file-sharing	macos	https://www.apple.com/		false		
+224	5	metricbeat	metricbeat	system-management	any	https://www.elastic.co/beats	always-on	true		https://www.elastic.co/beats
+225	5	microsoft-autoupdate	microsoft-autoupdate	update	macos	https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate	updater	true		https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate
+226	5	microsoft-defender-endpoint	microsoft-defender-endpoint	security	any	https://learn.microsoft.com/en-us/defender-endpoint/	always-on	true		https://learn.microsoft.com/en-us/defender-endpoint/
+227	5	microsoft-monitoring-agent	microsoft-monitoring-agent	system-management	windows	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent	always-on	true		https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent
+228	5	microsoft-store	microsoft-store	software-management	windows	https://www.microsoft.com/store/apps	interactive	true		https://www.microsoft.com/store/apps
+229	5	microsoft-teams-updater	microsoft-teams-updater	update	macos	https://www.microsoft.com/microsoft-teams	updater	true		https://www.microsoft.com/microsoft-teams
+230	5	microsoftedgeupdate	microsoftedgeupdate	update	windows	https://www.microsoft.com/edge	updater	true		https://www.microsoft.com/edge
+231	5	mitmproxy	mitmproxy	network-tools	any	https://mitmproxy.org/	interactive	true	true	https://mitmproxy.org/
+232	5	mobileassetd	mobileassetd	update	macos	https://www.apple.com/		false		
+233	5	modemmanager	ModemManager	networking	linux	https://www.freedesktop.org/wiki/Software/ModemManager/	always-on	false		https://www.freedesktop.org/wiki/Software/ModemManager/
+234	5	mozilla-maintenance	mozilla-maintenance	update	any	https://support.mozilla.org/kb/what-mozilla-maintenance-service	updater	true		https://support.mozilla.org/kb/what-mozilla-maintenance-service
+235	5	mpcmdrun	mpcmdrun	security	windows	https://learn.microsoft.com/	on-demand	true		https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus
+236	6	msdtc	msdtc	server	windows	https://learn.microsoft.com/		false		
+237	6	msedgewebview2	msedgewebview2	runtime	windows	https://learn.microsoft.com/		false		
+238	6	msiexec	msiexec	software-management	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec	on-demand	false		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec
+239	6	msmpeng	msmpeng	security	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems
+240	6	mstreamd	mstreamd	cloud-sync	macos	https://www.apple.com/		false		
+241	6	musnotification	musnotification	update	windows	https://learn.microsoft.com/		false		
+242	6	mysql-mariadb	mysql-mariadb	server	linux	https://mariadb.org/	always-on	true		https://mariadb.org/
+243	6	nagios-nrpe	nagios-nrpe	system-management	any	https://www.nagios.org/downloads/nagios-core-addons/	always-on	true		https://www.nagios.org/downloads/nagios-core-addons/
+244	6	navd	navd	desktop-integration	macos	https://www.apple.com/		false		
+245	6	nbtscan	nbtscan	network-tools	linux	https://github.com/resurrecting-open-source-projects/nbtscan	on-demand	true	true	https://github.com/resurrecting-open-source-projects/nbtscan
+246	6	neochat	neochat	networking	linux	https://apps.kde.org/neochat/	interactive	true		https://apps.kde.org/neochat/
+247	6	nessus	nessus	security	any	https://www.tenable.com/products/nessus	always-on	true		https://www.tenable.com/products/nessus
+248	6	net-snmp-agent	net-snmp-agent	system-management	any	https://www.net-snmp.org/	always-on	true		https://www.net-snmp.org/
+249	6	net-snmp-trap-receiver	net-snmp-trap-receiver	system-management	any	https://www.net-snmp.org/	always-on	true		https://www.net-snmp.org/
+250	6	netbiosd	netbiosd	network-discovery	macos	https://www.apple.com/		false		
+251	6	netcat	netcat	network-tools	any	https://man.openbsd.org/nc	on-demand	true		https://man.openbsd.org/nc
+252	6	netdata	netdata	system-management	any	https://www.netdata.cloud/	always-on	true		https://www.netdata.cloud/
+253	6	nethogs	nethogs	network-tools	linux	https://github.com/raboof/nethogs	interactive	false		https://github.com/raboof/nethogs
+254	6	netsh	netsh	network-tools	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh	on-demand	false		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh
+255	6	networkmanager	NetworkManager	networking	linux	https://networkmanager.dev/	always-on	false		https://networkmanager.dev/
+256	6	networkserviceproxy	networkserviceproxy	networking	macos	https://www.apple.com/		false		
+257	6	newsd	newsd	productivity	macos	https://www.apple.com/		false		
+258	6	nginx-app	nginx-app	server	linux	https://nginx.org/	always-on	true		https://nginx.org/
+259	6	ngrep	ngrep	network-tools	linux	https://github.com/jpr5/ngrep	on-demand	false		https://github.com/jpr5/ngrep
+260	6	nissrv	nissrv	security	windows	https://learn.microsoft.com/	on-demand	false		https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems
+261	6	node-exporter	node-exporter	system-management	any	https://prometheus.io/docs/guides/node-exporter/	always-on	true		https://prometheus.io/docs/guides/node-exporter/
+262	6	norton-360	norton-360	security	any	https://us.norton.com/products/norton-360	always-on	true		https://us.norton.com/products/norton-360
+263	6	npcap	npcap	network-tools	windows	https://npcap.com/	always-on	false		https://npcap.com/
+264	6	nslookup	nslookup	network-tools	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup	on-demand	true		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup
+265	6	nsurlsessiond	nsurlsessiond	networking	macos	https://www.apple.com/		false		
+266	6	nsurlstoraged	nsurlstoraged	networking	macos	https://www.apple.com/		false		
+267	6	ntopng	ntopng	system-management	any	https://www.ntop.org/products/traffic-analysis/ntopng/	always-on	true		https://www.ntop.org/products/traffic-analysis/ntopng/
+268	6	nuclei	nuclei	network-tools	any	https://github.com/projectdiscovery/nuclei	on-demand	true	true	https://github.com/projectdiscovery/nuclei
+269	6	nuttcp	nuttcp	network-tools	any	https://www.nuttcp.net/nuttcp/	on-demand	true		https://www.nuttcp.net/nuttcp/
+270	6	nvidia-container	nvidia-container	drivers	windows	https://www.nvidia.com/	always-on	false		https://www.nvidia.com/
+271	6	officeclicktorun	officeclicktorun	update	windows	https://www.microsoft.com/microsoft-365	updater	true		https://www.microsoft.com/microsoft-365
+272	6	openssh-client	openssh-client	remote-access	any	https://www.openssh.com/	on-demand	true		https://www.openssh.com/
+273	6	openvas-scanner	openvas-scanner	security	linux	https://github.com/greenbone/openvas-scanner	always-on	true		https://github.com/greenbone/openvas-scanner
+274	6	openvasd	openvasd	security	linux	https://github.com/greenbone/openvas-scanner	always-on	true		https://github.com/greenbone/openvas-scanner
+275	6	osquery	osquery	system-management	any	https://osquery.io/	always-on	true		https://osquery.io/
+276	6	ossec-hids	ossec-hids	security	any	https://www.ossec.net/	always-on	true		https://www.ossec.net/
+277	6	owasp-zap	owasp-zap	network-tools	windows	https://www.zaproxy.org/	interactive	true	true	https://www.zaproxy.org/
+278	6	packagekitd	packagekitd	software-management	linux	https://www.freedesktop.org/software/PackageKit/	always-on	true		https://www.freedesktop.org/software/PackageKit/
+279	6	packetbeat	packetbeat	logging	any	https://www.elastic.co/beats	always-on	true		https://www.elastic.co/beats
+280	6	photolibraryd	photolibraryd	desktop-integration	macos	https://www.apple.com/		false		
+281	6	pipewire	pipewire	audio-video	linux	https://pipewire.org/	always-on	false		https://pipewire.org/
+282	6	plasma-discover	plasma-discover	desktop	linux	https://apps.kde.org/discover/	interactive	true		https://apps.kde.org/discover/
+283	7	plasma-discover-notifier	plasma-discover-notifier	desktop	linux	https://apps.kde.org/discover/	updater	true		https://apps.kde.org/discover/
+284	7	plasma-discover-update	plasma-discover-update	desktop	linux	https://apps.kde.org/discover/	updater	true		https://apps.kde.org/discover/
+285	7	plasmashell	plasmashell	desktop	linux	https://invent.kde.org/plasma/plasma-workspace	always-on	false		https://invent.kde.org/plasma/plasma-workspace
+286	7	podman	podman	containers	any	https://podman.io/	on-demand	true		https://podman.io/
+287	7	polkitd	polkitd	security	linux	https://www.freedesktop.org/wiki/Software/polkit/	always-on	false		https://www.freedesktop.org/wiki/Software/polkit/
+288	7	postgresql	postgresql	server	linux	https://www.postgresql.org/	always-on	true		https://www.postgresql.org/
+289	7	profiles	profiles	system-management	macos	https://www.apple.com/		false		
+290	7	prometheus	prometheus	system-management	any	https://prometheus.io/	always-on	true		https://prometheus.io/
+291	7	proxyman	proxyman	network-tools	any	https://proxyman.com/	interactive	true	true	https://proxyman.com/
+292	7	psexec	psexec	network-tools	windows	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec	on-demand	true	true	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec
+293	7	pulseaudio	pulseaudio	audio	linux	https://www.freedesktop.org/wiki/Software/PulseAudio/	always-on	false		https://www.freedesktop.org/wiki/Software/PulseAudio/
+294	7	qtwebengineprocess	qtwebengineprocess	desktop-integration	linux	https://doc.qt.io/qt-6/qtwebengine-overview.html	on-demand	true		https://doc.qt.io/qt-6/qtwebengine-overview.html
+295	7	rapportd	rapportd	desktop-integration	macos	https://www.apple.com/		false		
+296	7	rdpclip	rdpclip	remote-access	windows	https://learn.microsoft.com/		false		
+297	7	redis-app	redis-app	server	linux	https://redis.io/	always-on	true		https://redis.io/
+298	7	remindd	remindd	productivity	macos	https://www.apple.com/		false		
+299	7	remotemanagementd	remotemanagementd	system-management	macos	https://www.apple.com/		false		
+300	7	reportcrash	reportcrash	logging	macos	https://www.apple.com/		false		
+301	7	riot-vanguard	riot-vanguard	security	windows	https://www.riotgames.com/	always-on	false		https://www.riotgames.com/
+302	7	rsyslogd	rsyslogd	logging	linux	https://www.rsyslog.com/	always-on	false		https://www.rsyslog.com/
+303	7	runtimebroker	runtimebroker	operating-system	windows	https://learn.microsoft.com/		false		
+304	7	rustscan	rustscan	network-tools	any	https://github.com/rustscan/rustscan	on-demand	true	true	https://github.com/rustscan/rustscan
+305	7	rygel	rygel	file-sharing	linux	https://wiki.gnome.org/Projects/Rygel	always-on	true		https://wiki.gnome.org/Projects/Rygel
+306	7	samba-smbd	samba-smbd	file-sharing	linux	https://www.samba.org/	always-on	true		https://www.samba.org/
+307	7	screensharingd	screensharingd	remote-access	macos	https://www.apple.com/		false		
+308	7	searchhost	searchhost	operating-system	windows	https://learn.microsoft.com/		false		
+309	7	searchpartyd	searchpartyd	privacy	macos	https://www.apple.com/		false		
+310	7	securityd	securityd	security	macos	https://www.apple.com/		false		
+311	7	securityhealthservice	securityhealthservice	security	windows	https://learn.microsoft.com/	on-demand	false		https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems
+312	7	sentinelone	sentinelone	security	any	https://www.sentinelone.com/	always-on	true		https://www.sentinelone.com/
+313	7	services	services	operating-system	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+314	7	sgrmbroker	sgrmbroker	security	windows	https://learn.microsoft.com/		false		
+315	7	sharingd	sharingd	file-sharing	macos	https://www.apple.com/		false		
+316	7	shellexperiencehost	shellexperiencehost	desktop	windows	https://learn.microsoft.com/		false		
+317	7	signon-ui	signon-ui	desktop-integration	linux	https://invent.kde.org/network/signon-ui	on-demand	true		https://invent.kde.org/network/signon-ui
+318	7	signond	signond	desktop-integration	linux	https://invent.kde.org/network/signond	always-on	true		https://invent.kde.org/network/signond
+319	7	sihost	sihost	desktop	windows	https://learn.microsoft.com/		false		
+320	7	siriknowledged	siriknowledged	desktop-integration	macos	https://www.apple.com/		false		
+321	7	smartscreen	smartscreen	security	windows	https://learn.microsoft.com/		false		
+322	7	smbclient	smbclient	network-tools	linux	https://www.samba.org/	on-demand	true		https://www.samba.org/
+323	7	smss	smss	session-management	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+324	7	snapd	snapd	software-management	linux	https://snapcraft.io/about	always-on	true		https://snapcraft.io/about
+325	7	snort	snort	security	linux	https://www.snort.org/	always-on	false		https://www.snort.org/
+326	7	socat	socat	network-tools	any	https://repo.or.cz/socat.git	on-demand	true		https://repo.or.cz/socat.git
+327	7	softwareupdated	softwareupdated	update	macos	https://www.apple.com/		false		
+328	7	sophos-endpoint	sophos-endpoint	security	any	https://www.sophos.com/	always-on	true		https://www.sophos.com/
+329	7	splunk	splunk	logging	any	https://www.splunk.com/	always-on	true		https://www.splunk.com/
+330	8	spoolsv	spoolsv	printing	windows	https://learn.microsoft.com/		false		
+331	8	sportsd	sportsd	productivity	macos	https://www.apple.com/		false		
+332	8	sppsvc	sppsvc	operating-system	windows	https://learn.microsoft.com/		false		
+333	8	sshd	sshd	remote-access	any	https://www.openssh.com/	always-on	true		https://www.openssh.com/
+334	8	startmenuexperiencehost	startmenuexperiencehost	desktop	windows	https://learn.microsoft.com/		false		
+335	8	storeassetd	storeassetd	software-management	macos	https://www.apple.com/		false		
+336	8	storedownloadd	storedownloadd	software-management	macos	https://www.apple.com/		false		
+337	8	submitdiaginfo	submitdiaginfo	telemetry	macos	https://www.apple.com/		false		
+338	8	suggestd	suggestd	desktop-integration	macos	https://www.apple.com/		false		
+339	8	suricata	suricata	security	any	https://suricata.io/	always-on	false		https://suricata.io/
+340	8	svchost.exe	svchost.exe	operating-system	windows	https://learn.microsoft.com/		false		
+341	8	symantec-endpoint-protection	symantec-endpoint-protection	security	any	https://www.broadcom.com/products/cybersecurity/endpoint	always-on	true		https://www.broadcom.com/products/cybersecurity/endpoint
+342	8	symptomsd	symptomsd	networking	macos	https://www.apple.com/		false		
+343	8	syslog-ng	syslog-ng	logging	any	https://github.com/syslog-ng/syslog-ng	always-on	true		https://github.com/syslog-ng/syslog-ng
+344	8	sysmon	sysmon	security	any	https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon	always-on	false		https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon
+345	8	syspolicyd	syspolicyd	security	macos	https://www.apple.com/		false		
+346	8	systemd	systemd	operating-system	linux	https://systemd.io/	always-on	false		https://www.freedesktop.org/software/systemd/man/latest/systemd.html
+347	8	systemd-journald	systemd-journald	logging	linux	https://systemd.io/	always-on	false		https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html
+348	8	systemd-logind	systemd-logind	session-management	linux	https://systemd.io/	always-on	false		https://www.freedesktop.org/software/systemd/man/latest/systemd-logind.service.html
+349	8	systemd-networkd	systemd-networkd	networking	linux	https://systemd.io/	always-on	false		https://www.freedesktop.org/software/systemd/man/latest/systemd-networkd.service.html
+350	8	systemd-resolved	systemd-resolved	networking	linux	https://systemd.io/	always-on	true		https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html
+351	8	systemd-timesyncd	systemd-timesyncd	time-synchronization	linux	https://systemd.io/	always-on	true		https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html
+352	8	systemd-udevd	systemd-udevd	operating-system	linux	https://systemd.io/	always-on	false		https://www.freedesktop.org/software/systemd/man/latest/systemd-udevd.service.html
+353	8	tailscaled	tailscaled	vpn	linux	https://tailscale.com/	always-on	true		https://tailscale.com/
+354	8	taskhostw	taskhostw	scheduling	windows	https://learn.microsoft.com/		false		
+355	8	tcpflow	tcpflow	network-tools	linux	https://github.com/simsong/tcpflow	on-demand	false		https://github.com/simsong/tcpflow
+356	8	telegraf	telegraf	system-management	any	https://www.influxdata.com/time-series-platform/telegraf/	always-on	true		https://www.influxdata.com/time-series-platform/telegraf/
+357	8	termshark	termshark	network-tools	any	https://github.com/gcla/termshark	interactive	false		https://github.com/gcla/termshark
+358	8	teslad	teslad	system-management	macos	https://www.apple.com/		false		
+359	8	tetragon	tetragon	security	linux	https://tetragon.io/	always-on	true		https://tetragon.io/
+360	8	textinputhost	textinputhost	desktop-integration	windows	https://learn.microsoft.com/		false		
+361	8	thunar	thunar	file-sharing	linux	https://docs.xfce.org/xfce/thunar/start	interactive	true		https://docs.xfce.org/xfce/thunar/start
+362	8	time-machine	time-machine	backup	any	https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac	scheduled	true		https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac
+363	8	timed	timed	time-synchronization	macos	https://www.apple.com/		false		
+364	8	timeshift	timeshift	backup	any	https://github.com/linuxmint/timeshift	scheduled	false		https://github.com/linuxmint/timeshift
+365	8	tiworker	tiworker	update	windows	https://learn.microsoft.com/		false		
+366	8	tokodon	tokodon	networking	linux	https://apps.kde.org/tokodon/	interactive	true		https://apps.kde.org/tokodon/
+367	8	tor	tor	privacy	any	https://www.torproject.org/	always-on	true		https://www.torproject.org/
+368	8	totem	totem	desktop	linux	https://apps.gnome.org/Totem/	interactive	true		https://apps.gnome.org/Totem/
+369	8	trellix-agent	trellix-agent	security	any	https://www.trellix.com/products/epolicy-orchestrator/	always-on	true		https://www.trellix.com/products/epolicy-orchestrator/
+370	8	trellix-endpoint-security	trellix-endpoint-security	security	windows	https://www.trellix.com/products/endpoint-security/	always-on	true		https://www.trellix.com/products/endpoint-security/
+371	8	trend-micro-apex-one	trend-micro-apex-one	security	windows	https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html	always-on	true		https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html
+372	8	trend-micro-security	trend-micro-security	security	windows	https://www.trendmicro.com/en_us/forHome.html	always-on	true		https://www.trendmicro.com/en_us/forHome.html
+373	8	tresorit-daemon	tresorit-daemon	cloud-sync	any	https://tresorit.com/	always-on	true		https://tresorit.com/
+374	8	trippy	trippy	network-tools	any	https://github.com/fujiapple852/trippy	interactive	true		https://github.com/fujiapple852/trippy
+375	8	tripwire	tripwire	security	any	https://github.com/Tripwire/tripwire-open-source	on-demand	false		https://github.com/Tripwire/tripwire-open-source
+376	8	trustd	trustd	security	macos	https://www.apple.com/		false		
+377	9	trustedinstaller-app	trustedinstaller-app	update	windows	https://learn.microsoft.com/		false		
+378	9	udisksd	udisksd	storage	linux	https://www.freedesktop.org/wiki/Software/udisks/	always-on	false		https://www.freedesktop.org/wiki/Software/udisks/
+379	9	unattended-upgrades	unattended-upgrades	update	linux	https://wiki.debian.org/UnattendedUpgrades	updater	true		https://wiki.debian.org/UnattendedUpgrades
+380	9	universalcontrol	universalcontrol	desktop-integration	macos	https://www.apple.com/		false		
+381	9	upowerd	upowerd	power-management	linux	https://upower.freedesktop.org/	always-on	false		https://upower.freedesktop.org/
+382	9	uso-core-worker	uso-core-worker	update	windows	https://learn.microsoft.com/		false		
+383	9	usoclient	usoclient	update	windows	https://learn.microsoft.com/		false		
+384	9	veeam-agent	veeam-agent	backup	any	https://www.veeam.com/	scheduled	true		https://www.veeam.com/
+385	9	velociraptor	velociraptor	security	any	https://docs.velociraptor.app/	always-on	true		https://docs.velociraptor.app/
+386	9	videosubscriptionsd	videosubscriptionsd	streaming-media	macos	https://www.apple.com/		false		
+387	9	vnstat	vnstat	system-management	any	https://humdi.net/vnstat/	always-on	false		https://humdi.net/vnstat/
+388	9	w32tm	w32tm	time-synchronization	windows	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands	on-demand	false		https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands
+389	9	watchguard-endpoint-security	watchguard-endpoint-security	security	any	https://www.watchguard.com/products/endpoint-security	always-on	true		https://www.watchguard.com/products/endpoint-security
+390	9	wazuh-agent	wazuh-agent	security	any	https://wazuh.com/	always-on	true		https://wazuh.com/
+391	9	weatherd	weatherd	productivity	macos	https://www.apple.com/		false		
+392	9	webkit-networking	webkit-networking	web-browser	macos	https://www.apple.com/		false		
+393	9	webkitgtk-network-process	webkitgtk-network-process	desktop-integration	linux	https://webkitgtk.org/	on-demand	true		https://webkitgtk.org/
+394	9	webroot-endpoint-protection	webroot-endpoint-protection	security	windows	https://docs.webroot.com/	always-on	true		https://docs.webroot.com/
+395	9	werfault	werfault	telemetry	windows	https://learn.microsoft.com/		false		
+396	9	weston	weston	session-management	linux	https://wayland.freedesktop.org/	always-on	false		https://wayland.freedesktop.org/
+397	9	wifiagent	wifiagent	networking	macos	https://www.apple.com/		false		
+398	9	wifianalyticsd	wifianalyticsd	telemetry	macos	https://www.apple.com/		false		
+399	9	windows-copilot	windows-copilot	operating-system	windows	https://copilot.microsoft.com/	interactive	true		https://copilot.microsoft.com/
+400	9	windows-security	windows-security	security	windows	https://support.microsoft.com/windows	interactive	false		https://support.microsoft.com/windows
+401	9	windows-widgets	windows-widgets	operating-system	windows	https://support.microsoft.com/windows	interactive	true		https://support.microsoft.com/windows
+402	9	winget	winget	software-management	windows	https://learn.microsoft.com/en-us/windows/package-manager/winget/	on-demand	true		https://learn.microsoft.com/en-us/windows/package-manager/winget/
+403	9	wininit	wininit	operating-system	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+404	9	winlogbeat	winlogbeat	logging	windows	https://www.elastic.co/beats	always-on	true		https://www.elastic.co/beats
+405	9	winlogon	winlogon	session-management	windows	https://learn.microsoft.com/	always-on	false		https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services
+406	9	wireplumber	wireplumber	audio-video	linux	https://pipewire.pages.freedesktop.org/wireplumber/	always-on	false		https://pipewire.pages.freedesktop.org/wireplumber/
+407	9	withsecure-endpoint-protection	withsecure-endpoint-protection	security	windows	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	true		https://www.withsecure.com/en/solutions/elements-endpoint-protection
+408	9	withsecure-linux-protection	withsecure-linux-protection	security	linux	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	true		https://www.withsecure.com/en/solutions/elements-endpoint-protection
+409	9	wmiprvse	wmiprvse	operating-system	windows	https://learn.microsoft.com/		false		
+410	9	wpa-supplicant	wpa-supplicant	networking	linux	https://w1.fi/wpa_supplicant/	always-on	false		https://w1.fi/wpa_supplicant/
+411	9	wuauclt	wuauclt	update	windows	https://learn.microsoft.com/		false		
+412	9	wudfhost	wudfhost	drivers	windows	https://learn.microsoft.com/		false		
+413	9	x2x	x2x	remote-access	linux	https://github.com/dottedmag/x2x	interactive	true		https://github.com/dottedmag/x2x
+414	9	xdg-desktop-portal	xdg-desktop-portal	desktop-integration	linux	https://flatpak.github.io/xdg-desktop-portal/	on-demand	false		https://flatpak.github.io/xdg-desktop-portal/
+415	9	xdg-document-portal	xdg-document-portal	desktop-integration	linux	https://flatpak.github.io/xdg-desktop-portal/	on-demand	false		https://flatpak.github.io/xdg-desktop-portal/
+416	9	xdm	xdm	session-management	linux	https://www.x.org/	always-on	false		https://www.x.org/
+417	9	xfce4-panel	xfce4-panel	desktop	linux	https://docs.xfce.org/xfce/xfce4-panel/start	always-on	false		https://docs.xfce.org/xfce/xfce4-panel/start
+418	9	xorg-server	xorg-server	session-management	linux	https://www.x.org/	always-on	false		https://www.x.org/
+419	9	xprotectservice	xprotectservice	security	macos	https://www.apple.com/		false		
+420	9	xrdp	xrdp	remote-access	linux	https://www.xrdp.org/	always-on	true		https://www.xrdp.org/
+421	9	xwayland	xwayland	session-management	linux	https://www.x.org/	always-on	false		https://www.x.org/
+422	9	zabbix-agent	zabbix-agent	system-management	any	https://www.zabbix.com/	always-on	true		https://www.zabbix.com/
+423	9	zabbix-agent-2	zabbix-agent-2	system-management	any	https://www.zabbix.com/	always-on	true		https://www.zabbix.com/
+424	9	zeek	zeek	security	any	https://zeek.org/	always-on	false		https://zeek.org/
+425	9	zmap	zmap	network-tools	any	https://zmap.io/	on-demand	true	true	https://zmap.io/
+426	9	zoom-updater	zoom-updater	update	macos	https://zoom.us/	updater	true		https://zoom.us/

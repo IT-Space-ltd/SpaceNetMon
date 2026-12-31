@@ -1,0 +1,37 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+udisksd				always-on	official-doc	https://www.freedesktop.org/wiki/Software/udisks/			
+unattended-upgrades	Updates cannot be downloaded.	official-doc	https://wiki.debian.org/UnattendedUpgrades	updater	official-doc	https://wiki.debian.org/UnattendedUpgrades			
+upowerd				always-on	official-doc	https://upower.freedesktop.org/			
+veeam-agent	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.veeam.com/	scheduled	official-doc	https://www.veeam.com/			
+velociraptor	Forensic results cannot reach the configured server.	official-doc	https://docs.velociraptor.app/	always-on	official-doc	https://docs.velociraptor.app/			
+vnstat				always-on	official-doc	https://humdi.net/vnstat/			
+w32tm				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands			
+watchguard-endpoint-security	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.watchguard.com/products/endpoint-security	always-on	official-doc	https://www.watchguard.com/products/endpoint-security			
+wazuh-agent	Security telemetry cannot reach the configured Wazuh manager.	official-doc	https://wazuh.com/	always-on	official-doc	https://wazuh.com/			
+webkitgtk-network-process	Web content requests cannot be made.	official-doc	https://webkitgtk.org/	on-demand	official-doc	https://webkitgtk.org/			
+webroot-endpoint-protection	Security telemetry cannot reach the management service.	official-doc	https://docs.webroot.com/	always-on	official-doc	https://docs.webroot.com/			
+weston				always-on	official-doc	https://wayland.freedesktop.org/			
+windows-copilot	Copilot responses cannot be loaded.	official-doc	https://copilot.microsoft.com/	interactive	official-doc	https://copilot.microsoft.com/			
+windows-security				interactive	official-doc	https://support.microsoft.com/windows			
+windows-widgets	Widgets cannot load remote content.	official-doc	https://support.microsoft.com/windows	interactive	official-doc	https://support.microsoft.com/windows			
+winget	Packages cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/windows/package-manager/winget/	on-demand	official-doc	https://learn.microsoft.com/en-us/windows/package-manager/winget/			
+wininit				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+winlogbeat	Windows event logs cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+winlogon				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+wireplumber				always-on	official-doc	https://pipewire.pages.freedesktop.org/wireplumber/			
+withsecure-endpoint-protection	Security telemetry cannot reach the management service.	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection			
+withsecure-linux-protection	Security telemetry cannot reach the management service.	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection			
+wpa-supplicant				always-on	official-doc	https://w1.fi/wpa_supplicant/			
+x2x	Remote keyboard and mouse forwarding stops.	official-doc	https://github.com/dottedmag/x2x	interactive	official-doc	https://github.com/dottedmag/x2x			
+xdg-desktop-portal				on-demand	official-doc	https://flatpak.github.io/xdg-desktop-portal/			
+xdg-document-portal				on-demand	official-doc	https://flatpak.github.io/xdg-desktop-portal/			
+xdm				always-on	official-doc	https://www.x.org/			
+xfce4-panel				always-on	official-doc	https://docs.xfce.org/xfce/xfce4-panel/start			
+xorg-server				always-on	official-doc	https://www.x.org/			
+xrdp	Remote desktop sessions cannot be accepted.	official-doc	https://www.xrdp.org/	always-on	official-doc	https://www.xrdp.org/			
+xwayland				always-on	official-doc	https://www.x.org/			
+zabbix-agent	Metrics cannot reach the configured Zabbix server.	official-doc	https://www.zabbix.com/	always-on	official-doc	https://www.zabbix.com/			
+zabbix-agent-2	Metrics cannot reach the configured Zabbix server.	official-doc	https://www.zabbix.com/	always-on	official-doc	https://www.zabbix.com/			
+zeek				always-on	official-doc	https://zeek.org/			
+zmap	Network scans cannot reach remote targets.	official-doc	https://zmap.io/	on-demand	official-doc	https://zmap.io/	true	official-doc	https://zmap.io/
+zoom-updater	Updates cannot be downloaded.	official-doc	https://zoom.us/	updater	official-doc	https://zoom.us/			

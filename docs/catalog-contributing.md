@@ -183,7 +183,10 @@ count, distribution, and report evidence as other additive facts.
 
 Every populated additive fact requires `source_type` `official-doc` or
 `real-install` plus a bounded whitespace-free `source_ref`. Official documents
-use an HTTPS URL. Real-install evidence uses `install:<evidence-id>` and the
+use an HTTPS URL. The URL must be specific enough to support the recorded fact:
+a broad vendor landing page or documentation-root page is not evidence for an
+undocumented operating-system process merely because the vendor publishes the
+operating system. Real-install evidence uses `install:<evidence-id>` and the
 corresponding batch report must explain the host/platform evidence. Source
 columns without their fact, facts without source columns, invalid enums,
 malformed suffixes/paths/ports, duplicates/conflicts, and rows exceeding the
@@ -194,7 +197,8 @@ Each populated data batch must have a batch report with exact counts by fact
 type, purpose, and source type plus the skipped or unpopulated items. The DT09
 common-application batch report is `docs/catalog-data-batch1-report.md`; the
 DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`; the DT11
-port-metadata/schema-5 report is `docs/catalog-port-metadata-report.md`. Later
+port-metadata/schema-5 report is `docs/catalog-port-metadata-report.md`; the
+CAT05 profile-fact report is `docs/catalog-cat05-profile-facts-report.md`. Later
 batches must add their own reports or update the cumulative report honestly
 rather than treating missing evidence as a negative fact. The CB01j
 endpoint-security, CB01k monitoring/logging, and CB01l network/security-testing

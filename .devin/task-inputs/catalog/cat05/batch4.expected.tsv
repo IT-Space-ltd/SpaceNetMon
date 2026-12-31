@@ -1,0 +1,43 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+gnome-keyring-daemon				always-on	official-doc	https://wiki.gnome.org/Projects/GnomeKeyring			
+gnome-maps	Map tiles and search results cannot be loaded.	official-doc	https://apps.gnome.org/Maps/	interactive	official-doc	https://apps.gnome.org/Maps/			
+gnome-photos	Remote photo content cannot be loaded.	official-doc	https://apps.gnome.org/Photos/	interactive	official-doc	https://apps.gnome.org/Photos/			
+gnome-remote-desktop-daemon	Remote desktop sessions cannot be established.	official-doc	https://gitlab.gnome.org/GNOME/gnome-remote-desktop	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-remote-desktop			
+gnome-session				always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-session			
+gnome-shell				always-on	official-doc	https://www.gnome.org/			
+gnome-user-share-webdav	Shared files cannot be reached over WebDAV.	official-doc	https://gitlab.gnome.org/GNOME/gnome-user-share	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-user-share			
+goa-daemon	Online-account sign-in and synchronization stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-online-accounts	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-online-accounts			
+gobuster	Web and DNS discovery requests cannot reach targets.	official-doc	https://github.com/OJ/gobuster	on-demand	official-doc	https://github.com/OJ/gobuster	true	official-doc	https://github.com/OJ/gobuster
+google-update	Updates cannot be downloaded.	official-doc	https://support.google.com/chrome/a/answer/6350036	updater	official-doc	https://support.google.com/chrome/a/answer/6350036			
+gping	Latency probes cannot reach remote targets.	official-doc	https://github.com/orf/gping	interactive	official-doc	https://github.com/orf/gping			
+grafana-agent	Telemetry cannot reach configured backends.	official-doc	https://grafana.com/docs/agent/	always-on	official-doc	https://grafana.com/docs/agent/			
+grafana-alloy	Telemetry cannot reach configured backends.	official-doc	https://grafana.com/oss/alloy/	always-on	official-doc	https://grafana.com/oss/alloy/			
+graylog-sidecar	Collector status cannot reach the configured Graylog server.	official-doc	https://graylog.org/	always-on	official-doc	https://graylog.org/			
+greenbone-vulnerability-manager	Remote scan management access fails.	official-doc	https://github.com/greenbone/gvmd	always-on	official-doc	https://github.com/greenbone/gvmd			
+gsd-datetime	Network time-zone updates stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-print-notifications	Network printer notifications stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-printer	Network printer operations stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-sharing	Network sharing services stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gvfs-afp	AFP shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-dav	WebDAV shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-dnssd	Local network service discovery stops.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-ftp	FTP and FTPS servers cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-google	Google account files cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-network	Network locations cannot be browsed.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-nfs	NFS exports cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-sftp	SFTP servers cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-wsdd	Windows network device discovery stops.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfsd-smb	SMB shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+hashcat				on-demand	official-doc	https://hashcat.net/hashcat/	true	official-doc	https://hashcat.net/hashcat/
+hp-support-assistant	Updates cannot be downloaded.	official-doc	https://support.hp.com/us-en/help/hp-support-assistant	updater	official-doc	https://support.hp.com/us-en/help/hp-support-assistant			
+hping3	Network probes cannot reach remote targets.	official-doc	https://github.com/antirez/hping	on-demand	official-doc	https://github.com/antirez/hping	true	official-doc	https://github.com/antirez/hping
+iftop				interactive	official-doc	https://www.ex-parrot.com/pdw/iftop/			
+insync	File synchronization stops.	official-doc	https://www.insynchq.com/	always-on	official-doc	https://www.insynchq.com/			
+intego-netupdate	Updates cannot be downloaded.	official-doc	https://www.intego.com/support/	updater	official-doc	https://www.intego.com/support/			
+intego-virusbarrier	Filter and program updates cannot be downloaded.	official-doc	https://www.intego.com/virusbarrier	always-on	official-doc	https://www.intego.com/virusbarrier			
+iperf2	Throughput tests cannot reach remote targets.	official-doc	https://iperf2.sourceforge.net/	on-demand	official-doc	https://iperf2.sourceforge.net/			
+jamf-protect	Security telemetry cannot reach the configured Jamf service.	official-doc	https://www.jamf.com/products/jamf-protect/	always-on	official-doc	https://www.jamf.com/products/jamf-protect/			
+java-updater	Updates cannot be downloaded.	official-doc	https://www.java.com/en/download/help/java_update.html	updater	official-doc	https://www.java.com/en/download/help/java_update.html			
+john-the-ripper				on-demand	official-doc	https://www.openwall.com/john/	true	official-doc	https://www.openwall.com/john/
+karabiner-elements				always-on	official-doc	https://karabiner-elements.pqrs.org/			
+kaspersky	Cloud management and protection updates stop.	official-doc	https://www.kaspersky.com/	always-on	official-doc	https://www.kaspersky.com/			

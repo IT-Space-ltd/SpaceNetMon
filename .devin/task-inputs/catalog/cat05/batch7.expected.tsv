@@ -1,0 +1,30 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+plasma-discover-notifier	Update checks cannot reach configured software sources.	official-doc	https://apps.kde.org/discover/	updater	official-doc	https://apps.kde.org/discover/			
+plasma-discover-update	Package updates cannot be downloaded.	official-doc	https://apps.kde.org/discover/	updater	official-doc	https://apps.kde.org/discover/			
+plasmashell				always-on	official-doc	https://invent.kde.org/plasma/plasma-workspace			
+podman	Remote image pulls and container registry access fail.	official-doc	https://podman.io/	on-demand	official-doc	https://podman.io/			
+polkitd				always-on	official-doc	https://www.freedesktop.org/wiki/Software/polkit/			
+postgresql	Database client connections cannot be accepted.	official-doc	https://www.postgresql.org/	always-on	official-doc	https://www.postgresql.org/			
+prometheus	Remote scrape targets cannot be reached.	official-doc	https://prometheus.io/	always-on	official-doc	https://prometheus.io/			
+proxyman	Proxied web traffic cannot reach remote servers.	official-doc	https://proxyman.com/	interactive	official-doc	https://proxyman.com/	true	official-doc	https://proxyman.com/
+psexec	Remote service creation and control connections fail.	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec	on-demand	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec	true	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec
+pulseaudio				always-on	official-doc	https://www.freedesktop.org/wiki/Software/PulseAudio/			
+qtwebengineprocess	Web content requests cannot be made.	official-doc	https://doc.qt.io/qt-6/qtwebengine-overview.html	on-demand	official-doc	https://doc.qt.io/qt-6/qtwebengine-overview.html			
+redis-app	Redis client connections cannot be accepted.	official-doc	https://redis.io/	always-on	official-doc	https://redis.io/			
+riot-vanguard				always-on	official-doc	https://www.riotgames.com/			
+rsyslogd				always-on	official-doc	https://www.rsyslog.com/			
+rustscan	Network scans cannot reach remote targets.	official-doc	https://github.com/rustscan/rustscan	on-demand	official-doc	https://github.com/rustscan/rustscan	true	official-doc	https://github.com/rustscan/rustscan
+rygel	Media cannot be published or streamed on the network.	official-doc	https://wiki.gnome.org/Projects/Rygel	always-on	official-doc	https://wiki.gnome.org/Projects/Rygel			
+samba-smbd	SMB file-sharing connections cannot be accepted.	official-doc	https://www.samba.org/	always-on	official-doc	https://www.samba.org/			
+securityhealthservice				on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
+sentinelone	Security telemetry cannot reach the management service.	official-doc	https://www.sentinelone.com/	always-on	official-doc	https://www.sentinelone.com/			
+services				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+signon-ui	Online-account sign-in cannot be completed.	official-doc	https://invent.kde.org/network/signon-ui	on-demand	official-doc	https://invent.kde.org/network/signon-ui			
+signond	Online-account authentication requests fail.	official-doc	https://invent.kde.org/network/signond	always-on	official-doc	https://invent.kde.org/network/signond			
+smbclient	SMB connections cannot reach remote servers.	official-doc	https://www.samba.org/	on-demand	official-doc	https://www.samba.org/			
+smss				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+snapd	Snap packages cannot be downloaded or updated.	official-doc	https://snapcraft.io/about	always-on	official-doc	https://snapcraft.io/about			
+snort				always-on	official-doc	https://www.snort.org/			
+socat	Network connections cannot be opened or accepted.	official-doc	https://repo.or.cz/socat.git	on-demand	official-doc	https://repo.or.cz/socat.git			
+sophos-endpoint	Security telemetry cannot reach the management service.	official-doc	https://www.sophos.com/	always-on	official-doc	https://www.sophos.com/			
+splunk	Machine data cannot reach the configured Splunk environment.	official-doc	https://www.splunk.com/	always-on	official-doc	https://www.splunk.com/			

@@ -1,0 +1,29 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+accounts-daemon				always-on	official-doc	https://www.freedesktop.org/wiki/Software/AccountsService/			
+advanced-ip-scanner	Network scans cannot reach remote targets.	official-doc	https://www.advanced-ip-scanner.com/	interactive	official-doc	https://www.advanced-ip-scanner.com/	true	official-doc	https://www.advanced-ip-scanner.com/
+aide				on-demand	official-doc	https://aide.github.io/			
+aircrack-ng				on-demand	official-doc	https://www.aircrack-ng.org/	true	official-doc	https://www.aircrack-ng.org/
+akonadi-control				always-on	official-doc	https://invent.kde.org/pim/akonadi			
+akonadi-davgroupware	Groupware synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-ews-resource	Exchange synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-ewsmta-resource	Outgoing Exchange mail cannot be sent.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-google-resource	Google account synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-imap-resource	IMAP mail synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-kolab-resource	Kolab account synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-maildispatcher	Queued outgoing mail cannot be sent.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-openxchange	Open-Xchange synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-pop3-resource	POP3 mail retrieval stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-server				always-on	official-doc	https://invent.kde.org/pim/akonadi			
+akregator	Feed updates cannot be downloaded.	official-doc	https://apps.kde.org/akregator/	interactive	official-doc	https://apps.kde.org/akregator/			
+alfred				interactive	official-doc	https://www.alfredapp.com/			
+alligator	Feed updates cannot be downloaded.	official-doc	https://apps.kde.org/alligator/	interactive	official-doc	https://apps.kde.org/alligator/			
+amass	External asset and DNS enumeration cannot reach remote services.	official-doc	https://github.com/owasp-amass/amass	on-demand	official-doc	https://github.com/owasp-amass/amass	true	official-doc	https://github.com/owasp-amass/amass
+angry-ip-scanner	Network scans cannot reach remote targets.	official-doc	https://angryip.org/	interactive	official-doc	https://angryip.org/	true	official-doc	https://angryip.org/
+apache-httpd	Web client connections cannot be accepted.	official-doc	https://httpd.apache.org/	always-on	official-doc	https://httpd.apache.org/			
+apt-package-manager	Packages and package lists cannot be downloaded.	official-doc	https://wiki.debian.org/Apt	on-demand	official-doc	https://wiki.debian.org/Apt			
+arp-scan	ARP host-discovery probes cannot be sent.	official-doc	https://github.com/royhills/arp-scan	on-demand	official-doc	https://github.com/royhills/arp-scan	true	official-doc	https://github.com/royhills/arp-scan
+asus-myasus	Updates cannot be downloaded.	official-doc	https://www.asus.com/support/myasus-deeplink/	updater	official-doc	https://www.asus.com/support/myasus-deeplink/			
+auditbeat	Audit events cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+auditd				always-on	official-doc	https://github.com/linux-audit/audit-userspace			
+autohotkey				always-on	official-doc	https://www.autohotkey.com/			
+avahi-daemon	Local service discovery and announcement stop.	official-doc	https://avahi.org/	always-on	official-doc	https://avahi.org/			

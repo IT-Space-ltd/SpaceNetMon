@@ -1,15 +1,36 @@
 entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
 1password	Password synchronization stops.	official-doc	https://support.1password.com/ports-domains/	interactive	official-doc	https://1password.com/			
 7zip				interactive	official-doc	https://www.7-zip.org/			
+accounts-daemon				always-on	official-doc	https://www.freedesktop.org/wiki/Software/AccountsService/			
 adobe-acrobat	Cloud document services and sign-in are unavailable.	official-doc	https://helpx.adobe.com/enterprise/kb/network-endpoints.html	interactive	official-doc	https://www.adobe.com/acrobat.html			
 adobe-creative-cloud	Application downloads and updates stop.	official-doc	https://helpx.adobe.com/enterprise/kb/network-endpoints.html	updater	official-doc	https://www.adobe.com/creativecloud.html			
 adobe-updaters	Application updates stop.	official-doc	https://helpx.adobe.com/business/enterprise/manage-services/configure-services/network-endpoints.html	updater	official-doc	https://helpx.adobe.com/x-productkb/global/adobe-background-processes.html			
+advanced-ip-scanner	Network scans cannot reach remote targets.	official-doc	https://www.advanced-ip-scanner.com/	interactive	official-doc	https://www.advanced-ip-scanner.com/	true	official-doc	https://www.advanced-ip-scanner.com/
+aide				on-demand	official-doc	https://aide.github.io/			
+aircrack-ng				on-demand	official-doc	https://www.aircrack-ng.org/	true	official-doc	https://www.aircrack-ng.org/
 airmail	Mail cannot be sent or received.	official-doc	https://airmailapp.com/	interactive	official-doc	https://airmailapp.com/			
+akonadi-control				always-on	official-doc	https://invent.kde.org/pim/akonadi			
+akonadi-davgroupware	Groupware synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-ews-resource	Exchange synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-ewsmta-resource	Outgoing Exchange mail cannot be sent.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-google-resource	Google account synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-imap-resource	IMAP mail synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-kolab-resource	Kolab account synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-maildispatcher	Queued outgoing mail cannot be sent.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-openxchange	Open-Xchange synchronization stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-pop3-resource	POP3 mail retrieval stops.	official-doc	https://invent.kde.org/pim/kdepim-runtime	always-on	official-doc	https://invent.kde.org/pim/kdepim-runtime			
+akonadi-server				always-on	official-doc	https://invent.kde.org/pim/akonadi			
+akregator	Feed updates cannot be downloaded.	official-doc	https://apps.kde.org/akregator/	interactive	official-doc	https://apps.kde.org/akregator/			
+alfred				interactive	official-doc	https://www.alfredapp.com/			
+alligator	Feed updates cannot be downloaded.	official-doc	https://apps.kde.org/alligator/	interactive	official-doc	https://apps.kde.org/alligator/			
+amass	External asset and DNS enumeration cannot reach remote services.	official-doc	https://github.com/owasp-amass/amass	on-demand	official-doc	https://github.com/owasp-amass/amass	true	official-doc	https://github.com/owasp-amass/amass
 amazon-music	Remote streaming and downloads stop.	official-doc	https://music.amazon.com/	interactive	official-doc	https://music.amazon.com/			
 amd-software	Driver update checks fail.	official-doc	https://www.amd.com/en/products/software/adrenalin.html	always-on	official-doc	https://www.amd.com/en/products/software/adrenalin.html			
 android-studio	Setup synchronization, Gradle synchronization, and updates stop.	official-doc	https://developer.android.com/studio/intro/studio-config	interactive	official-doc	https://developer.android.com/studio/			
+angry-ip-scanner	Network scans cannot reach remote targets.	official-doc	https://angryip.org/	interactive	official-doc	https://angryip.org/	true	official-doc	https://angryip.org/
 ansible	Remote automation tasks cannot connect to managed hosts.	official-doc	https://www.ansible.com/	on-demand	official-doc	https://www.ansible.com/			
 anydesk	Remote access sessions cannot be established.	official-doc	https://anydesk.com/	always-on	official-doc	https://anydesk.com/	true	official-doc	https://support.anydesk.com/docs/abuse-management/
+apache-httpd	Web client connections cannot be accepted.	official-doc	https://httpd.apache.org/	always-on	official-doc	https://httpd.apache.org/			
 appcleaner				interactive	official-doc	https://freemacsoft.net/appcleaner/			
 apple-books	Cloud synchronization stops.	official-doc	https://support.apple.com/guide/books/welcome/mac	interactive	official-doc	https://support.apple.com/guide/books/welcome/mac			
 apple-calendar	Cloud synchronization stops.	official-doc	https://support.apple.com/guide/calendar/welcome/mac	interactive	official-doc	https://support.apple.com/guide/calendar/welcome/mac			
@@ -31,51 +52,103 @@ apple-shortcuts				interactive	official-doc	https://support.apple.com/guide/shor
 apple-stocks	Remote content cannot be loaded.	official-doc	https://support.apple.com/guide/stocks/welcome/mac	interactive	official-doc	https://support.apple.com/guide/stocks/welcome/mac			
 apple-tv	Remote streaming and downloads stop.	official-doc	https://support.apple.com/guide/tvapp/welcome/web	interactive	official-doc	https://support.apple.com/guide/tvapp/welcome/web			
 apple-weather	Remote content cannot be loaded.	official-doc	https://www.apple.com/	interactive	official-doc	https://www.apple.com/			
+apt-package-manager	Packages and package lists cannot be downloaded.	official-doc	https://wiki.debian.org/Apt	on-demand	official-doc	https://wiki.debian.org/Apt			
 arc	Remote web pages cannot be loaded.	official-doc	https://arc.net/	interactive	official-doc	https://arc.net/			
 aria2	Downloads fail.	official-doc	https://aria2.github.io/	on-demand	official-doc	https://aria2.github.io/			
+arp-scan	ARP host-discovery probes cannot be sent.	official-doc	https://github.com/royhills/arp-scan	on-demand	official-doc	https://github.com/royhills/arp-scan	true	official-doc	https://github.com/royhills/arp-scan
 asus-armoury-crate				always-on	official-doc	https://rog.asus.com/content/armoury-crate/			
+asus-myasus	Updates cannot be downloaded.	official-doc	https://www.asus.com/support/myasus-deeplink/	updater	official-doc	https://www.asus.com/support/myasus-deeplink/			
 audacity				interactive	official-doc	https://www.audacityteam.org/			
+auditbeat	Audit events cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+auditd				always-on	official-doc	https://github.com/linux-audit/audit-userspace			
+autohotkey				always-on	official-doc	https://www.autohotkey.com/			
+avahi-daemon	Local service discovery and announcement stop.	official-doc	https://avahi.org/	always-on	official-doc	https://avahi.org/			
 avast	Cloud management and protection updates stop.	official-doc	https://www.avast.com/	always-on	official-doc	https://www.avast.com/			
+avg-antivirus	Cloud management and protection updates stop.	official-doc	https://www.avg.com/	always-on	official-doc	https://www.avg.com/			
+avira-security	Cloud management and protection updates stop.	official-doc	https://www.avira.com/	always-on	official-doc	https://www.avira.com/			
+azure-monitor-agent	Logs and metrics cannot reach Azure Monitor.	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview	always-on	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview			
 backblaze	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.backblaze.com/computer-backup/docs/backblaze-ip-addresses	always-on	official-doc	https://www.backblaze.com/cloud-backup/personal			
+bartender				always-on	official-doc	https://www.macbartender.com/			
 battle-net	Game downloads, updates, and sign-in fail.	official-doc	https://www.blizzard.com/	interactive	official-doc	https://www.blizzard.com/			
 bbedit				interactive	official-doc	https://www.barebones.com/products/bbedit/			
 betterbird	Mail cannot be sent or received.	official-doc	https://www.betterbird.eu/	interactive	official-doc	https://www.betterbird.eu/			
+bettercap	Network probing and traffic manipulation stop.	official-doc	https://www.bettercap.org/	on-demand	official-doc	https://www.bettercap.org/	true	official-doc	https://www.bettercap.org/
+bettertouchtool				always-on	official-doc	https://folivora.ai/			
 bitdefender	Cloud management and protection updates stop.	official-doc	https://www.bitdefender.com/	always-on	official-doc	https://www.bitdefender.com/			
+bitsadmin				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/bitsadmin			
 bitwarden	Password synchronization stops.	official-doc	https://bitwarden.com/help/bitwarden-addresses/	interactive	official-doc	https://bitwarden.com/			
 blender				interactive	official-doc	https://www.blender.org/			
+bluetoothd				always-on	official-doc	https://www.bluez.org/			
+bmon				interactive	official-doc	https://github.com/tgraf/bmon			
 borgbackup	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.borgbackup.org/	on-demand	official-doc	https://www.borgbackup.org/			
 brave-browser	Remote web pages cannot be loaded.	official-doc	https://brave.com/	interactive	official-doc	https://brave.com/			
 bruno	Remote API requests cannot be sent.	official-doc	https://www.usebruno.com/	interactive	official-doc	https://www.usebruno.com/			
 bun	Package downloads fail.	official-doc	https://bun.com/	on-demand	official-doc	https://bun.com/			
+burp-suite	Proxied web traffic cannot reach remote servers.	official-doc	https://portswigger.net/burp	interactive	official-doc	https://portswigger.net/burp	true	official-doc	https://portswigger.net/burp
 calibre				interactive	official-doc	https://calibre-ebook.com/			
+carbon-black-cloud	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.carbonblack.com/	always-on	official-doc	https://www.carbonblack.com/			
 cargo	Package downloads fail.	official-doc	https://doc.rust-lang.org/cargo/	on-demand	official-doc	https://doc.rust-lang.org/cargo/			
 ccleaner				interactive	official-doc	https://www.ccleaner.com/ccleaner			
+certutil	Remote certificate download and revocation checks fail.	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil	on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil			
+charles-proxy	Proxied web traffic cannot reach remote servers.	official-doc	https://www.charlesproxy.com/	interactive	official-doc	https://www.charlesproxy.com/	true	official-doc	https://www.charlesproxy.com/
 chromium	Remote web pages cannot be loaded.	official-doc	https://www.chromium.org/	interactive	official-doc	https://www.chromium.org/			
+chronyd	Clock synchronization stops.	official-doc	https://chrony-project.org/	always-on	official-doc	https://chrony-project.org/			
+cisco-secure-endpoint	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html	always-on	official-doc	https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html			
 clamav	Virus-definition updates fail.	official-doc	https://docs.clamav.net/faq/faq-freshclam.html	on-demand	official-doc	https://docs.clamav.net/faq/faq-freshclam.html			
 cleanmymac				interactive	official-doc	https://macpaw.com/cleanmymac			
 clion	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports			
 cloudflare-warp	VPN connections cannot be established or maintained.	official-doc	https://developers.cloudflare.com/cloudflare-one/connections/connect-devices/warp/deployment/firewall/	always-on	official-doc	https://cloudflarewarp.com/			
+cloudflared	Cloudflare Tunnel connections cannot be established or maintained.	official-doc	https://github.com/cloudflare/cloudflared	always-on	official-doc	https://github.com/cloudflare/cloudflared			
 cockpit	Remote web-console sessions cannot be established.	official-doc	https://cockpit-project.org/	always-on	official-doc	https://cockpit-project.org/			
 code	Extension Marketplace access, Settings Sync, and automatic updates stop.	official-doc	https://code.visualstudio.com/docs/setup/network	interactive	official-doc	https://code.visualstudio.com/			
+comodo-internet-security	Cloud management and protection updates stop.	official-doc	https://www.comodo.com/home/internet-security/	always-on	official-doc	https://www.comodo.com/home/internet-security/			
+containerd	Remote image pulls and container registry access fail.	official-doc	https://containerd.io/	always-on	official-doc	https://containerd.io/			
 corsair-icue				always-on	official-doc	https://www.corsair.com/icue			
+cortex-xdr	Security telemetry cannot reach the configured Cortex service.	official-doc	https://www.paloaltonetworks.com/cortex/cortex-xdr	always-on	official-doc	https://www.paloaltonetworks.com/cortex/cortex-xdr			
 coteditor				interactive	official-doc	https://coteditor.com/			
+cron				always-on	official-doc	https://savannah.nongnu.org/projects/cron			
+crowdsec	Remote scenario updates and alert sharing stop.	official-doc	https://www.crowdsec.net/	always-on	official-doc	https://www.crowdsec.net/			
+crowdstrike-falcon	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.crowdstrike.com/	always-on	official-doc	https://www.crowdstrike.com/			
 cryptomator				interactive	official-doc	https://cryptomator.org/			
+csrss				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+cups-browsed	Network printer discovery stops.	official-doc	https://openprinting.github.io/cups/	always-on	official-doc	https://openprinting.github.io/cups/			
+cupsd	Network printing is unavailable.	official-doc	https://openprinting.github.io/cups/	always-on	official-doc	https://openprinting.github.io/cups/			
 curl	Downloads fail.	official-doc	https://curl.se/	on-demand	official-doc	https://curl.se/			
 cursor				interactive	official-doc	https://cursor.com/			
 cyberduck	Remote file transfers fail.	official-doc	https://cyberduck.io/	interactive	official-doc	https://cyberduck.io/			
+cylance-optics	Security telemetry cannot reach the management console.	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/			
+cylance-protect	Security telemetry cannot reach the management console.	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/			
+darkstat	Embedded web traffic reports cannot be reached remotely.	official-doc	https://unix4lyfe.org/darkstat/	always-on	official-doc	https://unix4lyfe.org/darkstat/			
 dashlane	Password synchronization stops.	official-doc	https://www.dashlane.com/	interactive	official-doc	https://www.dashlane.com/			
+datadog-agent	Metrics, logs, and traces cannot reach Datadog.	official-doc	https://www.datadoghq.com/product/infrastructure-monitoring/	always-on	official-doc	https://www.datadoghq.com/product/infrastructure-monitoring/			
 davinci-resolve				interactive	official-doc	https://www.blackmagicdesign.com/products/davinciresolve			
+dbus-daemon				always-on	official-doc	https://www.freedesktop.org/wiki/Software/dbus/			
 deezer	Streaming playback stops.	official-doc	https://www.deezer.com/	interactive	official-doc	https://www.deezer.com/			
+dell-command-update	Updates cannot be downloaded.	official-doc	https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update	updater	official-doc	https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update			
+dell-supportassist	Updates cannot be downloaded.	official-doc	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home	updater	official-doc	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home			
+deluge	Peer connections and transfers stop.	official-doc	https://deluge-torrent.org/	interactive	official-doc	https://deluge-torrent.org/			
 deno				on-demand	official-doc	https://deno.com/			
 deskflow	Network keyboard and mouse sharing stops.	official-doc	https://github.com/deskflow/deskflow	always-on	official-doc	https://github.com/deskflow/deskflow			
+devin	Devin service requests fail.	official-doc	https://devin.ai/	on-demand	official-doc	https://devin.ai/			
+devin-desktop	Devin service requests fail.	official-doc	https://devin.ai/	interactive	official-doc	https://devin.ai/			
 dig	DNS lookups cannot reach remote resolvers.	official-doc	https://www.isc.org/bind/	on-demand	official-doc	https://www.isc.org/bind/			
+dirmngr	Keyserver, certificate, CRL, and OCSP lookups fail.	official-doc	https://gnupg.org/	on-demand	official-doc	https://gnupg.org/			
 discord-app	Messages and calls cannot be sent or received.	official-doc	https://discord.com/	interactive	official-doc	https://discord.com/			
+dnf-package-manager	Packages and metadata cannot be downloaded.	official-doc	https://dnf.readthedocs.io/	on-demand	official-doc	https://dnf.readthedocs.io/			
+dnsmasq	DNS forwarding and DHCP service stop.	official-doc	https://thekelleys.org.uk/dnsmasq/doc.html	always-on	official-doc	https://thekelleys.org.uk/dnsmasq/doc.html			
 docker-desktop	Image pulls and Docker Hub access fail.	official-doc	https://docs.docker.com/desktop/setup/allow-list/	always-on	official-doc	https://www.docker.com/			
+dockerd	Image pulls and remote Docker API access fail.	official-doc	https://www.docker.com/	always-on	official-doc	https://www.docker.com/			
+drkonqi-sentry-postman	Crash reports cannot be submitted.	official-doc	https://invent.kde.org/plasma/drkonqi	on-demand	official-doc	https://invent.kde.org/plasma/drkonqi			
 dropbox-client	File synchronization stops.	official-doc	https://help.dropbox.com/security/official-domains	always-on	official-doc	https://www.dropbox.com/			
+drweb-enterprise-agent	Managed-endpoint communication stops.	official-doc	https://www.drweb.com/products/enterprise_security_suite/	always-on	official-doc	https://www.drweb.com/products/enterprise_security_suite/			
+drweb-security-space	Cloud management and protection updates stop.	official-doc	https://free.drweb.com/	always-on	official-doc	https://free.drweb.com/			
+drweb-server-security	Central management communication stops.	official-doc	https://www.drweb.com/products/server_security_suite/	always-on	official-doc	https://www.drweb.com/products/server_security_suite/			
 duckduckgo-browser	Remote web pages cannot be loaded.	official-doc	https://duckduckgo.com/	interactive	official-doc	https://duckduckgo.com/			
 duplicacy	Backup jobs cannot reach remote repositories or services.	official-doc	https://duplicacy.com/	scheduled	official-doc	https://duplicacy.com/			
 duplicati	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.duplicati.com/	scheduled	official-doc	https://www.duplicati.com/			
 ea-app	Sign-in, downloads, and online services stop.	official-doc	https://www.ea.com/	interactive	official-doc	https://www.ea.com/			
+elastic-agent	Logs, metrics, and endpoint events cannot reach the configured collector.	official-doc	https://www.elastic.co/elastic-agent	always-on	official-doc	https://www.elastic.co/elastic-agent			
+elastic-defend	Security telemetry cannot reach the configured Elastic environment.	official-doc	https://www.elastic.co/security/endpoint-security	always-on	official-doc	https://www.elastic.co/security/endpoint-security			
 element	Messages and calls cannot be sent or received.	official-doc	https://element.io/	interactive	official-doc	https://element.io/			
 elisa				interactive	official-doc	https://apps.kde.org/elisa/			
 em-client	Mail cannot be sent or received.	official-doc	https://www.emclient.com/	interactive	official-doc	https://www.emclient.com/			
@@ -83,110 +156,251 @@ emacs				interactive	official-doc	https://www.gnu.org/software/emacs/
 emby-server	Remote media streaming stops.	official-doc	https://emby.media/	always-on	official-doc	https://emby.media/			
 epic-games-launcher	Game downloads, updates, and sign-in fail.	official-doc	https://www.epicgames.com/help/c-36624475/a15422130	interactive	official-doc	https://www.epicgames.com/			
 epiphany-web	Remote web pages cannot be loaded.	official-doc	https://apps.gnome.org/Epiphany/	interactive	official-doc	https://apps.gnome.org/Epiphany/			
+eset	Cloud management and protection updates stop.	official-doc	https://www.eset.com/	always-on	official-doc	https://www.eset.com/			
+eset-management-agent	Managed-endpoint communication stops.	official-doc	https://www.eset.com/business/endpoint-protection-platform/	always-on	official-doc	https://www.eset.com/business/endpoint-protection-platform/			
+ettercap	Network probing and traffic manipulation stop.	official-doc	https://ettercap.github.io/ettercap/	interactive	official-doc	https://ettercap.github.io/ettercap/	true	official-doc	https://ettercap.github.io/ettercap/
 evernote	Cloud synchronization and collaboration stop.	official-doc	https://evernote.com/	interactive	official-doc	https://evernote.com/			
 everything				interactive	official-doc	https://www.voidtools.com/			
 evolution	Mail cannot be sent or received.	official-doc	https://wiki.gnome.org/Apps/Evolution	interactive	official-doc	https://wiki.gnome.org/Apps/Evolution			
+evolution-addressbook-factory				on-demand	official-doc	https://gitlab.gnome.org/GNOME/evolution-data-server			
+evolution-calendar-factory				on-demand	official-doc	https://gitlab.gnome.org/GNOME/evolution-data-server			
 expressvpn	VPN connections cannot be established or maintained.	official-doc	https://www.expressvpn.com/	always-on	official-doc	https://www.expressvpn.com/			
+falco				always-on	official-doc	https://falco.org/			
+falkon	Remote web pages cannot be loaded.	official-doc	https://www.falkon.org/	interactive	official-doc	https://www.falkon.org/			
+feedback-hub	Feedback and diagnostic attachments cannot be submitted.	official-doc	https://support.microsoft.com/windows	interactive	official-doc	https://support.microsoft.com/windows			
+feroxbuster	Web content discovery requests cannot reach targets.	official-doc	https://github.com/epi052/feroxbuster	on-demand	official-doc	https://github.com/epi052/feroxbuster	true	official-doc	https://github.com/epi052/feroxbuster
+ffuf	Web content discovery requests cannot reach targets.	official-doc	https://github.com/ffuf/ffuf	on-demand	official-doc	https://github.com/ffuf/ffuf	true	official-doc	https://github.com/ffuf/ffuf
+fiddler-everywhere	Proxied web traffic cannot reach remote servers.	official-doc	https://www.telerik.com/fiddler	interactive	official-doc	https://www.telerik.com/fiddler	true	official-doc	https://www.telerik.com/fiddler
 figma	Cloud synchronization and collaboration stop.	official-doc	https://help.figma.com/hc/en-us/articles/19424714305943-Adjust-your-network-settings	interactive	official-doc	https://www.figma.com/			
+filebeat	Log events cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
 filezilla	Remote file transfers fail.	official-doc	https://filezilla-project.org/	interactive	official-doc	https://filezilla-project.org/			
 firefox	Remote web pages cannot be loaded.	official-doc	https://www.mozilla.org/firefox/	interactive	official-doc	https://www.mozilla.org/firefox/			
 flameshot				interactive	official-doc	https://flameshot.org/			
+flatpak-app	Applications and runtimes cannot be downloaded.	official-doc	https://flatpak.org/	on-demand	official-doc	https://flatpak.org/			
+fluent-bit	Logs and telemetry cannot reach configured destinations.	official-doc	https://fluentbit.io/	always-on	official-doc	https://fluentbit.io/			
+fping	ICMP probes cannot reach remote targets.	official-doc	https://www.fping.org/	on-demand	official-doc	https://www.fping.org/	true	official-doc	https://www.fping.org/
 freerdp	Remote sessions cannot be established.	official-doc	https://www.freerdp.com/	on-demand	official-doc	https://www.freerdp.com/			
+fwupd	Firmware metadata and updates cannot be downloaded.	official-doc	https://fwupd.org/	updater	official-doc	https://fwupd.org/			
+gdata-security-client	Managed-endpoint communication stops.	official-doc	https://www.gdata.de/business	always-on	official-doc	https://www.gdata.de/business			
+gdata-total-security	Cloud management and protection updates stop.	official-doc	https://www.gdata.de/	always-on	official-doc	https://www.gdata.de/			
+gdm				always-on	official-doc	https://wiki.gnome.org/Projects/GDM			
 geary	Mail cannot be sent or received.	official-doc	https://wiki.gnome.org/Apps/Geary	interactive	official-doc	https://wiki.gnome.org/Apps/Geary			
+geoclue	Network location lookups stop.	official-doc	https://gitlab.freedesktop.org/geoclue/geoclue	always-on	official-doc	https://gitlab.freedesktop.org/geoclue/geoclue			
 gimp				interactive	official-doc	https://www.gimp.org/			
 git-scm	Remote repository operations fail.	official-doc	https://git-scm.com/	on-demand	official-doc	https://git-scm.com/			
 github-cli	GitHub API operations fail.	official-doc	https://cli.github.com/manual/	on-demand	official-doc	https://cli.github.com/			
 github-desktop	Remote repository operations fail.	official-doc	https://docs.github.com/en/desktop	interactive	official-doc	https://desktop.github.com/			
 gitkraken	Remote repository operations fail.	official-doc	https://www.gitkraken.com/	interactive	official-doc	https://www.gitkraken.com/			
 gnome-boxes	Remote sessions cannot be established.	official-doc	https://apps.gnome.org/Boxes/	interactive	official-doc	https://apps.gnome.org/Boxes/			
+gnome-builder	Dependency, documentation, and SDK downloads fail.	official-doc	https://apps.gnome.org/Builder/	interactive	official-doc	https://apps.gnome.org/Builder/			
+gnome-calculator	Currency exchange-rate downloads stop.	official-doc	https://apps.gnome.org/Calculator/	interactive	official-doc	https://apps.gnome.org/Calculator/			
+gnome-calendar	Online calendar synchronization stops.	official-doc	https://apps.gnome.org/Calendar/	interactive	official-doc	https://apps.gnome.org/Calendar/			
 gnome-calls	Remote calls cannot be placed or received.	official-doc	https://gitlab.gnome.org/GNOME/calls	interactive	official-doc	https://gitlab.gnome.org/GNOME/calls			
 gnome-connections	Remote sessions cannot be established.	official-doc	https://apps.gnome.org/Connections/	interactive	official-doc	https://apps.gnome.org/Connections/			
+gnome-contacts	Online contact synchronization stops.	official-doc	https://apps.gnome.org/Contacts/	interactive	official-doc	https://apps.gnome.org/Contacts/			
+gnome-control-center				interactive	official-doc	https://gitlab.gnome.org/GNOME/gnome-control-center			
+gnome-initial-setup				interactive	official-doc	https://gitlab.gnome.org/GNOME/gnome-initial-setup			
+gnome-keyring-daemon				always-on	official-doc	https://wiki.gnome.org/Projects/GnomeKeyring			
+gnome-maps	Map tiles and search results cannot be loaded.	official-doc	https://apps.gnome.org/Maps/	interactive	official-doc	https://apps.gnome.org/Maps/			
+gnome-photos	Remote photo content cannot be loaded.	official-doc	https://apps.gnome.org/Photos/	interactive	official-doc	https://apps.gnome.org/Photos/			
 gnome-podcasts	Podcast downloads stop.	official-doc	https://gitlab.gnome.org/World/podcasts	interactive	official-doc	https://gitlab.gnome.org/World/podcasts			
+gnome-remote-desktop-daemon	Remote desktop sessions cannot be established.	official-doc	https://gitlab.gnome.org/GNOME/gnome-remote-desktop	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-remote-desktop			
+gnome-session				always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-session			
+gnome-shell				always-on	official-doc	https://www.gnome.org/			
 gnome-software	Software downloads and updates fail.	official-doc	https://apps.gnome.org/Software/	interactive	official-doc	https://apps.gnome.org/Software/			
+gnome-user-share-webdav	Shared files cannot be reached over WebDAV.	official-doc	https://gitlab.gnome.org/GNOME/gnome-user-share	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-user-share			
 go	Module downloads fail.	official-doc	https://go.dev/	on-demand	official-doc	https://go.dev/			
+goa-daemon	Online-account sign-in and synchronization stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-online-accounts	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-online-accounts			
+gobuster	Web and DNS discovery requests cannot reach targets.	official-doc	https://github.com/OJ/gobuster	on-demand	official-doc	https://github.com/OJ/gobuster	true	official-doc	https://github.com/OJ/gobuster
 gog-galaxy	Game downloads, updates, and sign-in fail.	official-doc	https://www.gog.com/galaxy	interactive	official-doc	https://www.gog.com/galaxy			
 goland	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports			
 google-chrome	Remote web pages cannot be loaded.	official-doc	https://www.google.com/chrome/	interactive	official-doc	https://www.google.com/chrome/			
 google-chrome-browser	Remote web pages cannot be loaded.	official-doc	https://support.google.com/chrome/a/answer/6350036?hl=en	interactive	official-doc	https://support.google.com/chrome/a/answer/6350036?hl=en			
 google-drive-desktop	File synchronization stops.	official-doc	https://knowledge.workspace.google.com/admin/drive/drive-and-sites-firewall-and-proxy-settings	always-on	official-doc	https://www.google.com/drive/			
+google-update	Updates cannot be downloaded.	official-doc	https://support.google.com/chrome/a/answer/6350036	updater	official-doc	https://support.google.com/chrome/a/answer/6350036			
+gping	Latency probes cannot reach remote targets.	official-doc	https://github.com/orf/gping	interactive	official-doc	https://github.com/orf/gping			
 gradle	Package downloads fail.	official-doc	https://gradle.org/	on-demand	official-doc	https://gradle.org/			
+grafana-agent	Telemetry cannot reach configured backends.	official-doc	https://grafana.com/docs/agent/	always-on	official-doc	https://grafana.com/docs/agent/			
+grafana-alloy	Telemetry cannot reach configured backends.	official-doc	https://grafana.com/oss/alloy/	always-on	official-doc	https://grafana.com/oss/alloy/			
+graylog-sidecar	Collector status cannot reach the configured Graylog server.	official-doc	https://graylog.org/	always-on	official-doc	https://graylog.org/			
+greenbone-vulnerability-manager	Remote scan management access fails.	official-doc	https://github.com/greenbone/gvmd	always-on	official-doc	https://github.com/greenbone/gvmd			
+gsd-datetime	Network time-zone updates stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-print-notifications	Network printer notifications stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-printer	Network printer operations stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gsd-sharing	Network sharing services stop.	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon	always-on	official-doc	https://gitlab.gnome.org/GNOME/gnome-settings-daemon			
+gvfs-afp	AFP shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-dav	WebDAV shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-dnssd	Local network service discovery stops.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-ftp	FTP and FTPS servers cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-google	Google account files cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-network	Network locations cannot be browsed.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-nfs	NFS exports cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-sftp	SFTP servers cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfs-wsdd	Windows network device discovery stops.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
+gvfsd-smb	SMB shares cannot be reached.	official-doc	https://wiki.gnome.org/Projects/gvfs	on-demand	official-doc	https://wiki.gnome.org/Projects/gvfs			
 handbrake				interactive	official-doc	https://handbrake.fr/			
+hashcat				on-demand	official-doc	https://hashcat.net/hashcat/	true	official-doc	https://hashcat.net/hashcat/
 helm	Chart downloads and cluster requests fail.	official-doc	https://helm.sh/	on-demand	official-doc	https://helm.sh/			
 heroic	Game downloads, updates, and sign-in fail.	official-doc	https://heroicgameslauncher.com/	interactive	official-doc	https://heroicgameslauncher.com/			
 homebrew	Package downloads fail.	official-doc	https://brew.sh/	on-demand	official-doc	https://brew.sh/			
 host	DNS lookups cannot reach remote resolvers.	official-doc	https://www.isc.org/bind/	on-demand	official-doc	https://www.isc.org/bind/			
+hp-support-assistant	Updates cannot be downloaded.	official-doc	https://support.hp.com/us-en/help/hp-support-assistant	updater	official-doc	https://support.hp.com/us-en/help/hp-support-assistant			
+hping3	Network probes cannot reach remote targets.	official-doc	https://github.com/antirez/hping	on-demand	official-doc	https://github.com/antirez/hping	true	official-doc	https://github.com/antirez/hping
 icloud	iCloud synchronization and service access stop.	official-doc	https://support.apple.com/en-us/101555	always-on	official-doc	https://www.icloud.com/			
+iftop				interactive	official-doc	https://www.ex-parrot.com/pdw/iftop/			
 inkscape				interactive	official-doc	https://inkscape.org/			
 input-leap	Network keyboard and mouse sharing stops.	official-doc	https://github.com/input-leap/input-leap	always-on	official-doc	https://github.com/input-leap/input-leap			
 insomnia	Remote API requests fail.	official-doc	https://insomnia.rest/	interactive	official-doc	https://insomnia.rest/			
+insync	File synchronization stops.	official-doc	https://www.insynchq.com/	always-on	official-doc	https://www.insynchq.com/			
+intego-netupdate	Updates cannot be downloaded.	official-doc	https://www.intego.com/support/	updater	official-doc	https://www.intego.com/support/			
+intego-virusbarrier	Filter and program updates cannot be downloaded.	official-doc	https://www.intego.com/virusbarrier	always-on	official-doc	https://www.intego.com/virusbarrier			
 intel-driver-support-assistant	Driver update checks fail.	official-doc	https://www.intel.com/content/www/us/en/support/detect.html	updater	official-doc	https://www.intel.com/content/www/us/en/support/detect.html			
 intellij-idea	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://www.jetbrains.com/idea/			
+iperf2	Throughput tests cannot reach remote targets.	official-doc	https://iperf2.sourceforge.net/	on-demand	official-doc	https://iperf2.sourceforge.net/			
 iperf3	Throughput tests cannot reach remote targets.	official-doc	https://iperf.fr/	on-demand	official-doc	https://iperf.fr/			
 istat-menus				interactive	official-doc	https://bjango.com/mac/istatmenus/			
+jamf-protect	Security telemetry cannot reach the configured Jamf service.	official-doc	https://www.jamf.com/products/jamf-protect/	always-on	official-doc	https://www.jamf.com/products/jamf-protect/			
 java-runtime				on-demand	official-doc	https://www.java.com/			
+java-updater	Updates cannot be downloaded.	official-doc	https://www.java.com/en/download/help/java_update.html	updater	official-doc	https://www.java.com/en/download/help/java_update.html			
 jellyfin-media-player	Remote media streaming stops.	official-doc	https://jellyfin.org/	interactive	official-doc	https://jellyfin.org/			
 jellyfin-server	Remote media streaming stops.	official-doc	https://jellyfin.org/	always-on	official-doc	https://jellyfin.org/			
+john-the-ripper				on-demand	official-doc	https://www.openwall.com/john/	true	official-doc	https://www.openwall.com/john/
 joplin				interactive	official-doc	https://joplinapp.org/			
+karabiner-elements				always-on	official-doc	https://karabiner-elements.pqrs.org/			
+kaspersky	Cloud management and protection updates stop.	official-doc	https://www.kaspersky.com/	always-on	official-doc	https://www.kaspersky.com/			
+kaspersky-network-agent	Managed-endpoint communication stops.	official-doc	https://www.kaspersky.com/small-to-medium-business-security/security-center	always-on	official-doc	https://www.kaspersky.com/small-to-medium-business-security/security-center			
+kasts	Podcast feeds and episodes cannot be downloaded.	official-doc	https://apps.kde.org/kasts/	interactive	official-doc	https://apps.kde.org/kasts/			
+kde-inotify-survey	Configured KDE feedback statistics cannot be submitted.	official-doc	https://invent.kde.org/plasma/kde-inotify-survey	on-demand	official-doc	https://invent.kde.org/plasma/kde-inotify-survey			
+kdeconnect	Device connections and synchronization stop.	official-doc	https://kdeconnect.kde.org/	always-on	official-doc	https://kdeconnect.kde.org/			
+kded				always-on	official-doc	https://invent.kde.org/frameworks/kded			
 keepass				interactive	official-doc	https://keepass.info/			
 keepassxc				interactive	official-doc	https://keepassxc.org/			
 keka				interactive	official-doc	https://www.keka.io/			
+kget	Downloads cannot reach remote sources.	official-doc	https://apps.kde.org/kget/	interactive	official-doc	https://apps.kde.org/kget/			
+kgpg	Keyserver lookups and publication fail.	official-doc	https://apps.kde.org/kgpg/	interactive	official-doc	https://apps.kde.org/kgpg/			
 kindle	Book downloads and synchronization stop.	official-doc	https://www.amazon.com/kindleapps	interactive	official-doc	https://www.amazon.com/kindleapps			
+kio-fuse	Remote files exposed through KIO cannot be reached.	official-doc	https://invent.kde.org/system/kio-fuse	on-demand	official-doc	https://invent.kde.org/system/kio-fuse			
+kio-workers	Remote file transfers fail.	official-doc	https://invent.kde.org/frameworks/kio	on-demand	official-doc	https://invent.kde.org/frameworks/kio			
+kismet				interactive	official-doc	https://www.kismetwireless.net/	true	official-doc	https://www.kismetwireless.net/
+kleopatra	Certificate and keyserver lookups fail.	official-doc	https://apps.kde.org/kleopatra/	interactive	official-doc	https://apps.kde.org/kleopatra/			
 kmail	Mail cannot be sent or received.	official-doc	https://apps.kde.org/kmail2/	interactive	official-doc	https://apps.kde.org/kmail2/			
 kodi				interactive	official-doc	https://kodi.tv/			
+konqueror	Remote web pages and file locations cannot be loaded.	official-doc	https://apps.kde.org/konqueror/	interactive	official-doc	https://apps.kde.org/konqueror/			
+kontact	Online mail, calendar, and contact synchronization stops.	official-doc	https://apps.kde.org/kontact/	interactive	official-doc	https://apps.kde.org/kontact/			
 konversation	IRC messages cannot be sent or received.	official-doc	https://apps.kde.org/konversation/	interactive	official-doc	https://apps.kde.org/konversation/			
 kopia	Backup jobs cannot reach remote repositories or services.	official-doc	https://kopia.io/	scheduled	official-doc	https://kopia.io/			
+korganizer	Online calendar synchronization stops.	official-doc	https://apps.kde.org/korganizer/	interactive	official-doc	https://apps.kde.org/korganizer/			
 krdc	Remote sessions cannot be established.	official-doc	https://apps.kde.org/krdc/	interactive	official-doc	https://apps.kde.org/krdc/			
+krdpserver	Remote desktop sessions cannot be established.	official-doc	https://invent.kde.org/plasma/krdp	always-on	official-doc	https://invent.kde.org/plasma/krdp			
+krfb	Remote desktop sharing sessions cannot be established.	official-doc	https://apps.kde.org/krfb/	always-on	official-doc	https://apps.kde.org/krfb/			
+krfb-virtualmonitor	Virtual-monitor sharing sessions cannot be established.	official-doc	https://apps.kde.org/krfb/	always-on	official-doc	https://apps.kde.org/krfb/			
 krita				interactive	official-doc	https://krita.org/			
+ktorrent	Peer connections and transfers stop.	official-doc	https://apps.kde.org/ktorrent/	interactive	official-doc	https://apps.kde.org/ktorrent/			
 kubectl	Kubernetes API requests fail.	official-doc	https://kubernetes.io/docs/reference/kubectl/	on-demand	official-doc	https://kubernetes.io/docs/reference/kubectl/			
+kweather	Weather conditions and forecasts cannot be downloaded.	official-doc	https://apps.kde.org/kweather/	interactive	official-doc	https://apps.kde.org/kweather/			
 lastpass	Password synchronization stops.	official-doc	https://www.lastpass.com/	interactive	official-doc	https://www.lastpass.com/			
 league-client	Sign-in, downloads, and online services stop.	official-doc	https://www.leagueoflegends.com/	interactive	official-doc	https://www.leagueoflegends.com/			
 league-of-legends-game	Online matches cannot be joined.	official-doc	https://www.leagueoflegends.com/	interactive	official-doc	https://www.leagueoflegends.com/			
+lenovo-system-update	Updates cannot be downloaded.	official-doc	https://support.lenovo.com/us/en/solutions/ht003029	updater	official-doc	https://support.lenovo.com/us/en/solutions/ht003029			
+lenovo-vantage	Updates cannot be downloaded.	official-doc	https://www.lenovo.com/us/en/software/vantage/	updater	official-doc	https://www.lenovo.com/us/en/software/vantage/			
 libreoffice				interactive	official-doc	https://www.libreoffice.org/			
 librewolf	Remote web pages cannot be loaded.	official-doc	https://librewolf.net/	interactive	official-doc	https://librewolf.net/			
 libvirt				always-on	official-doc	https://libvirt.org/			
+lightdm				always-on	official-doc	https://github.com/canonical/lightdm			
 line	Messages and calls become unavailable.	official-doc	https://line.me/en/	interactive	official-doc	https://line.me/en/			
+localsearch-extractor				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
+localsearch-indexer				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
+localsearch-writeback				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
 logitech-g-hub				always-on	official-doc	https://www.logitechg.com/en-us/innovation/g-hub.html			
+logonui				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
 logseq				interactive	official-doc	https://logseq.com/			
+lsass				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
 lutris	Game downloads, updates, sign-in, and online features are unavailable.	official-doc	https://lutris.net/	interactive	official-doc	https://lutris.net/			
 mailspring	Mail cannot be sent or received.	official-doc	https://getmailspring.com/	interactive	official-doc	https://getmailspring.com/			
 malwarebytes	Cloud management and protection updates stop.	official-doc	https://www.malwarebytes.com/	always-on	official-doc	https://www.malwarebytes.com/			
+masscan	Network scans cannot reach remote targets.	official-doc	https://github.com/robertdavidgraham/masscan	on-demand	official-doc	https://github.com/robertdavidgraham/masscan	true	official-doc	https://github.com/robertdavidgraham/masscan
 mattermost	Messages and calls become unavailable.	official-doc	https://mattermost.com/	interactive	official-doc	https://mattermost.com/			
 maven	Package downloads fail.	official-doc	https://maven.apache.org/	on-demand	official-doc	https://maven.apache.org/			
 megasync	File synchronization stops.	official-doc	https://help.mega.io/security/data-protection/official-domains	always-on	official-doc	https://mega.io/			
+metricbeat	Metrics cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+microsoft-autoupdate	Updates cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate	updater	official-doc	https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate			
+microsoft-defender-endpoint	Security telemetry cannot reach the configured Microsoft service.	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/	always-on	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/			
 microsoft-edge	Remote web pages cannot be loaded.	official-doc	https://www.microsoft.com/edge	interactive	official-doc	https://www.microsoft.com/edge			
 microsoft-excel	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/excel			
+microsoft-monitoring-agent	Monitoring data cannot reach the management service.	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent	always-on	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent			
 microsoft-onedrive	File synchronization stops.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	always-on	official-doc	https://www.microsoft.com/microsoft-365/onedrive/online-cloud-storage			
 microsoft-outlook	Mail cannot be sent or received.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/outlook/email-and-calendar-software-microsoft-outlook			
 microsoft-powerpoint	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/powerpoint			
+microsoft-store	Application downloads and updates stop.	official-doc	https://www.microsoft.com/store/apps	interactive	official-doc	https://www.microsoft.com/store/apps			
 microsoft-teams	Messages, meetings, and calls become unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-teams			
+microsoft-teams-updater	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/microsoft-teams	updater	official-doc	https://www.microsoft.com/microsoft-teams			
 microsoft-word	Cloud documents, sign-in, and collaboration are unavailable.	official-doc	https://learn.microsoft.com/en-us/microsoft-365/enterprise/urls-and-ip-address-ranges	interactive	official-doc	https://www.microsoft.com/microsoft-365/word			
+microsoftedgeupdate	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/edge	updater	official-doc	https://www.microsoft.com/edge			
 minecraft-launcher	Game downloads, updates, and sign-in fail.	official-doc	https://www.minecraft.net/	interactive	official-doc	https://www.minecraft.net/			
+mitmproxy	Proxied traffic cannot reach remote servers.	official-doc	https://mitmproxy.org/	interactive	official-doc	https://mitmproxy.org/	true	official-doc	https://mitmproxy.org/
+modemmanager				always-on	official-doc	https://www.freedesktop.org/wiki/Software/ModemManager/			
 moonlight	Remote sessions cannot be established.	official-doc	https://moonlight-stream.org/	interactive	official-doc	https://moonlight-stream.org/			
+mozilla-maintenance	Updates cannot be downloaded.	official-doc	https://support.mozilla.org/kb/what-mozilla-maintenance-service	updater	official-doc	https://support.mozilla.org/kb/what-mozilla-maintenance-service			
 mozilla-thunderbird	Mail cannot be sent or received.	official-doc	https://www.thunderbird.net/	interactive	official-doc	https://www.thunderbird.net/			
+mpcmdrun	Protection updates requested through the command cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus	on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus			
 mpv				interactive	official-doc	https://mpv.io/			
 msi-center				always-on	official-doc	https://www.msi.com/Landing/MSI-Center			
+msiexec				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec			
+msmpeng				always-on	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
 mstsc	Remote sessions cannot be established.	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc	interactive	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc	true	official-doc	https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/understanding-security-warnings
 mtr	Network path tests cannot reach remote targets.	official-doc	https://www.bitwizard.nl/mtr/	on-demand	official-doc	https://www.bitwizard.nl/mtr/			
 mullvad-vpn	VPN connections cannot be established or maintained.	official-doc	https://mullvad.net/	always-on	official-doc	https://mullvad.net/			
 multipass				on-demand	official-doc	https://multipass.run/			
+mysql-mariadb	Database client connections cannot be accepted.	official-doc	https://mariadb.org/	always-on	official-doc	https://mariadb.org/			
+nagios-nrpe	Remote monitoring checks cannot reach the agent.	official-doc	https://www.nagios.org/downloads/nagios-core-addons/	always-on	official-doc	https://www.nagios.org/downloads/nagios-core-addons/			
 nautilus				interactive	official-doc	https://apps.gnome.org/Nautilus/			
+nbtscan	NetBIOS name scans cannot reach remote targets.	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan	on-demand	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan	true	official-doc	https://github.com/resurrecting-open-source-projects/nbtscan
+neochat	Matrix messages cannot be sent or received.	official-doc	https://apps.kde.org/neochat/	interactive	official-doc	https://apps.kde.org/neochat/			
 neovim				interactive	official-doc	https://neovim.io/			
+nessus	Remote vulnerability scans cannot reach targets.	official-doc	https://www.tenable.com/products/nessus	always-on	official-doc	https://www.tenable.com/products/nessus			
+net-snmp-agent	SNMP requests and notifications cannot be transported.	official-doc	https://www.net-snmp.org/	always-on	official-doc	https://www.net-snmp.org/			
+net-snmp-trap-receiver	SNMP trap and inform notifications cannot be received.	official-doc	https://www.net-snmp.org/	always-on	official-doc	https://www.net-snmp.org/			
+netcat	Network connections cannot be opened or accepted.	official-doc	https://man.openbsd.org/nc	on-demand	official-doc	https://man.openbsd.org/nc			
+netdata	Metrics cannot reach configured Netdata parents or cloud services.	official-doc	https://www.netdata.cloud/	always-on	official-doc	https://www.netdata.cloud/			
 netflix	Streaming playback stops.	official-doc	https://www.netflix.com/	interactive	official-doc	https://www.netflix.com/			
+nethogs				interactive	official-doc	https://github.com/raboof/nethogs			
+netsh				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/netsh			
+networkmanager				always-on	official-doc	https://networkmanager.dev/			
 nextcloud-client	File synchronization stops.	official-doc	https://nextcloud.com/	always-on	official-doc	https://nextcloud.com/			
+nginx-app	Web client connections cannot be accepted.	official-doc	https://nginx.org/	always-on	official-doc	https://nginx.org/			
+ngrep				on-demand	official-doc	https://github.com/jpr5/ngrep			
+nissrv				on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
 nmap	Network scans cannot reach remote targets.	official-doc	https://nmap.org/	on-demand	official-doc	https://nmap.org/	true	official-doc	https://nmap.org/book/man-bypass-firewalls-ids.html
+node-exporter	Prometheus scrapes cannot reach the exporter.	official-doc	https://prometheus.io/docs/guides/node-exporter/	always-on	official-doc	https://prometheus.io/docs/guides/node-exporter/			
 nodejs-app				on-demand	official-doc	https://nodejs.org/			
 nordvpn	VPN connections cannot be established or maintained.	official-doc	https://nordvpn.com/	always-on	official-doc	https://nordvpn.com/			
+norton-360	Cloud management and protection updates stop.	official-doc	https://us.norton.com/products/norton-360	always-on	official-doc	https://us.norton.com/products/norton-360			
 notepadplusplus				interactive	official-doc	https://notepad-plus-plus.org/			
 notion	Cloud synchronization and collaboration stop.	official-doc	https://www.notion.com/help/allowlist-ip	interactive	official-doc	https://www.notion.com/			
+npcap				always-on	official-doc	https://npcap.com/			
 npm	Package downloads fail.	official-doc	https://www.npmjs.com/	on-demand	official-doc	https://www.npmjs.com/			
+nslookup	DNS lookups cannot reach remote resolvers.	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup	on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nslookup			
+ntopng	Remote access to the monitoring web console stops.	official-doc	https://www.ntop.org/products/traffic-analysis/ntopng/	always-on	official-doc	https://www.ntop.org/products/traffic-analysis/ntopng/			
+nuclei	Security scan requests cannot reach remote targets.	official-doc	https://github.com/projectdiscovery/nuclei	on-demand	official-doc	https://github.com/projectdiscovery/nuclei	true	official-doc	https://github.com/projectdiscovery/nuclei
+nuttcp	Throughput tests cannot reach remote targets.	official-doc	https://www.nuttcp.net/nuttcp/	on-demand	official-doc	https://www.nuttcp.net/nuttcp/			
 nvidia-app	Driver update checks fail.	official-doc	https://www.nvidia.com/en-us/software/nvidia-app/	always-on	official-doc	https://www.nvidia.com/en-us/software/nvidia-app/			
+nvidia-container				always-on	official-doc	https://www.nvidia.com/			
 obs-studio	Live streaming fails.	official-doc	https://obsproject.com/	interactive	official-doc	https://obsproject.com/			
 obsidian				interactive	official-doc	https://obsidian.md/			
+officeclicktorun	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/microsoft-365	updater	official-doc	https://www.microsoft.com/microsoft-365			
 onlyoffice				interactive	official-doc	https://www.onlyoffice.com/			
+openssh-client	SSH sessions and file transfers cannot be established.	official-doc	https://www.openssh.com/	on-demand	official-doc	https://www.openssh.com/			
 openssl				on-demand	official-doc	https://www.openssl.org/			
+openvas-scanner	Remote vulnerability scans cannot reach targets.	official-doc	https://github.com/greenbone/openvas-scanner	always-on	official-doc	https://github.com/greenbone/openvas-scanner			
+openvasd	Remote scan-control requests cannot be accepted.	official-doc	https://github.com/greenbone/openvas-scanner	always-on	official-doc	https://github.com/greenbone/openvas-scanner			
 openvpn	VPN connections cannot be established or maintained.	official-doc	https://openvpn.net/	on-demand	official-doc	https://openvpn.net/			
 opera-browser	Remote web pages cannot be loaded.	official-doc	https://www.opera.com/	interactive	official-doc	https://www.opera.com/			
 orion	Remote web pages cannot be loaded.	official-doc	https://browser.kagi.com/	interactive	official-doc	https://browser.kagi.com/			
+osquery	Endpoint results cannot reach the configured management service.	official-doc	https://osquery.io/	always-on	official-doc	https://osquery.io/			
+ossec-hids	Security events cannot reach the configured OSSEC manager.	official-doc	https://www.ossec.net/	always-on	official-doc	https://www.ossec.net/			
+owasp-zap	Proxied web traffic cannot reach remote servers.	official-doc	https://www.zaproxy.org/	interactive	official-doc	https://www.zaproxy.org/	true	official-doc	https://www.zaproxy.org/
+packagekitd	Package downloads and updates stop.	official-doc	https://www.freedesktop.org/software/PackageKit/	always-on	official-doc	https://www.freedesktop.org/software/PackageKit/			
+packetbeat	Network transaction data cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
 parallels-desktop				interactive	official-doc	https://www.parallels.com/products/desktop/			
 parole				interactive	official-doc	https://docs.xfce.org/apps/parole/start			
 parsec	Remote sessions cannot be established.	official-doc	https://parsec.app/	interactive	official-doc	https://parsec.app/	true	official-doc	https://support.parsec.app/hc/en-us/articles/32361281752980-Disable-Connection-Daisy-Chaining
@@ -194,73 +408,139 @@ pcloud-drive	File synchronization stops.	official-doc	https://www.pcloud.com/	al
 phone-link	Phone synchronization and notifications stop.	official-doc	https://www.microsoft.com/en-us/windows/sync-across-your-devices	always-on	official-doc	https://www.microsoft.com/en-us/windows/sync-across-your-devices			
 phpstorm	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports			
 pip	Package downloads fail.	official-doc	https://pip.pypa.io/	on-demand	official-doc	https://pip.pypa.io/			
+pipewire				always-on	official-doc	https://pipewire.org/			
+plasma-discover	Application metadata and package downloads fail.	official-doc	https://apps.kde.org/discover/	interactive	official-doc	https://apps.kde.org/discover/			
+plasma-discover-notifier	Update checks cannot reach configured software sources.	official-doc	https://apps.kde.org/discover/	updater	official-doc	https://apps.kde.org/discover/			
+plasma-discover-update	Package updates cannot be downloaded.	official-doc	https://apps.kde.org/discover/	updater	official-doc	https://apps.kde.org/discover/			
+plasmashell				always-on	official-doc	https://invent.kde.org/plasma/plasma-workspace			
 playnite	Metadata and game download integrations stop.	official-doc	https://playnite.link/	interactive	official-doc	https://playnite.link/			
 plex	Remote media streaming stops.	official-doc	https://support.plex.tv/articles/200484903-internet-and-network-requirements/	interactive	official-doc	https://support.plex.tv/articles/200484903-internet-and-network-requirements/			
 plex-media-server	Remote media streaming stops.	official-doc	https://support.plex.tv/articles/200484903-internet-and-network-requirements/	always-on	official-doc	https://support.plex.tv/articles/200484903-internet-and-network-requirements/			
 pnpm	Package downloads fail.	official-doc	https://pnpm.io/	on-demand	official-doc	https://pnpm.io/			
+podman	Remote image pulls and container registry access fail.	official-doc	https://podman.io/	on-demand	official-doc	https://podman.io/			
+polkitd				always-on	official-doc	https://www.freedesktop.org/wiki/Software/polkit/			
 postbox	Mail cannot be sent or received.	official-doc	https://www.postbox-inc.com/	interactive	official-doc	https://www.postbox-inc.com/			
+postgresql	Database client connections cannot be accepted.	official-doc	https://www.postgresql.org/	always-on	official-doc	https://www.postgresql.org/			
 postman	Remote API requests fail.	official-doc	https://www.postman.com/	interactive	official-doc	https://www.postman.com/			
 powershell				interactive	official-doc	https://learn.microsoft.com/powershell/			
 powertoys				interactive	official-doc	https://learn.microsoft.com/windows/powertoys/			
 private-internet-access	VPN connections cannot be established or maintained.	official-doc	https://www.privateinternetaccess.com/	always-on	official-doc	https://www.privateinternetaccess.com/			
 process-explorer				interactive	official-doc	https://learn.microsoft.com/sysinternals/downloads/process-explorer			
+prometheus	Remote scrape targets cannot be reached.	official-doc	https://prometheus.io/	always-on	official-doc	https://prometheus.io/			
 proton-mail	Mail cannot be sent or received.	official-doc	https://proton.me/mail	interactive	official-doc	https://proton.me/mail			
 proton-mail-bridge	Bridge synchronization stops, and local IMAP/SMTP service shuts down.	official-doc	https://proton.me/support/how-to-resolve-connection-issues-in-bridge	always-on	official-doc	https://proton.me/mail/bridge			
 proton-pass	Password synchronization stops.	official-doc	https://proton.me/support/pass-deploy-behind-firewall	interactive	official-doc	https://proton.me/pass			
 protonvpn	VPN connections cannot be established or maintained.	official-doc	https://protonvpn.com/	always-on	official-doc	https://protonvpn.com/			
+proxyman	Proxied web traffic cannot reach remote servers.	official-doc	https://proxyman.com/	interactive	official-doc	https://proxyman.com/	true	official-doc	https://proxyman.com/
+psexec	Remote service creation and control connections fail.	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec	on-demand	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec	true	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/psexec
+pulseaudio				always-on	official-doc	https://www.freedesktop.org/wiki/Software/PulseAudio/			
 putty	Remote access sessions cannot be established.	official-doc	https://www.chiark.greenend.org.uk/~sgtatham/putty/	interactive	official-doc	https://www.chiark.greenend.org.uk/~sgtatham/putty/			
 pycharm	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://www.jetbrains.com/pycharm/			
 python-interpreter				on-demand	official-doc	https://www.python.org/			
 qbittorrent	Peer connections and transfers stop.	official-doc	https://www.qbittorrent.org/	interactive	official-doc	https://www.qbittorrent.org/			
 qemu				on-demand	official-doc	https://www.qemu.org/			
+qtwebengineprocess	Web content requests cannot be made.	official-doc	https://doc.qt.io/qt-6/qtwebengine-overview.html	on-demand	official-doc	https://doc.qt.io/qt-6/qtwebengine-overview.html			
 raycast				interactive	official-doc	https://raycast.com/			
 razer-synapse				always-on	official-doc	https://www.razer.com/synapse-4			
 rclone	Remote storage synchronization fails.	official-doc	https://rclone.org/	on-demand	official-doc	https://rclone.org/			
 rectangle				interactive	official-doc	https://rectangleapp.com/			
+redis-app	Redis client connections cannot be accepted.	official-doc	https://redis.io/	always-on	official-doc	https://redis.io/			
 remmina	Remote access sessions cannot be established.	official-doc	https://remmina.org/	interactive	official-doc	https://remmina.org/			
 resilio-sync	File synchronization stops.	official-doc	https://help.resilio.com/hc/en-us/articles/204754759-What-ports-and-protocols-are-used-by-Sync	always-on	official-doc	https://www.resilio.com/sync/			
 restic	Backup jobs cannot reach remote repositories or services.	official-doc	https://restic.net/	on-demand	official-doc	https://restic.net/			
 rhythmbox				interactive	official-doc	https://wiki.gnome.org/Apps/Rhythmbox			
 rider	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports			
 riot-client	Sign-in, downloads, and online services stop.	official-doc	https://www.riotgames.com/	interactive	official-doc	https://www.riotgames.com/			
+riot-vanguard				always-on	official-doc	https://www.riotgames.com/			
 roblox	Online gameplay, sign-in, and asset downloads fail.	official-doc	https://en.help.roblox.com/hc/en-us/articles/115005744663-Troubleshooting-Education-Networks	interactive	official-doc	https://www.roblox.com/			
 rockstar-launcher	Sign-in, downloads, and online services stop.	official-doc	https://www.rockstargames.com/	interactive	official-doc	https://www.rockstargames.com/			
 rsync	Remote file transfers fail.	official-doc	https://rsync.samba.org/	on-demand	official-doc	https://rsync.samba.org/			
+rsyslogd				always-on	official-doc	https://www.rsyslog.com/			
 rufus				interactive	official-doc	https://rufus.ie/			
 rustdesk	Remote access sessions cannot be established.	official-doc	https://rustdesk.com/	always-on	official-doc	https://rustdesk.com/	true	official-doc	https://rustdesk.com/blog/rustdesk-and-remote-access-scams/
+rustscan	Network scans cannot reach remote targets.	official-doc	https://github.com/rustscan/rustscan	on-demand	official-doc	https://github.com/rustscan/rustscan	true	official-doc	https://github.com/rustscan/rustscan
 rustup	Toolchain downloads fail.	official-doc	https://rustup.rs/	on-demand	official-doc	https://rustup.rs/			
+rygel	Media cannot be published or streamed on the network.	official-doc	https://wiki.gnome.org/Projects/Rygel	always-on	official-doc	https://wiki.gnome.org/Projects/Rygel			
 safari	Remote web pages cannot be loaded.	official-doc	https://www.apple.com/safari/	interactive	official-doc	https://www.apple.com/safari/			
+samba-smbd	SMB file-sharing connections cannot be accepted.	official-doc	https://www.samba.org/	always-on	official-doc	https://www.samba.org/			
+securityhealthservice				on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-service-startup-problems			
+sentinelone	Security telemetry cannot reach the management service.	official-doc	https://www.sentinelone.com/	always-on	official-doc	https://www.sentinelone.com/			
+services				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
 signal-desktop	Messages and calls cannot be sent or received.	official-doc	https://support.signal.org/hc/en-us/articles/360007320291-Firewall-and-Internet-settings	interactive	official-doc	https://signal.org/			
+signon-ui	Online-account sign-in cannot be completed.	official-doc	https://invent.kde.org/network/signon-ui	on-demand	official-doc	https://invent.kde.org/network/signon-ui			
+signond	Online-account authentication requests fail.	official-doc	https://invent.kde.org/network/signond	always-on	official-doc	https://invent.kde.org/network/signond			
 skype	Messages and calls become unavailable.	official-doc	https://www.skype.com/	interactive	official-doc	https://www.skype.com/			
 slack-app	Messages, meetings, and calls become unavailable.	official-doc	https://slack.com/help/articles/360001603387-Manage-Slack-connection-issues	interactive	official-doc	https://slack.com/			
+smbclient	SMB connections cannot reach remote servers.	official-doc	https://www.samba.org/	on-demand	official-doc	https://www.samba.org/			
+smss				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+snapd	Snap packages cannot be downloaded or updated.	official-doc	https://snapcraft.io/about	always-on	official-doc	https://snapcraft.io/about			
+snort				always-on	official-doc	https://www.snort.org/			
+socat	Network connections cannot be opened or accepted.	official-doc	https://repo.or.cz/socat.git	on-demand	official-doc	https://repo.or.cz/socat.git			
+sophos-endpoint	Security telemetry cannot reach the management service.	official-doc	https://www.sophos.com/	always-on	official-doc	https://www.sophos.com/			
 sourcetree	Remote repository operations fail.	official-doc	https://www.sourcetreeapp.com/	interactive	official-doc	https://www.sourcetreeapp.com/			
 spark-mail	Mail cannot be sent or received.	official-doc	https://sparkmailapp.com/	interactive	official-doc	https://sparkmailapp.com/			
 spice-gtk-client	Remote sessions cannot be established.	official-doc	https://www.spice-space.org/	on-demand	official-doc	https://www.spice-space.org/			
+splunk	Machine data cannot reach the configured Splunk environment.	official-doc	https://www.splunk.com/	always-on	official-doc	https://www.splunk.com/			
 spotify-app	Streaming playback stops.	official-doc	https://www.spotify.com/	interactive	official-doc	https://www.spotify.com/			
+sshd	SSH sessions and file transfers cannot be accepted.	official-doc	https://www.openssh.com/	always-on	official-doc	https://www.openssh.com/			
 steam-client	Game downloads, sign-in, and community features are unavailable.	official-doc	https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB	interactive	official-doc	https://store.steampowered.com/			
 steelseries-gg				always-on	official-doc	https://steelseries.com/gg			
 sublime-text				interactive	official-doc	https://www.sublimetext.com/			
 sunshine	Remote sessions cannot be established.	official-doc	https://github.com/LizardByte/Sunshine	always-on	official-doc	https://github.com/LizardByte/Sunshine			
 surfshark	VPN connections cannot be established or maintained.	official-doc	https://surfshark.com/	always-on	official-doc	https://surfshark.com/			
+suricata				always-on	official-doc	https://suricata.io/			
+symantec-endpoint-protection	Security telemetry cannot reach the management console.	official-doc	https://www.broadcom.com/products/cybersecurity/endpoint	always-on	official-doc	https://www.broadcom.com/products/cybersecurity/endpoint			
 syncthing	Peer connections and transfers stop.	official-doc	https://docs.syncthing.net/dev/infrastructure.html	always-on	official-doc	https://syncthing.net/			
 synology-drive	File synchronization stops.	official-doc	https://www.synology.com/	always-on	official-doc	https://www.synology.com/			
+syslog-ng	Logs cannot reach configured remote destinations.	official-doc	https://github.com/syslog-ng/syslog-ng	always-on	official-doc	https://github.com/syslog-ng/syslog-ng			
+sysmon				always-on	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon			
+systemd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd.html			
+systemd-journald				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html			
+systemd-logind				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-logind.service.html			
+systemd-networkd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-networkd.service.html			
+systemd-resolved	Remote DNS resolution stops.	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html	always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html			
+systemd-timesyncd	Clock synchronization stops.	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html	always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html			
+systemd-udevd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-udevd.service.html			
 tailscale	VPN connections cannot be established or maintained.	official-doc	https://tailscale.com/kb/1082/firewall-ports	always-on	official-doc	https://tailscale.com/			
+tailscaled	VPN connections cannot be established or maintained.	official-doc	https://tailscale.com/	always-on	official-doc	https://tailscale.com/			
 tcpdump				on-demand	official-doc	https://www.tcpdump.org/	true	official-doc	https://www.tcpdump.org/pcap.html
+tcpflow				on-demand	official-doc	https://github.com/simsong/tcpflow			
 teamviewer-app	Remote access sessions cannot be established.	official-doc	https://www.teamviewer.com/	always-on	official-doc	https://www.teamviewer.com/	true	official-doc	https://www.teamviewer.com/en/global/support/knowledge-base/teamviewer-remote/security/teamviewer-and-scamming/
+telegraf	Metrics cannot reach configured output services.	official-doc	https://www.influxdata.com/time-series-platform/telegraf/	always-on	official-doc	https://www.influxdata.com/time-series-platform/telegraf/			
 telegram-desktop	Messages and calls cannot be sent or received.	official-doc	https://desktop.telegram.org/	interactive	official-doc	https://desktop.telegram.org/			
 termius	Remote sessions cannot be established.	official-doc	https://termius.com/	interactive	official-doc	https://termius.com/			
+termshark				interactive	official-doc	https://github.com/gcla/termshark			
 terraform	Provider downloads and remote infrastructure operations fail.	official-doc	https://www.terraform.io/	on-demand	official-doc	https://www.terraform.io/			
+tetragon	Runtime events cannot reach the configured collector.	official-doc	https://tetragon.io/	always-on	official-doc	https://tetragon.io/			
 the-unarchiver				interactive	official-doc	https://theunarchiver.com/			
+thunar	Network file locations cannot be browsed.	official-doc	https://docs.xfce.org/xfce/thunar/start	interactive	official-doc	https://docs.xfce.org/xfce/thunar/start			
 tidal	Streaming playback stops.	official-doc	https://tidal.com/	interactive	official-doc	https://tidal.com/			
 tigervnc	Remote sessions cannot be established.	official-doc	https://tigervnc.org/	interactive	official-doc	https://tigervnc.org/			
+time-machine	Remote backup jobs cannot reach network storage.	official-doc	https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac	scheduled	official-doc	https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac			
+timeshift				scheduled	official-doc	https://github.com/linuxmint/timeshift			
+tokodon	Fediverse posts cannot be sent or received.	official-doc	https://apps.kde.org/tokodon/	interactive	official-doc	https://apps.kde.org/tokodon/			
+tor	Tor circuits and onion-service connections cannot be established.	official-doc	https://www.torproject.org/	always-on	official-doc	https://www.torproject.org/			
 tor-browser	Remote web pages cannot be loaded.	official-doc	https://www.torproject.org/	interactive	official-doc	https://www.torproject.org/			
+totem	Remote media streams cannot be loaded.	official-doc	https://apps.gnome.org/Totem/	interactive	official-doc	https://apps.gnome.org/Totem/			
 transmission-bittorrent	Peer connections and transfers stop.	official-doc	https://transmissionbt.com/	interactive	official-doc	https://transmissionbt.com/			
 transmit	Remote file transfers fail.	official-doc	https://panic.com/transmit/	interactive	official-doc	https://panic.com/transmit/			
 treesize-free				interactive	official-doc	https://www.jam-software.com/treesize_free			
+trellix-agent	Managed-endpoint communication stops.	official-doc	https://www.trellix.com/products/epolicy-orchestrator/	always-on	official-doc	https://www.trellix.com/products/epolicy-orchestrator/			
+trellix-endpoint-security	Security telemetry cannot reach the management service.	official-doc	https://www.trellix.com/products/endpoint-security/	always-on	official-doc	https://www.trellix.com/products/endpoint-security/			
+trend-micro-apex-one	Security telemetry cannot reach the configured console.	official-doc	https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html	always-on	official-doc	https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html			
+trend-micro-security	Cloud management and protection updates stop.	official-doc	https://www.trendmicro.com/en_us/forHome.html	always-on	official-doc	https://www.trendmicro.com/en_us/forHome.html			
+tresorit-daemon	File synchronization stops.	official-doc	https://tresorit.com/	always-on	official-doc	https://tresorit.com/			
+trippy	Network path probes cannot reach remote targets.	official-doc	https://github.com/fujiapple852/trippy	interactive	official-doc	https://github.com/fujiapple852/trippy			
+tripwire				on-demand	official-doc	https://github.com/Tripwire/tripwire-open-source			
 ubisoft-connect	Sign-in, downloads, and online services stop.	official-doc	https://ubisoftconnect.com/	interactive	official-doc	https://ubisoftconnect.com/			
+udisksd				always-on	official-doc	https://www.freedesktop.org/wiki/Software/udisks/			
+unattended-upgrades	Updates cannot be downloaded.	official-doc	https://wiki.debian.org/UnattendedUpgrades	updater	official-doc	https://wiki.debian.org/UnattendedUpgrades			
+upowerd				always-on	official-doc	https://upower.freedesktop.org/			
 utm				on-demand	official-doc	https://mac.getutm.app/			
 vagrant				on-demand	official-doc	https://www.vagrantup.com/			
 valorant-game	Online matches cannot be joined.	official-doc	https://playvalorant.com/	interactive	official-doc	https://playvalorant.com/			
+veeam-agent	Backup jobs cannot reach remote repositories or services.	official-doc	https://www.veeam.com/	scheduled	official-doc	https://www.veeam.com/			
+velociraptor	Forensic results cannot reach the configured server.	official-doc	https://docs.velociraptor.app/	always-on	official-doc	https://docs.velociraptor.app/			
 ventoy				interactive	official-doc	https://www.ventoy.net/en/index.html			
 viber	Messages and calls become unavailable.	official-doc	https://www.viber.com/	interactive	official-doc	https://www.viber.com/			
 vim				interactive	official-doc	https://www.vim.org/			
@@ -269,33 +549,64 @@ virtualbox				interactive	official-doc	https://www.virtualbox.org/
 vivaldi-browser	Remote web pages cannot be loaded.	official-doc	https://vivaldi.com/	interactive	official-doc	https://vivaldi.com/			
 vlc-media-player				interactive	official-doc	https://www.videolan.org/			
 vmware-workstation				interactive	official-doc	https://www.vmware.com/products/desktop-hypervisor			
+vnstat				always-on	official-doc	https://humdi.net/vnstat/			
 vscodium				interactive	official-doc	https://vscodium.com/			
+w32tm				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands			
+watchguard-endpoint-security	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.watchguard.com/products/endpoint-security	always-on	official-doc	https://www.watchguard.com/products/endpoint-security			
 waterfox	Remote web pages cannot be loaded.	official-doc	https://www.waterfox.net/	interactive	official-doc	https://www.waterfox.net/			
 waypipe	Remote sessions cannot be established.	official-doc	https://gitlab.freedesktop.org/mstoeckl/waypipe	on-demand	official-doc	https://gitlab.freedesktop.org/mstoeckl/waypipe			
 wayvnc	Remote sessions cannot be established.	official-doc	https://github.com/any1/wayvnc	always-on	official-doc	https://github.com/any1/wayvnc			
+wazuh-agent	Security telemetry cannot reach the configured Wazuh manager.	official-doc	https://wazuh.com/	always-on	official-doc	https://wazuh.com/			
 webex	Messages, meetings, and calls become unavailable.	official-doc	https://help.webex.com/en-us/article/WBX000028782/Network-Requirements-for-Webex-Services	interactive	official-doc	https://www.webex.com/			
+webkitgtk-network-process	Web content requests cannot be made.	official-doc	https://webkitgtk.org/	on-demand	official-doc	https://webkitgtk.org/			
+webroot-endpoint-protection	Security telemetry cannot reach the management service.	official-doc	https://docs.webroot.com/	always-on	official-doc	https://docs.webroot.com/			
 webstorm	License checks, plugin downloads, and updates stop.	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports	interactive	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports			
 wechat	Messages and calls cannot be sent or received.	official-doc	https://www.wechat.com/	interactive	official-doc	https://www.wechat.com/			
+weston				always-on	official-doc	https://wayland.freedesktop.org/			
 wget	Downloads fail.	official-doc	https://www.gnu.org/software/wget/	on-demand	official-doc	https://www.gnu.org/software/wget/			
 whatsapp-desktop	Messages and calls cannot be sent or received.	official-doc	https://www.whatsapp.com/	interactive	official-doc	https://www.whatsapp.com/			
 whois	Registration lookups cannot reach remote servers.	official-doc	https://github.com/rfc1036/whois	on-demand	official-doc	https://github.com/rfc1036/whois			
+windows-copilot	Copilot responses cannot be loaded.	official-doc	https://copilot.microsoft.com/	interactive	official-doc	https://copilot.microsoft.com/			
+windows-security				interactive	official-doc	https://support.microsoft.com/windows			
 windows-terminal				interactive	official-doc	https://github.com/microsoft/terminal			
+windows-widgets	Widgets cannot load remote content.	official-doc	https://support.microsoft.com/windows	interactive	official-doc	https://support.microsoft.com/windows			
 windscribe	VPN connections cannot be established or maintained.	official-doc	https://windscribe.com/	always-on	official-doc	https://windscribe.com/			
+winget	Packages cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/windows/package-manager/winget/	on-demand	official-doc	https://learn.microsoft.com/en-us/windows/package-manager/winget/			
+wininit				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+winlogbeat	Windows event logs cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+winlogon				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
 winrar				interactive	official-doc	https://www.rarlab.com/			
 winscp	Remote file transfers fail.	official-doc	https://winscp.net/	interactive	official-doc	https://winscp.net/			
 wireguard	VPN connections cannot be established or maintained.	official-doc	https://www.wireguard.com/	on-demand	official-doc	https://www.wireguard.com/			
+wireplumber				always-on	official-doc	https://pipewire.pages.freedesktop.org/wireplumber/			
 wireshark				interactive	official-doc	https://www.wireshark.org/	true	official-doc	https://wiki.wireshark.org/Security/
+withsecure-endpoint-protection	Security telemetry cannot reach the management service.	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection			
+withsecure-linux-protection	Security telemetry cannot reach the management service.	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection	always-on	official-doc	https://www.withsecure.com/en/solutions/elements-endpoint-protection			
+wpa-supplicant				always-on	official-doc	https://w1.fi/wpa_supplicant/			
 wps-office				interactive	official-doc	https://www.wps.com/			
 wsl				on-demand	official-doc	https://learn.microsoft.com/windows/wsl/			
 x11vnc	Remote sessions cannot be established.	official-doc	https://github.com/LibVNC/x11vnc	always-on	official-doc	https://github.com/LibVNC/x11vnc			
+x2x	Remote keyboard and mouse forwarding stops.	official-doc	https://github.com/dottedmag/x2x	interactive	official-doc	https://github.com/dottedmag/x2x			
 xbox-app	Game downloads, sign-in, and store features are unavailable.	official-doc	https://www.xbox.com/	interactive	official-doc	https://www.xbox.com/			
 xbox-game-bar	Xbox sign-in and social features stop.	official-doc	https://www.xbox.com/	interactive	official-doc	https://www.xbox.com/			
 xcode				interactive	official-doc	https://developer.apple.com/xcode/			
+xdg-desktop-portal				on-demand	official-doc	https://flatpak.github.io/xdg-desktop-portal/			
+xdg-document-portal				on-demand	official-doc	https://flatpak.github.io/xdg-desktop-portal/			
+xdm				always-on	official-doc	https://www.x.org/			
+xfce4-panel				always-on	official-doc	https://docs.xfce.org/xfce/xfce4-panel/start			
+xorg-server				always-on	official-doc	https://www.x.org/			
 xpra	Remote sessions cannot be established.	official-doc	https://xpra.org/	on-demand	official-doc	https://xpra.org/			
+xrdp	Remote desktop sessions cannot be accepted.	official-doc	https://www.xrdp.org/	always-on	official-doc	https://www.xrdp.org/			
+xwayland				always-on	official-doc	https://www.x.org/			
 yarn	Package downloads fail.	official-doc	https://yarnpkg.com/	on-demand	official-doc	https://yarnpkg.com/			
 yt-dlp	Downloads fail.	official-doc	https://github.com/yt-dlp/yt-dlp	on-demand	official-doc	https://github.com/yt-dlp/yt-dlp			
+zabbix-agent	Metrics cannot reach the configured Zabbix server.	official-doc	https://www.zabbix.com/	always-on	official-doc	https://www.zabbix.com/			
+zabbix-agent-2	Metrics cannot reach the configured Zabbix server.	official-doc	https://www.zabbix.com/	always-on	official-doc	https://www.zabbix.com/			
 zed				interactive	official-doc	https://zed.dev/			
+zeek				always-on	official-doc	https://zeek.org/			
 zen-browser	Remote web pages cannot be loaded.	official-doc	https://www.zen-browser.app/	interactive	official-doc	https://www.zen-browser.app/			
 zerotier	VPN connections cannot be established or maintained.	official-doc	https://www.zerotier.com/	always-on	official-doc	https://www.zerotier.com/			
+zmap	Network scans cannot reach remote targets.	official-doc	https://zmap.io/	on-demand	official-doc	https://zmap.io/	true	official-doc	https://zmap.io/
 zoom-app	Messages, meetings, and calls become unavailable.	official-doc	https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060548	interactive	official-doc	https://zoom.us/			
+zoom-updater	Updates cannot be downloaded.	official-doc	https://zoom.us/	updater	official-doc	https://zoom.us/			
 zotero				interactive	official-doc	https://www.zotero.org/			

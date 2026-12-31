@@ -1,0 +1,31 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+sshd	SSH sessions and file transfers cannot be accepted.	official-doc	https://www.openssh.com/	always-on	official-doc	https://www.openssh.com/			
+suricata				always-on	official-doc	https://suricata.io/			
+symantec-endpoint-protection	Security telemetry cannot reach the management console.	official-doc	https://www.broadcom.com/products/cybersecurity/endpoint	always-on	official-doc	https://www.broadcom.com/products/cybersecurity/endpoint			
+syslog-ng	Logs cannot reach configured remote destinations.	official-doc	https://github.com/syslog-ng/syslog-ng	always-on	official-doc	https://github.com/syslog-ng/syslog-ng			
+sysmon				always-on	official-doc	https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon			
+systemd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd.html			
+systemd-journald				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html			
+systemd-logind				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-logind.service.html			
+systemd-networkd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-networkd.service.html			
+systemd-resolved	Remote DNS resolution stops.	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html	always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html			
+systemd-timesyncd	Clock synchronization stops.	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html	always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html			
+systemd-udevd				always-on	official-doc	https://www.freedesktop.org/software/systemd/man/latest/systemd-udevd.service.html			
+tailscaled	VPN connections cannot be established or maintained.	official-doc	https://tailscale.com/	always-on	official-doc	https://tailscale.com/			
+tcpflow				on-demand	official-doc	https://github.com/simsong/tcpflow			
+telegraf	Metrics cannot reach configured output services.	official-doc	https://www.influxdata.com/time-series-platform/telegraf/	always-on	official-doc	https://www.influxdata.com/time-series-platform/telegraf/			
+termshark				interactive	official-doc	https://github.com/gcla/termshark			
+tetragon	Runtime events cannot reach the configured collector.	official-doc	https://tetragon.io/	always-on	official-doc	https://tetragon.io/			
+thunar	Network file locations cannot be browsed.	official-doc	https://docs.xfce.org/xfce/thunar/start	interactive	official-doc	https://docs.xfce.org/xfce/thunar/start			
+time-machine	Remote backup jobs cannot reach network storage.	official-doc	https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac	scheduled	official-doc	https://support.apple.com/guide/mac-help/back-up-your-files-with-time-machine-mh35860/mac			
+timeshift				scheduled	official-doc	https://github.com/linuxmint/timeshift			
+tokodon	Fediverse posts cannot be sent or received.	official-doc	https://apps.kde.org/tokodon/	interactive	official-doc	https://apps.kde.org/tokodon/			
+tor	Tor circuits and onion-service connections cannot be established.	official-doc	https://www.torproject.org/	always-on	official-doc	https://www.torproject.org/			
+totem	Remote media streams cannot be loaded.	official-doc	https://apps.gnome.org/Totem/	interactive	official-doc	https://apps.gnome.org/Totem/			
+trellix-agent	Managed-endpoint communication stops.	official-doc	https://www.trellix.com/products/epolicy-orchestrator/	always-on	official-doc	https://www.trellix.com/products/epolicy-orchestrator/			
+trellix-endpoint-security	Security telemetry cannot reach the management service.	official-doc	https://www.trellix.com/products/endpoint-security/	always-on	official-doc	https://www.trellix.com/products/endpoint-security/			
+trend-micro-apex-one	Security telemetry cannot reach the configured console.	official-doc	https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html	always-on	official-doc	https://www.trendmicro.com/en_us/business/products/user-protection/sps/apex-one.html			
+trend-micro-security	Cloud management and protection updates stop.	official-doc	https://www.trendmicro.com/en_us/forHome.html	always-on	official-doc	https://www.trendmicro.com/en_us/forHome.html			
+tresorit-daemon	File synchronization stops.	official-doc	https://tresorit.com/	always-on	official-doc	https://tresorit.com/			
+trippy	Network path probes cannot reach remote targets.	official-doc	https://github.com/fujiapple852/trippy	interactive	official-doc	https://github.com/fujiapple852/trippy			
+tripwire				on-demand	official-doc	https://github.com/Tripwire/tripwire-open-source			

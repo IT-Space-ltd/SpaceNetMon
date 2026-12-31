@@ -1,0 +1,39 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+devin	Devin service requests fail.	official-doc	https://devin.ai/	on-demand	official-doc	https://devin.ai/			
+devin-desktop	Devin service requests fail.	official-doc	https://devin.ai/	interactive	official-doc	https://devin.ai/			
+dirmngr	Keyserver, certificate, CRL, and OCSP lookups fail.	official-doc	https://gnupg.org/	on-demand	official-doc	https://gnupg.org/			
+dnf-package-manager	Packages and metadata cannot be downloaded.	official-doc	https://dnf.readthedocs.io/	on-demand	official-doc	https://dnf.readthedocs.io/			
+dnsmasq	DNS forwarding and DHCP service stop.	official-doc	https://thekelleys.org.uk/dnsmasq/doc.html	always-on	official-doc	https://thekelleys.org.uk/dnsmasq/doc.html			
+dockerd	Image pulls and remote Docker API access fail.	official-doc	https://www.docker.com/	always-on	official-doc	https://www.docker.com/			
+drkonqi-sentry-postman	Crash reports cannot be submitted.	official-doc	https://invent.kde.org/plasma/drkonqi	on-demand	official-doc	https://invent.kde.org/plasma/drkonqi			
+drweb-enterprise-agent	Managed-endpoint communication stops.	official-doc	https://www.drweb.com/products/enterprise_security_suite/	always-on	official-doc	https://www.drweb.com/products/enterprise_security_suite/			
+drweb-security-space	Cloud management and protection updates stop.	official-doc	https://free.drweb.com/	always-on	official-doc	https://free.drweb.com/			
+drweb-server-security	Central management communication stops.	official-doc	https://www.drweb.com/products/server_security_suite/	always-on	official-doc	https://www.drweb.com/products/server_security_suite/			
+elastic-agent	Logs, metrics, and endpoint events cannot reach the configured collector.	official-doc	https://www.elastic.co/elastic-agent	always-on	official-doc	https://www.elastic.co/elastic-agent			
+elastic-defend	Security telemetry cannot reach the configured Elastic environment.	official-doc	https://www.elastic.co/security/endpoint-security	always-on	official-doc	https://www.elastic.co/security/endpoint-security			
+eset	Cloud management and protection updates stop.	official-doc	https://www.eset.com/	always-on	official-doc	https://www.eset.com/			
+eset-management-agent	Managed-endpoint communication stops.	official-doc	https://www.eset.com/business/endpoint-protection-platform/	always-on	official-doc	https://www.eset.com/business/endpoint-protection-platform/			
+ettercap	Network probing and traffic manipulation stop.	official-doc	https://ettercap.github.io/ettercap/	interactive	official-doc	https://ettercap.github.io/ettercap/	true	official-doc	https://ettercap.github.io/ettercap/
+evolution-addressbook-factory				on-demand	official-doc	https://gitlab.gnome.org/GNOME/evolution-data-server			
+evolution-calendar-factory				on-demand	official-doc	https://gitlab.gnome.org/GNOME/evolution-data-server			
+falco				always-on	official-doc	https://falco.org/			
+falkon	Remote web pages cannot be loaded.	official-doc	https://www.falkon.org/	interactive	official-doc	https://www.falkon.org/			
+feedback-hub	Feedback and diagnostic attachments cannot be submitted.	official-doc	https://support.microsoft.com/windows	interactive	official-doc	https://support.microsoft.com/windows			
+feroxbuster	Web content discovery requests cannot reach targets.	official-doc	https://github.com/epi052/feroxbuster	on-demand	official-doc	https://github.com/epi052/feroxbuster	true	official-doc	https://github.com/epi052/feroxbuster
+ffuf	Web content discovery requests cannot reach targets.	official-doc	https://github.com/ffuf/ffuf	on-demand	official-doc	https://github.com/ffuf/ffuf	true	official-doc	https://github.com/ffuf/ffuf
+fiddler-everywhere	Proxied web traffic cannot reach remote servers.	official-doc	https://www.telerik.com/fiddler	interactive	official-doc	https://www.telerik.com/fiddler	true	official-doc	https://www.telerik.com/fiddler
+filebeat	Log events cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+flatpak-app	Applications and runtimes cannot be downloaded.	official-doc	https://flatpak.org/	on-demand	official-doc	https://flatpak.org/			
+fluent-bit	Logs and telemetry cannot reach configured destinations.	official-doc	https://fluentbit.io/	always-on	official-doc	https://fluentbit.io/			
+fping	ICMP probes cannot reach remote targets.	official-doc	https://www.fping.org/	on-demand	official-doc	https://www.fping.org/	true	official-doc	https://www.fping.org/
+fwupd	Firmware metadata and updates cannot be downloaded.	official-doc	https://fwupd.org/	updater	official-doc	https://fwupd.org/			
+gdata-security-client	Managed-endpoint communication stops.	official-doc	https://www.gdata.de/business	always-on	official-doc	https://www.gdata.de/business			
+gdata-total-security	Cloud management and protection updates stop.	official-doc	https://www.gdata.de/	always-on	official-doc	https://www.gdata.de/			
+gdm				always-on	official-doc	https://wiki.gnome.org/Projects/GDM			
+geoclue	Network location lookups stop.	official-doc	https://gitlab.freedesktop.org/geoclue/geoclue	always-on	official-doc	https://gitlab.freedesktop.org/geoclue/geoclue			
+gnome-builder	Dependency, documentation, and SDK downloads fail.	official-doc	https://apps.gnome.org/Builder/	interactive	official-doc	https://apps.gnome.org/Builder/			
+gnome-calculator	Currency exchange-rate downloads stop.	official-doc	https://apps.gnome.org/Calculator/	interactive	official-doc	https://apps.gnome.org/Calculator/			
+gnome-calendar	Online calendar synchronization stops.	official-doc	https://apps.gnome.org/Calendar/	interactive	official-doc	https://apps.gnome.org/Calendar/			
+gnome-contacts	Online contact synchronization stops.	official-doc	https://apps.gnome.org/Contacts/	interactive	official-doc	https://apps.gnome.org/Contacts/			
+gnome-control-center				interactive	official-doc	https://gitlab.gnome.org/GNOME/gnome-control-center			
+gnome-initial-setup				interactive	official-doc	https://gitlab.gnome.org/GNOME/gnome-initial-setup			

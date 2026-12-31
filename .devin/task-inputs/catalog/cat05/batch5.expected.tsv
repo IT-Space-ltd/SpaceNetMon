@@ -1,0 +1,40 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+kaspersky-network-agent	Managed-endpoint communication stops.	official-doc	https://www.kaspersky.com/small-to-medium-business-security/security-center	always-on	official-doc	https://www.kaspersky.com/small-to-medium-business-security/security-center			
+kasts	Podcast feeds and episodes cannot be downloaded.	official-doc	https://apps.kde.org/kasts/	interactive	official-doc	https://apps.kde.org/kasts/			
+kde-inotify-survey	Configured KDE feedback statistics cannot be submitted.	official-doc	https://invent.kde.org/plasma/kde-inotify-survey	on-demand	official-doc	https://invent.kde.org/plasma/kde-inotify-survey			
+kdeconnect	Device connections and synchronization stop.	official-doc	https://kdeconnect.kde.org/	always-on	official-doc	https://kdeconnect.kde.org/			
+kded				always-on	official-doc	https://invent.kde.org/frameworks/kded			
+kget	Downloads cannot reach remote sources.	official-doc	https://apps.kde.org/kget/	interactive	official-doc	https://apps.kde.org/kget/			
+kgpg	Keyserver lookups and publication fail.	official-doc	https://apps.kde.org/kgpg/	interactive	official-doc	https://apps.kde.org/kgpg/			
+kio-fuse	Remote files exposed through KIO cannot be reached.	official-doc	https://invent.kde.org/system/kio-fuse	on-demand	official-doc	https://invent.kde.org/system/kio-fuse			
+kio-workers	Remote file transfers fail.	official-doc	https://invent.kde.org/frameworks/kio	on-demand	official-doc	https://invent.kde.org/frameworks/kio			
+kismet				interactive	official-doc	https://www.kismetwireless.net/	true	official-doc	https://www.kismetwireless.net/
+kleopatra	Certificate and keyserver lookups fail.	official-doc	https://apps.kde.org/kleopatra/	interactive	official-doc	https://apps.kde.org/kleopatra/			
+konqueror	Remote web pages and file locations cannot be loaded.	official-doc	https://apps.kde.org/konqueror/	interactive	official-doc	https://apps.kde.org/konqueror/			
+kontact	Online mail, calendar, and contact synchronization stops.	official-doc	https://apps.kde.org/kontact/	interactive	official-doc	https://apps.kde.org/kontact/			
+korganizer	Online calendar synchronization stops.	official-doc	https://apps.kde.org/korganizer/	interactive	official-doc	https://apps.kde.org/korganizer/			
+krdpserver	Remote desktop sessions cannot be established.	official-doc	https://invent.kde.org/plasma/krdp	always-on	official-doc	https://invent.kde.org/plasma/krdp			
+krfb	Remote desktop sharing sessions cannot be established.	official-doc	https://apps.kde.org/krfb/	always-on	official-doc	https://apps.kde.org/krfb/			
+krfb-virtualmonitor	Virtual-monitor sharing sessions cannot be established.	official-doc	https://apps.kde.org/krfb/	always-on	official-doc	https://apps.kde.org/krfb/			
+ktorrent	Peer connections and transfers stop.	official-doc	https://apps.kde.org/ktorrent/	interactive	official-doc	https://apps.kde.org/ktorrent/			
+kweather	Weather conditions and forecasts cannot be downloaded.	official-doc	https://apps.kde.org/kweather/	interactive	official-doc	https://apps.kde.org/kweather/			
+lenovo-system-update	Updates cannot be downloaded.	official-doc	https://support.lenovo.com/us/en/solutions/ht003029	updater	official-doc	https://support.lenovo.com/us/en/solutions/ht003029			
+lenovo-vantage	Updates cannot be downloaded.	official-doc	https://www.lenovo.com/us/en/software/vantage/	updater	official-doc	https://www.lenovo.com/us/en/software/vantage/			
+lightdm				always-on	official-doc	https://github.com/canonical/lightdm			
+localsearch-extractor				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
+localsearch-indexer				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
+localsearch-writeback				always-on	official-doc	https://gitlab.gnome.org/GNOME/localsearch			
+logonui				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+lsass				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+masscan	Network scans cannot reach remote targets.	official-doc	https://github.com/robertdavidgraham/masscan	on-demand	official-doc	https://github.com/robertdavidgraham/masscan	true	official-doc	https://github.com/robertdavidgraham/masscan
+metricbeat	Metrics cannot reach the configured collector.	official-doc	https://www.elastic.co/beats	always-on	official-doc	https://www.elastic.co/beats			
+microsoft-autoupdate	Updates cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate	updater	official-doc	https://learn.microsoft.com/en-us/microsoft-365-apps/mac/update-office-for-mac-using-msupdate			
+microsoft-defender-endpoint	Security telemetry cannot reach the configured Microsoft service.	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/	always-on	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/			
+microsoft-monitoring-agent	Monitoring data cannot reach the management service.	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent	always-on	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/log-analytics-agent			
+microsoft-store	Application downloads and updates stop.	official-doc	https://www.microsoft.com/store/apps	interactive	official-doc	https://www.microsoft.com/store/apps			
+microsoft-teams-updater	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/microsoft-teams	updater	official-doc	https://www.microsoft.com/microsoft-teams			
+microsoftedgeupdate	Updates cannot be downloaded.	official-doc	https://www.microsoft.com/edge	updater	official-doc	https://www.microsoft.com/edge			
+mitmproxy	Proxied traffic cannot reach remote servers.	official-doc	https://mitmproxy.org/	interactive	official-doc	https://mitmproxy.org/	true	official-doc	https://mitmproxy.org/
+modemmanager				always-on	official-doc	https://www.freedesktop.org/wiki/Software/ModemManager/			
+mozilla-maintenance	Updates cannot be downloaded.	official-doc	https://support.mozilla.org/kb/what-mozilla-maintenance-service	updater	official-doc	https://support.mozilla.org/kb/what-mozilla-maintenance-service			
+mpcmdrun	Protection updates requested through the command cannot be downloaded.	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus	on-demand	official-doc	https://learn.microsoft.com/en-us/defender-endpoint/command-line-arguments-microsoft-defender-antivirus			

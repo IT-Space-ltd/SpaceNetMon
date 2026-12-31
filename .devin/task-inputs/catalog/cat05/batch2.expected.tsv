@@ -1,0 +1,34 @@
+entry_name	if_blocked	if_blocked_source_type	if_blocked_source_ref	background_class	background_class_source_type	background_class_source_ref	dual_use	dual_use_source_type	dual_use_source_ref
+avg-antivirus	Cloud management and protection updates stop.	official-doc	https://www.avg.com/	always-on	official-doc	https://www.avg.com/			
+avira-security	Cloud management and protection updates stop.	official-doc	https://www.avira.com/	always-on	official-doc	https://www.avira.com/			
+azure-monitor-agent	Logs and metrics cannot reach Azure Monitor.	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview	always-on	official-doc	https://learn.microsoft.com/en-us/azure/azure-monitor/agents/azure-monitor-agent-overview			
+bartender				always-on	official-doc	https://www.macbartender.com/			
+bettercap	Network probing and traffic manipulation stop.	official-doc	https://www.bettercap.org/	on-demand	official-doc	https://www.bettercap.org/	true	official-doc	https://www.bettercap.org/
+bettertouchtool				always-on	official-doc	https://folivora.ai/			
+bitsadmin				on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/bitsadmin			
+bluetoothd				always-on	official-doc	https://www.bluez.org/			
+bmon				interactive	official-doc	https://github.com/tgraf/bmon			
+burp-suite	Proxied web traffic cannot reach remote servers.	official-doc	https://portswigger.net/burp	interactive	official-doc	https://portswigger.net/burp	true	official-doc	https://portswigger.net/burp
+carbon-black-cloud	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.carbonblack.com/	always-on	official-doc	https://www.carbonblack.com/			
+certutil	Remote certificate download and revocation checks fail.	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil	on-demand	official-doc	https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/certutil			
+charles-proxy	Proxied web traffic cannot reach remote servers.	official-doc	https://www.charlesproxy.com/	interactive	official-doc	https://www.charlesproxy.com/	true	official-doc	https://www.charlesproxy.com/
+chronyd	Clock synchronization stops.	official-doc	https://chrony-project.org/	always-on	official-doc	https://chrony-project.org/			
+cisco-secure-endpoint	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html	always-on	official-doc	https://www.cisco.com/site/us/en/products/security/secure-endpoint/index.html			
+cloudflared	Cloudflare Tunnel connections cannot be established or maintained.	official-doc	https://github.com/cloudflare/cloudflared	always-on	official-doc	https://github.com/cloudflare/cloudflared			
+comodo-internet-security	Cloud management and protection updates stop.	official-doc	https://www.comodo.com/home/internet-security/	always-on	official-doc	https://www.comodo.com/home/internet-security/			
+containerd	Remote image pulls and container registry access fail.	official-doc	https://containerd.io/	always-on	official-doc	https://containerd.io/			
+cortex-xdr	Security telemetry cannot reach the configured Cortex service.	official-doc	https://www.paloaltonetworks.com/cortex/cortex-xdr	always-on	official-doc	https://www.paloaltonetworks.com/cortex/cortex-xdr			
+cron				always-on	official-doc	https://savannah.nongnu.org/projects/cron			
+crowdsec	Remote scenario updates and alert sharing stop.	official-doc	https://www.crowdsec.net/	always-on	official-doc	https://www.crowdsec.net/			
+crowdstrike-falcon	Security telemetry cannot reach the configured cloud service.	official-doc	https://www.crowdstrike.com/	always-on	official-doc	https://www.crowdstrike.com/			
+csrss				always-on	official-doc	https://learn.microsoft.com/en-us/windows/win32/rstmgr/critical-system-services			
+cups-browsed	Network printer discovery stops.	official-doc	https://openprinting.github.io/cups/	always-on	official-doc	https://openprinting.github.io/cups/			
+cupsd	Network printing is unavailable.	official-doc	https://openprinting.github.io/cups/	always-on	official-doc	https://openprinting.github.io/cups/			
+cylance-optics	Security telemetry cannot reach the management console.	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/			
+cylance-protect	Security telemetry cannot reach the management console.	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/	always-on	official-doc	https://www.arcticwolf.com/products/aurora-endpoint-security/			
+darkstat	Embedded web traffic reports cannot be reached remotely.	official-doc	https://unix4lyfe.org/darkstat/	always-on	official-doc	https://unix4lyfe.org/darkstat/			
+datadog-agent	Metrics, logs, and traces cannot reach Datadog.	official-doc	https://www.datadoghq.com/product/infrastructure-monitoring/	always-on	official-doc	https://www.datadoghq.com/product/infrastructure-monitoring/			
+dbus-daemon				always-on	official-doc	https://www.freedesktop.org/wiki/Software/dbus/			
+dell-command-update	Updates cannot be downloaded.	official-doc	https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update	updater	official-doc	https://www.dell.com/support/kbdoc/en-us/000177325/dell-command-update			
+dell-supportassist	Updates cannot be downloaded.	official-doc	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home	updater	official-doc	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home			
+deluge	Peer connections and transfers stop.	official-doc	https://deluge-torrent.org/	interactive	official-doc	https://deluge-torrent.org/			

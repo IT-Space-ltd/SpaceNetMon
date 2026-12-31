@@ -109,6 +109,37 @@ quoted in the research document; Homebrew, winget, and AppStream all matched
 their recorded SHA-256 values. CAT00 has no batch-specific expected-TSV
 comparison or skipped-list artifact because it imported no entries or facts.
 
+
+## Catalog v3 CAT05 profile-facts batch note
+
+CAT05 added additive profile facts without changing the base entry,
+identifier, alias, coverage, runtime-code, firewall, Scorecard, Assistant-card,
+or user-interface corpus. The exact target is 426 process entries that had no
+pre-CAT05 profile row. Applying the series evidence rule conservatively, 311
+targets received new profile rows and 115 macOS/Windows operating-system
+process targets were left without `background_class` because only broad
+OS-vendor landing-page evidence was found. The batch adds 311 sourced
+`background_class` facts, 226 factual `if_blocked` lines, and 27 sourced
+`dual_use=true` facts. Totals after CAT05 are 611 entry profiles, 445 entries
+with `if_blocked` lines, and 35 sourced dual-use facts; the 445-line total
+meets the owner requirement of at least 400 entries. Exactly 414 target/fact
+gaps are machine-readably recorded in `docs/cat05-unpopulated.tsv` (115
+background, 200 if_blocked, and 99 dual_use records). The detailed batch
+report, batch distribution, evidence threshold, artifact hashes, and
+load/lookup/RSS budget evidence are in
+`docs/catalog-cat05-profile-facts-report.md`; the evidence-threshold and
+conservative dual-use interpretations are recorded in
+`docs/catalog-decisions.md`. The primary schema-5 implementation artifact was
+14,323,712 bytes; external verification rebuilt it with unchanged semantic
+rows and the committed artifact is 14,290,944 bytes with semantic SHA-256
+`ab44b3401fc33a5bae56bacb79cd0a78ecfb7000fa3c34e141064a1e15bd70d3`, embedded
+content SHA-256 `c146bdf8d4b0c822ac08f2b08cbba409cd0c311f0075d136eb1c397a9637b147`,
+and file SHA-256 `8324de84ba0cc1650b8d4995cdd987c9465bae09b5c3dd4c5cd48df44f7fe5c4`.
+The CC BY-SA artifact remains semantically unchanged; SQLite byte layout varies
+slightly and byte-for-byte reproducibility is not claimed. These facts remain
+explanatory metadata only and are not enforcement, automatic-rule, trust, or
+Scorecard inputs.
+
 ## Historical schema-2 catalog state after CB01l
 
 The authoritative 1.0.2 artifact at the historical end of CB01l was the

@@ -1,0 +1,415 @@
+target_index	batch	fact_type	entry_name	category	platform	skip_code	reason
+1	1	if_blocked	accounts-daemon	user-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+2	1	background_class	accountsd	user-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+2	1	if_blocked	accountsd	user-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+4	1	dual_use	aide	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+4	1	if_blocked	aide	security	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+5	1	if_blocked	aircrack-ng	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+6	1	background_class	airplayuiagent	streaming-media	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+6	1	if_blocked	airplayuiagent	streaming-media	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+7	1	background_class	airplayxpchelper	streaming-media	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+7	1	if_blocked	airplayxpchelper	streaming-media	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+8	1	background_class	airportd	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+8	1	if_blocked	airportd	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+9	1	background_class	akd	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+9	1	dual_use	akd	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+9	1	if_blocked	akd	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+10	1	if_blocked	akonadi-control	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+20	1	if_blocked	akonadi-server	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+22	1	if_blocked	alfred	productivity	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+25	1	background_class	amfid	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+25	1	dual_use	amfid	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+25	1	if_blocked	amfid	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+26	1	background_class	ampartworkagent	streaming-media	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+26	1	if_blocked	ampartworkagent	streaming-media	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+27	1	background_class	analyticsd	telemetry	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+27	1	if_blocked	analyticsd	telemetry	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+30	1	background_class	apple-app-store	software-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+30	1	if_blocked	apple-app-store	software-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+31	1	background_class	apple-home	other	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+31	1	if_blocked	apple-home	other	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+32	1	background_class	apple-parsecd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+32	1	if_blocked	apple-parsecd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+33	1	background_class	apple-smb-server	file-sharing	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+33	1	if_blocked	apple-smb-server	file-sharing	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+34	1	background_class	apple-system-settings	system-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+34	1	if_blocked	apple-system-settings	system-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+35	1	background_class	applevncserver	remote-access	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+35	1	dual_use	applevncserver	remote-access	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+35	1	if_blocked	applevncserver	remote-access	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+36	1	background_class	applicationframehost	desktop	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+36	1	if_blocked	applicationframehost	desktop	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+37	1	background_class	apsd	notifications	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+37	1	if_blocked	apsd	notifications	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+39	1	background_class	ardagent	remote-access	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+39	1	dual_use	ardagent	remote-access	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+39	1	if_blocked	ardagent	remote-access	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+41	1	background_class	assistantd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+41	1	if_blocked	assistantd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+43	1	background_class	audiodg	audio	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+43	1	if_blocked	audiodg	audio	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+45	1	if_blocked	auditd	logging	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+46	1	if_blocked	autohotkey	desktop-integration	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+48	2	dual_use	avg-antivirus	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+49	2	dual_use	avira-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+51	2	background_class	backgroundtaskhost	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+51	2	if_blocked	backgroundtaskhost	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+52	2	if_blocked	bartender	desktop-integration	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+54	2	if_blocked	bettertouchtool	desktop-integration	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+55	2	dual_use	bitsadmin	network-tools	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+55	2	if_blocked	bitsadmin	network-tools	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+56	2	if_blocked	bluetoothd	bluetooth	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+57	2	dual_use	bmon	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+57	2	if_blocked	bmon	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+58	2	background_class	bookassetd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+58	2	if_blocked	bookassetd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+60	2	background_class	calaccessd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+60	2	if_blocked	calaccessd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+61	2	dual_use	carbon-black-cloud	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+62	2	dual_use	certutil	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+65	2	dual_use	cisco-secure-endpoint	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+66	2	background_class	cloudd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+66	2	if_blocked	cloudd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+67	2	dual_use	cloudflared	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+68	2	background_class	cloudpaird	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+68	2	if_blocked	cloudpaird	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+69	2	background_class	cloudphotod	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+69	2	if_blocked	cloudphotod	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+70	2	dual_use	comodo-internet-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+71	2	background_class	compattelrunner	telemetry	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+71	2	if_blocked	compattelrunner	telemetry	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+72	2	background_class	configd	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+72	2	if_blocked	configd	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+73	2	background_class	conhost	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+73	2	if_blocked	conhost	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+74	2	background_class	consent	security	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+74	2	dual_use	consent	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+74	2	if_blocked	consent	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+75	2	background_class	contactsd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+75	2	if_blocked	contactsd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+77	2	dual_use	cortex-xdr	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+78	2	if_blocked	cron	scheduling	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+79	2	dual_use	crowdsec	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+80	2	dual_use	crowdstrike-falcon	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+81	2	if_blocked	csrss	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+82	2	background_class	ctfmon	desktop-integration	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+82	2	if_blocked	ctfmon	desktop-integration	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+85	2	dual_use	cylance-optics	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+86	2	dual_use	cylance-protect	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+88	2	background_class	dashost	network-discovery	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+88	2	if_blocked	dashost	network-discovery	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+89	2	background_class	dataaccessd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+89	2	if_blocked	dataaccessd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+91	2	if_blocked	dbus-daemon	ipc	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+95	3	background_class	destinationd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+95	3	if_blocked	destinationd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+98	3	background_class	diagnosticd	logging	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+98	3	if_blocked	diagnosticd	logging	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+100	3	background_class	dllhost	ipc	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+100	3	if_blocked	dllhost	ipc	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+105	3	dual_use	drweb-enterprise-agent	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+106	3	dual_use	drweb-security-space	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+107	3	dual_use	drweb-server-security	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+108	3	background_class	dwm	desktop	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+108	3	if_blocked	dwm	desktop	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+110	3	dual_use	elastic-defend	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+111	3	dual_use	eset	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+112	3	dual_use	eset-management-agent	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+114	3	if_blocked	evolution-addressbook-factory	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+115	3	if_blocked	evolution-calendar-factory	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+116	3	background_class	exchangenotesd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+116	3	if_blocked	exchangenotesd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+117	3	background_class	exchangesyncd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+117	3	if_blocked	exchangesyncd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+118	3	background_class	explorer	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+118	3	if_blocked	explorer	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+119	3	dual_use	falco	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+119	3	if_blocked	falco	security	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+126	3	background_class	findmydeviced	privacy	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+126	3	if_blocked	findmydeviced	privacy	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+129	3	background_class	fontdrvhost	drivers	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+129	3	if_blocked	fontdrvhost	drivers	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+132	3	dual_use	gdata-security-client	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+133	3	dual_use	gdata-total-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+134	3	if_blocked	gdm	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+140	3	if_blocked	gnome-control-center	desktop	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+141	3	if_blocked	gnome-initial-setup	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+142	4	dual_use	gnome-keyring-daemon	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+142	4	if_blocked	gnome-keyring-daemon	security	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+145	4	dual_use	gnome-remote-desktop-daemon	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+146	4	if_blocked	gnome-session	desktop	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+147	4	if_blocked	gnome-shell	desktop	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+152	4	dual_use	gping	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+156	4	dual_use	greenbone-vulnerability-manager	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+171	4	if_blocked	hashcat	network-tools	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+172	4	background_class	homed	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+172	4	if_blocked	homed	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+175	4	background_class	identityservicesd	communication	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+175	4	if_blocked	identityservicesd	communication	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+176	4	dual_use	iftop	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+176	4	if_blocked	iftop	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+177	4	background_class	imagent	communication	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+177	4	if_blocked	imagent	communication	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+178	4	background_class	installd	software-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+178	4	if_blocked	installd	software-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+181	4	dual_use	intego-virusbarrier	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+182	4	dual_use	iperf2	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+183	4	background_class	itunescloudd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+183	4	if_blocked	itunescloudd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+184	4	dual_use	jamf-protect	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+186	4	if_blocked	john-the-ripper	network-tools	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+187	4	if_blocked	karabiner-elements	desktop-integration	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+188	4	dual_use	kaspersky	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+189	5	dual_use	kaspersky-network-agent	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+193	5	if_blocked	kded	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+198	5	if_blocked	kismet	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+203	5	dual_use	krdpserver	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+204	5	dual_use	krfb	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+205	5	dual_use	krfb-virtualmonitor	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+210	5	if_blocked	lightdm	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+211	5	if_blocked	localsearch-extractor	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+212	5	if_blocked	localsearch-indexer	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+213	5	if_blocked	localsearch-writeback	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+214	5	background_class	locationd	privacy	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+214	5	if_blocked	locationd	privacy	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+215	5	if_blocked	logonui	session-management	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+216	5	dual_use	lsass	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+216	5	if_blocked	lsass	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+217	5	background_class	maild	email	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+217	5	if_blocked	maild	email	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+218	5	background_class	mapspushd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+218	5	if_blocked	mapspushd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+219	5	background_class	mapssyncd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+219	5	if_blocked	mapssyncd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+221	5	background_class	mdmclient	system-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+221	5	if_blocked	mdmclient	system-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+222	5	background_class	mdnsresponderhelper	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+222	5	if_blocked	mdnsresponderhelper	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+223	5	background_class	mediasharingd	file-sharing	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+223	5	if_blocked	mediasharingd	file-sharing	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+226	5	dual_use	microsoft-defender-endpoint	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+232	5	background_class	mobileassetd	update	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+232	5	if_blocked	mobileassetd	update	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+233	5	if_blocked	modemmanager	networking	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+235	5	dual_use	mpcmdrun	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+236	6	background_class	msdtc	server	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+236	6	if_blocked	msdtc	server	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+237	6	background_class	msedgewebview2	runtime	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+237	6	if_blocked	msedgewebview2	runtime	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+238	6	if_blocked	msiexec	software-management	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+239	6	dual_use	msmpeng	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+239	6	if_blocked	msmpeng	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+240	6	background_class	mstreamd	cloud-sync	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+240	6	if_blocked	mstreamd	cloud-sync	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+241	6	background_class	musnotification	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+241	6	if_blocked	musnotification	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+244	6	background_class	navd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+244	6	if_blocked	navd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+247	6	dual_use	nessus	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+250	6	background_class	netbiosd	network-discovery	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+250	6	if_blocked	netbiosd	network-discovery	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+251	6	dual_use	netcat	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+253	6	dual_use	nethogs	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+253	6	if_blocked	nethogs	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+254	6	dual_use	netsh	network-tools	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+254	6	if_blocked	netsh	network-tools	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+255	6	if_blocked	networkmanager	networking	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+256	6	background_class	networkserviceproxy	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+256	6	if_blocked	networkserviceproxy	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+257	6	background_class	newsd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+257	6	if_blocked	newsd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+259	6	dual_use	ngrep	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+259	6	if_blocked	ngrep	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+260	6	dual_use	nissrv	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+260	6	if_blocked	nissrv	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+262	6	dual_use	norton-360	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+263	6	dual_use	npcap	network-tools	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+263	6	if_blocked	npcap	network-tools	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+264	6	dual_use	nslookup	network-tools	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+265	6	background_class	nsurlsessiond	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+265	6	if_blocked	nsurlsessiond	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+266	6	background_class	nsurlstoraged	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+266	6	if_blocked	nsurlstoraged	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+269	6	dual_use	nuttcp	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+270	6	if_blocked	nvidia-container	drivers	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+272	6	dual_use	openssh-client	remote-access	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+273	6	dual_use	openvas-scanner	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+274	6	dual_use	openvasd	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+276	6	dual_use	ossec-hids	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+280	6	background_class	photolibraryd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+280	6	if_blocked	photolibraryd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+281	6	if_blocked	pipewire	audio-video	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+285	7	if_blocked	plasmashell	desktop	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+287	7	dual_use	polkitd	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+287	7	if_blocked	polkitd	security	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+289	7	background_class	profiles	system-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+289	7	if_blocked	profiles	system-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+293	7	if_blocked	pulseaudio	audio	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+295	7	background_class	rapportd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+295	7	if_blocked	rapportd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+296	7	background_class	rdpclip	remote-access	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+296	7	dual_use	rdpclip	remote-access	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+296	7	if_blocked	rdpclip	remote-access	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+298	7	background_class	remindd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+298	7	if_blocked	remindd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+299	7	background_class	remotemanagementd	system-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+299	7	if_blocked	remotemanagementd	system-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+300	7	background_class	reportcrash	logging	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+300	7	if_blocked	reportcrash	logging	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+301	7	dual_use	riot-vanguard	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+301	7	if_blocked	riot-vanguard	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+302	7	if_blocked	rsyslogd	logging	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+303	7	background_class	runtimebroker	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+303	7	if_blocked	runtimebroker	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+307	7	background_class	screensharingd	remote-access	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+307	7	dual_use	screensharingd	remote-access	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+307	7	if_blocked	screensharingd	remote-access	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+308	7	background_class	searchhost	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+308	7	if_blocked	searchhost	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+309	7	background_class	searchpartyd	privacy	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+309	7	if_blocked	searchpartyd	privacy	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+310	7	background_class	securityd	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+310	7	dual_use	securityd	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+310	7	if_blocked	securityd	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+311	7	dual_use	securityhealthservice	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+311	7	if_blocked	securityhealthservice	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+312	7	dual_use	sentinelone	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+313	7	if_blocked	services	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+314	7	background_class	sgrmbroker	security	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+314	7	dual_use	sgrmbroker	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+314	7	if_blocked	sgrmbroker	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+315	7	background_class	sharingd	file-sharing	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+315	7	if_blocked	sharingd	file-sharing	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+316	7	background_class	shellexperiencehost	desktop	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+316	7	if_blocked	shellexperiencehost	desktop	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+319	7	background_class	sihost	desktop	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+319	7	if_blocked	sihost	desktop	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+320	7	background_class	siriknowledged	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+320	7	if_blocked	siriknowledged	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+321	7	background_class	smartscreen	security	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+321	7	dual_use	smartscreen	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+321	7	if_blocked	smartscreen	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+322	7	dual_use	smbclient	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+323	7	if_blocked	smss	session-management	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+325	7	dual_use	snort	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+325	7	if_blocked	snort	security	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+326	7	dual_use	socat	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+327	7	background_class	softwareupdated	update	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+327	7	if_blocked	softwareupdated	update	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+328	7	dual_use	sophos-endpoint	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+330	8	background_class	spoolsv	printing	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+330	8	if_blocked	spoolsv	printing	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+331	8	background_class	sportsd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+331	8	if_blocked	sportsd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+332	8	background_class	sppsvc	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+332	8	if_blocked	sppsvc	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+333	8	dual_use	sshd	remote-access	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+334	8	background_class	startmenuexperiencehost	desktop	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+334	8	if_blocked	startmenuexperiencehost	desktop	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+335	8	background_class	storeassetd	software-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+335	8	if_blocked	storeassetd	software-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+336	8	background_class	storedownloadd	software-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+336	8	if_blocked	storedownloadd	software-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+337	8	background_class	submitdiaginfo	telemetry	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+337	8	if_blocked	submitdiaginfo	telemetry	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+338	8	background_class	suggestd	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+338	8	if_blocked	suggestd	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+339	8	dual_use	suricata	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+339	8	if_blocked	suricata	security	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+340	8	background_class	svchost.exe	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+340	8	if_blocked	svchost.exe	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+341	8	dual_use	symantec-endpoint-protection	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+342	8	background_class	symptomsd	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+342	8	if_blocked	symptomsd	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+344	8	dual_use	sysmon	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+344	8	if_blocked	sysmon	security	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+345	8	background_class	syspolicyd	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+345	8	dual_use	syspolicyd	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+345	8	if_blocked	syspolicyd	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+346	8	if_blocked	systemd	operating-system	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+347	8	if_blocked	systemd-journald	logging	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+348	8	if_blocked	systemd-logind	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+349	8	if_blocked	systemd-networkd	networking	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+352	8	if_blocked	systemd-udevd	operating-system	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+354	8	background_class	taskhostw	scheduling	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+354	8	if_blocked	taskhostw	scheduling	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+355	8	dual_use	tcpflow	network-tools	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+355	8	if_blocked	tcpflow	network-tools	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+357	8	dual_use	termshark	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+357	8	if_blocked	termshark	network-tools	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+358	8	background_class	teslad	system-management	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+358	8	if_blocked	teslad	system-management	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+359	8	dual_use	tetragon	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+360	8	background_class	textinputhost	desktop-integration	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+360	8	if_blocked	textinputhost	desktop-integration	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+363	8	background_class	timed	time-synchronization	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+363	8	if_blocked	timed	time-synchronization	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+364	8	if_blocked	timeshift	backup	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+365	8	background_class	tiworker	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+365	8	if_blocked	tiworker	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+369	8	dual_use	trellix-agent	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+370	8	dual_use	trellix-endpoint-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+371	8	dual_use	trend-micro-apex-one	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+372	8	dual_use	trend-micro-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+374	8	dual_use	trippy	network-tools	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+375	8	dual_use	tripwire	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+375	8	if_blocked	tripwire	security	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+376	8	background_class	trustd	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+376	8	dual_use	trustd	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+376	8	if_blocked	trustd	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+377	9	background_class	trustedinstaller-app	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+377	9	if_blocked	trustedinstaller-app	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+378	9	if_blocked	udisksd	storage	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+380	9	background_class	universalcontrol	desktop-integration	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+380	9	if_blocked	universalcontrol	desktop-integration	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+381	9	if_blocked	upowerd	power-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+382	9	background_class	uso-core-worker	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+382	9	if_blocked	uso-core-worker	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+383	9	background_class	usoclient	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+383	9	if_blocked	usoclient	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+385	9	dual_use	velociraptor	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+386	9	background_class	videosubscriptionsd	streaming-media	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+386	9	if_blocked	videosubscriptionsd	streaming-media	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+387	9	if_blocked	vnstat	system-management	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+388	9	if_blocked	w32tm	time-synchronization	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+389	9	dual_use	watchguard-endpoint-security	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+390	9	dual_use	wazuh-agent	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+391	9	background_class	weatherd	productivity	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+391	9	if_blocked	weatherd	productivity	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+392	9	background_class	webkit-networking	web-browser	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+392	9	if_blocked	webkit-networking	web-browser	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+394	9	dual_use	webroot-endpoint-protection	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+395	9	background_class	werfault	telemetry	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+395	9	if_blocked	werfault	telemetry	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+396	9	if_blocked	weston	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+397	9	background_class	wifiagent	networking	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+397	9	if_blocked	wifiagent	networking	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+398	9	background_class	wifianalyticsd	telemetry	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+398	9	if_blocked	wifianalyticsd	telemetry	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+400	9	dual_use	windows-security	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+400	9	if_blocked	windows-security	security	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+403	9	if_blocked	wininit	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+405	9	if_blocked	winlogon	session-management	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+406	9	if_blocked	wireplumber	audio-video	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+407	9	dual_use	withsecure-endpoint-protection	security	windows	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+408	9	dual_use	withsecure-linux-protection	security	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+409	9	background_class	wmiprvse	operating-system	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+409	9	if_blocked	wmiprvse	operating-system	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+410	9	if_blocked	wpa-supplicant	networking	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+411	9	background_class	wuauclt	update	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+411	9	if_blocked	wuauclt	update	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+412	9	background_class	wudfhost	drivers	windows	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+412	9	if_blocked	wudfhost	drivers	windows	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+413	9	dual_use	x2x	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+414	9	if_blocked	xdg-desktop-portal	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+415	9	if_blocked	xdg-document-portal	desktop-integration	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+416	9	if_blocked	xdm	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+417	9	if_blocked	xfce4-panel	desktop	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+418	9	if_blocked	xorg-server	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+419	9	background_class	xprotectservice	security	macos	no-process-specific-official-evidence	only broad OS-vendor landing-page evidence was found; no sufficiently specific official document or real-install evidence established the process background behavior
+419	9	dual_use	xprotectservice	security	macos	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+419	9	if_blocked	xprotectservice	security	macos	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+420	9	dual_use	xrdp	remote-access	linux	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+421	9	if_blocked	xwayland	session-management	linux	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
+424	9	dual_use	zeek	security	any	no-official-admin-testing-dual-use-fact	no curated official-document evidence met the CAT05 administration-or-testing dual-use rule
+424	9	if_blocked	zeek	security	any	no-official-network-loss-effect-evidence	no concise official-document network-loss effect was evidenced for this process role
