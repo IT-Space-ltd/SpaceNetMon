@@ -188,6 +188,7 @@ Rules for the agent working this file:
 | CAT09 | Catalog v3: publisher profiles schema 6, data only | done | 2 | done: CAT09 publisher profiles completed. Added schema-6 additive publisher_profile data/read plumbing: 84 unique officially sourced rows (all official-doc HTTPS, keys match normalized core-entry publishers, purposes api=44 update=34 sync=5 licence=1), shared pure normalize_publisher_key with Unicode-15 punctuation table and 37 tested forms, exact schema 1-6 shape/version validation, schema 1-5 empty compatibility, checksum coverage, publisher_profile_for accessor, and regenerated artifacts. No UI/help/status string, Assistant card, Scorecard input, firewall behavior, matching-precedence change, or enforcement behavior. External verification PASS 2026-12-31T10:54:41+01:00: fmt PASS, workspace check 9.28s, workspace tests aggregate 1501 passed/0 failed/14 ignored/100 filtered across 23 targets, Windows snm-fw cross-check 1.81s, release 9m31s, two catalog-builder rebuilds plus semantic multiset compare PASS, CAT09 gate exact PASS rows=84 artifact_rows=84/0 normalize_test_forms=37 lookup_useful=84 boundary_refs=0, cumulative catalog-final PASS exact multisets/checksums/zero duplicate identifiers, normalization tests 2/2, builder tests 39/39, focused catalog tests 58 passed plus 1 pre-existing ignored benchmark, scorecard/assistant boundaries 1+1, cgroup peak exactly 4096MiB. Final primary artifact 12406784 bytes file sha256 9a80d9f9de49a935131ac014a281c55abba4b2b7784918c1274c44560721d037 embedded sha256 da1dc73a3b3dbdf40af3bc1d6776bea5bbd2356df38dad3d15aae185f541b0a7 semantic sha256 45ce78cf661e582d102cb194ed3291c84b2da83a0933a8544f0dc004587615ba schema=6 catalog_version=2026-12-31 entries=15064 identifiers=65624 additive=490/303/611/300/120/84; CC BY-SA 122880 bytes file sha256 4eb4a88413cbb1a600dee78ba3ea2f9f77b2abc96c68a31218dec0c86037dbd8 embedded sha256 2cba77f2776f7734b131289f5989031da123415f9d0d187ca93f4ee8b4c20304 semantic sha256 f4b622914509ceb37643f2beb86626b62edf7c0aa56c8716af52308b5ff2fdef schema=6 entries=36 identifiers=36 publisher rows 0. Finalize updated HANDOVER/report/decisions/notes only and lightweight Python/shell syntax, read-only CAT09 and cumulative catalog-final gates, Unicode punctuation-table comparison, artifact hash inspection, and git diff --check PASS; no heavyweight verification or quality gates rerun. Caveats: Linux compile/unit/builder/artifact plus Windows compile-only evidence, no Windows/macOS/FreeBSD runtime or GUI validation, official-source document review is not runtime traffic validation, publisher profiles are offline factual metadata not signatures/legal or package identity/trust verdicts/firewall or automatic-decision inputs, semantic rows reproducible but bytes not byte-for-byte reproducible due numeric ids/insertion order/build metadata, quality/security/leak/CPU gates remain dedicated rows. |
 | CAT10 | Catalog v3: bulk import from CAT00-usable sources | in_progress | 1 |  |
 | CAT11 | Catalog v3: refresh cadence and importable catalog asset | pending | 0 |  |
+| RELEASE02 | 2.0.3 GitHub release after all queued tasks complete (owner-instructed 2026-12-31) | pending | 0 |  |
 
 ## Task details
 
@@ -2682,3 +2683,27 @@ Mandatory approach:
 3. Verify with the Linux Xvfb harness: side-by-side renders of a validated surface and a fixed surface, measuring rendered glyph pixel heights to confirm they now match role-for-role. Record measurements in the commit body.
 4. Layout safety: check the tightest containers (firewall rule rows, settings controls, assistant cards) for overflow at the new sizes; widen containers where needed rather than shrinking text.
 5. Platform-uniform, no macOS-specific logic — same as the previous rounds.
+
+### RELEASE02
+
+### RELEASE02
+
+## RELEASE02 — 2.0.3 GitHub release (owner-instructed 2026-12-31)
+
+Owner instruction verbatim: "Lets wait for the all the tasks to be ready, and then release the 2.0.3." This row is the owner-sanctioned one-time lift of the release freeze, for 2.0.3 only, same precedent as RELEASE01 (v2.0.0) and the owner-directed 2.0.1/2.0.2 releases.
+
+### Preconditions — all must hold before any release step
+
+1. Every other queue row is done, done-partial, or terminally blocked: CAT10, CAT11, UX01, UX02 and anything else pending. "All the tasks" means the whole queue — if any row is still pending/in_progress/verify/finalize, this row waits.
+2. Working tree clean, local main == origin/main.
+
+### Steps (follow the 2.0.2 execution exactly)
+
+1. Version bump commit on main: every crates/*/Cargo.toml to exactly 2.0.3, packaging/macos/Info.plist (both version strings), packaging/windows/spacenetmon-installer.nsi fallback, .github/workflows/release.yml workflow_dispatch default. Cargo.lock sync — carefully: ONLY the workspace crate entries, never blanket-replace (2.0.2's near-miss with adler2/bincode/quick-error/shlex documented in the 2.0.2 commit history). Verify with python3 .devin/check-mac10-metadata.py.
+2. Changelog: add the 2.0.3 section with the release date, covering everything since 2.0.2 — the CAT series results (read docs/catalog-final-report.md and docs/catalog-decisions.md for accurate entries), UX01/UX02 fixes, and anything else merged. Owner-honesty rules: no Windows/macOS runtime-validation claims beyond what evidence exists; catalog entries are data/advisory changes. Keep entries factual in the established style.
+3. Verification before tagging: cargo check -p snm-app --bin spacenetmon through run-capped (the fast full-compile gate used for 2.0.2).
+4. Annotated tag v2.0.3 on the final main commit, push with git -c credential.helper=store push origin v2.0.3. Never move a published tag.
+5. Monitor the tag-triggered release.yml run. KNOWN RECURRING ISSUE: the macos-build job has been cancelled-while-queued by GitHub runner capacity in BOTH the 2.0.1 and 2.0.2 releases — if it happens again, wait for the run to complete then gh run rerun <id> --failed (re-queues only macOS, keeps all finished artifacts, publish follows automatically). If it happens TWICE in the same release, consider pinning the macos runner off macos-latest and record the decision.
+6. Verify the published release: all five artifacts present (NetMoninstall.exe, macos-universal.dmg, linux-universal.zip, freebsd zip, SHA256SUMS.txt) with plausible sizes, release notes correct.
+7. Update README.md version references if the front page shows a current-release version, keeping all owner-approved text byte-identical (MAC08 unsigned-install section especially).
+8. Final commit body and row notes record: exact verification evidence, artifact list, release URL.
