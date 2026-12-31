@@ -424,6 +424,19 @@ if [ "$ID" = "CAT03" ]; then
     run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "CAT04" ]; then
+    run_step python3 ./.devin/check-cat04-location-hints.py || exit 1
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cat04-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "DT08" ]; then
     echo
     echo "==> DT08 inspect catalog schema before rebuild"

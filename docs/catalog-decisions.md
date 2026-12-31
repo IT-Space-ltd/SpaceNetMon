@@ -228,3 +228,21 @@ the queue status notes.
 
 Why: the row explicitly says “Import nothing in this row.” The research is a
 prerequisite for CAT10 and later rows.
+
+## 2026-12-31 — CAT04 — install-location evidence scope and counting
+
+Choice: CAT04 uses the strict interpretation of “at least 250 entries”: the batch itself covers 254 distinct target entries, not merely rows or cumulative entries. Two of those entries (`firefox` and `git-scm`) already had non-Linux hints, so 252 entries are newly hinted and all 254 target entries receive a new Linux row.
+
+Choice: Debian package file lists are used only as per-entry evidence citations, not as a bulk-import source. CAT00 classified Debian/Ubuntu package indices as unsuitable for bulk import licensing, while the CAT04 owner text explicitly permits “a package file list” as evidence. The reconciliation is narrow: CAT04 reviewed discrete factual executable paths in the Debian trixie main/contrib/non-free evidence, cited the public per-package file-list URL for each row, did not copy complete file lists, and did not import or redistribute the Contents/Packages indices. Generated catalog rows remain project-curated factual install-location metadata.
+
+Choice: the 250 Debian-evidenced rows use the executable payload directory where package evidence distinguishes it from a compatibility or wrapper link. Thus rows such as Chromium, Firefox ESR, Thunderbird, Go, Bluetooth, and Xorg record `/usr/lib/...` or `/usr/libexec/...` payload folders rather than treating `/usr/bin` or `/usr/sbin` as the whole install location merely because a wrapper or symlink exists there.
+
+Choice: all new CAT04 rows are Linux rows. Existing macOS and Windows rows are preserved but CAT04 does not claim cross-platform completion. Debian trixie paths are evidence for Debian packaging and often overlap other Linux distributions; they are not universal install truths. Four non-Debian rows use vendor install documentation for fixed Linux prefixes (`/var/ossec` or `/opt/...`). User, distribution, package-manager, and source installs can differ.
+
+Choice: install-location hints remain explanatory catalog facts. They may feed the existing PB-C03/install-folder context presentation, but they are not protected-path identifiers, signatures, firewall inputs, Scorecard factors, automatic-decision inputs, or proof that software is safe/unsafe. Absence of a hint is not evidence of an unusual installation.
+
+Choice: “prioritising” is implemented as evidence-first prioritisation, not a claim that every priority-category entry was exhaustively researched or can have a fixed Linux folder. The final batch contains 90 rows in the owner-prioritised categories, including 10 security and 21 remote-access rows, then uses high-confidence Linux system/application rows to reach the required count. Unhinted priority entries remain future work; absence is not evidence that no install folder exists.
+
+Choice: CAT04 skipped 25 prioritised candidates with precise machine-readable reasons rather than stretching ambiguous package names, platform mismatches, or missing evidence into hints. Snort specifically remains skipped because the reviewed official source-install documentation uses a customizable prefix rather than one fixed install folder.
+
+Implementation note: semantic catalog content is deterministic across the CAT04 rebuild comparison, while exact SQLite file bytes and file size can vary slightly because insertion order affects SQLite page layout. CAT04 therefore records an observed implementation size range plus semantic-hash evidence instead of treating one byte-for-byte SQLite layout as the catalog contract.

@@ -1,0 +1,26 @@
+entry_name	category	platform	skip_code	reason
+alfred	productivity	any	ambiguous-package-name	The Debian alfred package is an unrelated mesh-network daemon, not the macOS launcher; no vendor install-location evidence was used.
+arc	web-browser	any	ambiguous-package-name	The Debian arc package is an unrelated archive utility, not the Arc browser; no vendor install-location evidence was used.
+certutil	security	windows	platform-and-package-mismatch	The NSS certutil file list is for a different platform/tool than the Windows CertUtil catalog entry.
+contactsd	productivity	macos	platform-and-package-mismatch	The Debian contactsd package is an unrelated Linux Telepathy component, not the macOS contacts daemon.
+dwm	desktop	windows	platform-and-package-mismatch	The Debian dwm package is an unrelated Linux window manager, not Windows Desktop Window Manager.
+element	communication	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+falco	security	linux	no-reviewed-package-file-list	The application package was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+greenbone-vulnerability-manager	security	linux	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+heroic	gaming	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+input-leap	remote-access	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+joplin	productivity	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+microsoft-onedrive	cloud-sync	any	ambiguous-package-name	The Debian onedrive package is a third-party client rather than Microsoft OneDrive; no vendor install-location evidence was used.
+notion	productivity	any	ambiguous-package-name	The Debian notion package is an unrelated window manager, not the Notion desktop application; no vendor install-location evidence was used.
+nslookup	network-tools	windows	platform-and-package-mismatch	The BIND nslookup file list is for a Linux build while this catalog entry is Windows-scoped.
+openvas-scanner	security	linux	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+openvasd	security	linux	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+parsec	remote-access	any	ambiguous-package-name	The Debian parsec-service package is an unrelated security abstraction service, not the Parsec remote-desktop application; no vendor install-location evidence was used.
+profiles	system-management	macos	ambiguous-package-name	The Samba profiles utility is unrelated to the macOS profiles command; no vendor install-location evidence was used.
+snort	security	linux	no-reviewed-package-file-list	The application package was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and the reviewed official installation documentation uses a customizable source-install prefix rather than one fixed install folder.
+tailscale	vpn	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+telegram-desktop	communication	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+tetragon	security	linux	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+wsl	virtualization	windows	platform-and-package-mismatch	The Debian wsl package is an unrelated wsman shell, not Windows Subsystem for Linux.
+xpra	remote-access	linux	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
+zotero	productivity	any	no-reviewed-package-file-list	The entry was not present in the reviewed Debian trixie main, contrib, and non-free file-list evidence, and no second official install-location source was incorporated in this batch.
