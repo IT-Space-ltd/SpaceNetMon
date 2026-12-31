@@ -44,7 +44,7 @@ ENTRY_COLUMNS = (
     "attribution",
     "icon",
 )
-SNAPSHOT_FORMAT = 3
+SNAPSHOT_FORMAT = 4
 
 
 def canonical_cell(value):
@@ -130,6 +130,12 @@ def canonical_database(path: Path) -> dict:
                 "FROM port_metadata ORDER BY port"
             )
         ) if 'port_metadata' in tables else ()
+        publisher_profiles = rows_as_tuples(
+            conn.execute(
+                "SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref "
+                "FROM publisher_profile ORDER BY publisher_key"
+            )
+        ) if 'publisher_profile' in tables else ()
         metadata = dict(conn.execute("SELECT key,value FROM meta"))
 
         records = []
@@ -161,6 +167,8 @@ def canonical_database(path: Path) -> dict:
         }
         if "port_metadata" in tables:
             semantic_payload["port_metadata"] = sorted(port_metadata)
+        if "publisher_profile" in tables:
+            semantic_payload["publisher_profile"] = sorted(publisher_profiles)
         encoded = json.dumps(
             semantic_payload,
             ensure_ascii=True,
@@ -182,6 +190,7 @@ def canonical_database(path: Path) -> dict:
             "profile_count": sum(1 for record in records if record[5]),
             "domain_tag_count": len(domain_tags),
             "port_metadata_count": len(port_metadata),
+            "publisher_profile_count": len(publisher_profiles),
             "file_size": len(file_bytes),
             "file_sha256": hashlib.sha256(file_bytes).hexdigest(),
         }
@@ -203,7 +212,7 @@ def print_summary(data: dict, prefix: str) -> None:
             f"entries={item['entry_count']} identifiers={item['identifier_count']} "
             f"related={item['related_count']} additive={item['expected_domain_count']}/"
             f"{item['location_hint_count']}/{item['profile_count']}/{item['domain_tag_count']}/"
-            f"{item['port_metadata_count']} schema={item['schema_version']} catalog_version={item['catalog_version']} "
+            f"{item['port_metadata_count']}/{item['publisher_profile_count']} schema={item['schema_version']} catalog_version={item['catalog_version']} "
             f"file_size={item['file_size']} file_sha256={item['file_sha256']}"
         )
 
@@ -249,6 +258,7 @@ def compare(directory: Path) -> int:
             "profile_count",
             "domain_tag_count",
             "port_metadata_count",
+            "publisher_profile_count",
         )
         for key in count_keys:
             if old[key] != new[key]:

@@ -123,10 +123,11 @@ else
 fi
 
 # CAT06 changes coverage rows and path semantics before its generated catalog
-# artifact can be rebuilt inside the implementation phase. Refresh that artifact
-# immediately after the compile check so the ordinary workspace catalog tests
-# below exercise the same post-CAT06 asset as the focused gates.
-if [ "$ID" = "CAT06" ] || [ "$ID" = "CAT07" ]; then
+# artifact can be rebuilt inside the implementation phase; CAT09 likewise adds
+# schema-6 publisher data. Refresh those artifacts immediately after the compile
+# check so the ordinary workspace catalog tests below exercise the same current
+# asset as the focused gates.
+if [ "$ID" = "CAT06" ] || [ "$ID" = "CAT07" ] || [ "$ID" = "CAT09" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
 fi
 
@@ -1273,6 +1274,24 @@ fi
 if [ "$ID" = "CAT08" ]; then
     run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "CAT09" ]; then
+    # The pre-test refresh above makes the artifact post-CAT09. Snapshot it,
+    # rebuild once more, and compare to prove deterministic semantic regeneration.
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cat09-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step python3 ./.devin/check-cat09-publisher-profiles.py || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-core catalog_publisher --lib -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
 fi
 
 if [ "$ID" = "CB01j" ]; then

@@ -15,7 +15,7 @@ packaging audit, exact duplicate/conflict accounting, consolidated skipped-item
 list, and threat-feed consistency audit are in
 `docs/catalog-cb07-closeout.md`. The rest of this report intentionally preserves
 historical schema-2 1.0.2 measurements plus later schema-3/4/5 context; schema-2
-artifact hashes and byte counts below must not be read as current schema-5
+artifact hashes and byte counts below must not be read as current schema-6
 artifact measurements.
 
 ## DT08/DT09/DT10/DT11 additive-schema and catalog-data note
@@ -37,11 +37,12 @@ are recorded in `docs/catalog-data-batch1-report.md`; the historical CB07
 evidence below remains the base-corpus baseline rather than the current
 additive-data count.
 
-Schema-3/4/5 additive facts are CC0 project-curated explanatory metadata with
-official-document or real-install sources. They are not signatures, trust
-verdicts, firewall inputs, or Scorecard decision inputs. Schema-1/schema-2
+Schema-3/4/5/6 additive facts are CC0 project-curated explanatory metadata with
+official-document or real-install sources (publisher profiles are restricted to
+official documents). They are not signatures, trust verdicts, firewall inputs,
+or Scorecard decision inputs. Schema-1/schema-2 and exact-shape schema-3/4/5
 catalogs remain readable through compatibility views without being migrated in
-place; schema-3/4/5 additive rows are covered by the same embedded content
+place; schema-3/4/5/6 additive rows are covered by the same embedded content
 checksum validation as the base catalog.
 
 DT10 subsequently raised the current builder output additively to schema 4 by
@@ -134,6 +135,12 @@ Implementation source validation found exact platform/batch counts, no normalize
 CAT08 changes runtime identification code rather than catalog source data. The hardcoded process-location protection rules in `crates/snm-app/src/identify.rs` are now a platform-keyed table of process names and allowed path prefixes. The 52 pre-existing Windows rows preserve the prior System32/SysWOW64, UUS, servicing/WinSxS, SystemApps, and exact Explorer-path outcomes; a golden matrix covers every legacy Windows name and the exact-versus-directory prefix boundary. Linux coverage expands from four names to 27 evidenced operating-system/service daemon names, including every owner example, with the owner-specified `/usr/`, `/lib/`, `/lib64/`, `/sbin/`, `/bin/`, `/nix/store/`, `/run/current-system/`, `/gnu/store/`, `/snap/`, and `/var/lib/flatpak/` prefixes. macOS covers the 15 owner-listed Apple network-reaching background daemons plus the pre-existing `sshd` rule, with the owner-specified Apple/system prefixes and deliberately no `/usr/local/`. FreeBSD receives a small base/ports daemon table with `/usr/`, `/sbin/`, `/bin/`, and `/libexec/`.
 
 Focused platform-independent tests assert fake `/tmp` copies as unexpected and normal install paths as expected on all four platforms, enumerate each added Linux/macOS/FreeBSD name, cover NixOS/Guix/snap/Flatpak roots, and reject macOS `/usr/local/bin/configd`. Verification evidence and the narrow scope interpretation are recorded in `docs/catalog-decisions.md`. No catalog source row, generated SQLite artifact, catalog `entry_location_hints` runtime use, Scorecard factor/weight, approved card/golden file, firewall behavior, or user-facing help/status string changed. `unexpected_location` remains a details-panel warning input only; existing temporary/download-folder scoring through S12 is independent pre-existing behavior. Implementation-phase execution of the app-linked test binary was intentionally deferred to external verification under the task-loop memory rules. External verification PASS 2026-12-31T09:59:15+01:00: `cargo fmt --check` PASS, `cargo check --workspace` PASS in 7.93s, workspace tests PASS with an aggregate 1494 passed/0 failed/14 ignored/100 filtered across 23 targets, Windows `snm-fw` cross-check correctly skipped because no firewall/core/daemon source changed, `cargo build --release` PASS in 7m45s, focused identify tests 15 passed/0 failed, Scorecard no-input boundary test 1 passed/0 failed, and cgroup memory peak 2227 MiB. This remains Linux compile/unit evidence only; no Windows/macOS/FreeBSD runtime validation is claimed.
+
+## Catalog v3 CAT09 publisher-profile final note
+
+CAT09 raises the additive catalog schema from 5 to 6 by adding the global `publisher_profile` table. The schema-2 base entry, identifier, relation, metadata, and icon shape remains unchanged; exact-shape schema-1 through schema-5 files remain readable in compatibility mode, and schema 6 requires the exact publisher table shape. Publisher rows participate in the same embedded content checksum. The pure normalization helper lowercases publisher text, removes Unicode punctuation, collapses whitespace, and repeatedly drops trailing legal-form words; `Catalog::publisher_profile_for` is read-only catalog plumbing. The initial `publisher-profile.tsv` batch contains 84 unique officially sourced publisher rows with purposes api=44, update=34, sync=5, and licence=1. Exact row/source counts, final artifact measurements, and verification evidence are in `docs/catalog-cat09-publisher-profiles-report.md`; interpretation decisions are in `docs/catalog-decisions.md`.
+
+Publisher profiles are explanatory metadata only, not trust verdicts, legal identity resolution, signing evidence, firewall inputs, Scorecard decision inputs, or automatic allow/block recommendations. Display is intentionally out of scope: no UI, help/status string, Assistant card, Scorecard factor, firewall behavior, matching-precedence change, or enforcement behavior was added. External verification passed on 2026-12-31T10:54:41+01:00 with workspace tests aggregating 1501 passed/0 failed/14 ignored/100 filtered across 23 targets, a 9m31s release build, repeated catalog-builder semantic multiset equality, exact CAT09/cumulative catalog gates, and focused normalization/builder/catalog/boundary tests; exact hashes and platform caveats are recorded in the CAT09 report.
 
 
 ## Catalog v3 CAT05 profile-facts batch note
@@ -825,9 +832,11 @@ checksums, 751 core entries, 2,290 non-alias identifiers, 112 aliases, and
 1,131 coverage rows. At the schema-4 DT10/CB07 state those base checks were
 accompanied by exactly 235 expected-domain, 49 install-location, 300
 entry-profile, and 300 domain-purpose rows; the consolidated schema-4 closeout
-is `docs/catalog-cb07-closeout.md`. DT11's current schema-5 catalog additionally
+is `docs/catalog-cb07-closeout.md`. DT11's schema-5 layer additionally
 carries exactly 120 global port-metadata rows documented in
-`docs/catalog-port-metadata-report.md`.
+`docs/catalog-port-metadata-report.md`; CAT09 raises the current additive
+schema to 6 with publisher profiles documented in
+`docs/catalog-cat09-publisher-profiles-report.md`.
 
 The first CB06 verification attempts exposed real gate failures rather than
 being hidden: Rust 1.99 clippy rejected several pre-existing/newly touched lint

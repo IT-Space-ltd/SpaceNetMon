@@ -92,10 +92,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             core_stats.port_metadata
         ));
         report.push(format!(
+            "SRC-PROJECT additive publisher profiles: {}",
+            core_stats.publisher_profiles
+        ));
+        report.push(format!(
             "SRC-PROJECT curated relation rules: {}",
             core_stats.relations
         ));
-        report.push("catalog schema version: before=4 after=5 (additive only)".to_string());
+        report.push("catalog schema version: before=5 after=6 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
@@ -247,6 +251,15 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            usually_internal INTEGER NOT NULL CHECK (usually_internal IN (0,1)),
            note TEXT NOT NULL CHECK (length(note) BETWEEN 1 AND 120),
            source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
+           source_ref TEXT NOT NULL
+         );
+         CREATE TABLE publisher_profile (
+           publisher_key TEXT PRIMARY KEY CHECK (length(publisher_key) BETWEEN 1 AND 120),
+           canonical_name TEXT NOT NULL CHECK (length(canonical_name) BETWEEN 1 AND 160),
+           homepage_url TEXT NOT NULL CHECK (length(homepage_url) BETWEEN 1 AND 500),
+           domain_suffix TEXT NOT NULL,
+           purpose TEXT NOT NULL CHECK (purpose IN ('sync','update','licence','telemetry','auth','api','cdn','crash-report')),
+           source_type TEXT NOT NULL CHECK (source_type='official-doc'),
            source_ref TEXT NOT NULL
          );
          CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
@@ -421,6 +434,7 @@ struct CoreImportStats {
     profiles: usize,
     domain_tags: usize,
     port_metadata: usize,
+    publisher_profiles: usize,
     relations: usize,
 }
 
@@ -438,6 +452,7 @@ struct CoreCatalog {
     profiles: Vec<CoreEntryProfileSpec>,
     domain_tags: Vec<CoreDomainPurposeTagSpec>,
     port_metadata: Vec<CorePortMetadataSpec>,
+    publisher_profiles: Vec<CorePublisherProfileSpec>,
     relations: Vec<CoreRelationSpec>,
 }
 
@@ -503,6 +518,7 @@ const MAX_LOCATION_HINTS_PER_ENTRY: usize = 16;
 const MAX_DOMAIN_PURPOSE_TAGS: usize = 1024;
 const MAX_DOMAIN_PURPOSE_TAGS_PER_SUFFIX: usize = 4;
 const MAX_PORT_METADATA_ROWS: usize = 512;
+const MAX_PUBLISHER_PROFILE_ROWS: usize = 256;
 const MAX_PORT_NOTE_CHARS: usize = 120;
 const MAX_FACT_SOURCE_REF_CHARS: usize = 500;
 
@@ -540,6 +556,17 @@ struct CorePortMetadataSpec {
     cleartext: bool,
     usually_internal: bool,
     note: String,
+    source_type: String,
+    source_ref: String,
+}
+
+#[derive(Debug)]
+struct CorePublisherProfileSpec {
+    publisher_key: String,
+    canonical_name: String,
+    homepage_url: String,
+    domain_suffix: String,
+    purpose: String,
     source_type: String,
     source_ref: String,
 }
@@ -1853,6 +1880,119 @@ fn parse_port_metadata(text: &str) -> Result<Vec<CorePortMetadataSpec>, Box<dyn 
     Ok(output)
 }
 
+fn valid_homepage_url(value: &str) -> bool {
+    value.chars().count() <= MAX_FACT_SOURCE_REF_CHARS
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+        && value
+            .strip_prefix("https://")
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .is_some_and(|host| !host.is_empty())
+}
+
+fn parse_publisher_profiles(text: &str) -> Result<Vec<CorePublisherProfileSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "publisher-profile.tsv",
+        text,
+        &[
+            "publisher_key",
+            "canonical_name",
+            "homepage_url",
+            "domain_suffix",
+            "purpose",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    if rows.len() > MAX_PUBLISHER_PROFILE_ROWS {
+        return Err(format!(
+            "publisher-profile.tsv exceeds the {MAX_PUBLISHER_PROFILE_ROWS}-row bound"
+        )
+        .into());
+    }
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_number, columns) in rows {
+        let publisher_key = columns[0].trim().to_string();
+        if publisher_key.is_empty()
+            || publisher_key.chars().count() > 120
+            || publisher_key != snm_core::catalog_publisher::normalize_publisher_key(&publisher_key)
+        {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: publisher_key is not normalized"
+            )
+            .into());
+        }
+        let canonical_name = columns[1].trim().to_string();
+        let canonical_len = canonical_name.chars().count();
+        if !(1..=160).contains(&canonical_len) || canonical_name.chars().any(char::is_control) {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: malformed canonical_name"
+            )
+            .into());
+        }
+        if snm_core::catalog_publisher::normalize_publisher_key(&canonical_name) != publisher_key {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: canonical_name does not normalize to publisher_key"
+            )
+            .into());
+        }
+        let homepage_url = columns[2].trim().to_string();
+        if !valid_homepage_url(&homepage_url) {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: homepage_url must be a non-empty bounded https URL"
+            )
+            .into());
+        }
+        let domain_suffix = columns[3].trim().trim_end_matches('.').to_lowercase();
+        let purpose = columns[4].trim().to_lowercase();
+        let source_type = columns[5].trim().to_lowercase();
+        let source_ref = columns[6].trim().to_string();
+        if !valid_expected_domain_suffix(&domain_suffix) {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: malformed domain suffix {domain_suffix}"
+            )
+            .into());
+        }
+        if !EXPECTED_DOMAIN_PURPOSES.contains(&purpose.as_str()) {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: invalid purpose enum {purpose}"
+            )
+            .into());
+        }
+        if source_type != "official-doc" {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: publisher profiles require official-doc sources"
+            )
+            .into());
+        }
+        validate_fact_source(
+            "publisher-profile.tsv",
+            line_number,
+            "publisher-profile",
+            &source_type,
+            &source_ref,
+        )?;
+        if !seen.insert(publisher_key.clone()) {
+            return Err(format!(
+                "publisher-profile.tsv line {line_number}: duplicate publisher profile {publisher_key}"
+            )
+            .into());
+        }
+        output.push(CorePublisherProfileSpec {
+            publisher_key,
+            canonical_name,
+            homepage_url,
+            domain_suffix,
+            purpose,
+            source_type,
+            source_ref,
+        });
+    }
+    Ok(output)
+}
+
 fn load_core_catalog(
     sources: &Path,
     pack_icon_ids: &HashSet<String>,
@@ -1865,6 +2005,7 @@ fn load_core_catalog(
     let profiles_text = fs::read_to_string(sources.join("core-entry-profile.tsv"))?;
     let domain_tags_text = fs::read_to_string(sources.join("domain-purpose-tags.tsv"))?;
     let port_metadata_text = fs::read_to_string(sources.join("port-metadata.tsv"))?;
+    let publisher_profiles_text = fs::read_to_string(sources.join("publisher-profile.tsv"))?;
     let relations_text = fs::read_to_string(sources.join("core-related.tsv"))?;
     let (entries, names) =
         parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
@@ -1876,6 +2017,7 @@ fn load_core_catalog(
     let profiles = parse_core_entry_profiles(&profiles_text, &names)?;
     let domain_tags = parse_domain_purpose_tags(&domain_tags_text)?;
     let port_metadata = parse_port_metadata(&port_metadata_text)?;
+    let publisher_profiles = parse_publisher_profiles(&publisher_profiles_text)?;
     let relations = parse_core_relations(&relations_text, &entries)?;
     validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
@@ -1887,6 +2029,7 @@ fn load_core_catalog(
         profiles,
         domain_tags,
         port_metadata,
+        publisher_profiles,
         relations,
     })
 }
@@ -1910,6 +2053,7 @@ fn import_core_entries(
         profiles: catalog.profiles.len(),
         domain_tags: catalog.domain_tags.len(),
         port_metadata: catalog.port_metadata.len(),
+        publisher_profiles: catalog.publisher_profiles.len(),
         relations: catalog.relations.len(),
     };
     let mut entry_ids = HashMap::new();
@@ -2023,6 +2167,20 @@ fn import_core_entries(
                 port.note,
                 port.source_type,
                 port.source_ref
+            ],
+        )?;
+    }
+    for profile in catalog.publisher_profiles {
+        conn.execute(
+            "INSERT INTO publisher_profile (publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                profile.publisher_key,
+                profile.canonical_name,
+                profile.homepage_url,
+                profile.domain_suffix,
+                profile.purpose,
+                profile.source_type,
+                profile.source_ref
             ],
         )?;
     }
@@ -2897,11 +3055,12 @@ fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
         // location-hint, and entry-profile fact tables. Schema 4 is another
         // additive-only step: the base table shape stays unchanged and the
         // sourced global domain-purpose tag table is added. Schema 5 adds
-        // the sourced global port metadata table. Schema-1/2/3/4 catalogs
-        // remain readable as legacy assets without rewriting them; see
+        // the sourced global port metadata table. Schema 6 adds the sourced
+        // global publisher profile table. Schema-1/2/3/4/5 catalogs remain
+        // readable as legacy assets without rewriting them; see
         // snm-app::catalog for the read-side compatibility views and
         // checksum rules.
-        ("schema_version", "5".to_string()),
+        ("schema_version", "6".to_string()),
         (
             "catalog_version",
             time::OffsetDateTime::now_utc().date().to_string(),
@@ -2953,6 +3112,11 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
     if catalog_table_exists(conn, "port_metadata")? {
         queries.push(
             "SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port",
+        );
+    }
+    if catalog_table_exists(conn, "publisher_profile")? {
+        queries.push(
+            "SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile ORDER BY publisher_key",
         );
     }
     let mut hasher = Sha256::new();
@@ -3847,6 +4011,17 @@ mod tests {
         "port\tprotocols\tpurpose\tcleartext\tusually_internal\tnote\tsource_type\tsource_ref\n"
     }
 
+    fn publisher_profile_header() -> &'static str {
+        "publisher_key\tcanonical_name\thomepage_url\tdomain_suffix\tpurpose\tsource_type\tsource_ref\n"
+    }
+
+    fn valid_publisher_profile_text() -> String {
+        format!(
+            "{}example\tExample Corporation\thttps://example.com/\tExample.COM.\tupdate\tofficial-doc\thttps://example.com/docs\n",
+            publisher_profile_header()
+        )
+    }
+
     fn valid_port_metadata_text() -> String {
         format!(
             "{}443\tTCP+UDP\tWEB\tfalse\tfalse\tHTTPS uses encrypted transport for web traffic.\tofficial-doc\thttps://example.com/docs\n",
@@ -3910,6 +4085,11 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert!(
+            parse_publisher_profiles(publisher_profile_header())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3959,6 +4139,12 @@ mod tests {
         assert_eq!(ports[0].purpose, "web");
         assert!(!ports[0].cleartext);
         assert!(!ports[0].usually_internal);
+        let publishers = parse_publisher_profiles(&valid_publisher_profile_text()).unwrap();
+        assert_eq!(publishers.len(), 1);
+        assert_eq!(publishers[0].publisher_key, "example");
+        assert_eq!(publishers[0].canonical_name, "Example Corporation");
+        assert_eq!(publishers[0].domain_suffix, "example.com");
+        assert_eq!(publishers[0].purpose, "update");
     }
 
     #[test]
@@ -4248,6 +4434,76 @@ mod tests {
     }
 
     #[test]
+    fn publisher_profile_lint_enforces_keys_sources_domains_purposes_and_duplicates() {
+        for (row, expected) in [
+            (
+                "Example\tExample Corporation\thttps://example.com/\texample.com\tupdate\tofficial-doc\thttps://example.com/docs\n",
+                "publisher_key is not normalized",
+            ),
+            (
+                "example\t\thttps://example.com/\texample.com\tupdate\tofficial-doc\thttps://example.com/docs\n",
+                "malformed canonical_name",
+            ),
+            (
+                "example\tOther Publisher\thttps://example.com/\texample.com\tupdate\tofficial-doc\thttps://example.com/docs\n",
+                "canonical_name does not normalize to publisher_key",
+            ),
+            (
+                "example\tExample\thttp://example.com/\texample.com\tupdate\tofficial-doc\thttps://example.com/docs\n",
+                "homepage_url must be a non-empty bounded https URL",
+            ),
+            (
+                "example\tExample\thttps://example.com/\tlocalhost\tupdate\tofficial-doc\thttps://example.com/docs\n",
+                "malformed domain suffix",
+            ),
+            (
+                "example\tExample\thttps://example.com/\texample.com\tads\tofficial-doc\thttps://example.com/docs\n",
+                "invalid purpose enum",
+            ),
+            (
+                "example\tExample\thttps://example.com/\texample.com\tupdate\treal-install\tinstall:test-host\n",
+                "publisher profiles require official-doc sources",
+            ),
+        ] {
+            let text = format!("{}{row}", publisher_profile_header());
+            let error = parse_publisher_profiles(&text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{row}: {error}");
+        }
+
+        let row = valid_publisher_profile_text()
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_string();
+        let text = format!("{}{}\n{}\n", publisher_profile_header(), row, row);
+        let error = parse_publisher_profiles(&text).unwrap_err().to_string();
+        assert!(error.contains("duplicate publisher profile"), "{error}");
+    }
+
+    #[test]
+    fn production_publisher_profiles_have_required_count_and_official_sources() {
+        let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+        let text =
+            std::fs::read_to_string(workspace_root.join("catalog-sources/publisher-profile.tsv"))
+                .expect("production publisher profile input");
+        let rows = parse_publisher_profiles(&text).expect("production publisher profiles parse");
+        assert!(
+            rows.len() >= 80,
+            "CAT09 requires at least 80 publisher profiles, found {}",
+            rows.len()
+        );
+        assert!(
+            rows.iter().all(|row| row.source_type == "official-doc"
+                && row.source_ref.starts_with("https://")
+                && row.homepage_url.starts_with("https://")),
+            "every production publisher profile must use HTTPS official-document evidence"
+        );
+    }
+
+    #[test]
     fn production_port_metadata_has_exact_count_sources_and_flag_consistency() {
         let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -4329,7 +4585,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_five_builder_tables_and_metadata_are_created() {
+    fn schema_six_builder_tables_and_metadata_are_created() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         assert!(catalog_table_exists(&conn, "entry_expected_domains").unwrap());
@@ -4337,6 +4593,7 @@ mod tests {
         assert!(catalog_table_exists(&conn, "entry_profile").unwrap());
         assert!(catalog_table_exists(&conn, "domain_purpose_tags").unwrap());
         assert!(catalog_table_exists(&conn, "port_metadata").unwrap());
+        assert!(catalog_table_exists(&conn, "publisher_profile").unwrap());
         let composite_indexes: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_identifier_type_value_protocol'",
@@ -4361,11 +4618,11 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(schema, "5");
+        assert_eq!(schema, "6");
     }
 
     #[test]
-    fn schema_five_port_metadata_constraints_and_checksum_are_active() {
+    fn schema_six_additive_constraints_and_checksum_are_active() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         let empty_checksum = catalog_content_checksum(&conn).expect("empty checksum");
@@ -4382,6 +4639,23 @@ mod tests {
             "INSERT INTO port_metadata VALUES (446,'tcp','web',2,0,'A factual note.','official-doc','https://example.com/docs')",
             "INSERT INTO port_metadata VALUES (447,'tcp','web',0,2,'A factual note.','official-doc','https://example.com/docs')",
             "INSERT INTO port_metadata VALUES (443,'tcp','web',0,0,'A factual note.','official-doc','https://example.com/docs')",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "constraint accepted: {sql}");
+        }
+
+        let before_publisher_checksum = with_port_checksum;
+        conn.execute(
+            "INSERT INTO publisher_profile VALUES ('example','Example Corporation','https://example.com/','example.com','update','official-doc','https://example.com/docs')",
+            [],
+        )
+        .expect("valid publisher profile row");
+        let with_publisher_checksum =
+            catalog_content_checksum(&conn).expect("publisher profile checksum");
+        assert_ne!(before_publisher_checksum, with_publisher_checksum);
+        for sql in [
+            "INSERT INTO publisher_profile VALUES ('example','Example Corporation','https://example.com/','example.org','update','official-doc','https://example.com/docs')",
+            "INSERT INTO publisher_profile VALUES ('other','Other','https://example.com/','example.org','gaming','official-doc','https://example.com/docs')",
+            "INSERT INTO publisher_profile VALUES ('other','Other','https://example.com/','example.org','update','real-install','install:test-host')",
         ] {
             assert!(conn.execute(sql, []).is_err(), "constraint accepted: {sql}");
         }
@@ -4422,6 +4696,11 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join("port-metadata.tsv"), valid_port_metadata_text()).unwrap();
         std::fs::write(
+            dir.join("publisher-profile.tsv"),
+            valid_publisher_profile_text(),
+        )
+        .unwrap();
+        std::fs::write(
             dir.join("core-related.tsv"),
             "entry_name\trelation\trelated_entry_name\n",
         )
@@ -4430,7 +4709,7 @@ mod tests {
     }
 
     #[test]
-    fn additive_rows_import_into_schema_five_tables() {
+    fn additive_rows_import_into_schema_six_tables() {
         let dir = additive_import_source_dir();
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
@@ -4442,6 +4721,7 @@ mod tests {
         assert_eq!(stats.profiles, 1);
         assert_eq!(stats.domain_tags, 1);
         assert_eq!(stats.port_metadata, 1);
+        assert_eq!(stats.publisher_profiles, 1);
         assert_eq!(stats.relations, 0);
         let domain: (String, String, String) = conn
             .query_row(
@@ -4513,6 +4793,22 @@ mod tests {
                 0,
                 0,
                 "https://example.com/docs".to_string()
+            )
+        );
+        let publisher: (String, String, String, String) = conn
+            .query_row(
+                "SELECT publisher_key,canonical_name,domain_suffix,purpose FROM publisher_profile",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            publisher,
+            (
+                "example".to_string(),
+                "Example Corporation".to_string(),
+                "example.com".to_string(),
+                "update".to_string()
             )
         );
         drop(conn);

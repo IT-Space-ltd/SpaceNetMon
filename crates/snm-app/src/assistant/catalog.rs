@@ -906,6 +906,7 @@ mod tests {
             "catalog_unresolved_location_hint_count",
             "catalog_background_class",
             "catalog_domain_purpose_tags",
+            "catalog_publisher_profile",
             "active_now",
             "active_leaves_computer",
             "active_outbound_initiation_observed",

@@ -2,7 +2,7 @@
 # Read-only cumulative catalog consistency gate for CB06/CB07 and later catalog
 # schema/data rows. This does not rebuild or mutate catalog data; it checks final
 # source/artifact consistency, including exact project TSV/SQLite multisets and
-# schema-5 additive fact tables, and prints stable summary lines for the
+# schema-6 additive fact tables, and prints stable summary lines for the
 # verification report.
 set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -14,6 +14,7 @@ from collections import Counter
 import os
 import sqlite3
 import sys
+import unicodedata
 from pathlib import Path
 
 errors = []
@@ -109,6 +110,10 @@ def rows_checksum(conn):
         queries.append(
             'SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port'
         )
+    if 'publisher_profile' in present_tables:
+        queries.append(
+            'SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile ORDER BY publisher_key'
+        )
     digest = hashlib.sha256()
     for sql in queries:
         for row in conn.execute(sql):
@@ -125,6 +130,7 @@ entry_profile_header, entry_profile = read_tsv('core-entry-profile.tsv')
 relations_header, relations = read_tsv('core-related.tsv')
 domain_tags_header, domain_tags = read_tsv('domain-purpose-tags.tsv')
 port_metadata_header, port_metadata = read_tsv('port-metadata.tsv')
+publisher_profile_header, publisher_profiles = read_tsv('publisher-profile.tsv')
 coverage_header, coverage = read_tsv('coverage-names.tsv')
 expected_headers = {
     'core-entries.tsv': (entries_header, ['kind', 'platform', 'name', 'display_name', 'summary', 'description', 'publisher', 'category', 'homepage_url', 'source_id', 'licence', 'attribution', 'icon']),
@@ -136,6 +142,7 @@ expected_headers = {
     'core-related.tsv': (relations_header, ['entry_name', 'relation', 'related_entry_name']),
     'domain-purpose-tags.tsv': (domain_tags_header, ['domain_suffix', 'purpose', 'source_type', 'source_ref']),
     'port-metadata.tsv': (port_metadata_header, ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref']),
+    'publisher-profile.tsv': (publisher_profile_header, ['publisher_key', 'canonical_name', 'homepage_url', 'domain_suffix', 'purpose', 'source_type', 'source_ref']),
     'coverage-names.tsv': (coverage_header, ['platform', 'app_name', 'exe_name_or_bundle_id', 'expected_display_name']),
 }
 for name, (header, expected) in expected_headers.items():
@@ -235,6 +242,54 @@ port_purposes = {'web', 'dns', 'mail', 'file-sharing', 'remote-access', 'network
 
 def normalize_fact_row(row):
     return tuple(value.strip() for value in row)
+
+
+def normalize_publisher_key_py(text):
+    out = []
+    pending_space = False
+    for ch in text.strip():
+        if ch.isspace():
+            pending_space = bool(out)
+        elif not unicodedata.category(ch).startswith("P"):
+            if pending_space:
+                out.append(' ')
+                pending_space = False
+            out.append(ch.lower())
+    words = ''.join(out).split()
+    legal = {'inc', 'llc', 'ltd', 'gmbh', 'corp', 'corporation', 'co', 'sa', 'ag', 'bv'}
+    while words and words[-1] in legal:
+        words.pop()
+    return ' '.join(words)
+
+
+def valid_domain_suffix(domain):
+    if (
+        len(domain) < 4
+        or len(domain) >= 254
+        or '.' not in domain
+        or domain.startswith('.')
+        or domain.endswith('.')
+        or any((not ch.isascii()) or ch.isspace() for ch in domain)
+        or all(ch.isdigit() or ch == '.' for ch in domain)
+    ):
+        return False
+    return all(
+        label
+        and len(label) <= 63
+        and not label.startswith('-')
+        and not label.endswith('-')
+        and all(ch.isascii() and (ch.islower() or ch.isdigit() or ch == '-') for ch in label)
+        for label in domain.split('.')
+    )
+
+
+def valid_https_url(value):
+    return (
+        len(value) <= 500
+        and not any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in value)
+        and value.startswith('https://')
+        and bool(value[8:].split('/', 1)[0].split('?', 1)[0].split('#', 1)[0])
+    )
 
 def normalized_hint_path(os_name, value):
     value = value.strip()
@@ -416,12 +471,46 @@ for line, row in enumerate(port_metadata, 2):
 if len(normalized_port_metadata) > 512:
     fail(f'port-metadata.tsv rows={len(normalized_port_metadata)}, expected at most 512')
 
+normalized_publisher_profiles = []
+publisher_keys = set()
+for line, row in enumerate(publisher_profiles, 2):
+    if len(row) != 7:
+        fail(f'publisher-profile.tsv line {line}: {len(row)} columns')
+        continue
+    key, canonical, homepage, domain, purpose, source_type, source_ref = normalize_fact_row(row)
+    domain = domain.rstrip('.').lower()
+    purpose = purpose.lower()
+    source_type = source_type.lower()
+    if not key or len(key) > 120 or key != normalize_publisher_key_py(key):
+        fail(f'publisher-profile.tsv line {line}: publisher key is not normalized')
+    if not 1 <= len(canonical) <= 160 or any(ord(ch) < 32 or ord(ch) == 127 for ch in canonical):
+        fail(f'publisher-profile.tsv line {line}: malformed canonical name')
+    elif normalize_publisher_key_py(canonical) != key:
+        fail(f'publisher-profile.tsv line {line}: canonical name does not normalize to publisher key')
+    if not valid_https_url(homepage):
+        fail(f'publisher-profile.tsv line {line}: homepage is not a bounded HTTPS URL')
+    if not valid_domain_suffix(domain):
+        fail(f'publisher-profile.tsv line {line}: malformed domain suffix {domain}')
+    if purpose not in domain_purposes:
+        fail(f'publisher-profile.tsv line {line}: invalid purpose {purpose}')
+    if source_type != 'official-doc' or not source_ref.startswith('https://'):
+        fail(f'publisher-profile.tsv line {line}: profile lacks HTTPS official-document evidence')
+    if key in publisher_keys:
+        fail(f'publisher-profile.tsv line {line}: duplicate publisher profile {key}')
+    publisher_keys.add(key)
+    normalized_publisher_profiles.append((key, canonical, homepage, domain, purpose, source_type, source_ref))
+if len(normalized_publisher_profiles) < 80:
+    fail(f'publisher-profile.tsv rows={len(normalized_publisher_profiles)}, expected at least 80')
+if len(normalized_publisher_profiles) > 256:
+    fail(f'publisher-profile.tsv rows={len(normalized_publisher_profiles)}, expected at most 256')
+
 expected_additive_columns = {
     'entry_expected_domains': ['entry_id', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
     'entry_location_hints': ['entry_id', 'os', 'install_folder', 'source_type', 'source_ref'],
     'entry_profile': ['entry_id', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref'],
     'domain_purpose_tags': ['domain_suffix', 'purpose', 'source_type', 'source_ref'],
     'port_metadata': ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref'],
+    'publisher_profile': ['publisher_key', 'canonical_name', 'homepage_url', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
 }
 
 def additive_columns_exact(conn):
@@ -448,12 +537,12 @@ if main_path.is_file():
     metadata = dict(conn.execute("SELECT key,value FROM meta"))
     main_additive_exact = additive_columns_exact(conn)
     if not main_additive_exact:
-        fail('catalog.sqlite additive schema-5 tables are missing or have unexpected columns')
+        fail('catalog.sqlite additive schema-6 tables are missing or have unexpected columns')
     checksums[str(main_path)] = rows_checksum(conn)
     if checksums[str(main_path)] != metadata.get('sha256'):
         fail('catalog.sqlite embedded content checksum does not match recomputation')
-    if metadata.get('schema_version') != '5':
-        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '5'")
+    if metadata.get('schema_version') != '6':
+        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '6'")
     if not metadata.get('catalog_version'):
         fail('catalog.sqlite lacks catalog_version metadata')
 
@@ -599,6 +688,23 @@ if main_path.is_file():
             f'tsv_only={sum((tsv_port_metadata - db_port_metadata).values())} sqlite_only={sum((db_port_metadata - tsv_port_metadata).values())}'
         )
 
+    tsv_publisher_profiles = Counter(normalized_publisher_profiles)
+    if main_additive_exact:
+        db_publisher_profiles = Counter(
+            tuple(str(value or '') for value in row)
+            for row in conn.execute(
+                "SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile"
+            )
+        )
+    else:
+        db_publisher_profiles = Counter()
+    if tsv_publisher_profiles != db_publisher_profiles:
+        fail(
+            'catalog.sqlite publisher-profile multiset differs from publisher-profile.tsv: '
+            f'tsv={sum(tsv_publisher_profiles.values())} sqlite={sum(db_publisher_profiles.values())} '
+            f'tsv_only={sum((tsv_publisher_profiles - db_publisher_profiles).values())} sqlite_only={sum((db_publisher_profiles - tsv_publisher_profiles).values())}'
+        )
+
     for entry, relation, target in normalized_relations:
         target_kinds = [
             row[0]
@@ -622,14 +728,14 @@ if sa_path.is_file():
     conn = sqlite3.connect(f'file:{sa_path}?mode=ro', uri=True)
     sa_metadata = dict(conn.execute("SELECT key,value FROM meta"))
     if not additive_columns_exact(conn):
-        fail('catalog-ccbysa.sqlite additive schema-5 tables are missing or have unexpected columns')
+        fail('catalog-ccbysa.sqlite additive schema-6 tables are missing or have unexpected columns')
     sa_entries = conn.execute('SELECT COUNT(*) FROM entry').fetchone()[0]
     sa_identifiers = conn.execute('SELECT COUNT(*) FROM identifier').fetchone()[0]
     checksums[str(sa_path)] = rows_checksum(conn)
     if checksums[str(sa_path)] != sa_metadata.get('sha256'):
         fail('catalog-ccbysa.sqlite embedded content checksum does not match recomputation')
-    if sa_metadata.get('schema_version') != '5':
-        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '5'")
+    if sa_metadata.get('schema_version') != '6':
+        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '6'")
     if not sa_metadata.get('catalog_version'):
         fail('catalog-ccbysa.sqlite lacks catalog_version metadata')
     conn.close()
@@ -675,7 +781,7 @@ for doc, required in {
         'Protected-path limits',
         'Excluded credential-theft, command-and-control, and tunnelling classes',
         'Verification-source expectations',
-        'Additive schema-5 fact tables',
+        'Additive schema-6 fact tables',
         'Expected domains, install locations, and entry profiles',
     ),
     'docs/catalog-final-report.md': (
@@ -712,7 +818,7 @@ for doc, required in {
             fail(f'{doc} lacks required documentation marker {needle!r}')
 
 print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} relations={len(normalized_relations)} coverage_rows={len(coverage)}')
-print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)} port_metadata={len(normalized_port_metadata)}')
+print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)} port_metadata={len(normalized_port_metadata)} publisher_profiles={len(normalized_publisher_profiles)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
 print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')
 print(f'catalog-final: sqlite metadata schema={metadata.get("schema_version")} catalog_version={metadata.get("catalog_version")} embedded_sha256={metadata.get("sha256")}')

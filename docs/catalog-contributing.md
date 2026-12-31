@@ -42,6 +42,9 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
 - `port-metadata.tsv` — schema-5 additive global port/service facts with
   `port`, `protocols`, `purpose`, `cleartext`, `usually_internal`, `note`,
   `source_type`, and `source_ref`.
+- `publisher-profile.tsv` — schema-6 additive global publisher facts with
+  `publisher_key`, `canonical_name`, `homepage_url`, `domain_suffix`, `purpose`,
+  `source_type`, and `source_ref`.
 - `coverage-names.tsv` — regression rows with `platform`, `app_name`,
   `exe_name_or_bundle_id`, and `expected_display_name`. The third column keeps
   its legacy name but may contain a process, bundle, service, launchd, or
@@ -101,20 +104,21 @@ cards: a matching linked destination does not fire those cards, while the
 relation never creates a finding, changes scoring, affects firewall behavior,
 or suppresses any other card.
 
-## Additive schema-5 fact tables
+## Additive schema-6 fact tables
 
-Schema 5 is additive-only: it keeps the schema-2 base entry, identifier,
+Schema 6 is additive-only: it keeps the schema-2 base entry, identifier,
 related, metadata, and icon shape unchanged, retains the three schema-3
-project-curated entry fact tables and the schema-4 global domain-purpose tag
-table, and adds one global port metadata table. Schema-1, schema-2, and
-exact-shape schema-3/schema-4 catalog files remain readable as legacy files;
-they are not migrated or rewritten in place. The read side validates the exact
+project-curated entry fact tables, the schema-4 global domain-purpose tag
+table, and the schema-5 global port metadata table, and adds one global
+publisher profile table. Schema-1, schema-2, and exact-shape
+schema-3/schema-4/schema-5 catalog files remain readable as legacy files; they
+are not migrated or rewritten in place. The read side validates the exact
 version/table-shape combination and includes additive rows in the same embedded
 content checksum as the base catalog. Unknown TSV header fields are schema
 errors rather than ignored columns.
 
-These facts explain catalog entries, documented network-service suffixes, or
-common service ports for review and later deterministic Assistant evidence.
+These facts explain catalog entries, documented network-service suffixes,
+common service ports, or publishers for review and later deterministic Assistant evidence.
 They are not trust verdicts, signatures, firewall inputs, or Scorecard decision
 inputs. Do not wire them into automatic allow/block, rule enforcement, scoring,
 or default-decision logic.
@@ -190,8 +194,30 @@ DT11 ships exactly 120 official-document-sourced rows; the bounded table may
 hold at most 512 rows. Future additions or corrections need the same source,
 count, distribution, and report evidence as other additive facts.
 
+### Publisher profiles
+
+`publisher-profile.tsv` is global rather than entry-specific. `publisher_key`
+is the already-normalized form of `canonical_name`: lowercase text with Unicode
+punctuation removed, whitespace collapsed, and trailing legal-form words (`inc`,
+`llc`, `ltd`, `gmbh`, `corp`, `corporation`, `co`, `sa`, `ag`, and `bv`) dropped
+repeatedly only from the end. The canonical name is display/source metadata,
+not signing identity or proof of publisher control. `homepage_url` must be a
+bounded HTTPS URL. `domain_suffix` and `purpose` use exactly the same suffix and
+purpose rules as entry expected-domain rows. Rows are keyed uniquely by
+publisher, the table is bounded at 256 rows, and CAT09 requires at least 80
+officially sourced rows.
+
+Publisher profiles are stricter than the general additive-fact source rule:
+`source_type` must be `official-doc`, and `source_ref` must be an HTTPS vendor
+or project document supporting the network endpoint fact. Display of publisher
+profiles is intentionally out of scope for CAT09; they are catalog metadata for
+later deterministic review use only. They are not trust verdicts, legal entity
+resolution, signing evidence, firewall inputs, Scorecard decision inputs, or
+automatic allow/block recommendations.
+
 Every populated additive fact requires `source_type` `official-doc` or
-`real-install` plus a bounded whitespace-free `source_ref`. Official documents
+`real-install` plus a bounded whitespace-free `source_ref` unless a
+table-specific rule is stricter. Official documents
 use an HTTPS URL. The URL must be specific enough to support the recorded fact:
 a broad vendor landing page or documentation-root page is not evidence for an
 undocumented operating-system process merely because the vendor publishes the
@@ -207,7 +233,9 @@ type, purpose, and source type plus the skipped or unpopulated items. The DT09
 common-application batch report is `docs/catalog-data-batch1-report.md`; the
 DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`; the DT11
 port-metadata/schema-5 report is `docs/catalog-port-metadata-report.md`; the
-CAT05 profile-fact report is `docs/catalog-cat05-profile-facts-report.md`. Later
+CAT05 profile-fact report is `docs/catalog-cat05-profile-facts-report.md`; the
+CAT09 publisher-profile/schema-6 report is
+`docs/catalog-cat09-publisher-profiles-report.md`. Later
 batches must add their own reports or update the cumulative report honestly
 rather than treating missing evidence as a negative fact. The CB01j
 endpoint-security, CB01k monitoring/logging, and CB01l network/security-testing

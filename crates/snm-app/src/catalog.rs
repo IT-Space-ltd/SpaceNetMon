@@ -2,6 +2,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
+pub use snm_core::catalog_publisher::normalize_publisher_key;
+
 #[derive(Clone, Debug)]
 pub struct CatalogServiceEntry {
     pub name: String,
@@ -52,6 +54,17 @@ pub struct CatalogLocationHintFact {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CatalogDomainPurposeTag {
+    pub domain_suffix: String,
+    pub purpose: String,
+    pub source_type: String,
+    pub source_ref: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogPublisherProfile {
+    pub publisher_key: String,
+    pub canonical_name: String,
+    pub homepage_url: String,
     pub domain_suffix: String,
     pub purpose: String,
     pub source_type: String,
@@ -731,6 +744,42 @@ impl Catalog {
         None
     }
 
+    /// Return the sourced publisher profile whose key matches the normalized
+    /// publisher text. Legacy schema-1 through schema-5 catalogs expose an
+    /// empty compatibility view and therefore return no profile. This is
+    /// catalog metadata only; it is not identity proof, trust, enforcement,
+    /// or a Scorecard input.
+    pub fn publisher_profile_for(&self, publisher: &str) -> Option<CatalogPublisherProfile> {
+        let key = normalize_publisher_key(publisher);
+        if key.is_empty() {
+            return None;
+        }
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile_compat WHERE publisher_key=?1",
+            ) && let Ok(Some(row)) = stmt
+                .query_row([key.as_str()], |row| {
+                    Ok(CatalogPublisherProfile {
+                        publisher_key: row.get(0)?,
+                        canonical_name: row.get(1)?,
+                        homepage_url: row.get(2)?,
+                        domain_suffix: row.get(3)?,
+                        purpose: row.get(4)?,
+                        source_type: row.get(5)?,
+                        source_ref: row.get(6)?,
+                    })
+                })
+                .optional()
+            {
+                return Some(row);
+            }
+        }
+        None
+    }
+
     /// Return sourced explanatory metadata for one port. Legacy schema-1/2/3/4
     /// catalogs expose an empty compatibility view and therefore return no row.
     /// The fact is display/review metadata only, never an enforcement or
@@ -1348,7 +1397,10 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
     let additive_shape = additive_table_shape(conn).ok()?;
     if matches!(
         additive_shape,
-        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+        AdditiveTableShape::ExactV3
+            | AdditiveTableShape::ExactV4
+            | AdditiveTableShape::ExactV5
+            | AdditiveTableShape::ExactV6
     ) {
         queries.extend([
             "SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref",
@@ -1358,15 +1410,23 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
     }
     if matches!(
         additive_shape,
-        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5 | AdditiveTableShape::ExactV6
     ) {
         queries.push(
             "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref",
         );
     }
-    if matches!(additive_shape, AdditiveTableShape::ExactV5) {
+    if matches!(
+        additive_shape,
+        AdditiveTableShape::ExactV5 | AdditiveTableShape::ExactV6
+    ) {
         queries.push(
             "SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port",
+        );
+    }
+    if matches!(additive_shape, AdditiveTableShape::ExactV6) {
+        queries.push(
+            "SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile ORDER BY publisher_key",
         );
     }
     let mut hasher = Sha256::new();
@@ -1488,6 +1548,7 @@ enum AdditiveTableShape {
     ExactV3,
     ExactV4,
     ExactV5,
+    ExactV6,
     Invalid,
 }
 
@@ -1572,17 +1633,36 @@ fn additive_table_shape(conn: &Connection) -> rusqlite::Result<AdditiveTableShap
             "source_ref",
         ],
     )?;
-    Ok(if present == 0 && domain_absent && port_absent {
-        AdditiveTableShape::Absent
-    } else if v3_exact && domain_absent && port_absent {
-        AdditiveTableShape::ExactV3
-    } else if v3_exact && domain_exact && port_absent {
-        AdditiveTableShape::ExactV4
-    } else if v3_exact && domain_exact && port_exact {
-        AdditiveTableShape::ExactV5
-    } else {
-        AdditiveTableShape::Invalid
-    })
+    let publisher_columns = table_column_names(conn, "publisher_profile")?;
+    let publisher_absent = publisher_columns.is_empty();
+    let publisher_exact = table_columns_match(
+        conn,
+        "publisher_profile",
+        &[
+            "publisher_key",
+            "canonical_name",
+            "homepage_url",
+            "domain_suffix",
+            "purpose",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    Ok(
+        if present == 0 && domain_absent && port_absent && publisher_absent {
+            AdditiveTableShape::Absent
+        } else if v3_exact && domain_absent && port_absent && publisher_absent {
+            AdditiveTableShape::ExactV3
+        } else if v3_exact && domain_exact && port_absent && publisher_absent {
+            AdditiveTableShape::ExactV4
+        } else if v3_exact && domain_exact && port_exact && publisher_absent {
+            AdditiveTableShape::ExactV5
+        } else if v3_exact && domain_exact && port_exact && publisher_exact {
+            AdditiveTableShape::ExactV6
+        } else {
+            AdditiveTableShape::Invalid
+        },
+    )
 }
 
 fn catalog_shape_supported(conn: &Connection, schema: &str) -> rusqlite::Result<bool> {
@@ -1595,20 +1675,22 @@ fn catalog_shape_supported(conn: &Connection, schema: &str) -> rusqlite::Result<
         // Schema 1/2 remain readable unchanged. Schema 3/4/5 are additive-only:
         // the base tables keep the schema-2 shape, schema 3 has exactly the
         // three entry fact tables, schema 4 additionally has the exact global
-        // domain-purpose tag table, and schema 5 additionally has the exact
-        // global port metadata table.
+        // domain-purpose tag table, schema 5 additionally has the exact
+        // global port metadata table, and schema 6 additionally has the exact
+        // global publisher profile table.
         ("1", false, AdditiveTableShape::Absent) => true,
         ("2", true, AdditiveTableShape::Absent) => true,
         ("3", true, AdditiveTableShape::ExactV3) => true,
         ("4", true, AdditiveTableShape::ExactV4) => true,
         ("5", true, AdditiveTableShape::ExactV5) => true,
+        ("6", true, AdditiveTableShape::ExactV6) => true,
         _ => false,
     })
 }
 
 fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
     // All read queries use this compatibility view. Schema 1 catalogs get an
-    // empty icon column while schema 2/3/4/5 exposes the curated brand mapping.
+    // empty icon column while schema 2/3/4/5/6 exposes the curated brand mapping.
     // The view is temporary and therefore works for read-only catalog files.
     let sql = if entry_table_has_icon(conn)? {
         "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
@@ -1624,7 +1706,10 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
     let shape = additive_table_shape(conn)?;
     if matches!(
         shape,
-        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+        AdditiveTableShape::ExactV3
+            | AdditiveTableShape::ExactV4
+            | AdditiveTableShape::ExactV5
+            | AdditiveTableShape::ExactV6
     ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
@@ -1649,7 +1734,7 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
     }
     if matches!(
         shape,
-        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5 | AdditiveTableShape::ExactV6
     ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS domain_purpose_tags_compat AS
@@ -1661,7 +1746,10 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
              SELECT CAST(NULL AS TEXT) AS domain_suffix, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
         )
     }?;
-    if matches!(shape, AdditiveTableShape::ExactV5) {
+    if matches!(
+        shape,
+        AdditiveTableShape::ExactV5 | AdditiveTableShape::ExactV6
+    ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS port_metadata_compat AS
              SELECT port,protocols,purpose,cleartext,usually_internal,note,source_type,source_ref FROM port_metadata",
@@ -1670,6 +1758,17 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS port_metadata_compat AS
              SELECT CAST(NULL AS INTEGER) AS port, CAST(NULL AS TEXT) AS protocols, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS INTEGER) AS cleartext, CAST(NULL AS INTEGER) AS usually_internal, CAST(NULL AS TEXT) AS note, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
+        )
+    }?;
+    if matches!(shape, AdditiveTableShape::ExactV6) {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS publisher_profile_compat AS
+             SELECT publisher_key,canonical_name,homepage_url,domain_suffix,purpose,source_type,source_ref FROM publisher_profile",
+        )
+    } else {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS publisher_profile_compat AS
+             SELECT CAST(NULL AS TEXT) AS publisher_key, CAST(NULL AS TEXT) AS canonical_name, CAST(NULL AS TEXT) AS homepage_url, CAST(NULL AS TEXT) AS domain_suffix, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
         )
     }
 }
@@ -3416,6 +3515,40 @@ mod tests {
             .unwrap();
     }
 
+    fn create_publisher_profile_test_table(conn: &Connection) {
+        conn.execute_batch(
+            "CREATE TABLE publisher_profile (
+               publisher_key TEXT PRIMARY KEY,
+               canonical_name TEXT NOT NULL,
+               homepage_url TEXT NOT NULL,
+               domain_suffix TEXT NOT NULL,
+               purpose TEXT NOT NULL,
+               source_type TEXT NOT NULL,
+               source_ref TEXT NOT NULL
+             );",
+        )
+        .expect("schema 6 publisher profile test table");
+    }
+
+    fn write_schema_six_test_catalog(path: &Path, include_profiles: bool) {
+        write_schema_test_catalog(path, "6", true);
+        let conn = Connection::open(path).expect("open schema 6 compatibility catalog");
+        create_schema_three_test_tables(&conn);
+        create_domain_purpose_test_table(&conn);
+        create_port_metadata_test_table(&conn);
+        create_publisher_profile_test_table(&conn);
+        if include_profiles {
+            conn.execute(
+                "INSERT INTO publisher_profile VALUES ('example','Example Corporation','https://example.com/','example.com','update','official-doc','https://example.com/docs')",
+                [],
+            )
+            .unwrap();
+        }
+        let checksum = catalog_content_checksum(&conn).expect("schema 6 checksum");
+        conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+            .unwrap();
+    }
+
     fn schema_test_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "spacenetmon-catalog-schema-test-{}-{}-{label}.sqlite",
@@ -3597,6 +3730,101 @@ mod tests {
     }
 
     #[test]
+    fn schema_six_catalogs_expose_publisher_profiles_and_checksum_them() {
+        let path = schema_test_path("schema6-publisher-profiles");
+        write_schema_six_test_catalog(&path, true);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 6 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        let profile = catalog
+            .publisher_profile_for("Example, Inc. Corporation")
+            .expect("normalized publisher profile");
+        assert_eq!(profile.publisher_key, "example");
+        assert_eq!(profile.canonical_name, "Example Corporation");
+        assert_eq!(profile.homepage_url, "https://example.com/");
+        assert_eq!(profile.domain_suffix, "example.com");
+        assert_eq!(profile.purpose, "update");
+        assert_eq!(profile.source_type, "official-doc");
+        assert_eq!(
+            catalog
+                .publisher_profile_for("Example Corporation")
+                .expect("canonical publisher profile")
+                .publisher_key,
+            "example"
+        );
+        assert!(catalog.publisher_profile_for("missing publisher").is_none());
+        drop(catalog);
+
+        let conn = Connection::open(&path).expect("reopen schema 6 catalog");
+        conn.execute(
+            "UPDATE publisher_profile SET canonical_name='Changed' WHERE publisher_key='example'",
+            [],
+        )
+        .unwrap();
+        assert!(validate_catalog_file(&path).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_five_catalogs_return_no_publisher_profile() {
+        let path = schema_test_path("schema5-empty-publisher-profile");
+        write_schema_five_test_catalog(&path, true);
+        let conn = open_valid_catalog(&path).expect("schema 5 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        assert!(
+            catalog
+                .publisher_profile_for("Example Corporation")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_six_shape_and_schema_five_boundary_are_exact() {
+        let path = schema_test_path("schema6-missing-publisher-profile");
+        write_schema_five_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open schema-shaped catalog");
+        conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        // Schema 5 remains readable, but must not silently acquire the newer
+        // global publisher profile table without the schema-6 version label.
+        let path = schema_test_path("schema5-with-publisher-profile");
+        write_schema_six_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open relabelled schema 6 catalog");
+        conn.execute("UPDATE meta SET value='5' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        let path = schema_test_path("schema6-shape-extra");
+        write_schema_six_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open exact schema 6 catalog");
+        conn.execute(
+            "ALTER TABLE publisher_profile ADD COLUMN unexpected TEXT",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn port_metadata_evidence_display_is_stable_and_protocol_aware() {
         let metadata = CatalogPortMetadata {
             port: 443,
@@ -3759,6 +3987,7 @@ mod tests {
             ("3", true),
             ("4", true),
             ("5", true),
+            ("6", true),
         ] {
             let path = schema_test_path("shape");
             write_schema_test_catalog(&path, schema, include_icon);

@@ -1,0 +1,85 @@
+publisher_key	canonical_name	homepage_url	domain_suffix	purpose	source_type	source_ref
+adobe	Adobe	https://www.adobe.com/acrobat.html	adobe.io	api	official-doc	https://helpx.adobe.com/enterprise/kb/network-endpoints.html
+agilebits	AgileBits	https://1password.com/	1password.com	sync	official-doc	https://support.1password.com/ports-domains/
+anydesk	AnyDesk	https://anydesk.com/	net.anydesk.com	api	official-doc	https://support.anydesk.com/docs/firewall
+anysphere	Anysphere	https://cursor.com/	cursorapi.com	api	official-doc	https://cursor.com/docs/enterprise/network-configuration
+apache software foundation	Apache Software Foundation	https://maven.apache.org/	repo.maven.apache.org	api	official-doc	https://maven.apache.org/guides/introduction/introduction-to-repositories.html
+apple	Apple	https://www.apple.com/	swcdn.apple.com	update	official-doc	https://support.apple.com/en-us/101555
+backblaze	Backblaze	https://www.backblaze.com/cloud-backup/personal	backblaze.com	sync	official-doc	https://www.backblaze.com/computer-backup/docs/backblaze-ip-addresses
+bending spoons	Bending Spoons	https://evernote.com/	evernote.com	api	official-doc	https://help.evernote.com/hc/en-us/articles/34644526845715-Using-Evernote-with-VPNs-Adblockers-and-firewalls
+bitwarden	Bitwarden	https://bitwarden.com/	api.bitwarden.com	api	official-doc	https://bitwarden.com/help/bitwarden-addresses/
+bun project	Bun project	https://bun.com/	registry.npmjs.org	api	official-doc	https://bun.com/docs/pm/cli/install
+canonical	Canonical	https://ubuntu.com/	archive.ubuntu.com	update	official-doc	https://help.ubuntu.com/community/Repositories/Ubuntu
+cisco	Cisco	https://www.webex.com/	webexapis.com	api	official-doc	https://help.webex.com/en-us/article/WBX000028782/Network-Requirements-for-Webex-Services
+cisco systems	Cisco Systems	https://www.clamav.net/	database.clamav.net	update	official-doc	https://docs.clamav.net/faq/faq-freshclam.html
+cloudflare	Cloudflare	https://cloudflarewarp.com/	api.devices.cloudflare.com	api	official-doc	https://developers.cloudflare.com/cloudflare-one/connections/connect-devices/warp/deployment/firewall/
+cognition	Cognition	https://devin.ai/	api.devin.ai	api	official-doc	https://docs.devin.ai/desktop/troubleshooting/windsurf-common-issues
+corporation for digital scholarship	Corporation for Digital Scholarship	https://www.zotero.org/	zotero.org	sync	official-doc	https://www.zotero.org/support/kb/zotero_and_firewalls
+dashlane	Dashlane, Inc.	https://www.dashlane.com/	api.dashlane.com	api	official-doc	https://support.dashlane.com/hc/en-us/articles/27983351888786-Dashlane-domains-and-port
+datadog	Datadog	https://www.datadoghq.com/	apt.datadoghq.com	update	official-doc	https://docs.datadoghq.com/agent/basic_agent_usage/deb/
+debian project	Debian project	https://www.debian.org/	deb.debian.org	update	official-doc	https://www.debian.org/distrib/packages
+dell	Dell	https://www.dell.com/support/contents/en-us/article/product-support/self-support-knowledgebase/software-and-downloads/support-assist/supportassist-for-home	downloads.dell.com	update	official-doc	https://www.dell.com/support/manuals/en-us/supportassist-business-pcs/sab_winos_dg2/prerequisites-to-deploy-supportassist?guid=guid-ce236884-dfce-495c-a7d1-5245523f06ac&lang=en-us
+discord	Discord	https://discord.com/	discord.com	api	official-doc	https://support.discord.com/hc/en-us/articles/360042987951-Discordapp-com-is-now-Discord-com
+docker	Docker	https://www.docker.com/	hub.docker.com	api	official-doc	https://docs.docker.com/desktop/setup/allow-list/
+dropbox	Dropbox	https://www.dropbox.com/	api.dropboxapi.com	api	official-doc	https://help.dropbox.com/security/official-domains
+elastic	Elastic	https://www.elastic.co/	artifacts.elastic.co	update	official-doc	https://www.elastic.co/guide/en/elasticsearch/reference/current/deb.html
+epic games	Epic Games	https://www.epicgames.com/	epicgames.com	api	official-doc	https://www.epicgames.com/help/c-36624475/a15422130
+fedora project	Fedora Project	https://fedoraproject.org/	download.fedoraproject.org	update	official-doc	https://docs.fedoraproject.org/en-US/fedora/latest/downloading/
+figma	Figma	https://www.figma.com/	figma.com	api	official-doc	https://help.figma.com/hc/en-us/articles/19424714305943-Adjust-your-network-settings
+flathub	Flathub	https://flathub.org/	dl.flathub.org	update	official-doc	https://docs.flathub.org/docs/for-users/installation
+github	GitHub	https://cli.github.com/	github.com	api	official-doc	https://api.github.com/meta
+gnome	GNOME	https://www.gnome.org/	download.gnome.org	update	official-doc	https://download.gnome.org/
+gnu project	GNU Project	https://www.gnu.org/	ftp.gnu.org	update	official-doc	https://www.gnu.org/software/wget/
+go project	Go project	https://go.dev/	proxy.golang.org	api	official-doc	https://go.dev/ref/mod
+google	Google	https://www.google.com/chrome/	dl.google.com	update	official-doc	https://support.google.com/chrome/a/answer/6350036?hl=en
+gradle	Gradle	https://gradle.org/	plugins.gradle.org	api	official-doc	https://plugins.gradle.org/docs/publish-plugin
+grafana labs	Grafana Labs	https://grafana.com/	packages.grafana.com	update	official-doc	https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/
+hashicorp	HashiCorp	https://www.hashicorp.com/	releases.hashicorp.com	update	official-doc	https://developer.hashicorp.com/terraform/install
+influxdata	InfluxData	https://www.influxdata.com/	repos.influxdata.com	update	official-doc	https://docs.influxdata.com/influxdb/v2/install/
+insync	Insync	https://www.insynchq.com/	r4.insynchq.com	api	official-doc	https://forums.insynchq.com/t/firewall-settings-for-network-administrators/1504
+intego	Intego	https://www.intego.com/support/	netupdate2.intego.com	update	official-doc	https://support.intego.com/hc/en-us/articles/207115298-I-Cannot-Connect-to-NetUpdate-What-Ports-Does-It-Use
+jetbrains	JetBrains	https://www.jetbrains.com/clion/	account.jetbrains.com	licence	official-doc	https://support.jetbrains.com/hc/en-us/articles/40250675463570-Firewall-or-proxy-allowlist-for-IntelliJ-based-IDEs-required-hosts-and-ports
+kde	KDE	https://www.kde.org/	download.kde.org	update	official-doc	https://download.kde.org/
+kong	Kong	https://insomnia.rest/	api.insomnia.rest	api	official-doc	https://developer.konghq.com/insomnia/allowlist/
+kubernetes project	Kubernetes project	https://kubernetes.io/	dl.k8s.io	update	official-doc	https://kubernetes.io/releases/download/
+lastpass	LastPass	https://www.lastpass.com/	lastpass.com	api	official-doc	https://support.lastpass.com/s/document-item?_LANG=enus&bundleId=lastpass&language=en_US&topicId=LastPass%2Fallowlisting-firewall-configuration.html
+lenovo	Lenovo	https://support.lenovo.com/us/en/solutions/ht003029	download.lenovo.com	update	official-doc	https://docs.lenovocdrt.com/guides/sus/su_dg/su_dg_ch4/
+mega	MEGA	https://mega.io/	mega.nz	sync	official-doc	https://help.mega.io/security/data-protection/official-domains
+microsoft	Microsoft	https://learn.microsoft.com/	update.microsoft.com	update	official-doc	https://learn.microsoft.com/en-us/windows/privacy/windows-11-endpoints-non-enterprise-editions
+mozilla	Mozilla	https://www.mozilla.org/firefox/	aus5.mozilla.org	update	official-doc	https://support.mozilla.org/en-US/kb/domains-allow-firefox
+nlnet labs	NLnet Labs	https://www.nlnetlabs.nl/	packages.nlnetlabs.nl	update	official-doc	https://packages.nlnetlabs.nl/
+nord security	Nord Security	https://nordvpn.com/	repo.nordvpn.com	update	official-doc	https://support.nordvpn.com/hc/en-us/articles/19476245618321-How-to-install-NordVPN-on-Linux
+notion labs	Notion Labs	https://www.notion.com/	notion.com	api	official-doc	https://www.notion.com/help/allowlist-ip
+npm project	npm project	https://www.npmjs.com/	registry.npmjs.org	api	official-doc	https://docs.npmjs.com/cli/v10/using-npm/registry
+nvidia	NVIDIA	https://www.nvidia.com/	download.nvidia.com	update	official-doc	https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+obsidian	Obsidian	https://obsidian.md/	obsidian.md	sync	official-doc	https://obsidian.md/help/teams/security
+oracle	Oracle	https://www.oracle.com/	yum.oracle.com	update	official-doc	https://yum.oracle.com/
+plex	Plex	https://www.plex.tv/	plex.tv	api	official-doc	https://support.plex.tv/articles/200931138-troubleshooting-remote-access/
+pnpm project	pnpm project	https://pnpm.io/	registry.npmjs.org	api	official-doc	https://pnpm.io/npmrc#registry
+postgresql global development group	PostgreSQL Global Development Group	https://www.postgresql.org/	apt.postgresql.org	update	official-doc	https://www.postgresql.org/download/linux/debian/
+postman	Postman	https://www.postman.com/	postman.com	api	official-doc	https://learning.postman.com/docs/getting-started/installation/firewall
+powerdns	PowerDNS	https://www.powerdns.com/	repo.powerdns.com	update	official-doc	https://repo.powerdns.com/
+proton	Proton AG	https://proton.me/pass	account-api.proton.me	api	official-doc	https://proton.me/support/pass-deploy-behind-firewall
+python packaging authority	Python Packaging Authority	https://pip.pypa.io/	pypi.org	api	official-doc	https://docs.pypi.org/api/
+readdle	Readdle	https://sparkmailapp.com/	app.smartmailcloud.com	api	official-doc	https://sparkmailapp.com/help/troubleshooting/network-settings-and-how-they-may-affect-spark
+redis	Redis	https://redis.io/	packages.redis.io	update	official-doc	https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/debian/
+resilio	Resilio	https://www.resilio.com/sync/	config.resilio.com	api	official-doc	https://help.resilio.com/hc/en-us/articles/204754759-What-ports-and-protocols-are-used-by-Sync
+roblox	Roblox Corporation	https://www.roblox.com/	roblox.com	api	official-doc	https://en.help.roblox.com/hc/en-us/articles/115005744663-Troubleshooting-Education-Networks
+rust project	Rust project	https://rustup.rs/	static.rust-lang.org	update	official-doc	https://rust-lang.github.io/rustup/installation/index.html
+samba team	Samba Team	https://www.samba.org/	download.samba.org	update	official-doc	https://www.samba.org/samba/download/
+signal foundation	Signal Foundation	https://signal.org/	signal.org	api	official-doc	https://support.signal.org/hc/en-us/articles/360007320291-Firewall-and-Internet-settings
+slack technologies	Slack Technologies	https://slack.com/	slack.com	api	official-doc	https://slack.com/help/articles/360001603387-Manage-Slack-connection-issues
+syncthing foundation	Syncthing Foundation	https://syncthing.net/	upgrades.syncthing.net	update	official-doc	https://docs.syncthing.net/dev/infrastructure.html
+tailscale	Tailscale	https://tailscale.com/	controlplane.tailscale.com	api	official-doc	https://tailscale.com/kb/1082/firewall-ports
+teamviewer	TeamViewer	https://www.teamviewer.com/	teamviewer.com	api	official-doc	https://www.teamviewer.com/en-us/global/support/knowledge-base/teamviewer-remote/troubleshooting/ports-used-by-teamviewer/
+termius	Termius Corporation	https://termius.com/	api.termius.com	api	official-doc	https://docs.termius.com/help-center/troubleshooting/i-cant-log-in-or-synchronize-data
+tresorit	Tresorit	https://tresorit.com/	webapi.tresorit.com	api	official-doc	https://ncc.tresorit.com/firewall-hostnames.csv
+unity	Unity	https://parsec.app/	parsec.app	api	official-doc	https://support.parsec.app/hc/en-us/articles/32381460716180-Parsec-Connectivity-Requirements
+valve	Valve	https://store.steampowered.com/	steampowered.com	api	official-doc	https://help.steampowered.com/en/faqs/view/2EA8-4D75-DA21-31EB
+videolan	VideoLAN	https://www.videolan.org/	download.videolan.org	update	official-doc	https://www.videolan.org/vlc/download-windows.html
+whatsapp	WhatsApp	https://www.whatsapp.com/	whatsapp.net	api	official-doc	https://faq.whatsapp.com/852892549070029/?cms_platform=windows-desktop
+wireguard	WireGuard	https://www.wireguard.com/	download.wireguard.com	update	official-doc	https://www.wireguard.com/install/
+yarn project	Yarn project	https://yarnpkg.com/	registry.npmjs.org	api	official-doc	https://yarnpkg.com/configuration/yarnrc#npmRegistryServer
+zabbix	Zabbix	https://www.zabbix.com/	repo.zabbix.com	update	official-doc	https://www.zabbix.com/download
+zerotier	ZeroTier	https://www.zerotier.com/	root.zerotier.com	api	official-doc	https://docs.zerotier.com/whitelist/
+zoom	Zoom	https://zoom.us/	zoom.us	api	official-doc	https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060548
