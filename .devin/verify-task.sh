@@ -246,6 +246,18 @@ if [ "$ID" = "COV01" ]; then
     run_step python3 ./.devin/check-cov01-coverage.py || exit 1
 fi
 
+if [ "$ID" = "COV02" ]; then
+    # COV02 implementation agents are forbidden from running the instrumented
+    # measurement themselves. Refresh only the two small support-crate reports
+    # here after the agent exits, then let the row gate record exact numbers in
+    # docs/coverage-decisions.md and enforce the 85% function-coverage target.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV02"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/check-cov02-coverage.py || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure-only snm-dns snm-fw || exit 1
+    run_step python3 ./.devin/check-cov02-coverage.py || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

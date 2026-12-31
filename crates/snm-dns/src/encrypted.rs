@@ -474,4 +474,119 @@ mod tests {
         assert_eq!(message.metadata.id, 1234);
         assert!(!message.answers.is_empty());
     }
+
+    #[test]
+    fn marked_tokio_stream_and_runtime_provider_perform_loopback_io() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener =
+                tokio::net::TcpListener::bind(SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)))
+                    .await
+                    .unwrap();
+            let address = listener.local_addr().unwrap();
+            let provider = MarkedTokioRuntimeProvider::new(0);
+            let _handle = provider.create_handle();
+            let connect = provider.connect_tcp(address, None, Some(Duration::from_secs(2)));
+            let accept = listener.accept();
+            let (connected, accepted) = futures_util::future::join(connect, accept).await;
+            let mut marked = connected.unwrap();
+            let (mut server, _) = accepted.unwrap();
+
+            use futures_util::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+            marked.write_all(b"ping").await.unwrap();
+            let mut received = [0u8; 4];
+            server.read_exact(&mut received).await.unwrap();
+            assert_eq!(&received, b"ping");
+            server.write_all(b"pong").await.unwrap();
+            let mut reply = [0u8; 4];
+            marked.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"pong");
+            marked.close().await.unwrap();
+
+            let udp = provider
+                .bind_udp(
+                    SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+                    address,
+                )
+                .await
+                .unwrap();
+            assert_ne!(udp.local_addr().unwrap().port(), 0);
+        });
+    }
+
+    #[test]
+    fn tls_server_name_syntax_is_rejected_before_any_handshake() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = EncryptedDnsServer {
+            name: "invalid-name test resolver".into(),
+            server_name: "not a valid dns name!".into(),
+            address,
+            path: "/dns-query".into(),
+        };
+        let error = connect_tls(
+            &server,
+            EncryptedDnsProtocol::Tls,
+            Duration::from_millis(250),
+            0,
+        )
+        .unwrap_err();
+        assert!(error.contains("not a valid TLS server name"), "{error}");
+        drop(listener);
+    }
+
+    #[test]
+    fn dot_server_closing_immediately_produces_a_bounded_io_error() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                drop(stream);
+            }
+        });
+        let server = EncryptedDnsServer {
+            name: "closing test resolver".into(),
+            server_name: "dns.test".into(),
+            address,
+            path: "/dns-query".into(),
+        };
+        let error =
+            forward_dot(&example_query(), &server, Duration::from_millis(500), 0).unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn doh_server_closing_immediately_produces_a_bounded_io_error() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                drop(stream);
+            }
+        });
+        let server = EncryptedDnsServer {
+            name: "closing test resolver".into(),
+            server_name: "dns.test".into(),
+            address,
+            path: "/dns-query".into(),
+        };
+        let error =
+            forward_doh(&example_query(), &server, Duration::from_millis(500), 0).unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn doh_paths_must_be_absolute_bounded_and_free_of_controls() {
+        assert!(valid_doh_path("/dns-query"));
+        assert!(!valid_doh_path("dns-query"));
+        assert!(!valid_doh_path("/dns query"));
+        assert!(!valid_doh_path("/dns\nquery"));
+        assert!(!valid_doh_path(&format!("/{}", "x".repeat(512))));
+    }
 }

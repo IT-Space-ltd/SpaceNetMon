@@ -3256,4 +3256,428 @@ mod tests {
             revision_checksum
         );
     }
+
+    #[test]
+    fn runtime_control_and_statistics_methods_update_real_state() {
+        let runtime = FilterRuntime::default();
+        runtime.set_dns_bypass_upstream_mark(0x5344_4e53);
+        assert_eq!(runtime.dns_bypass_upstream_mark(), 0x5344_4e53);
+        let paused_until = now_unix_ms() + 10_000;
+        runtime.pause_until(paused_until);
+        assert_eq!(runtime.paused_until(), paused_until);
+        assert!(!runtime.filtering_active());
+        assert!(matches!(
+            runtime.protection_decision_normalized_with_adblock_active("www.example.test", false),
+            DomainDecision::Forward
+        ));
+
+        runtime.record_encrypted_success(
+            "test resolver",
+            "dns.test",
+            snm_core::EncryptedDnsProtocol::Tls,
+            12,
+        );
+        let status = runtime.encrypted_status();
+        assert!(status.active);
+        assert_eq!(status.last_server, "test resolver");
+        assert_eq!(status.last_protocol, "tls");
+        assert_eq!(status.last_latency_ms, 12);
+        assert_eq!(status.encrypted_queries_total, 1);
+
+        runtime.record_overload_drop();
+        assert_eq!(runtime.stats().dropped_overload_total, 1);
+        runtime.reset_stats();
+        assert_eq!(runtime.stats().dropped_overload_total, 0);
+        let revision = runtime.dns_answer_revision();
+        assert_eq!(revision, runtime.dns_answer_revision());
+    }
+
+    fn poison_rwlock_for_test<T>(lock: &RwLock<T>) {
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lock.write().unwrap();
+            panic!("intentional test poisoning");
+        }));
+        assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn poisoned_rule_index_locks_fail_closed_to_empty_indexes() {
+        let runtime = runtime_with_bad_test();
+        poison_rwlock_for_test(&runtime.index);
+        assert!(matches!(
+            runtime.index().verdict_normalized("bad.test"),
+            DomainVerdict::Forward
+        ));
+        poison_rwlock_for_test(&runtime.threat_index);
+        assert!(matches!(
+            runtime.threat_index().verdict_normalized("evil.test"),
+            DomainVerdict::Forward
+        ));
+        poison_rwlock_for_test(&runtime.doh_bypass_index);
+        assert!(matches!(
+            runtime.doh_bypass_index().verdict_normalized("doh.test"),
+            DomainVerdict::Forward
+        ));
+    }
+
+    #[test]
+    fn resolver_config_validation_rejects_recursive_and_incomplete_upstreams() {
+        let config = DnsResolverConfig {
+            listen_port: 5353,
+            ..Default::default()
+        };
+        validate_resolver_config(&config).unwrap();
+
+        let empty = DnsResolverConfig {
+            listen_port: 5353,
+            upstreams: Vec::new(),
+            ..Default::default()
+        };
+        assert!(
+            validate_resolver_config(&empty)
+                .unwrap_err()
+                .contains("at least one upstream")
+        );
+
+        let recursive = DnsResolverConfig {
+            listen_port: 5353,
+            upstreams: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 5353))],
+            ..Default::default()
+        };
+        assert!(
+            validate_resolver_config(&recursive)
+                .unwrap_err()
+                .contains("recursively point")
+        );
+
+        let mut encrypted_empty = config.clone();
+        encrypted_empty.encrypted_dns.enabled = true;
+        encrypted_empty.encrypted_dns.servers.clear();
+        assert!(
+            validate_resolver_config(&encrypted_empty)
+                .unwrap_err()
+                .contains("no encrypted resolver")
+        );
+
+        let mut encrypted_name = config;
+        encrypted_name.encrypted_dns.enabled = true;
+        encrypted_name.encrypted_dns.servers[0].server_name.clear();
+        assert!(
+            validate_resolver_config(&encrypted_name)
+                .unwrap_err()
+                .contains("empty TLS name")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lan_interface_assignment_validation_rejects_invalid_ip_before_scanning() {
+        let config = snm_core::LanDnsConfig {
+            enabled: true,
+            interface: "snm0".into(),
+            listen_address: "not-an-ip".into(),
+            allowed_subnets: vec!["192.0.2.0/24".into()],
+        };
+        let error = validate_lan_interface_assignment(&config).unwrap_err();
+        assert!(error.contains("listen address is invalid"), "{error}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn loopback_interface_assignment_is_detected_from_real_interface_state() {
+        let config = snm_core::LanDnsConfig {
+            enabled: true,
+            interface: "lo".into(),
+            listen_address: "127.0.0.1".into(),
+            allowed_subnets: vec!["192.0.2.0/24".into()],
+        };
+        validate_lan_interface_assignment(&config).unwrap();
+    }
+
+    #[test]
+    fn lan_validation_failure_is_reported_without_binding_a_broader_listener() {
+        let port = unused_tcp_udp_port();
+        let mut config = DnsResolverConfig {
+            listen_port: port,
+            upstreams: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 9))],
+            ..Default::default()
+        };
+        config.lan_dns = snm_core::LanDnsConfig {
+            enabled: true,
+            interface: "snmcov02missing0".into(),
+            listen_address: "192.0.2.1".into(),
+            allowed_subnets: vec!["192.0.2.0/24".into()],
+        };
+        let handle = start_resolver(config, FilterRuntime::default()).unwrap();
+        assert!(handle.lan_bound_addresses.is_empty());
+        let error = handle.lan_dns_error.as_deref().unwrap_or_default();
+        assert!(error.contains("LAN DNS is inactive"), "{error}");
+        handle.shutdown();
+    }
+
+    fn test_lan_client_filter(subnet: &str) -> snm_core::LanDnsClientFilter {
+        snm_core::LanDnsConfig {
+            enabled: true,
+            interface: "snm0".into(),
+            listen_address: "192.0.2.1".into(),
+            allowed_subnets: vec![subnet.into()],
+        }
+        .client_filter()
+        .unwrap()
+    }
+
+    #[test]
+    fn udp_worker_drops_clients_outside_the_lan_acl() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = socket.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let worker = spawn_udp_worker(
+            socket,
+            DnsResolverConfig::default(),
+            FilterRuntime::default(),
+            Arc::clone(&shutdown),
+            Arc::clone(&in_flight),
+            Some(test_lan_client_filter("192.0.2.0/24")),
+        )
+        .unwrap();
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        client
+            .send_to(&query_packet(77, "bad.test.", RecordType::A), address)
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let error = client.recv_from(&mut buf).unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        shutdown.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tcp_worker_drops_clients_outside_the_lan_acl() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let worker = spawn_tcp_worker(
+            listener,
+            DnsResolverConfig::default(),
+            FilterRuntime::default(),
+            Arc::clone(&shutdown),
+            Arc::clone(&in_flight),
+            Some(test_lan_client_filter("192.0.2.0/24")),
+        )
+        .unwrap();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut byte = [0u8; 1];
+        loop {
+            match stream.read(&mut byte) {
+                Ok(0) => break,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                result => panic!("ACL-dropped TCP client did not close cleanly: {result:?}"),
+            }
+        }
+        shutdown.store(true, Ordering::SeqCst);
+        worker.join().unwrap();
+    }
+
+    fn spawn_tcp_dns_upstream() -> (SocketAddr, JoinHandle<bool>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return false;
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut len_buf = [0u8; 2];
+            if stream.read_exact(&mut len_buf).is_err() {
+                return false;
+            }
+            let len = u16::from_be_bytes(len_buf) as usize;
+            let mut packet = vec![0u8; len];
+            if stream.read_exact(&mut packet).is_err() {
+                return false;
+            }
+            let request = Message::from_vec(&packet).unwrap();
+            let mut response = test_message();
+            response
+                .set_id(request.id())
+                .set_message_type(MessageType::Response)
+                .set_response_code(ResponseCode::NoError);
+            for query in request.queries() {
+                response.add_query(query.clone());
+            }
+            if let Some(query) = request.queries().first() {
+                response.add_answer(Record::from_rdata(
+                    query.name().clone(),
+                    30,
+                    RData::A(A::new(93, 184, 216, 34)),
+                ));
+            }
+            let packet = response.to_vec().unwrap();
+            let len = (packet.len() as u16).to_be_bytes();
+            stream.write_all(&len).is_ok() && stream.write_all(&packet).is_ok()
+        });
+        (address, handle)
+    }
+
+    #[test]
+    fn forward_tcp_upstream_roundtrips_a_length_prefixed_dns_message() {
+        let (address, server) = spawn_tcp_dns_upstream();
+        let response = forward_tcp_upstream(
+            &query_packet(88, "example.test.", RecordType::A),
+            &address,
+            Duration::from_secs(2),
+            0,
+        )
+        .unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.id(), 88);
+        assert_eq!(response.answers().len(), 1);
+        assert!(server.join().unwrap());
+    }
+
+    #[test]
+    fn forward_tcp_upstream_reports_connection_refused() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let error = forward_tcp_upstream(
+            &query_packet(89, "example.test.", RecordType::A),
+            &address,
+            Duration::from_millis(250),
+            0,
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn forward_tcp_upstream_reports_a_server_closing_before_the_response() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                drop(stream);
+            }
+        });
+        let error = forward_tcp_upstream(
+            &query_packet(90, "example.test.", RecordType::A),
+            &address,
+            Duration::from_millis(500),
+            0,
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn forward_tcp_upstream_reports_a_truncated_response_body() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut len_buf = [0u8; 2];
+                if stream.read_exact(&mut len_buf).is_ok() {
+                    let len = u16::from_be_bytes(len_buf) as usize;
+                    let mut packet = vec![0u8; len];
+                    let _ = stream.read_exact(&mut packet);
+                }
+                let _ = stream.write_all(&4u16.to_be_bytes());
+                let _ = stream.write_all(&[1u8]);
+            }
+        });
+        let error = forward_tcp_upstream(
+            &query_packet(91, "example.test.", RecordType::A),
+            &address,
+            Duration::from_millis(500),
+            0,
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn tcp_resolver_serves_a_forwarded_query_on_loopback() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let port = unused_tcp_udp_port();
+        let config = DnsResolverConfig {
+            listen_port: port,
+            upstreams: vec![plain_addr],
+            upstream_timeout_ms: 5_000,
+            ..Default::default()
+        };
+        let handle = start_resolver(config, FilterRuntime::default()).unwrap();
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let packet = query_packet(120, "allowed.test.", RecordType::A);
+        client
+            .write_all(&(packet.len() as u16).to_be_bytes())
+            .unwrap();
+        client.write_all(&packet).unwrap();
+        let mut len_buf = [0u8; 2];
+        client.read_exact(&mut len_buf).unwrap();
+        let len = u16::from_be_bytes(len_buf) as usize;
+        let mut response = vec![0u8; len];
+        client.read_exact(&mut response).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.id(), 120);
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(plain_handle.join().unwrap());
+        handle.shutdown();
+    }
+
+    #[test]
+    fn manual_encrypted_test_rejects_a_malformed_plaintext_fallback_response() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let plain_addr = socket.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            if let Ok((_, peer)) = socket.recv_from(&mut buf) {
+                let _ = socket.send_to(b"bad", peer);
+            }
+        });
+        let config = encrypted_test_config(plain_addr, true);
+        let runtime = FilterRuntime::default();
+        let error = test_encrypted_dns_path(&config, &runtime).unwrap_err();
+        assert!(error.contains("invalid test response"), "{error}");
+    }
+
+    #[test]
+    fn encrypted_protocol_labels_match_user_facing_protocol_names() {
+        assert_eq!(
+            encrypted_dns_protocol_label(snm_core::EncryptedDnsProtocol::Tls),
+            "DoT"
+        );
+        assert_eq!(
+            encrypted_dns_protocol_label(snm_core::EncryptedDnsProtocol::Https),
+            "DoH"
+        );
+    }
 }

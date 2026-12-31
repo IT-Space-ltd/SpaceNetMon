@@ -121,6 +121,27 @@ No platform-gated or otherwise untestable function is excluded from these denomi
 
 <!-- COV01-RESULTS:END -->
 
+## COV02 snm-dns/snm-fw implementation record
+
+COV02 adds behavior-focused tests for the previously uncovered DNS and firewall support-crate surface: resolver configuration validation, runtime state/statistics transitions, cache observation and eviction, bounded overload handling, plaintext and TCP loopback forwarding, malformed-packet behavior, manual encrypted-upstream failure reporting, encrypted transport framing/error paths, LAN DNS access control, backup serialization/state-dir recovery, Linux command-output parsers, and DNS upstream discovery behavior. On the firewall side it covers Linux nftables rendering/parsing/counter and forwarding-zone planning, host-independent macOS pf planning/parsers, Windows WFP planner decision logic, threat-hit correlation, TLS process identity helpers, and explicit backend identity/status behavior.
+
+The tests deliberately avoid mutating the host firewall or system DNS configuration. Linux system-DNS capture/probe tests are read-only; backup apply/restore coverage uses empty plans or foreign-backend error paths rather than rewriting host DNS. Windows WFP implementation internals in `crates/snm-fw/src/windows.rs` and target-specific TLS process-identity branches behind inoperative `cfg(target_os)` gates do not exist in Linux objects and therefore remain documented platform gaps outside the Linux-instrumented denominator. macOS pf operations that require pfctl/host firewall mutation are not claimed as Linux runtime validation, although host-independent macOS decision and parser code is compiled and tested normally.
+
+The COV00 baseline before this row was `snm-dns` 235/355 functions (66.20%) and `snm-fw` 389/491 functions (79.23%). Implementation-phase agents do not run instrumented coverage measurements; the external COV02 verifier refreshes the two small-crate reports and replaces the marked result block below with exact after-numbers.
+
+<!-- COV02-RESULTS:START -->
+
+External COV02 coverage measurement:
+
+- `snm-dns`: before 235/355 (66.20%), after 354/401 (88.28%), delta +119 executed functions.
+  Note: instrumented function count changed from 355 to 401; inspect the current diff before interpreting the delta.
+- `snm-fw`: before 389/491 (79.23%), after 471/523 (90.06%), delta +82 executed functions.
+  Note: instrumented function count changed from 491 to 523; inspect the current diff before interpreting the delta.
+
+No additional manual exclusion was applied to any function present in the Linux-instrumented denominator. Windows-only `crates/snm-fw/src/windows.rs` backend internals and target-specific TLS process-identity branches cannot execute in Linux coverage objects; they are documented platform gaps rather than claimed runtime coverage. Host-independent macOS pf planner/parser behavior is counted when compiled and run on Linux, but actual macOS pf enforcement is not runtime-validated. The target is evaluated against the complete Linux-instrumented scope.
+
+<!-- COV02-RESULTS:END -->
+
 ## Gherkin decision ownership
 
 COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.

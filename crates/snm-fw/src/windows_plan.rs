@@ -1379,4 +1379,44 @@ mod tests {
                 .contains("protocol or port")
         );
     }
+
+    #[test]
+    fn forwarded_device_zone_interfaces_expand_and_missing_zones_fail_closed() {
+        let zone = snm_core::ForwardingZone {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            interfaces: vec!["Ethernet".into(), "Wi-Fi".into()],
+            note: String::new(),
+        };
+        let mut rule = device_rule("zone", snm_core::ForwardedDeviceRuleDirection::From);
+        rule.interface = None;
+        rule.zone_id = Some("lan".into());
+        let filters =
+            plan_windows_forwarded_device_rule_filters(&rule, std::slice::from_ref(&zone), 0)
+                .unwrap();
+        assert_eq!(filters.len(), 2, "{filters:?}");
+        assert!(filters.iter().any(|filter| filter.conditions.iter().any(
+            |condition| matches!(condition, WindowsPlannedCondition::SourceInterface(interface) if interface == "Wi-Fi")
+        )));
+
+        rule.zone_id = Some("missing".into());
+        let error = plan_windows_forwarded_device_rule_filters(&rule, &[], 0).unwrap_err();
+        assert!(error.contains("references missing zone"), "{error}");
+    }
+
+    #[test]
+    fn forwarded_device_without_interface_or_zone_uses_the_any_interface_seed() {
+        let mut rule = device_rule("anyif", snm_core::ForwardedDeviceRuleDirection::From);
+        rule.interface = None;
+        rule.zone_id = None;
+        let filters = plan_windows_forwarded_device_rule_filters(&rule, &[], 0).unwrap();
+        assert_eq!(filters.len(), 1);
+        assert!(filters[0].key_seed.ends_with("|any"), "{filters:?}");
+        assert!(!filters[0].conditions.iter().any(|condition| matches!(
+            condition,
+            WindowsPlannedCondition::SourceInterface(_)
+                | WindowsPlannedCondition::DestinationInterface(_)
+        )));
+    }
 }

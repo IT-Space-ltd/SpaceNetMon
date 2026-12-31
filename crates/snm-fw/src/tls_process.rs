@@ -578,4 +578,13 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn canonical_identity_path_falls_back_to_the_input_for_missing_files() {
+        let missing = std::path::Path::new("/definitely/missing/snm-cov02-identity-path");
+        assert_eq!(
+            canonical_identity_path(missing),
+            Some(missing.to_string_lossy().into_owned())
+        );
+    }
 }

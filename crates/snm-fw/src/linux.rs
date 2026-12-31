@@ -4337,4 +4337,196 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
             checksum
         );
     }
+
+    #[test]
+    fn linux_backend_default_status_and_name_are_explicit() {
+        let fw = LinuxNftablesFirewall::default();
+        assert_eq!(fw.table, LINUX_NFT_TABLE);
+        assert!(!fw.active);
+        let status = fw.status();
+        assert!(!status.active);
+        assert_eq!(status.backend, "linux-nftables");
+        assert_eq!(status.detail, "own table inet spacenetmon");
+        assert_eq!(FirewallBackend::backend_name(&fw), "linux-nftables");
+    }
+
+    #[test]
+    fn malformed_cidr_parts_are_rejected_with_precise_errors() {
+        assert!(
+            parse_ip_or_cidr("bad/24")
+                .unwrap_err()
+                .contains("unsupported address or CIDR")
+        );
+        assert!(
+            parse_ip_or_cidr("192.0.2.1/not-a-number")
+                .unwrap_err()
+                .contains("invalid CIDR length")
+        );
+        assert!(
+            parse_ip_or_cidr("192.0.2.1/33")
+                .unwrap_err()
+                .contains("invalid CIDR length")
+        );
+    }
+
+    #[test]
+    fn hostname_destination_clause_fails_closed_until_dns_correlation() {
+        let rule = FirewallRule {
+            remote_host: Some("www.example.test".into()),
+            ..Default::default()
+        };
+        let error = destination_clause(&rule).unwrap_err();
+        assert!(
+            error.contains("destination hostnames are correlated through DNS"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn duplicate_legacy_single_port_is_not_rendered_twice() {
+        let rule = FirewallRule {
+            remote_port: Some(443),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let clause = protocol_clause(&rule).unwrap();
+        assert_eq!(clause.matches("443").count(), 1, "{clause}");
+    }
+
+    #[test]
+    fn lan_and_localhost_destinations_expand_to_explicit_networks() {
+        let lan = FirewallRule {
+            remote_host: Some("lan".into()),
+            ..Default::default()
+        };
+        let localhost = FirewallRule {
+            remote_host: Some("localhost.".into()),
+            ..Default::default()
+        };
+        let rules = [&lan, &localhost];
+        let expanded = expand_destination_rules(&rules, &Default::default()).unwrap();
+        assert_eq!(expanded.len(), 8);
+        assert!(
+            expanded
+                .iter()
+                .any(|rule| rule.remote_host.as_deref() == Some("192.168.0.0/16"))
+        );
+        assert!(
+            expanded
+                .iter()
+                .any(|rule| rule.remote_host.as_deref() == Some("127.0.0.1"))
+        );
+        assert!(
+            expanded
+                .iter()
+                .any(|rule| rule.remote_host.as_deref() == Some("::1"))
+        );
+    }
+
+    #[test]
+    fn local_user_names_resolve_through_passwd_and_missing_users_fail() {
+        assert_eq!(resolve_user_uid("0").unwrap(), 0);
+        assert_eq!(resolve_user_uid("root").unwrap(), 0);
+        let error = resolve_user_uid("snm-missing-test-user").unwrap_err();
+        assert!(error.contains("was not found"), "{error}");
+    }
+
+    #[test]
+    fn forwarded_device_zone_interfaces_are_expanded_and_missing_zones_fail() {
+        let zone = snm_core::ForwardingZone {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            interfaces: vec!["lan0".into(), "lan1".into()],
+            note: String::new(),
+        };
+        let mut rule = snm_core::ForwardedDeviceRule {
+            id: "rule".into(),
+            zone_id: Some("lan".into()),
+            ..Default::default()
+        };
+        let expr = forwarded_device_interface_expr(&rule, &[zone], false).unwrap();
+        assert_eq!(expr, "iifname { \"lan0\", \"lan1\" } ");
+        rule.zone_id = Some("missing".into());
+        let error = forwarded_device_interface_expr(&rule, &[], true).unwrap_err();
+        assert!(error.contains("references missing zone"), "{error}");
+    }
+
+    #[test]
+    fn forwarded_device_port_ranges_render_as_one_bounded_set() {
+        let expr = forwarded_device_port_expr(
+            Some("tcp"),
+            &[
+                snm_core::PortRange::single(80),
+                snm_core::PortRange {
+                    start: 1000,
+                    end: 1002,
+                },
+            ],
+            false,
+        )
+        .unwrap();
+        assert!(expr.contains("tcp dport { 80, 1000-1002 }"), "{expr}");
+    }
+
+    #[test]
+    fn forwarded_device_scope_rejects_malformed_destination_networks() {
+        let error = forwarded_device_scope_expr(Some("not-a-network"), false).unwrap_err();
+        assert!(
+            error.contains("invalid forwarded-device rule destination"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn nft_json_numbers_accept_decimal_strings_and_report_malformed_json() {
+        assert_eq!(nft_json_u64(Some(&serde_json::json!("42"))), Some(42));
+        assert!(
+            parse_nft_json("not json", "fixture output")
+                .unwrap_err()
+                .contains("could not parse nftables JSON fixture output")
+        );
+        assert!(
+            parse_nftables_rule_counters("not json")
+                .unwrap_err()
+                .contains("could not parse nftables JSON counter output")
+        );
+    }
+
+    #[test]
+    fn nftables_rule_counter_parser_aggregates_counter_rows() {
+        let input = serde_json::json!({
+            "nftables": [
+                {"rule": {
+                    "comment": format!("{}0123456789abcdef", FIREWALL_RULE_COUNTER_COMMENT_PREFIX),
+                    "expr": [{"counter": {"packets": "7", "bytes": "70"}}]
+                }},
+                {"rule": {
+                    "comment": "unrelated",
+                    "expr": [{"counter": {"packets": 99, "bytes": 990}}]
+                }}
+            ]
+        })
+        .to_string();
+        let counters = parse_nftables_rule_counters(&input).unwrap();
+        assert_eq!(counters.get("0123456789abcdef"), Some(&7));
+        assert_eq!(counters.len(), 1);
+    }
+
+    #[test]
+    fn nftables_read_only_status_helpers_report_missing_table_or_tool_errors() {
+        let error = read_nftables_rule_counters("snm_missing_test_table").unwrap_err();
+        assert!(!error.is_empty());
+        let error = read_nftables_forwarding_traffic(
+            "snm_missing_test_table",
+            &FirewallForwardingConfig::default(),
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+        match read_unowned_nftables_ruleset() {
+            Ok(text) => assert!(!text.is_empty()),
+            Err(error) => assert!(!error.is_empty()),
+        }
+    }
 }

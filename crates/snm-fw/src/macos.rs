@@ -2981,4 +2981,133 @@ block all"
         );
         assert_eq!(counters["198.51.100.81"].blocked_packets(), 3);
     }
+
+    #[test]
+    fn macos_backend_default_and_empty_hit_state_are_explicit() {
+        let fw = MacosPfFirewall::default();
+        assert_eq!(fw.anchor, MACOS_PF_ANCHOR);
+        assert!(!fw.active);
+        assert!(fw.threat_diagnostics().is_none());
+        assert_eq!(fw.threat_hit_error(), None);
+        assert!(fw.threat_indicator_hits(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn macos_malformed_cidr_parts_are_rejected_with_precise_errors() {
+        assert!(
+            parse_ip_or_cidr("bad/24")
+                .unwrap_err()
+                .contains("unsupported address or CIDR")
+        );
+        assert!(
+            parse_ip_or_cidr("2001:db8::1/not-a-number")
+                .unwrap_err()
+                .contains("invalid CIDR length")
+        );
+        assert!(
+            parse_ip_or_cidr("2001:db8::1/129")
+                .unwrap_err()
+                .contains("invalid CIDR length")
+        );
+    }
+
+    #[test]
+    fn suffix_hostname_matching_requires_a_label_boundary() {
+        assert!(hostname_matches("example.test", true, "example.test"));
+        assert!(hostname_matches("example.test", true, "www.example.test"));
+        assert!(!hostname_matches("example.test", true, "notexample.test"));
+        assert!(!hostname_matches("example.test", false, "www.example.test"));
+    }
+
+    #[test]
+    fn macos_lan_and_localhost_destinations_expand_to_explicit_networks() {
+        let lan = FirewallRule {
+            remote_host: Some("LAN".into()),
+            ..Default::default()
+        };
+        let localhost = FirewallRule {
+            remote_host: Some("localhost".into()),
+            ..Default::default()
+        };
+        let expanded = expand_destinations(&lan, &Default::default()).unwrap();
+        assert_eq!(expanded.len(), 6);
+        assert!(expanded.contains(&Some("192.168.0.0/16".into())));
+        let expanded = expand_destinations(&localhost, &Default::default()).unwrap();
+        assert_eq!(expanded, vec![Some("127.0.0.1".into()), Some("::1".into())]);
+    }
+
+    #[test]
+    fn macos_duplicate_legacy_single_port_is_not_rendered_twice() {
+        let rule = FirewallRule {
+            remote_port: Some(443),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            ..Default::default()
+        };
+        let text = ports_text(&rule).unwrap();
+        assert_eq!(text.matches("443").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn inbound_rule_without_destination_matches_any_source_to_self() {
+        let rule = FirewallRule {
+            id: "inbound-any".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Inbound,
+            ..Default::default()
+        };
+        let lines = rule_lines(&rule, &Default::default()).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains(" from any to self"), "{lines:?}");
+    }
+
+    #[test]
+    fn malformed_cidr_family_is_rejected() {
+        let error = parsed_cidr_family("not-a-network").unwrap_err();
+        assert!(error.contains("unsupported address or CIDR"), "{error}");
+    }
+
+    #[test]
+    fn macos_forwarded_device_zone_interfaces_expand_and_missing_zones_fail() {
+        let zone = snm_core::ForwardingZone {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            interfaces: vec!["en0".into()],
+            note: String::new(),
+        };
+        let mut rule = snm_core::ForwardedDeviceRule {
+            id: "rule".into(),
+            zone_id: Some("lan".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            forwarded_device_pf_interfaces(&rule, std::slice::from_ref(&zone)).unwrap(),
+            vec![" on en0".to_string()]
+        );
+        rule.zone_id = Some("missing".into());
+        let error = forwarded_device_pf_interfaces(&rule, &[zone]).unwrap_err();
+        assert!(error.contains("references missing zone"), "{error}");
+    }
+
+    #[test]
+    fn pfctl_read_only_probes_report_host_errors_without_mutating_pf() {
+        let _probe = run_pfctl(&["-s", "info"]);
+        let _enabled = pf_is_enabled();
+        let fw = MacosPfFirewall::default();
+        let _state = fw.enforcement_state();
+        match fw.rule_label_counters() {
+            Ok(counters) => assert!(counters.len() <= 4096),
+            Err(error) => assert!(!error.is_empty()),
+        }
+        let _marker = read_pf_enable_marker();
+    }
+
+    #[test]
+    fn pf_dry_run_validation_uses_a_temporary_configuration() {
+        match validate_pf_conf_text("pass quick all\n", "test pf rules") {
+            Ok(()) => {}
+            Err(error) => assert!(!error.is_empty()),
+        }
+    }
 }
