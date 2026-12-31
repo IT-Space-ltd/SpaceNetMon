@@ -665,7 +665,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--measure-only",
         choices=sorted(MEASUREMENT_BY_KEY),
         nargs="+",
-        help="run only selected measurements (for debugging; not the canonical full baseline)",
+        help="run only selected measurements (used by per-crate COV verification; not the canonical full baseline)",
     )
     parser.add_argument("--write-docs", action="store_true", help="write docs/coverage-baseline.md from complete measurements")
     parser.add_argument(

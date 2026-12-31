@@ -104,6 +104,23 @@ The wrapper is deliberately sequential. It writes ignored artifacts under `targe
 
 The implementation-phase partial report is allowed to say “not measured” for heavyweight app scopes. A complete COV00 verification report must contain measurements for all seven rows in the scope table plus the separate generated-UI measurement row, and `.devin/coverage-baseline.py --check` validates that the rendered summary matches the JSON.
 
+## COV01 snm-core/snm-ipc implementation record
+
+COV01 adds behavior-focused integration tests for the previously uncovered support-crate surface: bounded LRU cache access/eviction/mutation ordering, firewall/DNS/TLS domain helper behavior and validation, forwarded-device normalization and deterministic shadowing, built-in firewall group/catalog ordering, compiled-domain-index publication/reopen/corruption handling, IPC endpoint selection, frame encode/decode failures, typed protocol mismatch handling, and a real in-process local-socket request/response round trip.
+
+The COV00 baseline before this row was `snm-core` 293/395 functions (74.18%) and `snm-ipc` 4/17 functions (23.53%). Implementation-phase agents do not run instrumented coverage measurements; the external COV01 verifier refreshed the two small-crate reports and replaced the marked result block below with exact after-numbers.
+
+<!-- COV01-RESULTS:START -->
+
+External COV01 coverage measurement:
+
+- `snm-core`: before 293/395 (74.18%), after 381/395 (96.46%), delta +88 executed functions.
+- `snm-ipc`: before 4/17 (23.53%), after 15/17 (88.24%), delta +11 executed functions.
+
+No platform-gated or otherwise untestable function is excluded from these denominators; the target is evaluated against the complete Linux-instrumented scope.
+
+<!-- COV01-RESULTS:END -->
+
 ## Gherkin decision ownership
 
 COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.
