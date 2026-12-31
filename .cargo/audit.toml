@@ -27,8 +27,9 @@ ignore = [
     "RUSTSEC-2026-0192",
     # zbus_names — unmaintained (RUSTSEC-2026-0371), merged into zbus >=6.
     # zbus 5.19 is still required by ksni 0.3.9, atspi/accesskit_unix and
-    # i-slint-backend-winit; none of those have a zbus 6 release today
-    # (atspi 0.30.0 still requires zbus ^5.5).
+    # i-slint-backend-winit. ksni 0.4.0 now uses zbus 6 but is a breaking
+    # runtime/API migration deferred by DEP02; atspi/accesskit_unix and
+    # i-slint-backend-winit still have no zbus 6 release today.
     "RUSTSEC-2026-0371",
     # zvariant — unmaintained (RUSTSEC-2026-0370), merged into zbus >=6.
     # Same upstream constraint as zbus_names above.

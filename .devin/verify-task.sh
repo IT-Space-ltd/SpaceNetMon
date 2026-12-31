@@ -196,6 +196,20 @@ else
     echo "skipping release build: no Rust/Cargo source change"
 fi
 
+if [ "$ID" = "DEP02" ]; then
+    # Dependency-refresh evidence: the ordinary change-dependent path above has
+    # already run fmt, workspace check/tests, and the release build. These are
+    # the row-specific supply-chain/static-analysis gates plus the required
+    # reduced-width GUI smoke for UI-adjacent notification/tray/winit updates.
+    command -v cargo-audit >/dev/null 2>&1 || { echo "cargo-audit is required for DEP02"; exit 1; }
+    command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is required for DEP02"; exit 1; }
+    run_step cargo audit --deny warnings || exit 1
+    run_step cargo deny check || exit 1
+    run_step ./.devin/generate-assistant-dependencies.sh --check || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/dep02-gui-smoke" || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
