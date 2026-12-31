@@ -40,3 +40,5 @@ docs/archive/model-evaluation/__pycache__/
 .devin/mac11-capture-probe/target/
 .devin/ux01-badge-harness/evidence/
 .devin/ux01-badge-harness/__pycache__/
+.devin/ux02-font-harness/evidence/
+.devin/ux02-font-harness/__pycache__/

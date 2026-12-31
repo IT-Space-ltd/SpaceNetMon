@@ -2790,6 +2790,101 @@ On this computer, rules cannot target a single program, so blocking applies to t
     }
 
     #[test]
+    fn font_role_parity_sources_use_validated_surface_sizes() {
+        let ui_source = include_str!("../ui.rs");
+        let panel_source = include_str!("../assistant_review_panel.slint");
+        let firewall_source = include_str!("../firewall_tab.slint");
+        let controls_source = include_str!("../controls.slint");
+
+        let row_start = ui_source
+            .find("component RowText inherits Text")
+            .expect("RowText component");
+        let row_fragment = &ui_source[row_start..row_start + 260];
+        assert!(row_fragment.contains("font-size: 14px;"));
+        let header_start = ui_source
+            .find("component HeaderText inherits Text")
+            .expect("HeaderText component");
+        let header_fragment = &ui_source[header_start..header_start + 280];
+        assert!(header_fragment.contains("font-size: 13px;"));
+        assert!(ui_source.contains("text: row.label;\n                                width: 130px;\n                                color: ItSpaceTheme.foreground.transparentize(0.36);\n                                font-size: 14px;"));
+        assert!(ui_source.contains("text: row.value;\n                                    horizontal-stretch: 1;\n                                    vertical-stretch: 1;\n                                    enabled: true;\n                                    font-size: 15.5px;"));
+        assert!(ui_source.contains("component DetailActionButton inherits Rectangle"));
+        assert!(ui_source.contains("component TableActionButton inherits Rectangle"));
+
+        let settings_start = ui_source
+            .find("component SettingsTab inherits HorizontalLayout")
+            .expect("SettingsTab component");
+        let settings_end = ui_source
+            .find("export component AppWindow inherits Window")
+            .expect("AppWindow component");
+        let settings_source = &ui_source[settings_start..settings_end];
+        for reduced in [
+            "font-size: 9.8px",
+            "font-size: 10.8px",
+            "font-size: 11px",
+            "font-size: 11.5px",
+            "font-size: 12.5px",
+        ] {
+            assert!(
+                !settings_source.contains(reduced),
+                "Settings retains reduced size {reduced}"
+            );
+        }
+        assert!(settings_source.contains(
+            "Text { text: \"Automatic scan\"; color: ItSpaceTheme.foreground; font-size: 14px;"
+        ));
+        assert!(
+            settings_source.contains(
+                "RowText { text: row.kind; width: 76px; color: #f2555a; font-size: 14px; }"
+            )
+        );
+        assert!(settings_source.contains("RowText { text: row.last_used; width: 124px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; }"));
+        assert!(settings_source.contains(
+            "HeaderText { text: \"Indicator\"; horizontal-stretch: 1; font-size: 13px; }"
+        ));
+        assert!(settings_source.contains("AppButton { text: \"Update\"; compact: true;"));
+        assert!(settings_source.contains("AppButton { text: \"Remove\"; compact: true;"));
+
+        assert!(panel_source.contains("component AssistantBodyText inherits Text {\n    color: ItSpaceTheme.foreground.transparentize(0.14);\n    font-size: 14px;"));
+        assert!(panel_source.contains("component AssistantGlossaryText inherits StyledText {\n    default-color: ItSpaceTheme.foreground.transparentize(0.14);\n    default-font-size: 14px;"));
+        assert!(panel_source.contains("text: row.title;\n                                    color: ItSpaceTheme.foreground;\n                                    font-size: 14px;"));
+        assert!(panel_source.contains("text: row.context;\n                                    color: ItSpaceTheme.foreground.transparentize(0.38);\n                                    font-size: 14px;"));
+        assert!(panel_source.contains(
+            "font-size: 12px;\n        font-weight: 700;\n        horizontal-alignment: center;"
+        ));
+        assert!(!panel_source.contains("font-size: 12.5px"));
+
+        assert!(
+            firewall_source
+                .contains("font-size: 14px;\n        font-weight: root.selected ? 700 : 500;")
+        );
+        assert!(firewall_source.contains("color: !root.enabled ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.foreground;\n        font-size: 12px;"));
+        for reduced in ["font-size: 9.8px", "font-size: 10.8px", "font-size: 12.5px"] {
+            assert!(
+                !firewall_source.contains(reduced),
+                "Firewall retains reduced size {reduced}"
+            );
+        }
+        for row_fragment in [
+            "width: 170px; text: row.program",
+            "width: 100px; text: row.user",
+            "width: 86px; text: row.last_hit",
+            "width: 150px; text: row.interface_zone",
+            "width: 100px; text: row.expiry",
+        ] {
+            assert!(
+                firewall_source.contains(row_fragment),
+                "missing widened firewall row fragment {row_fragment}"
+            );
+        }
+        assert!(firewall_source.contains("width: 110px; text: \"Inbound policy\""));
+        assert!(firewall_source.contains("width: 112px; text: \"Prompt timeout\""));
+        assert!(firewall_source.contains("width: 170px; text: \"Allowed client subnets\""));
+
+        assert!(controls_source.contains("font-size: root.compact ? 12px : 11px;"));
+    }
+
+    #[test]
     fn settings_category_seven_is_assistant_without_moving_existing_indexes() {
         let ui_source = include_str!("../ui.rs");
         let main_source = include_str!("../main.rs");

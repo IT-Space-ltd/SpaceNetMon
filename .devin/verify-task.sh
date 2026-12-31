@@ -1401,6 +1401,15 @@ if [ "$ID" = "UX01" ]; then
     run_step cargo test -p snm-app --lib assistant::ui_glue::tests::toolbar_badge_source_uses_bounded_nonoverlapping_layout -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "UX02" ]; then
+    run_step cargo fmt --manifest-path .devin/ux02-font-harness/Cargo.toml --check || exit 1
+    run_step python3 -m py_compile ./.devin/check-ux02-font-harness.py ./.devin/ux02-font-harness/capture.py || exit 1
+    run_step cargo build --manifest-path .devin/ux02-font-harness/Cargo.toml --locked --target-dir target/ux02-harness || exit 1
+    run_step ./.devin/ux02-font-harness/run-xvfb.sh "$ROOT/target/ux02-harness/debug/ux02-font-harness" "$ROOT/.devin/verification/ux02-font-harness" || exit 1
+    run_step python3 ./.devin/check-ux02-font-harness.py "$ROOT/.devin/verification/ux02-font-harness" || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::font_role_parity_sources_use_validated_surface_sizes -- --test-threads=1 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

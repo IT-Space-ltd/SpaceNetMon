@@ -128,7 +128,7 @@ component FirewallNavButton inherits Rectangle {
         height: parent.height;
         text: root.label;
         color: root.selected ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.24);
-        font-size: 12.5px;
+        font-size: 14px;
         font-weight: root.selected ? 700 : 500;
         vertical-alignment: center;
     }
@@ -159,7 +159,7 @@ component FirewallActionButton inherits Rectangle {
         height: parent.height;
         text: root.text;
         color: !root.enabled ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.foreground;
-        font-size: 10.8px;
+        font-size: 12px;
         font-weight: 650;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -398,7 +398,7 @@ export component FirewallTab inherits Rectangle {
                 Text {
                     text: root.service_available ? "Protection service: connected" : "Protection service: unavailable or not installed";
                     color: root.service_available ? ItSpaceTheme.success : ItSpaceTheme.warning-text;
-                    font-size: 13px;
+                    font-size: 14px;
                     wrap: word-wrap;
                 }
                 if !root.service_available: FirewallActionButton {
@@ -407,7 +407,7 @@ export component FirewallTab inherits Rectangle {
                     enabled: !root.service_installing && !root.service_uninstalling;
                     clicked => { root.install_service(); }
                 }
-                Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 13px; wrap: word-wrap; }
+                Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 14px; wrap: word-wrap; }
             }
         }
 
@@ -435,7 +435,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 12px;
-                                Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.24); font-size: 13px; vertical-alignment: center; wrap: word-wrap; }
+                                Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.24); font-size: 14px; vertical-alignment: center; wrap: word-wrap; }
                                 CheckBox { width: 104px; text: root.enabled ? "Enabled" : "Disabled"; checked: root.enabled; toggled => { root.enabled_toggled(self.checked); } }
                                 FirewallActionButton { width: 76px; text: "Refresh"; clicked => { root.refresh(); } }
                                 FirewallActionButton { width: 150px; text: root.disable_all_confirm ? "Confirm disable all" : "Disable all enforcement"; clicked => { root.disable_all(); } }
@@ -443,15 +443,15 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 32px;
                                 spacing: 9px;
-                                Text { width: 88px; text: "Inbound policy"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 110px; text: "Inbound policy"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 178px; model: ["Allow all", "Block (drop)", "Reject"]; current-index: root.input_policy_index; selected(_) => { root.input_policy_selected(self.current-index); } }
-                                Text { width: 62px; text: "Outbound"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 76px; text: "Outbound"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 158px; model: ["Silent allow", "Silent deny", "Ask"]; current-index: root.mode_index; selected(_) => { root.mode_selected(self.current-index); } }
                             }
                             HorizontalLayout {
                                 height: 27px;
                                 spacing: 14px;
-                                Text { width: 86px; text: "Prompt timeout"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 112px; text: "Prompt timeout"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
                                 CheckBox { width: 202px; text: "Remote-access risk accepted"; checked <=> root.risk_acknowledged; }
                                 CheckBox { width: 178px; text: "Daemon-down: fail open"; checked: root.prompt_fail_open; toggled => { root.prompt_fail_open_toggled(self.checked); } }
@@ -474,7 +474,7 @@ export component FirewallTab inherits Rectangle {
                                 height: parent.height;
                                 text: root.error_text;
                                 color: ItSpaceTheme.foreground;
-                                font-size: 13px;
+                                font-size: 14px;
                                 vertical-alignment: center;
                                 wrap: word-wrap;
                             }
@@ -483,13 +483,13 @@ export component FirewallTab inherits Rectangle {
                     if root.pending_confirmation: Text {
                         text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";
                         color: ItSpaceTheme.warning-text;
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Outbound rules and prompts are managed in Rules. Inbound service exposure, safe apply and listening endpoints are managed in Inbound. The generated kernel objects are available in System ruleset.";
                         color: ItSpaceTheme.foreground.transparentize(0.36);
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                 }
@@ -506,7 +506,7 @@ export component FirewallTab inherits Rectangle {
                     Text {
                         text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit on Linux and macOS (pf label counters, compile-checked). Until app exits requires an exact application pin and is Linux-only. On macOS the unsupported program, Prompt, Until-app-exits and SHA-256-pin editor controls are disabled with inline reasons. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows hit counters remain backend-limited.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
@@ -524,7 +524,7 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 8px;
                             padding-right: 8px;
                             spacing: 8px;
-                            Text { text: root.group_import_preview; color: ItSpaceTheme.light_yellow; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            Text { text: root.group_import_preview; color: ItSpaceTheme.light_yellow; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
                             FirewallActionButton { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
                             FirewallActionButton { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
                         }
@@ -554,7 +554,7 @@ export component FirewallTab inherits Rectangle {
                                 if !root.rule_prompt_action_enabled: Text {
                                     text: root.rule_editor_availability.prompt_action_unavailable;
                                     color: ItSpaceTheme.warning-text;
-                                    font-size: 12.5px;
+                                    font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -566,7 +566,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 88px; text: "Catalog service"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 13px; vertical-alignment: center; }
+                                Text { width: 112px; text: "Catalog service"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 14px; vertical-alignment: center; }
                                 AppComboBox {
                                     width: 214px;
                                     model: root.catalog_service_model;
@@ -577,7 +577,7 @@ export component FirewallTab inherits Rectangle {
                                     horizontal-stretch: 1;
                                     text: root.catalog_service_expansion.is-empty ? "Choose a service to preview its catalog domain rules before saving." : root.catalog_service_expansion;
                                     color: root.catalog_service_expansion.is-empty ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.info;
-                                    font-size: 12.5px;
+                                    font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -604,7 +604,7 @@ export component FirewallTab inherits Rectangle {
                                 if !root.rule_until_exit_enabled: Text {
                                     text: root.rule_editor_availability.until_exit_unavailable;
                                     color: ItSpaceTheme.warning-text;
-                                    font-size: 12.5px;
+                                    font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -618,7 +618,7 @@ export component FirewallTab inherits Rectangle {
                                 if !root.rule_program_controls_enabled: Text {
                                     text: root.rule_editor_availability.program_unavailable;
                                     color: ItSpaceTheme.warning-text;
-                                    font-size: 12.5px;
+                                    font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -626,19 +626,19 @@ export component FirewallTab inherits Rectangle {
                                 if !root.rule_pin_enabled: Text {
                                     text: root.rule_editor_availability.pin_unavailable;
                                     color: ItSpaceTheme.warning-text;
-                                    font-size: 12.5px;
+                                    font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
-                                if root.rule_program_controls_enabled && root.rule_pin_enabled: Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                if root.rule_program_controls_enabled && root.rule_pin_enabled: Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 13px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                Text { width: 88px; text: "User"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 13px; vertical-alignment: center; }
+                                Text { width: 88px; text: "User"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 132px; model: ["Any", "Current user", "System/root", "Specific user"]; current-index <=> root.rule_user_index; }
                                 LineEdit { width: 176px; placeholder-text: "name or numeric uid"; text <=> root.rule_user_text; enabled: root.rule_user_index == 3; }
-                                Text { horizontal-stretch: 1; text: "User scope is outbound-only and matched against the operating-system account that owns the socket."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: "User scope is outbound-only and matched against the operating-system account that owns the socket."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 13px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
@@ -647,7 +647,7 @@ export component FirewallTab inherits Rectangle {
                                     horizontal-stretch: 1;
                                     text: root.rule_edit_id.is-empty ? "Rules are validated by the privileged daemon before kernel application." : "Editing " + root.rule_edit_id + " · hit statistics are preserved.";
                                     color: ItSpaceTheme.foreground.transparentize(0.45);
-                                    font-size: 13px;
+                                    font-size: 14px;
                                     vertical-alignment: center;
                                 }
                                 FirewallActionButton { width: 70px; text: "Clear"; clicked => { root.clear_rule_form(); } }
@@ -655,7 +655,7 @@ export component FirewallTab inherits Rectangle {
                             }
                         }
                     }
-                    Text { text: "Rule groups"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Rule groups"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     for group in root.rule_group_rows: Rectangle {
                         height: 44px;
                         border-radius: 6px;
@@ -664,9 +664,9 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 8px;
                             padding-right: 8px;
                             spacing: 6px;
-                            Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: ItSpaceTheme.info; font-size: 13px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.coverage.is-empty ? "" : " · covers " + group.coverage) + (group.note.is-empty ? "" : " · " + group.note); color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: ItSpaceTheme.warning-text; font-size: 12.5px; vertical-alignment: center; }
+                            Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: ItSpaceTheme.info; font-size: 14px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.coverage.is-empty ? "" : " · covers " + group.coverage) + (group.note.is-empty ? "" : " · " + group.note); color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: ItSpaceTheme.warning-text; font-size: 13px; vertical-alignment: center; }
                             FirewallActionButton { width: 56px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
                             FirewallActionButton { width: 60px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
                             FirewallActionButton { width: 60px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
@@ -674,7 +674,7 @@ export component FirewallTab inherits Rectangle {
                             FirewallActionButton { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
                         }
                     }
-                    Text { text: "Rules"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Rules"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     for row in root.rule_rows: Rectangle {
                         height: 64px;
                         border-radius: 6px;
@@ -691,8 +691,8 @@ export component FirewallTab inherits Rectangle {
                                     checked: row.enabled;
                                     toggled => { root.rule_toggled(row.id, self.checked); }
                                 }
-                                Text { width: 76px; text: row.direction; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 13px; vertical-alignment: center; }
-                                Text { horizontal-stretch: 1; text: row.destination; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                Text { width: 76px; text: row.direction; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 14px; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: row.destination; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
                                 FirewallActionButton { width: 58px; text: "Edit"; clicked => { root.edit_rule(row.id); } }
                                 FirewallActionButton { width: 58px; text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
                                 FirewallActionButton { width: 64px; text: "Delete"; clicked => { root.remove_rule(row.id); } }
@@ -700,15 +700,15 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 22px;
                                 spacing: 9px;
-                                Text { width: 112px; text: "ports " + (row.ports.is-empty ? "any" : row.ports); color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 13px; vertical-alignment: center; }
-                                Text { width: 104px; text: row.group; color: ItSpaceTheme.info; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 132px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 78px; text: row.user.is-empty ? "any user" : row.user; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 58px; text: "hits " + row.hits; color: row.hits == "0" ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.info; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 66px; text: row.last_hit; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                                Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 126px; text: "ports " + (row.ports.is-empty ? "any" : row.ports); color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 14px; vertical-alignment: center; }
+                                Text { width: 118px; text: row.group; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 116px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 170px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 100px; text: row.user.is-empty ? "any user" : row.user; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: "hits " + row.hits; color: row.hits == "0" ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 86px; text: row.last_hit; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; vertical-alignment: center; overflow: elide; }
                             }
                         }
                     }
@@ -726,7 +726,7 @@ export component FirewallTab inherits Rectangle {
                     Text {
                         text: "Service defaults are LAN-only. Restrictive input policies use the daemon's thirty-second safe-apply rollback. Before blocking inbound traffic, make sure the active SSH/RDP/VNC service is allowed if this machine is managed remotely.";
                         color: ItSpaceTheme.foreground.transparentize(0.36);
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                     Rectangle {
@@ -752,10 +752,10 @@ export component FirewallTab inherits Rectangle {
                                 CheckBox { horizontal-stretch: 1; text: "Confirm anyone exposure"; checked <=> root.custom_anyone_confirmed; }
                                 FirewallActionButton { width: 96px; text: "Add service"; clicked => { root.add_custom_service(); } }
                             }
-                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: ItSpaceTheme.warning-text; font-size: 10.8px; wrap: word-wrap; }
+                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: ItSpaceTheme.warning-text; font-size: 13px; wrap: word-wrap; }
                         }
                     }
-                    Text { text: "Inbound services"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Inbound services"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     for row in root.service_rows: Rectangle {
                         height: 46px;
                         border-radius: 6px;
@@ -775,12 +775,12 @@ export component FirewallTab inherits Rectangle {
                                 checked: row.enabled;
                                 toggled => { root.service_toggled(row.id, self.checked); }
                             }
-                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.32); font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.32); font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
                             if row.is_custom: FirewallActionButton { width: 72px; text: "Remove"; clicked => { root.remove_service(row.id); } }
                         }
                     }
-                    Text { text: "Listening endpoints"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
-                    Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; wrap: word-wrap; }
+                    Text { text: "Listening endpoints"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                    Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; wrap: word-wrap; }
                     for row in root.listen_rows: Rectangle {
                         height: 42px;
                         border-radius: 6px;
@@ -790,9 +790,9 @@ export component FirewallTab inherits Rectangle {
                             padding-right: 10px;
                             spacing: 10px;
                             cross-axis-alignment: center;
-                            Text { width: 190px; text: row.endpoint; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                            Text { width: 150px; text: row.process; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 13px; vertical-alignment: center; overflow: elide; }
-                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { width: 190px; text: row.endpoint; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                            Text { width: 150px; text: row.process; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             FirewallActionButton { width: 76px; text: "Allow"; clicked => { root.listen_allow(row.key); } }
                         }
                     }
@@ -810,14 +810,14 @@ export component FirewallTab inherits Rectangle {
                     Text {
                         text: "Recent prompt decisions, kernel-enforced outbound blocks, and blocked inbound connections are retained for 100 flows. Kernel rows identify local processes only for outbound traffic. Static block-rule rows use exact packet-mark attribution; fallback rows are attributed to the mode or input policy.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                     if root.blocked_rows.length == 0: Rectangle {
                         height: 58px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No blocked firewall connections recorded yet."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; vertical-alignment: center; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No blocked firewall connections recorded yet."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 14px; vertical-alignment: center; }
                     }
                     for row in root.blocked_rows: Rectangle {
                         height: root.blocked_detail_id == row.id ? 104px : 64px;
@@ -829,19 +829,19 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 25px;
                                 spacing: 8px;
-                                Text { width: 58px; text: row.time; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; }
-                                Text { width: 142px; text: row.process; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; vertical-alignment: center; overflow: elide; }
-                                Text { horizontal-stretch: 1; text: row.destination + "/" + row.protocol + (row.count > 1 ? " · ×" + row.count : ""); color: #f2555a.transparentize(0.06); font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.time; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; vertical-alignment: center; }
+                                Text { width: 142px; text: row.process; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: row.destination + "/" + row.protocol + (row.count > 1 ? " · ×" + row.count : ""); color: #f2555a.transparentize(0.06); font-size: 14px; vertical-alignment: center; overflow: elide; }
                                 FirewallActionButton { width: 54px; text: "Why?"; clicked => { root.blocked_detail_id = root.blocked_detail_id == row.id ? "" : row.id; } }
                                 if row.forwarded: FirewallActionButton { width: 112px; text: "Device rule"; clicked => { root.make_device_rule_from_blocked(row.id); } }
                                 FirewallActionButton { width: 58px; text: "Allow"; clicked => { root.allow_blocked(row.id); } }
                             }
-                            Text { height: 24px; text: row.reason; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 13px; vertical-alignment: center; overflow: elide; }
+                            Text { height: 24px; text: row.reason; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 14px; vertical-alignment: center; overflow: elide; }
                             if root.blocked_detail_id == row.id: Text {
                                 height: 30px;
                                 text: row.why;
                                 color: ItSpaceTheme.info;
-                                font-size: 13px;
+                                font-size: 14px;
                                 wrap: word-wrap;
                             }
                         }
@@ -862,9 +862,9 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 10px;
                             spacing: 7px;
-                            Text { text: root.encrypted_status_text; color: ItSpaceTheme.info; font-size: 13px; font-weight: 700; overflow: elide; }
-                            Text { text: root.encrypted_test_result_text; color: ItSpaceTheme.accent; font-size: 13px; overflow: elide; }
-                            Text { text: "The chosen upstream resolver can see DNS lookups. Certificate verification is required; plaintext fallback happens only when explicitly enabled below."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; wrap: word-wrap; }
+                            Text { text: root.encrypted_status_text; color: ItSpaceTheme.info; font-size: 14px; font-weight: 700; overflow: elide; }
+                            Text { text: root.encrypted_test_result_text; color: ItSpaceTheme.accent; font-size: 14px; overflow: elide; }
+                            Text { text: "The chosen upstream resolver can see DNS lookups. Certificate verification is required; plaintext fallback happens only when explicitly enabled below."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 14px; wrap: word-wrap; }
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
@@ -885,24 +885,24 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 72px; text: "Custom"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 82px; text: "Custom"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; text <=> root.encrypted_custom_text; placeholder-text: "name | TLS host | IP:port | /dns-query; backup | …"; }
                                 FirewallActionButton { width: 102px; text: "Apply custom"; clicked => { root.encrypted_apply_custom(); } }
                             }
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 72px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 86px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; text <=> root.encrypted_exceptions_text; placeholder-text: ".local, .lan, corp.example"; }
                             }
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 72px; text: "Failover"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 84px; text: "Failover"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 92px; text <=> root.encrypted_timeout_text; placeholder-text: "1800"; input-type: number; }
-                                Text { text: "milliseconds before using the secondary resolver"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                Text { text: "milliseconds before using the secondary resolver"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             }
-                            Text { text: "Exceptions use discovered network DNS without counting as encrypted-DNS fallback. DNS-over-QUIC is not implemented yet."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12.5px; overflow: elide; }
+                            Text { text: "Exceptions use discovered network DNS without counting as encrypted-DNS fallback. DNS-over-QUIC is not implemented yet."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; overflow: elide; }
                         }
                     }
                     Rectangle {
@@ -922,11 +922,11 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 72px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 86px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; text <=> root.dns_bypass_exceptions_text; placeholder-text: "destination IP/CIDR allowed on ports 53/853, comma separated"; edited(text) => { root.dns_bypass_exceptions_changed(text); } }
                             }
-                            Text { text: root.dns_bypass_status_text; color: ItSpaceTheme.info; font-size: 13px; wrap: word-wrap; }
-                            Text { text: "Linux only, opt-in: while the local resolver owns system DNS, remote DNS on ports 53/853 is refused so apps cannot silently bypass it. The daemon's own upstreams are exempted via a packet mark, and the exceptions above permit chosen destinations on 53/853. Public-DoH blocking covers a bounded list of well-known providers on port 443; other DoH endpoints, relays, or VPNs can still carry external DNS. Recovery: `spacenetmond --disable-all` removes the rules. Stored but unenforced on Windows/macOS."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12.5px; wrap: word-wrap; }
+                            Text { text: root.dns_bypass_status_text; color: ItSpaceTheme.info; font-size: 14px; wrap: word-wrap; }
+                            Text { text: "Linux only, opt-in: while the local resolver owns system DNS, remote DNS on ports 53/853 is refused so apps cannot silently bypass it. The daemon's own upstreams are exempted via a packet mark, and the exceptions above permit chosen destinations on 53/853. Public-DoH blocking covers a bounded list of well-known providers on port 443; other DoH endpoints, relays, or VPNs can still carry external DNS. Recovery: `spacenetmond --disable-all` removes the rules. Stored but unenforced on Windows/macOS."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; wrap: word-wrap; }
                         }
                     }
                 }
@@ -941,7 +941,7 @@ export component FirewallTab inherits Rectangle {
                     Text { horizontal-stretch: 1; text: "System ruleset"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
                     FirewallActionButton { width: 72px; text: "Copy"; clicked => { root.copy_ruleset(); } }
                 }
-                Text { text: "Generated project-owned objects. External firewall tables are never modified; kernel counters and live state may differ from this template."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; wrap: word-wrap; }
+                Text { text: "Generated project-owned objects. External firewall tables are never modified; kernel counters and live state may differ from this template."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; wrap: word-wrap; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 6px;
@@ -953,7 +953,7 @@ export component FirewallTab inherits Rectangle {
                         height: parent.height - 12px;
                         text: root.ruleset_text;
                         read-only: true;
-                        font-size: 13px;
+                        font-size: 14px;
                     }
                 }
             }
@@ -970,7 +970,7 @@ export component FirewallTab inherits Rectangle {
                     Text {
                         text: "Forwarding is separate from normal outbound protection and is off by default. Zones group interfaces such as LAN, Guest or WAN so forwarded traffic can be counted and device rules can match a wider interface group without repeating interface names.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
-                        font-size: 13px;
+                        font-size: 14px;
                         wrap: word-wrap;
                     }
                     Rectangle {
@@ -984,20 +984,20 @@ export component FirewallTab inherits Rectangle {
                                 height: 30px;
                                 spacing: 8px;
                                 CheckBox { width: 156px; text: "Enable forwarding"; checked: root.forwarding_enabled; toggled => { root.forwarding_enabled_toggled(self.checked); } }
-                                Text { width: 90px; text: "Default policy"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 112px; text: "Default policy"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 142px; model: ["Accept", "Drop", "Reject"]; current-index <=> root.forwarding_policy_index; selected(_) => { root.forwarding_policy_selected(self.current-index); } }
-                                Text { horizontal-stretch: 1; text: root.forwarding_detected ? "System forwarding detected" : "System forwarding is currently off"; color: root.forwarding_detected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: root.forwarding_detected ? "System forwarding detected" : "System forwarding is currently off"; color: root.forwarding_detected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; vertical-alignment: center; overflow: elide; }
                             }
                             Text {
                                 text: "A Drop or Reject default can cut off devices using this machine as a router and always uses daemon safe-apply rollback. Established traffic and required IPv6 neighbour-discovery traffic are accepted before the default.";
                                 color: ItSpaceTheme.warning-text;
-                                font-size: 13px;
+                                font-size: 14px;
                                 wrap: word-wrap;
                             }
                             Text {
                                 text: "Linux renders these zones in the project-owned nftables forward chain. NAT, Docker/libvirt/LXD/Podman rules and flow-offload interactions are shown as read-only inventory below and as external context in System ruleset; they are not edited.";
                                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                                font-size: 12.5px;
+                                font-size: 13px;
                                 wrap: word-wrap;
                             }
                         }
@@ -1012,7 +1012,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 27px;
                                 spacing: 8px;
-                                Text { horizontal-stretch: 1; text: "Forwarded-device rule editor"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: "Forwarded-device rule editor"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                 FirewallActionButton { width: 96px; text: "Quarantine"; enabled: !root.device_rule_device_ref.is-empty; clicked => { root.quarantine_device_rule(); } }
                                 FirewallActionButton { width: 78px; text: "Preview"; enabled: !root.device_rule_device_ref.is-empty; clicked => { root.preview_device_rule(); } }
                                 FirewallActionButton { width: 70px; text: "Clear"; clicked => { root.clear_device_rule_form(); } }
@@ -1021,24 +1021,24 @@ export component FirewallTab inherits Rectangle {
                             Text {
                                 text: "Controls only traffic routed, shared or bridged through this computer — never device-to-device traffic on the same switch and never traffic using another router. First matching device rule wins after established traffic and required IPv6 neighbour discovery.";
                                 color: ItSpaceTheme.foreground.transparentize(0.42);
-                                font-size: 9.8px;
+                                font-size: 12px;
                                 wrap: word-wrap;
                             }
                             HorizontalLayout {
                                 height: 29px;
                                 spacing: 7px;
-                                Text { width: 48px; text: "Device"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 60px; text: "Device"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 180px; placeholder-text: "label"; text <=> root.device_rule_label; }
-                                Text { horizontal-stretch: 1; text: root.device_rule_identity; color: ItSpaceTheme.info; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: root.device_rule_identity; color: ItSpaceTheme.info; font-size: 13px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                Text { width: 48px; text: "Match"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 58px; text: "Match"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 128px; enabled: root.device_rule_mac_supported; model: ["IP address", "MAC address"]; current-index <=> root.device_rule_match_index; selected(_) => { root.preview_device_rule(); } }
-                                Text { width: 52px; text: "Direction"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 70px; text: "Direction"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 96px; model: ["From", "To", "Both"]; current-index <=> root.device_rule_direction_index; selected(_) => { root.preview_device_rule(); } }
-                                Text { width: 40px; text: "Action"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 52px; text: "Action"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { width: 92px; model: root.device_rule_action_model; current-index <=> root.device_rule_action_index; selected(_) => { root.preview_device_rule(); } }
                                 CheckBox { width: 78px; text: "Enabled"; checked <=> root.device_rule_enabled; }
                                 Text { horizontal-stretch: 1; text: (!root.device_rule_mac_supported ? "MAC matching is not available on this system" : "MAC is direct-L2 only and spoofable") + (!root.device_rule_protocol_supported ? " · WFP forwarding has no protocol/port match" : "") + (!root.device_rule_reject_supported ? " · Reject unsupported; Drop is terminal" : ""); color: ItSpaceTheme.warning-text; font-size: 12px; vertical-alignment: center; overflow: elide; }
@@ -1046,7 +1046,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                Text { width: 48px; text: "Scope"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 58px; text: "Scope"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "remote endpoint IP/CIDR; empty = everything"; text <=> root.device_rule_scope; edited(_) => { root.preview_device_rule(); } }
                                 AppComboBox { width: 88px; enabled: root.device_rule_protocol_supported; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.device_rule_protocol_index; selected(_) => { root.preview_device_rule(); } }
                                 LineEdit { width: 128px; enabled: root.device_rule_protocol_supported; placeholder-text: "ports 80, 8000-9000"; text <=> root.device_rule_ports; edited(_) => { root.preview_device_rule(); } }
@@ -1054,18 +1054,18 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                Text { width: 48px; text: "Path"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 54px; text: "Path"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 158px; placeholder-text: "device interface"; text <=> root.device_rule_interface; edited(_) => { root.preview_device_rule(); } }
                                 AppComboBox { width: 250px; model: root.device_rule_zone_model; current-index <=> root.device_rule_zone_index; selected(_) => { root.preview_device_rule(); } }
-                                Text { width: 42px; text: "Group"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 52px; text: "Group"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 94px; text <=> root.device_rule_group; }
-                                Text { width: 44px; text: "Expiry"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 56px; text: "Expiry"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 AppComboBox { horizontal-stretch: 1; model: ["Never", "15 minutes", "1 hour", "24 hours", "Until reboot"]; current-index <=> root.device_rule_expiry_index; selected(_) => { root.preview_device_rule(); } }
                             }
                             HorizontalLayout {
                                 height: 29px;
                                 spacing: 7px;
-                                Text { width: 48px; text: "Note"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 54px; text: "Note"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "audit note optional"; text <=> root.device_rule_note; }
                             }
                             Rectangle {
@@ -1078,18 +1078,18 @@ export component FirewallTab inherits Rectangle {
                                     width: parent.width - 14px;
                                     height: parent.height - 10px;
                                     read-only: true;
-                                    font-size: 12px;
+                                    font-size: 14px;
                                     text: root.device_rule_preview.is-empty ? "Preview appears here before the rule is applied. IP matching warns about DHCP reuse; MAC matching requires a stable, directly attached layer-2 address. Safe apply still asks for confirmation after saving." : root.device_rule_preview;
                                 }
                             }
                         }
                     }
-                    Text { text: "Device rules (first match wins)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Device rules (first match wins)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     if root.device_rule_rows.length == 0: Rectangle {
                         height: 44px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device rules. Use Network graph → device → Create device rule, or a recent forwarded-device row below."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; wrap: word-wrap; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device rules. Use Network graph → device → Create device rule, or a recent forwarded-device row below."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; vertical-alignment: center; wrap: word-wrap; }
                     }
                     for row in root.device_rule_rows: Rectangle {
                         height: 66px;
@@ -1104,19 +1104,19 @@ export component FirewallTab inherits Rectangle {
                                 height: 28px;
                                 spacing: 7px;
                                 CheckBox { width: 156px; text: row.label; checked: row.enabled; toggled => { root.device_rule_toggled(row.id, self.checked); } }
-                                Text { width: 50px; text: row.direction; color: ItSpaceTheme.info; font-size: 12.5px; vertical-alignment: center; }
-                                Text { width: 48px; text: row.action; color: row.action == "allow" ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
-                                Text { horizontal-stretch: 1; text: row.scope; color: ItSpaceTheme.foreground; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 130px; text: row.interface_zone; color: ItSpaceTheme.info; font-size: 9.8px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 64px; text: row.group; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 9.8px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 88px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 9.8px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 58px; text: row.hits; color: ItSpaceTheme.info; font-size: 9.8px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 50px; text: row.direction; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; }
+                                Text { width: 48px; text: row.action; color: row.action == "allow" ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: row.scope; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 150px; text: row.interface_zone; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 78px; text: row.group; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 100px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 14px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.hits; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
                                 FirewallActionButton { width: 38px; text: "↑"; clicked => { root.move_device_rule(row.id, -1); } }
                                 FirewallActionButton { width: 38px; text: "↓"; clicked => { root.move_device_rule(row.id, 1); } }
                                 FirewallActionButton { width: 52px; text: "Edit"; clicked => { root.edit_device_rule(row.id); } }
                                 FirewallActionButton { width: 60px; text: "Delete"; clicked => { root.remove_device_rule(row.id); } }
                             }
-                            Text { text: row.identity + (row.warning.is-empty ? "" : " · " + row.warning); color: row.warning.is-empty ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.warning-text; font-size: 12px; overflow: elide; }
+                            Text { text: row.identity + (row.warning.is-empty ? "" : " · " + row.warning); color: row.warning.is-empty ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.warning-text; font-size: 14px; overflow: elide; }
                         }
                     }
                     Rectangle {
@@ -1130,19 +1130,19 @@ export component FirewallTab inherits Rectangle {
                                 height: 28px;
                                 spacing: 7px;
                                 CheckBox { width: 150px; text: "LAN DNS service"; checked <=> root.lan_dns_enabled; toggled => { root.lan_dns_dirty = true; } }
-                                Text { width: 58px; text: "Interface"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 74px; text: "Interface"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 104px; placeholder-text: "lan0"; text <=> root.lan_dns_interface; edited(text) => { root.lan_dns_dirty = true; } }
-                                Text { width: 82px; text: "Listen address"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 106px; text: "Listen address"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "192.0.2.1"; text <=> root.lan_dns_listen_address; edited(text) => { root.lan_dns_dirty = true; } }
                             }
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                Text { width: 150px; text: "Allowed client subnets"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 170px; text: "Allowed client subnets"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "192.0.2.0/24"; text <=> root.lan_dns_allowed_subnets; edited(text) => { root.lan_dns_dirty = true; } }
                                 FirewallActionButton { width: 88px; text: "Apply DNS"; clicked => { root.lan_dns_apply(); } }
                             }
-                            Text { text: root.lan_dns_status_text; color: root.lan_dns_enabled ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 12.5px; wrap: word-wrap; }
+                            Text { text: root.lan_dns_status_text; color: root.lan_dns_enabled ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; wrap: word-wrap; }
                             Text {
                                 text: "Optional Linux LAN resolver, off by default. It shares the loopback resolver pipeline: adblock content only while adblock filtering is on, threat domains only while firewall enforcement is on, and configured encrypted-DNS/exception/captive-portal behavior. Clients using their own encrypted DNS are not covered. It does not redirect port 53, require forwarding or baseline firewall operation, or punch a hole through restrictive inbound policy. It binds only the exact interface address and silently refuses clients outside configured subnets; overlapping/default-route subnets are rejected. Source IP/MAC identity is spoofable network access control, not device authentication. Windows/macOS configuration is stored but runtime behavior is not validated.";
                                 color: ItSpaceTheme.foreground.transparentize(0.42);
@@ -1175,17 +1175,17 @@ export component FirewallTab inherits Rectangle {
                             Text {
                                 text: root.forwarding_zone_edit_id.is-empty ? "Enabled zones need at least one interface. An interface may belong to only one enabled zone." : "Editing " + root.forwarding_zone_edit_id;
                                 color: ItSpaceTheme.foreground.transparentize(0.45);
-                                font-size: 12.5px;
+                                font-size: 13px;
                                 overflow: elide;
                             }
                         }
                     }
-                    Text { text: "Zones"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Zones"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     if root.forwarding_zone_rows.length == 0: Rectangle {
                         height: 48px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarding zones configured yet."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarding zones configured yet."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; vertical-alignment: center; }
                     }
                     for row in root.forwarding_zone_rows: Rectangle {
                         height: 54px;
@@ -1196,24 +1196,24 @@ export component FirewallTab inherits Rectangle {
                             padding-right: 9px;
                             spacing: 8px;
                             CheckBox { width: 128px; text: row.name; checked: row.enabled; toggled => { root.forwarding_zone_toggled(row.id, self.checked); } }
-                            Text { width: 178px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                            Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.4); font-size: 13px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 178px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.4); font-size: 14px; vertical-alignment: center; overflow: elide; }
                             FirewallActionButton { width: 54px; text: "Edit"; clicked => { root.edit_forwarding_zone(row.id); } }
                             FirewallActionButton { width: 64px; text: "Delete"; clicked => { root.remove_forwarding_zone(row.id); } }
                         }
                     }
-                    Text { text: "Kernel traffic counters"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Kernel traffic counters"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     Text {
                         text: root.forwarding_traffic_detail.is-empty ? "Forwarding counters are available only on Linux while forwarding enforcement is enabled and active. Kernel objects are read periodically ten seconds apart, post-apply refreshes are never closer than five seconds, and no packets are copied to userspace for accounting." : root.forwarding_traffic_detail;
                         color: ItSpaceTheme.foreground.transparentize(0.42);
-                        font-size: 12.5px;
+                        font-size: 13px;
                         wrap: word-wrap;
                     }
                     if root.forwarding_zone_counter_rows.length == 0: Rectangle {
                         height: 40px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No live per-zone counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No live per-zone counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; vertical-alignment: center; }
                     }
                     for row in root.forwarding_zone_counter_rows: Rectangle {
                         height: 42px;
@@ -1223,23 +1223,23 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 9px;
                             padding-right: 9px;
                             spacing: 8px;
-                            Text { width: 128px; text: row.name; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; vertical-alignment: center; overflow: elide; }
-                            Text { width: 166px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
-                            Text { horizontal-stretch: 1; text: row.counters; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 128px; text: row.name; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                            Text { width: 166px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.counters; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; vertical-alignment: center; overflow: elide; }
                         }
                     }
-                    Text { text: "Recent top talkers by forwarded source"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Recent top talkers by forwarded source"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     Text {
                         text: "Traffic totals sum both directions for the zone-interface device address and count packets when they enter the forward chain, before the final accept/drop decision. Source addresses are network-layer identifiers only, not spoof-proof identity. Empty output can mean no forwarded traffic was seen, the feature is inactive, or the kernel counter read failed; the detail text above says which.";
                         color: ItSpaceTheme.foreground.transparentize(0.42);
-                        font-size: 12.5px;
+                        font-size: 13px;
                         wrap: word-wrap;
                     }
                     if root.forwarded_device_rows.length == 0: Rectangle {
                         height: 40px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; vertical-alignment: center; }
                     }
                     for row in root.forwarded_device_rows: Rectangle {
                         height: 38px;
@@ -1249,25 +1249,25 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 9px;
                             padding-right: 9px;
                             spacing: 8px;
-                            Text { width: 178px; text: row.address; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; vertical-alignment: center; overflow: elide; }
-                            Text { width: 42px; text: row.family; color: ItSpaceTheme.info; font-size: 12.5px; vertical-alignment: center; }
-                            Text { horizontal-stretch: 1; text: row.traffic; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 178px; text: row.address; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                            Text { width: 42px; text: row.family; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: row.traffic; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; vertical-alignment: center; overflow: elide; }
                             FirewallActionButton { width: 76px; text: "Create rule"; clicked => { root.create_device_rule_from_address(row.address); } }
-                            Text { width: 112px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 112px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; vertical-alignment: center; overflow: elide; }
                         }
                     }
-                    Text { text: "External forwarding/NAT inventory (read-only)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "External forwarding/NAT inventory (read-only)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                     Text {
                         text: "Docker, libvirt, LXD, Podman, related container/firewall chains, and nftables flowtables detected outside the SpaceNetMon-owned table. Detection is a bounded heuristic over the host nftables text, so it can be incomplete; truncation is warned about explicitly. Entries are inventory only: SpaceNetMon never manages or rewrites them, and a drop in an external chain remains final. Flow offload warnings also appear in the daemon status.";
                         color: ItSpaceTheme.foreground.transparentize(0.42);
-                        font-size: 12.5px;
+                        font-size: 13px;
                         wrap: word-wrap;
                     }
                     if root.external_firewall_rows.length == 0: Rectangle {
                         height: 40px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No relevant external forwarding, NAT, or flowtable objects detected."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 13px; vertical-alignment: center; }
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No relevant external forwarding, NAT, or flowtable objects detected."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 14px; vertical-alignment: center; }
                     }
                     for row in root.external_firewall_rows: Rectangle {
                         height: 52px;
@@ -1277,13 +1277,13 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 9px;
                             padding-right: 9px;
                             spacing: 8px;
-                            Text { width: 128px; text: row.implementation; color: ItSpaceTheme.warning-text; font-size: 12.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                            Text { width: 142px; text: row.kind; color: ItSpaceTheme.info; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 128px; text: row.implementation; color: ItSpaceTheme.warning-text; font-size: 14px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                            Text { width: 142px; text: row.kind; color: ItSpaceTheme.info; font-size: 14px; vertical-alignment: center; overflow: elide; }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 2px;
-                                Text { text: row.object; color: ItSpaceTheme.foreground; font-size: 12.5px; overflow: elide; }
-                                Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; overflow: elide; }
+                                Text { text: row.object; color: ItSpaceTheme.foreground; font-size: 14px; overflow: elide; }
+                                Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 14px; overflow: elide; }
                             }
                         }
                     }
@@ -1308,13 +1308,13 @@ export component FirewallTab inherits Rectangle {
                             Text {
                                 text: "Sensitive feature: TLS inspection terminates HTTPS connections on this device using a local CA so SpaceNetMon can inspect selected traffic. Enable it only for domains you intentionally choose. Banking, password-manager, government, update, and other sensitive built-in destinations remain never-intercepted. If the connected daemon was built without the tls-inspection Cargo feature, this panel is disabled and explains that no proxy implementation is present.";
                                 color: #ffd7dc;
-                                font-size: 13px;
+                                font-size: 14px;
                                 wrap: word-wrap;
                             }
                             Text {
                                 text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4/IPv6 TCP on this machine plus explicitly configured routed device sources; HTTP/1 and HTTP/2 header metadata can be inspected. HTTP/3/QUIC is not intercepted; on Linux the QUIC gate decrypts only the public Initial ClientHello to apply the same scope.";
                                 color: #ffd7dc.transparentize(0.12);
-                                font-size: 13px;
+                                font-size: 14px;
                                 wrap: word-wrap;
                             }
                         }
@@ -1326,9 +1326,9 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 9px;
                             spacing: 7px;
-                            Text { text: root.tls_status_text; color: root.tls_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.28); font-size: 13px; wrap: word-wrap; }
-                            Text { text: root.tls_stats_text; color: ItSpaceTheme.info; font-size: 13px; wrap: word-wrap; }
-                            if !root.tls_error_text.is-empty: Text { text: root.tls_error_text; color: ItSpaceTheme.warning-text; font-size: 13px; wrap: word-wrap; }
+                            Text { text: root.tls_status_text; color: root.tls_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.28); font-size: 14px; wrap: word-wrap; }
+                            Text { text: root.tls_stats_text; color: ItSpaceTheme.info; font-size: 14px; wrap: word-wrap; }
+                            if !root.tls_error_text.is-empty: Text { text: root.tls_error_text; color: ItSpaceTheme.warning-text; font-size: 14px; wrap: word-wrap; }
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 10px;
@@ -1338,17 +1338,17 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 8px;
-                                Text { width: 78px; text: "Proxy port"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 94px; text: "Proxy port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 82px; enabled: root.tls_available; text <=> root.tls_proxy_port_text; }
                                 CheckBox { width: 236px; enabled: root.tls_available; text: "Fail closed when inspection is unavailable"; checked <=> root.tls_fail_closed; }
-                                Text { horizontal-stretch: 1; text: "Default is fail-open/pass-through."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: "Default is fail-open/pass-through."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 13px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 8px;
                                 CheckBox { width: 270px; enabled: root.tls_available; text: "Transparent IPv4+IPv6 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
                                 CheckBox { width: 178px; enabled: root.tls_available; text: "Gate QUIC/HTTP3 by TLS scope (Linux)"; checked <=> root.tls_quic_block; }
-                                Text { horizontal-stretch: 1; text: "Experimental. On Linux, QUIC Initials on UDP/443 are classified by SNI: Inspect/Block-scoped and adblock/threat-blocked domains drop (clients fall back to TCP TLS), other HTTP/3 passes; unclassifiable Initials drop fail-safe. Other platforms store the setting unenforced."; color: ItSpaceTheme.warning-text; font-size: 12.5px; vertical-alignment: center; wrap: word-wrap; }
+                                Text { horizontal-stretch: 1; text: "Experimental. On Linux, QUIC Initials on UDP/443 are classified by SNI: Inspect/Block-scoped and adblock/threat-blocked domains drop (clients fall back to TCP TLS), other HTTP/3 passes; unclassifiable Initials drop fail-safe. Other platforms store the setting unenforced."; color: ItSpaceTheme.warning-text; font-size: 13px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }
@@ -1359,18 +1359,18 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 9px;
                             spacing: 7px;
-                            Text { text: "Inspected domains (comma separated, port 443)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Inspected domains (comma separated, port 443)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "example.com, api.example.org"; text <=> root.tls_scope_text; }
-                            Text { text: "Inspected applications (comma-separated executable paths, optional ` | script`, port 443)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Inspected applications (comma-separated executable paths, optional ` | script`, port 443)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "/usr/bin/firefox, /usr/bin/python3 | /opt/app/tool.py"; text <=> root.tls_app_scope_text; }
-                            Text { text: "Additional never-intercept domains"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Additional never-intercept domains"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "bank.example, health.example"; text <=> root.tls_never_intercept_text; }
-                            Text { text: "Forwarded devices or source networks (Linux transparent mode)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Forwarded devices or source networks (Linux transparent mode)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "192.0.2.10 | if=eth0 | mac=02:11:22:33:44:55, 2001:db8:2::/48"; text <=> root.tls_forwarded_devices_text; }
                             Text {
                                 text: "Entries match exact names and subdomains. Application entries use canonical executable paths. Linux enforces them for explicit CONNECT and transparent locally attributed TCP processes; Windows/macOS implement them only for explicit CONNECT local processes through permission-dependent socket/process lookup, compile-checked but not runtime-validated. Transparent, forwarded-device, and unidentified processes do not match. `executable | script` additionally pins the exact interpreted script (interpreter alone still matches every program it runs); script narrowing on Windows/macOS fails closed when argv/cwd is unavailable. Content-hash pinning is expert daemon configuration only, a changed/unreadable pinned program falls outside the entry, and Windows/macOS pins hash the current on-disk file rather than Linux's running inode. Forwarded-device entries are exact IPv4/IPv6 addresses or network-base CIDRs enforced only for routed traffic from those sources on Linux; `network | if=<interface>` also pins the inbound interface and `| mac=<aa:bb:cc:dd:ee:ff>` pins the on-link source MAC (the last-hop router for multi-hop networks). Unpinned entries remain source-address scope only — not spoof-proof device identity. On Windows forwarded-device entries are preserved but not enforced because forwarding-path transparent redirection requires a kernel-mode WFP callout driver that SpaceNetMon does not install. On macOS they are preserved but not enforced because pf cannot match `mac=` pins and redirected routed TCP has no public bounded original-destination lookup suitable for this low-resource proxy. Expert application/per-port entries and built-in exclusion removals are preserved in daemon configuration but are not editable in this UI.";
                                 color: ItSpaceTheme.foreground.transparentize(0.44);
-                                font-size: 12.5px;
+                                font-size: 13px;
                                 wrap: word-wrap;
                             }
                         }
@@ -1382,11 +1382,11 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 9px;
                             spacing: 6px;
-                            Text { text: "LAN explicit CONNECT proxy for other devices (opt-in)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "LAN explicit CONNECT proxy for other devices (opt-in)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             Text {
                                 text: "Clients must explicitly configure this host as their HTTP/HTTPS CONNECT proxy; this is not transparent interception. Source-network identity is not spoof-proof and remote LAN clients never match local application scopes. Install/trust the exported local CA on a client only if you want TLS inspected there rather than passed through or failed.";
                                 color: ItSpaceTheme.warning-text;
-                                font-size: 12.5px;
+                                font-size: 13px;
                                 wrap: word-wrap;
                             }
                             HorizontalLayout {
@@ -1394,20 +1394,20 @@ export component FirewallTab inherits Rectangle {
                                 spacing: 8px;
                                 CheckBox { width: 150px; enabled: root.tls_available; text: "LAN proxy enabled"; checked <=> root.tls_lan_proxy_enabled; }
                                 CheckBox { width: 342px; enabled: root.tls_available; text: "I understand this exposes a source-restricted proxy on the LAN"; checked <=> root.tls_lan_proxy_acknowledged; }
-                                Text { width: 38px; text: "Port"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                Text { width: 48px; text: "Port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                 LineEdit { width: 72px; enabled: root.tls_available; text <=> root.tls_lan_proxy_port_text; }
                             }
-                            Text { text: "Exact interface/address bindings (comma separated, never wildcard)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Exact interface/address bindings (comma separated, never wildcard)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "lan0=192.168.1.2, lan0=fd00::2"; text <=> root.tls_lan_proxy_bindings_text; }
                             HorizontalLayout {
                                 height: 32px;
                                 spacing: 8px;
-                                Text { width: 118px; text: "Add detected binding"; color: ItSpaceTheme.foreground; font-size: 12.5px; vertical-alignment: center; }
+                                Text { width: 118px; text: "Add detected binding"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                 AppComboBox { width: 248px; enabled: root.tls_available; model: root.tls_lan_binding_model; selected(_) => { root.tls_lan_binding_selected(self.current-index); } }
                                 Text { horizontal-stretch: 1; text: "Selection appends the exact interface/address pair."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                             }
                             Text { text: "Detected private candidates: " + root.tls_lan_proxy_candidates_text; color: ItSpaceTheme.info; font-size: 12px; wrap: word-wrap; }
-                            Text { text: "Allowed client sources (private exact IPs or network-base CIDRs)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Allowed client sources (private exact IPs or network-base CIDRs)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "192.168.1.0/24, fd00:1::/64"; text <=> root.tls_lan_proxy_sources_text; }
                             HorizontalLayout {
                                 height: 29px;
@@ -1416,8 +1416,8 @@ export component FirewallTab inherits Rectangle {
                                 FirewallActionButton { width: 118px; enabled: root.tls_available; text: "Copy endpoints"; clicked => { root.tls_copy_lan_endpoints(); } }
                                 Text { horizontal-stretch: 1; text: "Linux uses owned nftables forward rules; Windows/macOS currently store this fallback unenforced."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                             }
-                            Text { text: root.tls_lan_proxy_status_text; color: root.tls_lan_proxy_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.35); font-size: 12.5px; wrap: word-wrap; }
-                            Text { text: root.tls_lan_proxy_endpoints_text; color: ItSpaceTheme.info; font-size: 12.5px; wrap: word-wrap; }
+                            Text { text: root.tls_lan_proxy_status_text; color: root.tls_lan_proxy_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.35); font-size: 13px; wrap: word-wrap; }
+                            Text { text: root.tls_lan_proxy_endpoints_text; color: ItSpaceTheme.info; font-size: 13px; wrap: word-wrap; }
                         }
                     }
                     Rectangle {
@@ -1427,11 +1427,11 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 8px;
                             spacing: 4px;
-                            Text { text: "Recent inspected HTTP metadata (memory only)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 650; }
+                            Text { text: "Recent inspected HTTP metadata (memory only)"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; }
                             Text {
                                 text: root.tls_recent_text.is-empty ? "No inspected HTTP metadata yet. HTTP/1 and HTTP/2 headers can be inspected; response bodies are never stored." : root.tls_recent_text;
                                 color: ItSpaceTheme.foreground.transparentize(0.24);
-                                font-size: 12.5px;
+                                font-size: 13px;
                                 wrap: word-wrap;
                             }
                         }
@@ -1446,7 +1446,7 @@ export component FirewallTab inherits Rectangle {
                             horizontal-stretch: 1;
                             text: "After exporting, install the CA only in the trust store of the browser or device you intend to inspect. Keep the private key on this machine.";
                             color: ItSpaceTheme.foreground.transparentize(0.42);
-                            font-size: 12.5px;
+                            font-size: 13px;
                             vertical-alignment: center;
                             wrap: word-wrap;
                         }
