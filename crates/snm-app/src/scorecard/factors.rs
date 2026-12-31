@@ -817,6 +817,7 @@ mod tests {
                 concat!("port", "_metadata"),
                 concat!("usually", "_internal"),
                 concat!("clear", "text"),
+                concat!("unexpected", "_location"),
             ] {
                 assert!(
                     !source.contains(forbidden),

@@ -756,98 +756,285 @@ fn desktop_executable_name(exec: &str) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpectedLocationPlatform {
+    Windows,
+    Linux,
+    MacOs,
+    FreeBsd,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ExpectedLocationRule {
+    process_name: &'static str,
+    allowed_path_prefixes: &'static [&'static str],
+}
+
+impl ExpectedLocationRule {
+    const fn new(
+        process_name: &'static str,
+        allowed_path_prefixes: &'static [&'static str],
+    ) -> Self {
+        Self {
+            process_name,
+            allowed_path_prefixes,
+        }
+    }
+}
+
+const WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES: &[&str] =
+    &["c:\\windows\\system32\\", "c:\\windows\\syswow64\\"];
+const WINDOWS_SYSTEM32_SYSWOW64_OR_UUS_PREFIXES: &[&str] = &[
+    "c:\\windows\\system32\\",
+    "c:\\windows\\syswow64\\",
+    "c:\\windows\\uus\\",
+];
+const WINDOWS_SERVICING_OR_WINSXS_PREFIXES: &[&str] =
+    &["c:\\windows\\servicing\\", "c:\\windows\\winsxs\\"];
+const WINDOWS_SERVICING_PREFIXES: &[&str] = &["c:\\windows\\servicing\\"];
+const WINDOWS_SYSTEMAPPS_PREFIXES: &[&str] = &["c:\\windows\\systemapps\\"];
+const WINDOWS_EXPLORER_PREFIXES: &[&str] = &[
+    "c:\\windows\\explorer.exe",
+    "c:\\windows\\syswow64\\explorer.exe",
+];
+
+static WINDOWS_EXPECTED_LOCATION_RULES: &[ExpectedLocationRule] = &[
+    ExpectedLocationRule::new(
+        "applicationframehost",
+        WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES,
+    ),
+    ExpectedLocationRule::new("audiodg", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("backgroundtaskhost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("bitsadmin", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("certutil", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("conhost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("consent", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("csrss", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("ctfmon", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("dashost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("dllhost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("dwm", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("fontdrvhost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("logonui", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("lsass", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("mscopilot", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("msdtc", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("msiexec", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("mstsc", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("musnotification", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("netsh", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("nslookup", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("rdpclip", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("runtimebroker", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new(
+        "securityhealthservice",
+        WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES,
+    ),
+    ExpectedLocationRule::new("services", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("sgrmbroker", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("sihost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("smss", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("spoolsv", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("sppsvc", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("svchost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("taskhostw", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("usoclient", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("usocoreworker", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("w32tm", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("werfault", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("wininit", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("winlogon", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("wmiprvse", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("wudfhost", WINDOWS_SYSTEM32_OR_SYSWOW64_PREFIXES),
+    ExpectedLocationRule::new("mousocoreworker", WINDOWS_SYSTEM32_SYSWOW64_OR_UUS_PREFIXES),
+    ExpectedLocationRule::new("wuauclt", WINDOWS_SYSTEM32_SYSWOW64_OR_UUS_PREFIXES),
+    ExpectedLocationRule::new("tiworker", WINDOWS_SERVICING_OR_WINSXS_PREFIXES),
+    ExpectedLocationRule::new("trustedinstaller", WINDOWS_SERVICING_PREFIXES),
+    ExpectedLocationRule::new("searchapp", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("searchhost", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("sechealthui", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("shellexperiencehost", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("startmenuexperiencehost", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("textinputhost", WINDOWS_SYSTEMAPPS_PREFIXES),
+    ExpectedLocationRule::new("explorer", WINDOWS_EXPLORER_PREFIXES),
+];
+
+const LINUX_SYSTEM_DAEMON_PREFIXES: &[&str] = &[
+    "/usr/",
+    "/lib/",
+    "/lib64/",
+    "/sbin/",
+    "/bin/",
+    "/nix/store/",
+    "/run/current-system/",
+    "/gnu/store/",
+    "/snap/",
+    "/var/lib/flatpak/",
+];
+
+static LINUX_EXPECTED_LOCATION_RULES: &[ExpectedLocationRule] = &[
+    ExpectedLocationRule::new("accounts-daemon", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("avahi-daemon", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("bluetoothd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("chronyd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cron", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cups-browsed", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cupsd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("dbus-daemon", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("dnsmasq", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("fwupd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("modemmanager", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("networkmanager", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("packagekitd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("polkitd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("rsyslogd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("snapd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("sshd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-journald", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-logind", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-networkd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-resolved", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-timesyncd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("systemd-udevd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("udisksd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("upowerd", LINUX_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("wpa_supplicant", LINUX_SYSTEM_DAEMON_PREFIXES),
+];
+
+const MACOS_SYSTEM_DAEMON_PREFIXES: &[&str] = &[
+    "/System/",
+    "/usr/libexec/",
+    "/usr/sbin/",
+    "/usr/bin/",
+    "/sbin/",
+    "/bin/",
+    "/Library/Apple/",
+];
+
+static MACOS_EXPECTED_LOCATION_RULES: &[ExpectedLocationRule] = &[
+    ExpectedLocationRule::new("airportd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("apsd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cloudd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("configd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("locationd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("mdnsresponder", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("netbiosd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("networkserviceproxy", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("nsurlsessiond", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("rapportd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("sharingd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("sshd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("softwareupdated", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("symptomsd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("syspolicyd", MACOS_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("trustd", MACOS_SYSTEM_DAEMON_PREFIXES),
+];
+
+const FREEBSD_SYSTEM_DAEMON_PREFIXES: &[&str] = &["/usr/", "/sbin/", "/bin/", "/libexec/"];
+
+static FREEBSD_EXPECTED_LOCATION_RULES: &[ExpectedLocationRule] = &[
+    ExpectedLocationRule::new("avahi-daemon", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("chronyd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cron", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("cupsd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("dbus-daemon", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("dhclient", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("nfsd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("rpcbind", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("rsyslogd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("sshd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("syslogd", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+    ExpectedLocationRule::new("wpa_supplicant", FREEBSD_SYSTEM_DAEMON_PREFIXES),
+];
+
+static EXPECTED_LOCATION_RULES_BY_PLATFORM: &[(
+    ExpectedLocationPlatform,
+    &[ExpectedLocationRule],
+)] = &[
+    (
+        ExpectedLocationPlatform::Windows,
+        WINDOWS_EXPECTED_LOCATION_RULES,
+    ),
+    (
+        ExpectedLocationPlatform::Linux,
+        LINUX_EXPECTED_LOCATION_RULES,
+    ),
+    (
+        ExpectedLocationPlatform::MacOs,
+        MACOS_EXPECTED_LOCATION_RULES,
+    ),
+    (
+        ExpectedLocationPlatform::FreeBsd,
+        FREEBSD_EXPECTED_LOCATION_RULES,
+    ),
+];
+
+fn expected_location_rules(platform: ExpectedLocationPlatform) -> &'static [ExpectedLocationRule] {
+    EXPECTED_LOCATION_RULES_BY_PLATFORM
+        .iter()
+        .find_map(|(candidate, rules)| (*candidate == platform).then_some(*rules))
+        .unwrap_or(&[])
+}
+
+fn expected_location_prefix_matches(prefix: &str, path: &str) -> bool {
+    if prefix.ends_with('/') || prefix.ends_with('\\') {
+        path.starts_with(prefix)
+    } else {
+        path == prefix
+    }
+}
+
+fn system_process_outside_expected_location(
+    platform: ExpectedLocationPlatform,
+    process_name: &str,
+    exe_path: &str,
+) -> bool {
+    let process_name = normalize_exe_name(process_name);
+    let normalized_windows_path;
+    let exe_path = if platform == ExpectedLocationPlatform::Windows {
+        normalized_windows_path = exe_path.to_lowercase().replace('/', "\\");
+        normalized_windows_path.as_str()
+    } else {
+        exe_path
+    };
+    expected_location_rules(platform)
+        .iter()
+        .find(|rule| rule.process_name == process_name.as_str())
+        .is_some_and(|rule| {
+            !rule
+                .allowed_path_prefixes
+                .iter()
+                .any(|prefix| expected_location_prefix_matches(prefix, exe_path))
+        })
+}
+
+#[cfg(test)]
 fn windows_system_process_outside_expected_location(name: &str, path: &str) -> bool {
-    let system32_or_syswow64 = matches!(
-        name,
-        "applicationframehost"
-            | "audiodg"
-            | "backgroundtaskhost"
-            | "bitsadmin"
-            | "certutil"
-            | "conhost"
-            | "consent"
-            | "csrss"
-            | "ctfmon"
-            | "dashost"
-            | "dllhost"
-            | "dwm"
-            | "fontdrvhost"
-            | "logonui"
-            | "lsass"
-            | "mscopilot"
-            | "msdtc"
-            | "msiexec"
-            | "mstsc"
-            | "musnotification"
-            | "netsh"
-            | "nslookup"
-            | "rdpclip"
-            | "runtimebroker"
-            | "securityhealthservice"
-            | "services"
-            | "sgrmbroker"
-            | "sihost"
-            | "smss"
-            | "spoolsv"
-            | "sppsvc"
-            | "svchost"
-            | "taskhostw"
-            | "usoclient"
-            | "usocoreworker"
-            | "w32tm"
-            | "werfault"
-            | "wininit"
-            | "winlogon"
-            | "wmiprvse"
-            | "wudfhost"
-    );
-    if system32_or_syswow64 {
-        return !(path.starts_with("c:\\windows\\system32\\")
-            || path.starts_with("c:\\windows\\syswow64\\"));
+    system_process_outside_expected_location(ExpectedLocationPlatform::Windows, name, path)
+}
+
+fn current_expected_location_platform() -> Option<ExpectedLocationPlatform> {
+    if cfg!(target_os = "windows") {
+        Some(ExpectedLocationPlatform::Windows)
+    } else if cfg!(target_os = "linux") {
+        Some(ExpectedLocationPlatform::Linux)
+    } else if cfg!(target_os = "macos") {
+        Some(ExpectedLocationPlatform::MacOs)
+    } else if cfg!(target_os = "freebsd") {
+        Some(ExpectedLocationPlatform::FreeBsd)
+    } else {
+        None
     }
-    if matches!(name, "mousocoreworker" | "wuauclt") {
-        return !(path.starts_with("c:\\windows\\system32\\")
-            || path.starts_with("c:\\windows\\syswow64\\")
-            || path.starts_with("c:\\windows\\uus\\"));
-    }
-    if name == "tiworker" {
-        return !(path.starts_with("c:\\windows\\servicing\\")
-            || path.starts_with("c:\\windows\\winsxs\\"));
-    }
-    if name == "trustedinstaller" {
-        return !path.starts_with("c:\\windows\\servicing\\");
-    }
-    if matches!(
-        name,
-        "searchapp"
-            | "searchhost"
-            | "sechealthui"
-            | "shellexperiencehost"
-            | "startmenuexperiencehost"
-            | "textinputhost"
-    ) {
-        return !path.starts_with("c:\\windows\\systemapps\\");
-    }
-    if name == "explorer" {
-        return !(path == "c:\\windows\\explorer.exe"
-            || path == "c:\\windows\\syswow64\\explorer.exe");
-    }
-    false
 }
 
 fn mark_unexpected_location(identity: &mut ItemIdentity) {
-    let name = normalize_exe_name(&identity.exe_name);
-    if cfg!(windows) {
-        let path = identity.exe_path.to_lowercase().replace('/', "\\");
-        if windows_system_process_outside_expected_location(&name, &path) {
-            identity.unexpected_location = true;
-        }
-    } else if matches!(
-        name.as_str(),
-        "systemd" | "systemd-resolved" | "sshd" | "dbus-daemon"
-    ) && !identity.exe_path.starts_with("/usr/")
-        && !identity.exe_path.starts_with("/lib/")
-        && !identity.exe_path.starts_with("/sbin/")
+    if let Some(platform) = current_expected_location_platform()
+        && system_process_outside_expected_location(
+            platform,
+            &identity.exe_name,
+            &identity.exe_path,
+        )
     {
         identity.unexpected_location = true;
     }
@@ -923,6 +1110,389 @@ mod tests {
         assert!(identity.desktop_name.is_empty());
         assert!(identity.service_descriptions.is_empty());
         assert!(!identity.enriched);
+    }
+
+    #[test]
+    fn windows_expected_location_golden_preserves_legacy_rule_matrix() {
+        let system32_or_syswow64_names = [
+            "applicationframehost",
+            "audiodg",
+            "backgroundtaskhost",
+            "bitsadmin",
+            "certutil",
+            "conhost",
+            "consent",
+            "csrss",
+            "ctfmon",
+            "dashost",
+            "dllhost",
+            "dwm",
+            "fontdrvhost",
+            "logonui",
+            "lsass",
+            "mscopilot",
+            "msdtc",
+            "msiexec",
+            "mstsc",
+            "musnotification",
+            "netsh",
+            "nslookup",
+            "rdpclip",
+            "runtimebroker",
+            "securityhealthservice",
+            "services",
+            "sgrmbroker",
+            "sihost",
+            "smss",
+            "spoolsv",
+            "sppsvc",
+            "svchost",
+            "taskhostw",
+            "usoclient",
+            "usocoreworker",
+            "w32tm",
+            "werfault",
+            "wininit",
+            "winlogon",
+            "wmiprvse",
+            "wudfhost",
+        ];
+        for name in system32_or_syswow64_names {
+            let system32 = format!("c:\\windows\\system32\\{name}.exe");
+            let syswow64 = format!("c:\\windows\\syswow64\\{name}.exe");
+            let user_copy = format!("c:\\users\\alice\\{name}.exe");
+            assert!(
+                !windows_system_process_outside_expected_location(name, &system32),
+                "{name} system32"
+            );
+            assert!(
+                !windows_system_process_outside_expected_location(name, &syswow64),
+                "{name} syswow64"
+            );
+            assert!(
+                windows_system_process_outside_expected_location(name, &user_copy),
+                "{name} user copy"
+            );
+        }
+
+        for name in ["mousocoreworker", "wuauclt"] {
+            let system32 = format!("c:\\windows\\system32\\{name}.exe");
+            let uus = format!("c:\\windows\\uus\\amd64\\{name}.exe");
+            let user_copy = format!("c:\\users\\alice\\{name}.exe");
+            assert!(!windows_system_process_outside_expected_location(
+                name, &system32
+            ));
+            assert!(!windows_system_process_outside_expected_location(
+                name, &uus
+            ));
+            assert!(windows_system_process_outside_expected_location(
+                name, &user_copy
+            ));
+        }
+
+        assert!(!windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\servicing\\tiworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\winsxs\\amd64_microsoft-windows-servicingstack\\tiworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\system32\\tiworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\servicing\\trustedinstaller.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\winsxs\\amd64_microsoft-windows-servicingstack\\trustedinstaller.exe"
+        ));
+
+        let systemapps_names = [
+            "searchapp",
+            "searchhost",
+            "sechealthui",
+            "shellexperiencehost",
+            "startmenuexperiencehost",
+            "textinputhost",
+        ];
+        for name in systemapps_names {
+            let systemapps =
+                format!("c:\\windows\\systemapps\\microsoft.package_cw5n1h2txyewy\\{name}.exe");
+            let system32 = format!("c:\\windows\\system32\\{name}.exe");
+            assert!(!windows_system_process_outside_expected_location(
+                name,
+                &systemapps
+            ));
+            assert!(windows_system_process_outside_expected_location(
+                name, &system32
+            ));
+        }
+
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\syswow64\\explorer.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\system32\\explorer.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\explorer.exe\\nested\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "curl",
+            "c:\\users\\alice\\tools\\curl.exe"
+        ));
+    }
+
+    #[test]
+    fn expected_location_fake_tmp_system_process_is_flagged_on_each_platform() {
+        for (platform, name, path) in [
+            (
+                ExpectedLocationPlatform::Windows,
+                "svchost",
+                "/tmp/svchost.exe",
+            ),
+            (
+                ExpectedLocationPlatform::Linux,
+                "systemd-timesyncd",
+                "/tmp/systemd-timesyncd",
+            ),
+            (ExpectedLocationPlatform::MacOs, "configd", "/tmp/configd"),
+            (ExpectedLocationPlatform::FreeBsd, "sshd", "/tmp/sshd"),
+        ] {
+            assert!(
+                system_process_outside_expected_location(platform, name, path),
+                "{platform:?} {name} at {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn expected_location_normal_install_paths_are_accepted_on_each_platform() {
+        for (platform, name, path) in [
+            (
+                ExpectedLocationPlatform::Windows,
+                "svchost",
+                "c:\\windows\\system32\\svchost.exe",
+            ),
+            (
+                ExpectedLocationPlatform::Linux,
+                "systemd-timesyncd",
+                "/usr/lib/systemd/systemd-timesyncd",
+            ),
+            (
+                ExpectedLocationPlatform::MacOs,
+                "configd",
+                "/usr/libexec/configd",
+            ),
+            (ExpectedLocationPlatform::FreeBsd, "sshd", "/usr/sbin/sshd"),
+        ] {
+            assert!(
+                !system_process_outside_expected_location(platform, name, path),
+                "{platform:?} {name} at {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn linux_expected_location_names_cover_verified_system_daemon_install_paths() {
+        for (name, path) in [
+            ("accounts-daemon", "/usr/libexec/accounts-daemon"),
+            ("avahi-daemon", "/usr/sbin/avahi-daemon"),
+            ("bluetoothd", "/usr/libexec/bluetooth/bluetoothd"),
+            ("chronyd", "/usr/sbin/chronyd"),
+            ("cron", "/usr/sbin/cron"),
+            ("cups-browsed", "/usr/sbin/cups-browsed"),
+            ("cupsd", "/usr/sbin/cupsd"),
+            ("dbus-daemon", "/usr/bin/dbus-daemon"),
+            ("dnsmasq", "/usr/sbin/dnsmasq"),
+            ("fwupd", "/usr/libexec/fwupd/fwupd"),
+            ("ModemManager", "/usr/sbin/ModemManager"),
+            ("NetworkManager", "/usr/sbin/NetworkManager"),
+            ("packagekitd", "/usr/libexec/packagekitd"),
+            ("polkitd", "/usr/lib/polkit-1/polkitd"),
+            ("rsyslogd", "/usr/sbin/rsyslogd"),
+            ("snapd", "/usr/lib/snapd/snapd"),
+            ("sshd", "/usr/sbin/sshd"),
+            ("systemd", "/usr/lib/systemd/systemd"),
+            ("systemd-journald", "/usr/lib/systemd/systemd-journald"),
+            ("systemd-logind", "/usr/lib/systemd/systemd-logind"),
+            ("systemd-networkd", "/usr/lib/systemd/systemd-networkd"),
+            ("systemd-resolved", "/usr/lib/systemd/systemd-resolved"),
+            ("systemd-timesyncd", "/usr/lib/systemd/systemd-timesyncd"),
+            ("systemd-udevd", "/usr/lib/systemd/systemd-udevd"),
+            ("udisksd", "/usr/libexec/udisks2/udisksd"),
+            ("upowerd", "/usr/libexec/upowerd"),
+            ("wpa_supplicant", "/usr/sbin/wpa_supplicant"),
+        ] {
+            assert!(
+                !system_process_outside_expected_location(
+                    ExpectedLocationPlatform::Linux,
+                    name,
+                    path
+                ),
+                "{name} at {path}"
+            );
+            let fake = format!("/tmp/{name}");
+            assert!(
+                system_process_outside_expected_location(
+                    ExpectedLocationPlatform::Linux,
+                    name,
+                    &fake
+                ),
+                "{name} at {fake}"
+            );
+        }
+    }
+
+    #[test]
+    fn linux_distribution_specific_system_roots_are_not_flagged() {
+        for path in [
+            "/nix/store/hash-systemd-256/lib/systemd/systemd-timesyncd",
+            "/run/current-system/sw/lib/systemd/systemd-timesyncd",
+            "/gnu/store/hash-systemd-256/lib/systemd/systemd-timesyncd",
+            "/snap/core/current/usr/lib/systemd/systemd-timesyncd",
+            "/var/lib/flatpak/runtime/example/active/files/systemd-timesyncd",
+        ] {
+            assert!(
+                !system_process_outside_expected_location(
+                    ExpectedLocationPlatform::Linux,
+                    "systemd-timesyncd",
+                    path
+                ),
+                "{path}"
+            );
+        }
+        assert!(system_process_outside_expected_location(
+            ExpectedLocationPlatform::Linux,
+            "systemd-timesyncd",
+            "/opt/systemd-timesyncd"
+        ));
+    }
+
+    #[test]
+    fn macos_expected_location_names_cover_verified_apple_daemon_install_paths() {
+        for (name, path) in [
+            ("airportd", "/usr/libexec/airportd"),
+            (
+                "apsd",
+                "/System/Library/PrivateFrameworks/ApplePushService.framework/apsd",
+            ),
+            (
+                "cloudd",
+                "/System/Library/PrivateFrameworks/CloudKitDaemon.framework/Support/cloudd",
+            ),
+            ("configd", "/usr/libexec/configd"),
+            ("locationd", "/usr/libexec/locationd"),
+            ("mDNSResponder", "/usr/sbin/mDNSResponder"),
+            ("netbiosd", "/usr/sbin/netbiosd"),
+            ("networkserviceproxy", "/usr/libexec/networkserviceproxy"),
+            ("nsurlsessiond", "/usr/libexec/nsurlsessiond"),
+            ("rapportd", "/usr/libexec/rapportd"),
+            ("sharingd", "/usr/libexec/sharingd"),
+            ("sshd", "/usr/sbin/sshd"),
+            (
+                "softwareupdated",
+                "/System/Library/CoreServices/Software Update.app/Contents/Resources/softwareupdated",
+            ),
+            ("symptomsd", "/usr/libexec/symptomsd"),
+            ("syspolicyd", "/usr/libexec/syspolicyd"),
+            ("trustd", "/usr/libexec/trustd"),
+        ] {
+            assert!(
+                !system_process_outside_expected_location(
+                    ExpectedLocationPlatform::MacOs,
+                    name,
+                    path
+                ),
+                "{name} at {path}"
+            );
+            let fake = format!("/tmp/{name}");
+            assert!(
+                system_process_outside_expected_location(
+                    ExpectedLocationPlatform::MacOs,
+                    name,
+                    &fake
+                ),
+                "{name} at {fake}"
+            );
+        }
+        assert!(system_process_outside_expected_location(
+            ExpectedLocationPlatform::MacOs,
+            "configd",
+            "/usr/local/bin/configd"
+        ));
+        assert!(!system_process_outside_expected_location(
+            ExpectedLocationPlatform::MacOs,
+            "configd",
+            "/Library/Apple/usr/libexec/configd"
+        ));
+    }
+
+    #[test]
+    fn freebsd_expected_location_names_cover_normal_system_and_ports_paths() {
+        for (name, path) in [
+            ("avahi-daemon", "/usr/local/sbin/avahi-daemon"),
+            ("chronyd", "/usr/local/sbin/chronyd"),
+            ("cron", "/usr/sbin/cron"),
+            ("cupsd", "/usr/local/sbin/cupsd"),
+            ("dbus-daemon", "/usr/local/bin/dbus-daemon"),
+            ("dhclient", "/sbin/dhclient"),
+            ("nfsd", "/usr/sbin/nfsd"),
+            ("rpcbind", "/usr/sbin/rpcbind"),
+            ("rsyslogd", "/usr/local/sbin/rsyslogd"),
+            ("sshd", "/usr/sbin/sshd"),
+            ("syslogd", "/usr/sbin/syslogd"),
+            ("wpa_supplicant", "/usr/sbin/wpa_supplicant"),
+        ] {
+            assert!(
+                !system_process_outside_expected_location(
+                    ExpectedLocationPlatform::FreeBsd,
+                    name,
+                    path
+                ),
+                "{name} at {path}"
+            );
+            let fake = format!("/tmp/{name}");
+            assert!(
+                system_process_outside_expected_location(
+                    ExpectedLocationPlatform::FreeBsd,
+                    name,
+                    &fake
+                ),
+                "{name} at {fake}"
+            );
+        }
+    }
+
+    #[test]
+    fn expected_location_prefixes_are_directory_or_exact_file_matches() {
+        assert!(expected_location_prefix_matches(
+            "c:\\windows\\system32\\",
+            "c:\\windows\\system32\\svchost.exe"
+        ));
+        assert!(!expected_location_prefix_matches(
+            "c:\\windows\\system32\\",
+            "c:\\windows\\system32evil\\svchost.exe"
+        ));
+        assert!(expected_location_prefix_matches(
+            "c:\\windows\\explorer.exe",
+            "c:\\windows\\explorer.exe"
+        ));
+        assert!(!expected_location_prefix_matches(
+            "c:\\windows\\explorer.exe",
+            "c:\\windows\\explorer.exe\\nested\\explorer.exe"
+        ));
     }
 
     #[test]
