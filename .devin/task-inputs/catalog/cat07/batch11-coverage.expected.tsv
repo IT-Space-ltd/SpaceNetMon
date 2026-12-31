@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	i2pd	i2pd	I2P daemon
+linux	yggdrasil	yggdrasil	Yggdrasil daemon
+linux	tincd	tincd	tinc daemon
+linux	nebula	nebula	Nebula daemon
+linux	epmd	epmd	Erlang Port Mapper daemon
+linux	kamailio	kamailio	Kamailio
+linux	rtpengine	rtpengine	rtpengine
+linux	mumble-server	mumble-server	Mumble server
+linux	bitlbee	bitlbee	BitlBee
+linux	znc	znc	ZNC
+linux	ngircd	ngircd	ngIRCd
+linux	soju	soju	soju
+linux	amuled	amuled	aMule daemon
+linux	prometheus-alertmanager	prometheus-alertmanager	Prometheus Alertmanager
+linux	prometheus-node-exporter	prometheus-node-exporter	Prometheus Node Exporter
+linux	prometheus-blackbox-exporter	prometheus-blackbox-exporter	Prometheus Blackbox Exporter
+linux	prometheus-apache-exporter	prometheus-apache-exporter	Prometheus Apache Exporter
+linux	prometheus-bind-exporter	prometheus-bind-exporter	Prometheus Bind Exporter
+linux	prometheus-bird-exporter	prometheus-bird-exporter	Prometheus Bird Exporter
+linux	prometheus-dnsmasq-exporter	prometheus-dnsmasq-exporter	Prometheus Dnsmasq Exporter
+linux	prometheus-elasticsearch-exporter	prometheus-elasticsearch-exporter	Prometheus Elasticsearch Exporter
+linux	prometheus-exporter-exporter	prometheus-exporter-exporter	Prometheus Exporter Exporter
+linux	prometheus-frr-exporter	prometheus-frr-exporter	Prometheus Frr Exporter
+linux	prometheus-haproxy-exporter	prometheus-haproxy-exporter	Prometheus Haproxy Exporter
+linux	prometheus-ipmi-exporter	prometheus-ipmi-exporter	Prometheus Ipmi Exporter
+linux	prometheus-libvirt-exporter	prometheus-libvirt-exporter	Prometheus Libvirt Exporter
+linux	prometheus-mongodb-exporter	prometheus-mongodb-exporter	Prometheus Mongodb Exporter
+linux	prometheus-mqtt-exporter	prometheus-mqtt-exporter	Prometheus Mqtt Exporter
+linux	prometheus-mysqld-exporter	prometheus-mysqld-exporter	Prometheus Mysqld Exporter
+linux	prometheus-nginx-exporter	prometheus-nginx-exporter	Prometheus Nginx Exporter
+linux	prometheus-nextcloud-exporter	prometheus-nextcloud-exporter	Prometheus Nextcloud Exporter
+linux	prometheus-pgbackrest-exporter	prometheus-pgbackrest-exporter	Prometheus Pgbackrest Exporter
+linux	prometheus-pgbouncer-exporter	prometheus-pgbouncer-exporter	Prometheus Pgbouncer Exporter
+linux	prometheus-phpfpm-exporter	prometheus-phpfpm-exporter	Prometheus Phpfpm Exporter
+linux	prometheus-postfix-exporter	prometheus-postfix-exporter	Prometheus Postfix Exporter
+linux	prometheus-postgres-exporter	prometheus-postgres-exporter	Prometheus Postgres Exporter
+linux	prometheus-process-exporter	prometheus-process-exporter	Prometheus Process Exporter
+linux	prometheus-pushgateway	prometheus-pushgateway	Prometheus Pushgateway
+linux	prometheus-redis-exporter	prometheus-redis-exporter	Prometheus Redis Exporter
+linux	prometheus-smokeping-prober	prometheus-smokeping-prober	Prometheus Smokeping Prober
+linux	prometheus-snmp-exporter	prometheus-snmp-exporter	Prometheus Snmp Exporter
+linux	prometheus-sql-exporter	prometheus-sql-exporter	Prometheus Sql Exporter
+linux	prometheus-squid-exporter	prometheus-squid-exporter	Prometheus Squid Exporter
+linux	prometheus-tplink-plug-exporter	prometheus-tplink-plug-exporter	Prometheus Tplink Plug Exporter
+linux	prometheus-homeplug-exporter	prometheus-homeplug-exporter	Prometheus Homeplug Exporter
+linux	prometheus-varnish-exporter	prometheus-varnish-exporter	Prometheus Varnish Exporter
+linux	ha-cluster-exporter	ha_cluster_exporter	Prometheus HA cluster exporter
+linux	mailexporter	mailexporter	Prometheus mail exporter
+linux	mysqlrouter-exporter	mysqlrouter_exporter	Prometheus MySQL Router exporter
+linux	munin-node-c	munin-node-c	Munin node C daemon

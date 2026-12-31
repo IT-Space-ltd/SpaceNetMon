@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	axinstsv	AxInstSV	ActiveX Installer
+windows	ajrouter	AJRouter	AllJoyn Router Service
+windows	appreadiness	AppReadiness	App Readiness
+windows	appidsvc	AppIDSvc	Application Identity
+windows	appinfo	Appinfo	Application Information
+windows	alg	ALG	Application Layer Gateway Service
+windows	appmgmt	AppMgmt	Application Management
+windows	appxsvc	AppXSvc	AppX Deployment Service
+windows	tzautoupdate	tzautoupdate	Auto Time Zone Updater
+windows	bits	BITS	Background Intelligent Transfer Service
+windows	brokerinfrastructure	BrokerInfrastructure	Background Tasks Infrastructure Service
+windows	bfe	BFE	Base Filtering Engine
+windows	bthserv	bthserv	Bluetooth Support Service
+windows	cdpusersvc	CDPUserSvc	CDPUserSvc
+windows	certpropsvc	CertPropSvc	Certificate Propagation
+windows	clipsvc	ClipSVC	Client License Service
+windows	eventsystem	EventSystem	COM+ Event System
+windows	comsysapp	COMSysApp	COM+ System Application
+windows	browser	Browser	Computer Browser
+windows	cdpsvc	CDPSvc	Connected Devices Platform Service
+windows	diagtrack	DiagTrack	Connected User Experiences and Telemetry
+windows	pimindexmaintenancesvc	PimIndexMaintenanceSvc	Contact Data
+windows	coremessagingregistrar	CoreMessagingRegistrar	CoreMessaging
+windows	vaultsvc	VaultSvc	Credential Manager
+windows	cryptsvc	CryptSvc	Cryptographic Services
+windows	dssvc	DsSvc	Data Sharing Service
+windows	dcpsvc	DcpSvc	DataCollectionPublishingService
+windows	dcomlaunch	DcomLaunch	DCOM Server Process Launcher
+windows	deviceassociationservice	DeviceAssociationService	Device Association Service
+windows	deviceinstall	DeviceInstall	Device Install Service
+windows	dmenrollmentsvc	DmEnrollmentSvc	Device Management Enrollment Service
+windows	dsmsvc	DsmSvc	Device Setup Manager
+windows	devquerybroker	DevQueryBroker	DevQuery Background Discovery Broker
+windows	dhcp	Dhcp	DHCP Client
+windows	dps	DPS	Diagnostic Policy Service
+windows	wdiservicehost	WdiServiceHost	Diagnostic Service Host
+windows	wdisystemhost	WdiSystemHost	Diagnostic System Host
+windows	trkwks	TrkWks	Distributed Link Tracking Client
+windows	dmwappushservice	dmwappushservice	dmwappushsvc
+windows	mapsbroker	MapsBroker	Downloaded Maps Manager
+windows	embeddedmode	embeddedmode	Embedded Mode
+windows	efs	EFS	Encrypting File System
+windows	entappsvc	EntAppSvc	Enterprise App Management Service
+windows	eaphost	EapHost	Extensible Authentication Protocol
+windows	fdphost	fdPHost	Function Discovery Provider Host
+windows	fdrespub	FDResPub	Function Discovery Resource Publication
+windows	lfsvc	lfsvc	Geolocation Service
+windows	gpsvc	gpsvc	Group Policy Client
+windows	hidserv	hidserv	Human Interface Device Service
+windows	hvhost	HvHost	HV Host Service

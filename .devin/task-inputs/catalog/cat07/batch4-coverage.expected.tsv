@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	audioendpointbuilder	AudioEndpointBuilder	Windows Audio Endpoint Builder
+windows	wbiosrvc	WbioSrvc	Windows Biometric Service
+windows	frameserver	FrameServer	Windows Camera Frame Server
+windows	wcmsvc	Wcmsvc	Windows Connection Manager
+windows	wdnissvc	WdNisSvc	Windows Defender Network Inspection Service
+windows	windefend	WinDefend	Windows Defender Service
+windows	wudfsvc	wudfsvc	Windows Driver Foundation - User-mode Driver Framework
+windows	wephostsvc	WEPHOSTSVC	Windows Encryption Provider Host Service
+windows	wersvc	WerSvc	Windows Error Reporting Service
+windows	wecsvc	Wecsvc	Windows Event Collector
+windows	eventlog	EventLog	Windows Event Log
+windows	mpssvc	MpsSvc	Windows Firewall
+windows	fontcache	FontCache	Windows Font Cache Service
+windows	stisvc	stisvc	Windows Image Acquisition (WIA)
+windows	wisvc	wisvc	Windows Insider Service
+windows	licensemanager	LicenseManager	Windows License Manager Service
+windows	winmgmt	Winmgmt	Windows Management Instrumentation
+windows	icssvc	icssvc	Windows Mobile Hotspot Service
+windows	wpnservice	WpnService	Windows Push Notifications System Service
+windows	wpnuserservice	WpnUserService	Windows Push Notifications User Service
+windows	winrm	WinRM	Windows Remote Management (WS-Management)
+windows	wsearch	WSearch	Windows Search
+windows	w32time	W32Time	Windows Time
+windows	wuauserv	wuauserv	Windows Update
+windows	winhttpautoproxysvc	WinHttpAutoProxySvc	WinHTTP Web Proxy Auto-Discovery Service
+windows	dot3svc	dot3svc	Wired AutoConfig
+windows	wmiapsrv	wmiApSrv	WMI Performance Adapter
+windows	lanmanworkstation	LanmanWorkstation	Workstation
+windows	xblauthmanager	XblAuthManager	Xbox Live Auth Manager
+windows	xblgamesave	XblGameSave	Xbox Live Game Save
+windows	aarsvc	AarSvc	Agent Activation runtime
+windows	bluetoothuserservice	BluetoothUserService	Bluetooth User Support Service
+windows	captureservice	CaptureService	Capture Service
+windows	cbdhsvc	cbdhsvc	Clipboard User Service
+windows	cloudbackuprestoresvc	CloudBackupRestoreSvc	Cloud Backup and Restore Service
+windows	consentuxusersvc	ConsentUxUserSvc	ConsentUX
+windows	credentialenrollmentmanagerusersvc	CredentialEnrollmentManagerUserSvc	Credential Enrollment Manager
+windows	deviceassociationbroker	DeviceAssociationBroker	Device Association Broker
+windows	devicepickerusersvc	DevicePickerUserSvc	DevicePicker
+windows	devicesflowusersvc	DevicesFlowUserSvc	DevicesFlow
+windows	bcastdvruserservice	BcastDVRUserService	GameDVR and Broadcast User Service
+windows	messagingservice	MessagingService	Messaging Service
+windows	npsmsvc	NPSMSvc	Now Playing Session Manager
+windows	penservice	PenService	Pen Service
+windows	p9rdrsvc	P9RdrSvc	Plan 9 Redirector Service
+windows	printworkflowusersvc	PrintWorkflowUserSvc	Print Workflow
+windows	udkusersvc	UdkUserSvc	Udk User Service
+windows	assignedaccessmanagersvc	AssignedAccessManagerSvc	AssignedAccessManager Service
+windows	bthavctpsvc	BthAvctpSvc	AVCTP Service
+windows	bdesvc	BDESVC	BitLocker Drive Encryption Service

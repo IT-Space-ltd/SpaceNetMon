@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+macos	mediaremoted	mediaremoted	MediaRemote daemon
+macos	bootpd	bootpd	BOOTP/DHCP server daemon
+macos	socketfilterfw	socketfilterfw	Application Firewall daemon
+macos	applefileserver	AppleFileServer	Apple Filing Protocol server
+macos	autofsd	autofsd	autofs daemon
+macos	automountd	automountd	automount daemon
+macos	awacsd	awacsd	Back to My Mac daemon
+macos	bnepd	bnepd	Bluetooth network daemon
+macos	captiveagent	captiveagent	captive network agent
+macos	corecaptured	corecaptured	packet capture daemon
+macos	nfsd	nfsd	NFS server daemon
+macos	rpcbind	rpcbind	RPC bind daemon
+macos	racoon	racoon	IPsec key exchange daemon
+macos	ftp-proxy	ftp-proxy	FTP proxy daemon
+macos	ocspd	ocspd	OCSP daemon
+macos	nehelper	nehelper	NetworkExtension helper
+macos	nesessionmanager	nesessionmanager	NetworkExtension session manager
+macos	internetsharing	InternetSharing	Internet Sharing daemon
+macos	netbootclientstatus	NetBootClientStatus	NetBoot client status daemon
+macos	kcproxy	kcproxy	Kerberos proxy daemon
+macos	gssd	gssd	GSS daemon
+macos	rpc-lockd	rpc.lockd	NFS lock daemon
+macos	ypbind	ypbind	NIS client daemon
+macos	opendirectoryd	opendirectoryd	Open Directory daemon
+macos	passwordservice	PasswordService	PasswordService daemon
+macos	kadmind	kadmind	Kerberos admin daemon
+macos	kdc	kdc	Kerberos KDC daemon
+macos	kpasswdd	kpasswdd	Kerberos password daemon
+macos	digest-service	digest-service	digest authentication service
+macos	softwareupdate-download-service	softwareupdate_download_service	software update download service
+macos	rtcreportingd	rtcreportingd	RTC reporting daemon
+macos	schelper	SCHelper	System Configuration helper
+macos	smb-sync-preferences	smb-sync-preferences	SMB preferences sync helper
+macos	appleidauthagent	AppleIDAuthAgent	Apple ID authentication agent
+macos	cfnetworkagent	CFNetworkAgent	CFNetwork agent
+macos	authbrokeragent	AuthBrokerAgent	authentication broker agent
+macos	useractivityd	useractivityd	user activity daemon
+macos	cdpd	cdpd	CoreCDP daemon
+macos	cloudphotosd	cloudphotosd	iCloud Photos daemon
+macos	commcenter	CommCenter	CommCenter
+macos	contactsagent	ContactsAgent	Contacts agent
+macos	calendaragent	CalendarAgent	Calendar agent
+macos	familycircled	familycircled	Family Circle daemon
+macos	gamed	gamed	Game Center daemon
+macos	geodmachservicebridge	geodMachServiceBridge	GeoServices bridge
+macos	helpd	helpd	Help daemon
+macos	diagnostics-agent	diagnostics_agent	diagnostics agent
+macos	filestatsagent	FileStatsAgent	FileStats agent
+macos	awdd	awdd	wireless diagnostics daemon
+macos	bluetoothreporter	BluetoothReporter	Bluetooth reporter

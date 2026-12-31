@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	vmickvpexchange	vmickvpexchange	Hyper-V Data Exchange Service
+windows	vmicguestinterface	vmicguestinterface	Hyper-V Guest Service Interface
+windows	vmicshutdown	vmicshutdown	Hyper-V Guest Shutdown Service
+windows	vmicheartbeat	vmicheartbeat	Hyper-V Heartbeat Service
+windows	vmicvmsession	vmicvmsession	Hyper-V PowerShell Direct Service
+windows	vmicrdv	vmicrdv	Hyper-V Remote Desktop Virtualization Service
+windows	vmictimesync	vmictimesync	Hyper-V Time Synchronization Service
+windows	vmicvss	vmicvss	Hyper-V Volume Shadow Copy Requestor
+windows	ikeext	IKEEXT	IKE and AuthIP IPsec Keying Modules
+windows	ui0detect	UI0Detect	Interactive Services Detection
+windows	sharedaccess	SharedAccess	Internet Connection Sharing (ICS)
+windows	iphlpsvc	iphlpsvc	IP Helper
+windows	policyagent	PolicyAgent	IPsec Policy Agent
+windows	kpssvc	KPSSVC	KDC Proxy Server service (KPS)
+windows	ktmrm	KtmRm	KtmRm for Distributed Transaction Coordinator
+windows	lltdsvc	lltdsvc	Link-Layer Topology Discovery Mapper
+windows	lsm	LSM	Local Session Manager
+windows	diagnosticshub.standardcollector.service	diagnosticshub.standardcollector.service	Microsoft (R) Diagnostics Hub Standard Collector
+windows	wlidsvc	wlidsvc	Microsoft Account Sign-in Assistant
+windows	appvclient	AppVClient	Microsoft App-V Client
+windows	msiscsi	MSiSCSI	Microsoft iSCSI Initiator Service
+windows	ngcsvc	NgcSvc	Microsoft Passport
+windows	ngcctnrsvc	NgcCtnrSvc	Microsoft Passport Container
+windows	swprv	swprv	Microsoft Software Shadow Copy Provider
+windows	smphost	smphost	Microsoft Storage Spaces SMP
+windows	nettcpportsharing	NetTcpPortSharing	Net.Tcp Port Sharing Service
+windows	netlogon	Netlogon	Netlogon
+windows	ncbservice	NcbService	Network Connection Broker
+windows	netman	Netman	Network Connections
+windows	ncasvc	NcaSvc	Network Connectivity Assistant
+windows	netprofm	netprofm	Network List Service
+windows	nlasvc	NlaSvc	Network Location Awareness
+windows	netsetupsvc	NetSetupSvc	Network Setup Service
+windows	nsi	nsi	Network Store Interface Service
+windows	cscservice	CscService	Offline Files
+windows	defragsvc	defragsvc	Optimize drives
+windows	perfhost	PerfHost	Performance Counter DLL Host
+windows	pla	pla	Performance Logs and Alerts
+windows	phonesvc	PhoneSvc	Phone Service
+windows	plugplay	PlugPlay	Plug and Play
+windows	wpdbusenum	WPDBusEnum	Portable Device Enumerator Service
+windows	power	Power	Power
+windows	printnotify	PrintNotify	Printer Extensions and Notifications
+windows	wercplsupport	wercplsupport	Problem Reports and Solutions Control Panel Support
+windows	pcasvc	PcaSvc	Program Compatibility Assistant Service
+windows	qwave	QWAVE	Quality Windows Audio Video Experience
+windows	rmsvc	RmSvc	Radio Management Service
+windows	rasauto	RasAuto	Remote Access Auto Connection Manager
+windows	rasman	RasMan	Remote Access Connection Manager
+windows	sessionenv	SessionEnv	Remote Desktop Configuration

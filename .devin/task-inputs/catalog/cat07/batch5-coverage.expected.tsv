@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	wbengine	wbengine	Block Level Backup Engine Service
+windows	btagservice	BTAGService	Bluetooth Audio Gateway Service
+windows	peerdistsvc	PeerDistSvc	BranchCache
+windows	camsvc	camsvc	Capability Access Manager Service
+windows	autotimesvc	autotimesvc	Cellular Time
+windows	keyiso	KeyIso	CNG Key Isolation
+windows	dusmsvc	DusmSvc	Data Usage
+windows	dosvc	DoSvc	Delivery Optimization
+windows	diagsvc	diagsvc	Diagnostic Execution Service
+windows	dialogblockingservice	DialogBlockingService	Dialog Blocking Service
+windows	displayenhancementservice	DisplayEnhancementService	Display Enhancement Service
+windows	dispbrokerdesktopsvc	DispBrokerDesktopSvc	Display Policy Service
+windows	fax	Fax	Fax
+windows	fhsvc	fhsvc	File History Service
+windows	graphicsperfsvc	GraphicsPerfSvc	GraphicsPerfSvc
+windows	ipxlatcfgsvc	IpxlatCfgSvc	IP Translation Configuration Service
+windows	lxpsvc	LxpSvc	Language Experience Service
+windows	wlpasvc	wlpasvc	Local Profile Assistance Service
+windows	microsoftedgeelevationservice	MicrosoftEdgeElevationService	Microsoft Edge Elevation Service
+windows	mskeyboardfilter	MsKeyboardFilter	Microsoft Keyboard Filter
+windows	installservice	InstallService	Microsoft Store Install Service
+windows	smsrouter	SmsRouter	Microsoft Windows SMS Router Service
+windows	naturalauthentication	NaturalAuthentication	Natural Authentication
+windows	ncdautosetup	NcdAutoSetup	Network Connected Devices Auto-Setup
+windows	ssh-agent	ssh-agent	OpenSSH Authentication Agent
+windows	wpcmonsvc	WpcMonSvc	Parental Controls
+windows	semgrsvc	SEMgrSvc	Payments and NFC/SE Manager
+windows	pnrpsvc	PNRPsvc	Peer Name Resolution Protocol
+windows	p2psvc	p2psvc	Peer Networking Grouping
+windows	p2pimsvc	p2pimsvc	Peer Networking Identity Manager
+windows	pnrpautoreg	PNRPAutoReg	PNRP Machine Name Publication Service
+windows	troubleshootingsvc	TroubleshootingSvc	Recommended Troubleshooting Service
+windows	retaildemo	RetailDemo	Retail Demo Service
+windows	wscsvc	wscsvc	Security Center
+windows	shpamsvc	shpamsvc	Shared PC Account Manager
+windows	tokenbroker	TokenBroker	Web Account Manager
+windows	webclient	WebClient	Web Client
+windows	wfdsconmgrsvc	WFDSConMgrSvc	Wi-Fi Direct Services Connection Manager
+windows	sdrsvc	SDRSVC	Windows Backup
+windows	wcncsvc	Wcncsvc	Windows Connect Now - Config Registrar
+windows	sense	Sense	Windows Defender Advanced Threat Protection Service
+windows	wmansvc	WManSvc	Windows Management Service
+windows	wmpnetworksvc	WMPNetworkSvc	Windows Media Player Network Sharing Service
+windows	pushtoinstall	PushToInstall	Windows PushToInstall Service
+windows	waasmedicsvc	WaaSMedicSvc	Windows Update Medic Service
+windows	wlansvc	WLANSVC	WLAN Autoconfig
+windows	workfolderssvc	workfolderssvc	Work Folders
+windows	wwansvc	WwanSvc	WWAN AutoConfig
+windows	xboxgipsvc	XboxGipSvc	Xbox Accessory Management Service
+windows	xboxnetapisvc	XboxNetApiSvc	Xbox Live Networking Service

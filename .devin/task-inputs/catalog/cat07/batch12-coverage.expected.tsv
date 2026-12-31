@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	zabbix-server	zabbix_server	Zabbix server
+linux	monit	monit	Monit
+linux	collectd	collectd	collectd
+linux	systemd-journal-remote	systemd-journal-remote	systemd journal remote
+linux	systemd-journal-upload	systemd-journal-upload	systemd journal upload
+linux	apt-cacher-ng	apt-cacher-ng	apt-cacher-ng
+linux	approx	approx	approx
+linux	arpwatch	arpwatch	arpwatch
+linux	bandwidthd	bandwidthd	bandwidthd
+linux	softflowd	softflowd	softflowd
+linux	pmacctd	pmacctd	pmacct daemon
+linux	nfacctd	nfacctd	NetFlow accounting daemon
+linux	uacctd	uacctd	Linux ULPC accounting daemon
+linux	sfacctd	sfacctd	sFlow accounting daemon
+linux	nfpcapd	nfpcapd	nfdump capture daemon
+linux	crowdsec-firewall-bouncer	crowdsec-firewall-bouncer	CrowdSec firewall bouncer
+linux	crun	crun	crun
+linux	xinetd	xinetd	xinetd
+linux	docker-proxy	docker-proxy	Docker userland proxy
+linux	conmon	conmon	conmon
+linux	netavark	netavark	netavark
+linux	aardvark-dns	aardvark-dns	aardvark-dns
+linux	slirp4netns	slirp4netns	slirp4netns
+linux	passt	passt	passt
+linux	virtiofsd	virtiofsd	virtiofsd
+linux	sddm	sddm	SDDM
+linux	colord	colord	colord daemon
+linux	baloo-file	baloo_file	KDE Baloo file indexer
+linux	ibus-daemon	ibus-daemon	IBus daemon
+linux	gvfsd	gvfsd	GVfs daemon
+linux	tumblerd	tumblerd	Xfce Tumbler daemon
+linux	zeitgeist-daemon	zeitgeist-daemon	Zeitgeist daemon
+linux	zeitgeist-datahub	zeitgeist-datahub	Zeitgeist datahub
+linux	boltd	boltd	Thunderbolt daemon
+linux	thermald	thermald	Linux thermal daemon
+linux	obexd	obexd	Bluetooth OBEX daemon
+linux	rtkit-daemon	rtkit-daemon	RealtimeKit daemon
+linux	low-memory-monitor	low-memory-monitor	low-memory-monitor
+linux	xdg-permission-store	xdg-permission-store	xdg permission store
+linux	xdg-desktop-portal-gnome	xdg-desktop-portal-gnome	GNOME desktop portal
+linux	xdg-desktop-portal-kde	xdg-desktop-portal-kde	KDE desktop portal
+linux	gnome-shell-calendar-server	gnome-shell-calendar-server	GNOME Shell calendar server
+linux	evolution-alarm-notify	evolution-alarm-notify	Evolution alarm notifier
+linux	mission-control-5	mission-control-5	Telepathy Mission Control
+linux	kwalletd6	kwalletd6	KWallet daemon
+linux	kactivitymanagerd	kactivitymanagerd	KDE activity manager
+linux	kio-http-cache-cleaner	kio_http_cache_cleaner	KIO HTTP cache cleaner
+linux	xembedsniproxy	xembedsniproxy	XEmbed SNI proxy
+linux	polkit-kde-authentication-agent-1	polkit-kde-authentication-agent-1	KDE polkit authentication agent
+linux	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	wlroots desktop portal

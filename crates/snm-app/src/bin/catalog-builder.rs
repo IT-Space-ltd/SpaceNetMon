@@ -249,7 +249,6 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
            source_ref TEXT NOT NULL
          );
-         CREATE INDEX idx_identifier_type_value ON identifier(id_type, value);
          CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
          CREATE INDEX idx_entry_name ON entry(name);
          CREATE INDEX idx_related ON related(entry_id, relation);
@@ -336,7 +335,7 @@ fn entry_template(
     }
 }
 
-const MAX_PROCESS_ALIASES: usize = 256;
+const MAX_PROCESS_ALIASES: usize = 1024;
 const MAX_PROCESS_ALIASES_PER_ENTRY: usize = 2;
 
 const CORE_CATEGORY_VOCABULARY: &[&str] = &[
@@ -2110,7 +2109,13 @@ fn import_microsoft_server_doc(conn: &Connection, text: &str) -> rusqlite::Resul
             fields.clear();
             return Ok(false);
         }
-        let display = clean_markdown(&heading.replace(&format!("({service})"), ""));
+        let heading_service = extract_parenthetical(heading);
+        let display_service = if heading_service.eq_ignore_ascii_case(&service) {
+            heading_service
+        } else {
+            service.clone()
+        };
+        let display = clean_markdown(&heading.replace(&format!("({display_service})"), ""));
         let description = clean_markdown(
             fields
                 .get("description")
@@ -3152,6 +3157,10 @@ fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Erro
     if microsoft.exists() {
         fs::copy(microsoft, output.join("microsoft-docs-CC-BY-4.0.txt"))?;
     }
+    let homebrew = sources.join("homebrew-cask-LICENSE.txt");
+    if homebrew.exists() {
+        fs::copy(homebrew, output.join("homebrew-cask-BSD-2-Clause.txt"))?;
+    }
     let zip_path = sources.join("v2fly-domain-list-community-master.zip");
     if zip_path.exists() {
         let file = fs::File::open(zip_path)?;
@@ -3586,6 +3595,44 @@ mod tests {
     }
 
     #[test]
+    fn microsoft_server_display_removes_only_matching_service_parenthetical_case_insensitively() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let text = concat!(
+            "### AppX Deployment Service (AppXSVC)\n\n",
+            "| Name | Description |\n",
+            "|--|--|\n",
+            "| **Service name** | AppXSvc |\n",
+            "| **Description** | Provides infrastructure support. |\n\n",
+            "### Remote Procedure Call (RPC)\n\n",
+            "| Name | Description |\n",
+            "|--|--|\n",
+            "| **Service name** | RpcSs |\n",
+            "| **Description** | Manages the RPC name service database. |\n"
+        );
+        assert_eq!(
+            import_microsoft_server_doc(&conn, text).expect("Microsoft server import"),
+            2
+        );
+        let appx: String = conn
+            .query_row(
+                "SELECT display_name FROM entry WHERE name='appxsvc'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("AppX display row");
+        assert_eq!(appx, "AppX Deployment Service");
+        let rpc: String = conn
+            .query_row(
+                "SELECT display_name FROM entry WHERE name='rpcss'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("RPC display row");
+        assert_eq!(rpc, "Remote Procedure Call (RPC)");
+    }
+
+    #[test]
     fn valid_core_catalog_rows_are_accepted() {
         let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
         let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
@@ -3637,6 +3684,35 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("missing entry"));
+    }
+
+    #[test]
+    fn process_alias_table_total_bound_remains_explicit() {
+        let entry_count = MAX_PROCESS_ALIASES / 2 + 1;
+        let mut entries = String::from(
+            "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\n",
+        );
+        for index in 0..entry_count {
+            entries.push_str(&format!(
+                "process\tlinux\talias-entry-{index}\tAlias entry {index}\tAlias test entry\tAlias test description.\tTest publisher\tnetworking\thttps://example.com\tSRC-PROJECT\tCC0\tTest attribution\t\n"
+            ));
+        }
+        let (_, names) = parse_core_entries(&entries, "test").unwrap();
+        let mut accepted = String::from("alias\tentry_name\tplatform\n");
+        for index in 0..MAX_PROCESS_ALIASES {
+            accepted.push_str(&format!(
+                "alias-{index}\talias-entry-{}\tlinux\n",
+                index % (MAX_PROCESS_ALIASES / 2)
+            ));
+        }
+        let parsed = parse_core_aliases(&accepted, &names).unwrap();
+        assert_eq!(parsed.len(), MAX_PROCESS_ALIASES);
+        let over = format!(
+            "{accepted}overflow-alias\talias-entry-{}\tlinux\n",
+            MAX_PROCESS_ALIASES / 2
+        );
+        let error = parse_core_aliases(&over, &names).unwrap_err().to_string();
+        assert!(error.contains("bounded 1024-alias table"), "{error}");
     }
 
     #[test]
@@ -4261,6 +4337,22 @@ mod tests {
         assert!(catalog_table_exists(&conn, "entry_profile").unwrap());
         assert!(catalog_table_exists(&conn, "domain_purpose_tags").unwrap());
         assert!(catalog_table_exists(&conn, "port_metadata").unwrap());
+        let composite_indexes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_identifier_type_value_protocol'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(composite_indexes, 1);
+        let redundant_prefix_indexes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_identifier_type_value'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(redundant_prefix_indexes, 0);
         write_meta(&conn).expect("metadata");
         let schema: String = conn
             .query_row(

@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+macos	kmeet	com.infomaniak.meet	kMeet
+macos	ijhttp	ijhttp	IntelliJ HTTP Client CLI
+macos	gwscli	gwscli	Google Workspace CLI
+macos	goodsync	com.sibersystems.goodsyncmac2000	GoodSync
+macos	filemaker-pro	com.filemaker.client.pro12	FileMaker Pro
+macos	dbeaver-community	dbeaver	DBeaver Community Edition
+macos	cisco-proximity	com.cisco.proximity	Cisco Proximity
+macos	box-tools	com.Box.Box-Edit	Box Tools
+macos	atv-remote	com.electron.atvMacRemote	ATV Remote
+macos	vyprvpn	com.goldenfrog.resourcewatchdog	VyprVPN
+macos	viscosity	com.sparklabs.ViscosityHelper	Viscosity
+macos	veepn	com.veepn.macos.helper	VeePN
+macos	tunnelblick	net.tunnelblick.tunnelblick	Tunnelblick
+macos	speedify	me.connectify.SMJobBlessHelper	Speedify
+macos	rancher	io.rancherdesktop.app	Rancher Desktop
+macos	purevpn	com.purevpn.app.mac	PureVPN
+macos	privadovpn	io.privado.main	PrivadoVPN
+macos	pritunl	com.pritunl.client	Pritunl
+macos	perimeter81	com.harmonySASE.app	Perimeter 81
+macos	passepartout	com.algoritmico.mac.Passepartout	Passepartout
+macos	netbird-app	io.netbird.client	NetBird
+macos	mozilla-vpn	org.mozilla.macos.FirefoxVPN	Mozilla VPN
+macos	ivpn	net.ivpn.client.IVPN	IVPN
+macos	idrive	com.prosfotnet.IDWifiManager	iDrive
+macos	gp-connect	com.yuezk.gpgui	GP Connect
+macos	confluent-cli	confluent	Confluent CLI
+macos	clearvpn	com.macpaw.clearvpn.macos-site-ver.security-monitor	ClearVPN
+macos	aws-vpn-client	com.amazonaws.acvc.osx	AWS Client VPN
+macos	aks-desktop	com.microsoft.aks-desktop	AKS desktop
+macos	airtable	com.FormaGrid.Airtable	Airtable
+macos	floodtide	com.getfloodtide.floodtide	Floodtide
+macos	bose-updater	com.bose.BoseUpdater	Bose Device Updater
+macos	wordpresscom	com.automattic.wordpress	WordPress.com
+macos	voov-meeting	com.tencent.tencentmeeting	VooV Meeting
+macos	uuremote	com.netease.uuremote	UU Remote
+macos	trivial	com.decisivetactics.trivial-server	Trivial
+macos	tower	com.fournova.Tower3	Tower
+macos	synology-surveillance-station-client	com.synology.svsclient-SurveillanceStationClient	Synology Surveillance Station Client
+macos	sequel-ace	com.sequel-ace.sequel-ace	Sequel Ace
+macos	screens-connect	com.edovia.Screens-Connect	Screens Connect
+macos	remote-desktop-manager	com.devolutions.remotedesktopmanager	Remote Desktop Manager
+macos	nomachine	com.nomachine.nxdock	NoMachine
+macos	jump-desktop-connect	com.p5sys.jump.connect.agent	Jump Desktop Connect
+macos	hoptodesk	com.hoptodesk.hoptodesk	HopToDesk
+macos	splashtop-streamer	com.splashtop.Splashtop-Streamer	Splashtop Streamer
+macos	send-anywhere	com.estmob.osx.sendanywhere	Send Anywhere
+macos	proton-drive	ch.protonmail.drive.agent	Proton Drive
+macos	pgadmin4	org.pgadmin.pgadmin4	pgAdmin4
+macos	mysqlworkbench	com.oracle.mysqlworkbench	MySQL Workbench
+macos	maestral	com.samschott.maestral	Maestral

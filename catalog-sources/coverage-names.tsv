@@ -1288,3 +1288,603 @@ macos	the-unarchiver	The Unarchiver	The Unarchiver
 macos	utm	UTM	UTM
 macos	devin-desktop	com.exafunction.windsurf	Devin Desktop
 macos	the-unarchiver	com.macpaw.site.theunarchiver	The Unarchiver
+windows	axinstsv	AxInstSV	ActiveX Installer
+windows	ajrouter	AJRouter	AllJoyn Router Service
+windows	appreadiness	AppReadiness	App Readiness
+windows	appidsvc	AppIDSvc	Application Identity
+windows	appinfo	Appinfo	Application Information
+windows	alg	ALG	Application Layer Gateway Service
+windows	appmgmt	AppMgmt	Application Management
+windows	appxsvc	AppXSvc	AppX Deployment Service
+windows	tzautoupdate	tzautoupdate	Auto Time Zone Updater
+windows	bits	BITS	Background Intelligent Transfer Service
+windows	brokerinfrastructure	BrokerInfrastructure	Background Tasks Infrastructure Service
+windows	bfe	BFE	Base Filtering Engine
+windows	bthserv	bthserv	Bluetooth Support Service
+windows	cdpusersvc	CDPUserSvc	CDPUserSvc
+windows	certpropsvc	CertPropSvc	Certificate Propagation
+windows	clipsvc	ClipSVC	Client License Service
+windows	eventsystem	EventSystem	COM+ Event System
+windows	comsysapp	COMSysApp	COM+ System Application
+windows	browser	Browser	Computer Browser
+windows	cdpsvc	CDPSvc	Connected Devices Platform Service
+windows	diagtrack	DiagTrack	Connected User Experiences and Telemetry
+windows	pimindexmaintenancesvc	PimIndexMaintenanceSvc	Contact Data
+windows	coremessagingregistrar	CoreMessagingRegistrar	CoreMessaging
+windows	vaultsvc	VaultSvc	Credential Manager
+windows	cryptsvc	CryptSvc	Cryptographic Services
+windows	dssvc	DsSvc	Data Sharing Service
+windows	dcpsvc	DcpSvc	DataCollectionPublishingService
+windows	dcomlaunch	DcomLaunch	DCOM Server Process Launcher
+windows	deviceassociationservice	DeviceAssociationService	Device Association Service
+windows	deviceinstall	DeviceInstall	Device Install Service
+windows	dmenrollmentsvc	DmEnrollmentSvc	Device Management Enrollment Service
+windows	dsmsvc	DsmSvc	Device Setup Manager
+windows	devquerybroker	DevQueryBroker	DevQuery Background Discovery Broker
+windows	dhcp	Dhcp	DHCP Client
+windows	dps	DPS	Diagnostic Policy Service
+windows	wdiservicehost	WdiServiceHost	Diagnostic Service Host
+windows	wdisystemhost	WdiSystemHost	Diagnostic System Host
+windows	trkwks	TrkWks	Distributed Link Tracking Client
+windows	dmwappushservice	dmwappushservice	dmwappushsvc
+windows	mapsbroker	MapsBroker	Downloaded Maps Manager
+windows	embeddedmode	embeddedmode	Embedded Mode
+windows	efs	EFS	Encrypting File System
+windows	entappsvc	EntAppSvc	Enterprise App Management Service
+windows	eaphost	EapHost	Extensible Authentication Protocol
+windows	fdphost	fdPHost	Function Discovery Provider Host
+windows	fdrespub	FDResPub	Function Discovery Resource Publication
+windows	lfsvc	lfsvc	Geolocation Service
+windows	gpsvc	gpsvc	Group Policy Client
+windows	hidserv	hidserv	Human Interface Device Service
+windows	hvhost	HvHost	HV Host Service
+windows	vmickvpexchange	vmickvpexchange	Hyper-V Data Exchange Service
+windows	vmicguestinterface	vmicguestinterface	Hyper-V Guest Service Interface
+windows	vmicshutdown	vmicshutdown	Hyper-V Guest Shutdown Service
+windows	vmicheartbeat	vmicheartbeat	Hyper-V Heartbeat Service
+windows	vmicvmsession	vmicvmsession	Hyper-V PowerShell Direct Service
+windows	vmicrdv	vmicrdv	Hyper-V Remote Desktop Virtualization Service
+windows	vmictimesync	vmictimesync	Hyper-V Time Synchronization Service
+windows	vmicvss	vmicvss	Hyper-V Volume Shadow Copy Requestor
+windows	ikeext	IKEEXT	IKE and AuthIP IPsec Keying Modules
+windows	ui0detect	UI0Detect	Interactive Services Detection
+windows	sharedaccess	SharedAccess	Internet Connection Sharing (ICS)
+windows	iphlpsvc	iphlpsvc	IP Helper
+windows	policyagent	PolicyAgent	IPsec Policy Agent
+windows	kpssvc	KPSSVC	KDC Proxy Server service (KPS)
+windows	ktmrm	KtmRm	KtmRm for Distributed Transaction Coordinator
+windows	lltdsvc	lltdsvc	Link-Layer Topology Discovery Mapper
+windows	lsm	LSM	Local Session Manager
+windows	diagnosticshub.standardcollector.service	diagnosticshub.standardcollector.service	Microsoft (R) Diagnostics Hub Standard Collector
+windows	wlidsvc	wlidsvc	Microsoft Account Sign-in Assistant
+windows	appvclient	AppVClient	Microsoft App-V Client
+windows	msiscsi	MSiSCSI	Microsoft iSCSI Initiator Service
+windows	ngcsvc	NgcSvc	Microsoft Passport
+windows	ngcctnrsvc	NgcCtnrSvc	Microsoft Passport Container
+windows	swprv	swprv	Microsoft Software Shadow Copy Provider
+windows	smphost	smphost	Microsoft Storage Spaces SMP
+windows	nettcpportsharing	NetTcpPortSharing	Net.Tcp Port Sharing Service
+windows	netlogon	Netlogon	Netlogon
+windows	ncbservice	NcbService	Network Connection Broker
+windows	netman	Netman	Network Connections
+windows	ncasvc	NcaSvc	Network Connectivity Assistant
+windows	netprofm	netprofm	Network List Service
+windows	nlasvc	NlaSvc	Network Location Awareness
+windows	netsetupsvc	NetSetupSvc	Network Setup Service
+windows	nsi	nsi	Network Store Interface Service
+windows	cscservice	CscService	Offline Files
+windows	defragsvc	defragsvc	Optimize drives
+windows	perfhost	PerfHost	Performance Counter DLL Host
+windows	pla	pla	Performance Logs and Alerts
+windows	phonesvc	PhoneSvc	Phone Service
+windows	plugplay	PlugPlay	Plug and Play
+windows	wpdbusenum	WPDBusEnum	Portable Device Enumerator Service
+windows	power	Power	Power
+windows	printnotify	PrintNotify	Printer Extensions and Notifications
+windows	wercplsupport	wercplsupport	Problem Reports and Solutions Control Panel Support
+windows	pcasvc	PcaSvc	Program Compatibility Assistant Service
+windows	qwave	QWAVE	Quality Windows Audio Video Experience
+windows	rmsvc	RmSvc	Radio Management Service
+windows	rasauto	RasAuto	Remote Access Auto Connection Manager
+windows	rasman	RasMan	Remote Access Connection Manager
+windows	sessionenv	SessionEnv	Remote Desktop Configuration
+windows	termservice	TermService	Remote Desktop Services
+windows	umrdpservice	UmRdpService	Remote Desktop Services UserMode Port Redirector
+windows	rpcss	RpcSs	Remote Procedure Call (RPC)
+windows	rpclocator	RpcLocator	Remote Procedure Call (RPC) Locator
+windows	remoteregistry	RemoteRegistry	Remote Registry
+windows	rsopprov	RSoPProv	Resultant Set of Policy Provider
+windows	remoteaccess	RemoteAccess	Routing and Remote Access
+windows	rpceptmapper	RpcEptMapper	RPC Endpoint Mapper
+windows	seclogon	seclogon	Secondary Logon
+windows	sstpsvc	SstpSvc	Secure Socket Tunneling Protocol Service
+windows	samss	SamSs	Security Accounts Manager
+windows	sensordataservice	SensorDataService	Sensor Data Service
+windows	sensrsvc	SensrSvc	Sensor Monitoring Service
+windows	sensorservice	SensorService	Sensor Service
+windows	lanmanserver	LanmanServer	Server
+windows	shellhwdetection	ShellHWDetection	Shell Hardware Detection
+windows	scardsvr	SCardSvr	Smart Card
+windows	scdeviceenum	ScDeviceEnum	Smart Card Device Enumeration Service
+windows	scpolicysvc	SCPolicySvc	Smart Card Removal Policy
+windows	snmptrap	SNMPTRAP	SNMP Trap
+windows	sacsvr	sacsvr	Special Administration Console Helper
+windows	svsvc	svsvc	Spot Verifier
+windows	ssdpsrv	SSDPSRV	SSDP Discovery
+windows	staterepository	StateRepository	State Repository Service
+windows	wiarpc	WiaRpc	Still Image Acquisition Events
+windows	storsvc	StorSvc	Storage Service
+windows	tieringengineservice	TieringEngineService	Storage Tiers Management
+windows	sysmain	SysMain	Superfetch
+windows	onesyncsvc	OneSyncSvc	Sync Host
+windows	sens	SENS	System Event Notification Service
+windows	systemeventsbroker	SystemEventsBroker	System Events Broker
+windows	schedule	Schedule	Task Scheduler
+windows	lmhosts	lmhosts	TCP/IP NetBIOS Helper
+windows	tapisrv	TapiSrv	Telephony
+windows	themes	Themes	Themes
+windows	tiledatamodelsvc	tiledatamodelsvc	Tile Data model server
+windows	timebrokersvc	TimeBrokerSvc	Time Broker
+windows	tabletinputservice	TabletInputService	Touch Keyboard and Handwriting Panel Service
+windows	usosvc	UsoSvc	Update Orchestrator Service for Windows Update
+windows	upnphost	upnphost	UPnP Device Host
+windows	ualsvc	UALSVC	User Access Logging Service
+windows	userdatasvc	UserDataSvc	User Data Access
+windows	unistoresvc	UnistoreSvc	User Data Storage
+windows	uevagentservice	UevAgentService	User Experience Virtualization Service
+windows	usermanager	UserManager	User Manager
+windows	profsvc	ProfSvc	User Profile Service
+windows	vds	vds	Virtual Disk
+windows	vss	VSS	Volume Shadow Copy
+windows	walletservice	WalletService	WalletService
+windows	audiosrv	Audiosrv	Windows Audio
+windows	audioendpointbuilder	AudioEndpointBuilder	Windows Audio Endpoint Builder
+windows	wbiosrvc	WbioSrvc	Windows Biometric Service
+windows	frameserver	FrameServer	Windows Camera Frame Server
+windows	wcmsvc	Wcmsvc	Windows Connection Manager
+windows	wdnissvc	WdNisSvc	Windows Defender Network Inspection Service
+windows	windefend	WinDefend	Windows Defender Service
+windows	wudfsvc	wudfsvc	Windows Driver Foundation - User-mode Driver Framework
+windows	wephostsvc	WEPHOSTSVC	Windows Encryption Provider Host Service
+windows	wersvc	WerSvc	Windows Error Reporting Service
+windows	wecsvc	Wecsvc	Windows Event Collector
+windows	eventlog	EventLog	Windows Event Log
+windows	mpssvc	MpsSvc	Windows Firewall
+windows	fontcache	FontCache	Windows Font Cache Service
+windows	stisvc	stisvc	Windows Image Acquisition (WIA)
+windows	wisvc	wisvc	Windows Insider Service
+windows	licensemanager	LicenseManager	Windows License Manager Service
+windows	winmgmt	Winmgmt	Windows Management Instrumentation
+windows	icssvc	icssvc	Windows Mobile Hotspot Service
+windows	wpnservice	WpnService	Windows Push Notifications System Service
+windows	wpnuserservice	WpnUserService	Windows Push Notifications User Service
+windows	winrm	WinRM	Windows Remote Management (WS-Management)
+windows	wsearch	WSearch	Windows Search
+windows	w32time	W32Time	Windows Time
+windows	wuauserv	wuauserv	Windows Update
+windows	winhttpautoproxysvc	WinHttpAutoProxySvc	WinHTTP Web Proxy Auto-Discovery Service
+windows	dot3svc	dot3svc	Wired AutoConfig
+windows	wmiapsrv	wmiApSrv	WMI Performance Adapter
+windows	lanmanworkstation	LanmanWorkstation	Workstation
+windows	xblauthmanager	XblAuthManager	Xbox Live Auth Manager
+windows	xblgamesave	XblGameSave	Xbox Live Game Save
+windows	aarsvc	AarSvc	Agent Activation runtime
+windows	bluetoothuserservice	BluetoothUserService	Bluetooth User Support Service
+windows	captureservice	CaptureService	Capture Service
+windows	cbdhsvc	cbdhsvc	Clipboard User Service
+windows	cloudbackuprestoresvc	CloudBackupRestoreSvc	Cloud Backup and Restore Service
+windows	consentuxusersvc	ConsentUxUserSvc	ConsentUX
+windows	credentialenrollmentmanagerusersvc	CredentialEnrollmentManagerUserSvc	Credential Enrollment Manager
+windows	deviceassociationbroker	DeviceAssociationBroker	Device Association Broker
+windows	devicepickerusersvc	DevicePickerUserSvc	DevicePicker
+windows	devicesflowusersvc	DevicesFlowUserSvc	DevicesFlow
+windows	bcastdvruserservice	BcastDVRUserService	GameDVR and Broadcast User Service
+windows	messagingservice	MessagingService	Messaging Service
+windows	npsmsvc	NPSMSvc	Now Playing Session Manager
+windows	penservice	PenService	Pen Service
+windows	p9rdrsvc	P9RdrSvc	Plan 9 Redirector Service
+windows	printworkflowusersvc	PrintWorkflowUserSvc	Print Workflow
+windows	udkusersvc	UdkUserSvc	Udk User Service
+windows	assignedaccessmanagersvc	AssignedAccessManagerSvc	AssignedAccessManager Service
+windows	bthavctpsvc	BthAvctpSvc	AVCTP Service
+windows	bdesvc	BDESVC	BitLocker Drive Encryption Service
+windows	wbengine	wbengine	Block Level Backup Engine Service
+windows	btagservice	BTAGService	Bluetooth Audio Gateway Service
+windows	peerdistsvc	PeerDistSvc	BranchCache
+windows	camsvc	camsvc	Capability Access Manager Service
+windows	autotimesvc	autotimesvc	Cellular Time
+windows	keyiso	KeyIso	CNG Key Isolation
+windows	dusmsvc	DusmSvc	Data Usage
+windows	dosvc	DoSvc	Delivery Optimization
+windows	diagsvc	diagsvc	Diagnostic Execution Service
+windows	dialogblockingservice	DialogBlockingService	Dialog Blocking Service
+windows	displayenhancementservice	DisplayEnhancementService	Display Enhancement Service
+windows	dispbrokerdesktopsvc	DispBrokerDesktopSvc	Display Policy Service
+windows	fax	Fax	Fax
+windows	fhsvc	fhsvc	File History Service
+windows	graphicsperfsvc	GraphicsPerfSvc	GraphicsPerfSvc
+windows	ipxlatcfgsvc	IpxlatCfgSvc	IP Translation Configuration Service
+windows	lxpsvc	LxpSvc	Language Experience Service
+windows	wlpasvc	wlpasvc	Local Profile Assistance Service
+windows	microsoftedgeelevationservice	MicrosoftEdgeElevationService	Microsoft Edge Elevation Service
+windows	mskeyboardfilter	MsKeyboardFilter	Microsoft Keyboard Filter
+windows	installservice	InstallService	Microsoft Store Install Service
+windows	smsrouter	SmsRouter	Microsoft Windows SMS Router Service
+windows	naturalauthentication	NaturalAuthentication	Natural Authentication
+windows	ncdautosetup	NcdAutoSetup	Network Connected Devices Auto-Setup
+windows	ssh-agent	ssh-agent	OpenSSH Authentication Agent
+windows	wpcmonsvc	WpcMonSvc	Parental Controls
+windows	semgrsvc	SEMgrSvc	Payments and NFC/SE Manager
+windows	pnrpsvc	PNRPsvc	Peer Name Resolution Protocol
+windows	p2psvc	p2psvc	Peer Networking Grouping
+windows	p2pimsvc	p2pimsvc	Peer Networking Identity Manager
+windows	pnrpautoreg	PNRPAutoReg	PNRP Machine Name Publication Service
+windows	troubleshootingsvc	TroubleshootingSvc	Recommended Troubleshooting Service
+windows	retaildemo	RetailDemo	Retail Demo Service
+windows	wscsvc	wscsvc	Security Center
+windows	shpamsvc	shpamsvc	Shared PC Account Manager
+windows	tokenbroker	TokenBroker	Web Account Manager
+windows	webclient	WebClient	Web Client
+windows	wfdsconmgrsvc	WFDSConMgrSvc	Wi-Fi Direct Services Connection Manager
+windows	sdrsvc	SDRSVC	Windows Backup
+windows	wcncsvc	Wcncsvc	Windows Connect Now - Config Registrar
+windows	sense	Sense	Windows Defender Advanced Threat Protection Service
+windows	wmansvc	WManSvc	Windows Management Service
+windows	wmpnetworksvc	WMPNetworkSvc	Windows Media Player Network Sharing Service
+windows	pushtoinstall	PushToInstall	Windows PushToInstall Service
+windows	waasmedicsvc	WaaSMedicSvc	Windows Update Medic Service
+windows	wlansvc	WLANSVC	WLAN Autoconfig
+windows	workfolderssvc	workfolderssvc	Work Folders
+windows	wwansvc	WwanSvc	WWAN AutoConfig
+windows	xboxgipsvc	XboxGipSvc	Xbox Accessory Management Service
+windows	xboxnetapisvc	XboxNetApiSvc	Xbox Live Networking Service
+macos	mediaremoted	mediaremoted	MediaRemote daemon
+macos	bootpd	bootpd	BOOTP/DHCP server daemon
+macos	socketfilterfw	socketfilterfw	Application Firewall daemon
+macos	applefileserver	AppleFileServer	Apple Filing Protocol server
+macos	autofsd	autofsd	autofs daemon
+macos	automountd	automountd	automount daemon
+macos	awacsd	awacsd	Back to My Mac daemon
+macos	bnepd	bnepd	Bluetooth network daemon
+macos	captiveagent	captiveagent	captive network agent
+macos	corecaptured	corecaptured	packet capture daemon
+macos	nfsd	nfsd	NFS server daemon
+macos	rpcbind	rpcbind	RPC bind daemon
+macos	racoon	racoon	IPsec key exchange daemon
+macos	ftp-proxy	ftp-proxy	FTP proxy daemon
+macos	ocspd	ocspd	OCSP daemon
+macos	nehelper	nehelper	NetworkExtension helper
+macos	nesessionmanager	nesessionmanager	NetworkExtension session manager
+macos	internetsharing	InternetSharing	Internet Sharing daemon
+macos	netbootclientstatus	NetBootClientStatus	NetBoot client status daemon
+macos	kcproxy	kcproxy	Kerberos proxy daemon
+macos	gssd	gssd	GSS daemon
+macos	rpc-lockd	rpc.lockd	NFS lock daemon
+macos	ypbind	ypbind	NIS client daemon
+macos	opendirectoryd	opendirectoryd	Open Directory daemon
+macos	passwordservice	PasswordService	PasswordService daemon
+macos	kadmind	kadmind	Kerberos admin daemon
+macos	kdc	kdc	Kerberos KDC daemon
+macos	kpasswdd	kpasswdd	Kerberos password daemon
+macos	digest-service	digest-service	digest authentication service
+macos	softwareupdate-download-service	softwareupdate_download_service	software update download service
+macos	rtcreportingd	rtcreportingd	RTC reporting daemon
+macos	schelper	SCHelper	System Configuration helper
+macos	smb-sync-preferences	smb-sync-preferences	SMB preferences sync helper
+macos	appleidauthagent	AppleIDAuthAgent	Apple ID authentication agent
+macos	cfnetworkagent	CFNetworkAgent	CFNetwork agent
+macos	authbrokeragent	AuthBrokerAgent	authentication broker agent
+macos	useractivityd	useractivityd	user activity daemon
+macos	cdpd	cdpd	CoreCDP daemon
+macos	cloudphotosd	cloudphotosd	iCloud Photos daemon
+macos	commcenter	CommCenter	CommCenter
+macos	contactsagent	ContactsAgent	Contacts agent
+macos	calendaragent	CalendarAgent	Calendar agent
+macos	familycircled	familycircled	Family Circle daemon
+macos	gamed	gamed	Game Center daemon
+macos	geodmachservicebridge	geodMachServiceBridge	GeoServices bridge
+macos	helpd	helpd	Help daemon
+macos	diagnostics-agent	diagnostics_agent	diagnostics agent
+macos	filestatsagent	FileStatsAgent	FileStats agent
+macos	awdd	awdd	wireless diagnostics daemon
+macos	bluetoothreporter	BluetoothReporter	Bluetooth reporter
+macos	open-screen-sharing	io.nekohasekai.screensharing	Open Screen Sharing
+macos	nosql-workbench	com.dynamodb.workbench	NoSQL Workbench
+macos	upload-remote	com.ntwind.remote.upload	Upload Remote
+macos	drivecraft	io.github.fballiano.drivecraft	DriveCraft
+macos	dnclient-server	dnclient	DNClient Server
+macos	shellrs	com.shellrs.ShellRS	ShellRS
+macos	realvnc-connect	com.realvnc.rvncserver	RealVNC Connect
+macos	electerm	electerm	electerm
+macos	chronoagent	com.econtechnologies.backgrounder.CAMonitorBackgrounder	ChronoAgent
+macos	awesun	com.oray.sunlogin.macclient	Sunlogin Client
+macos	cloudnet	world.cloudnet.client	CloudNet for Mac client
+macos	zoho-mail	com.zoho.mail.desktop	Zoho Mail
+macos	seafile-client	com.seafile.seafile-client	Seafile Client
+macos	qsync-client	com.qnap.qsync	Qnap Qsync
+macos	oxideterm	oxideterm	OxideTerm
+macos	mia-for-gmail	com.sovapps.gmailnotifier	Mia for Gmail
+macos	matterhorn	matterhorn	Matterhorn
+macos	hoppscotch-selfhost	io.hoppscotch.desktop	Hoppscotch SelfHost
+macos	forklift	com.binarynights.ForkLiftMini	ForkLift
+macos	druva-insync	com.druva.inSyncClient	Druva inSync
+macos	chrome-remote-desktop-host	org.chromium.chromoting	Chrome Remote Desktop
+macos	virtualhereserver	com.virtualhere.vhusbd	VirtualHereServer
+macos	tunnelbear	com.tunnelbear.mac.TunnelBear	TunnelBear
+macos	tresorit	com.tresorit.mac.ExtensionHelper	Tresorit
+macos	tencent-meeting	com.tencent.meeting	Tencent Meeting
+macos	teamwork-graph-cli	com.atlassian.twg.upkeep	Teamwork Graph CLI
+macos	shimo	com.feingeist.Shimo	Shimo
+macos	sable	moe.sable.client	Sable
+macos	openvpn-connect	org.openvpn.client.app	OpenVPN Connect client
+macos	odrive	com.oxygen.odriveapp	odrive
+macos	mountain-duck	io.mountainduck.loginitem	Mountain Duck
+macos	kdrive	com.infomaniak.drive.desktopclient	kDrive
+macos	egnyte	com.egnyte.DesktopApp	Egnyte
+macos	box-drive	com.box.Box-Local-Com-Server	Box Drive
+macos	appgate-sdp-client	com.appgate.sdp	AppGate SDP Client for macOS
+macos	amazon-workspaces	com.amazon.workspaces.updater	Amazon Workspaces
+macos	macupdater	com.corecode.MacUpdater	MacUpdater
+macos	garmin-express	com.garmin.renu.client	Garmin Express
+macos	cardo-update	com.cardo.fwupdater	Cardo Update
+macos	yosei	app.yosei.mac	Yosei
+macos	webull	com.webull.desktop.v1	Webull
+macos	syncalicious	com.zenangst.Syncalicious	Syncalicious
+macos	sunlogincontrol	com.oray.remote	SunloginControl
+macos	sharefile	com.citrixfiles.ens.service	ShareFile
+macos	postbird	org.paxa.postbird	Postbird
+macos	pcoipclient	com.teradici.swiftclient	Teradici PCoIP Software Client for macOS
+macos	navicat-for-sql-server	com.navicat.NavicatForSQLServer	Navicat for SQL Server
+macos	mailmate	emate	MailMate
+macos	mailmaster	com.netease.macmail	NetEase Mail Master
+macos	macpass	com.hicknhacksoftware.MacPass	MacPass
+macos	kmeet	com.infomaniak.meet	kMeet
+macos	ijhttp	ijhttp	IntelliJ HTTP Client CLI
+macos	gwscli	gwscli	Google Workspace CLI
+macos	goodsync	com.sibersystems.goodsyncmac2000	GoodSync
+macos	filemaker-pro	com.filemaker.client.pro12	FileMaker Pro
+macos	dbeaver-community	dbeaver	DBeaver Community Edition
+macos	cisco-proximity	com.cisco.proximity	Cisco Proximity
+macos	box-tools	com.Box.Box-Edit	Box Tools
+macos	atv-remote	com.electron.atvMacRemote	ATV Remote
+macos	vyprvpn	com.goldenfrog.resourcewatchdog	VyprVPN
+macos	viscosity	com.sparklabs.ViscosityHelper	Viscosity
+macos	veepn	com.veepn.macos.helper	VeePN
+macos	tunnelblick	net.tunnelblick.tunnelblick	Tunnelblick
+macos	speedify	me.connectify.SMJobBlessHelper	Speedify
+macos	rancher	io.rancherdesktop.app	Rancher Desktop
+macos	purevpn	com.purevpn.app.mac	PureVPN
+macos	privadovpn	io.privado.main	PrivadoVPN
+macos	pritunl	com.pritunl.client	Pritunl
+macos	perimeter81	com.harmonySASE.app	Perimeter 81
+macos	passepartout	com.algoritmico.mac.Passepartout	Passepartout
+macos	netbird-app	io.netbird.client	NetBird
+macos	mozilla-vpn	org.mozilla.macos.FirefoxVPN	Mozilla VPN
+macos	ivpn	net.ivpn.client.IVPN	IVPN
+macos	idrive	com.prosfotnet.IDWifiManager	iDrive
+macos	gp-connect	com.yuezk.gpgui	GP Connect
+macos	confluent-cli	confluent	Confluent CLI
+macos	clearvpn	com.macpaw.clearvpn.macos-site-ver.security-monitor	ClearVPN
+macos	aws-vpn-client	com.amazonaws.acvc.osx	AWS Client VPN
+macos	aks-desktop	com.microsoft.aks-desktop	AKS desktop
+macos	airtable	com.FormaGrid.Airtable	Airtable
+macos	floodtide	com.getfloodtide.floodtide	Floodtide
+macos	bose-updater	com.bose.BoseUpdater	Bose Device Updater
+macos	wordpresscom	com.automattic.wordpress	WordPress.com
+macos	voov-meeting	com.tencent.tencentmeeting	VooV Meeting
+macos	uuremote	com.netease.uuremote	UU Remote
+macos	trivial	com.decisivetactics.trivial-server	Trivial
+macos	tower	com.fournova.Tower3	Tower
+macos	synology-surveillance-station-client	com.synology.svsclient-SurveillanceStationClient	Synology Surveillance Station Client
+macos	sequel-ace	com.sequel-ace.sequel-ace	Sequel Ace
+macos	screens-connect	com.edovia.Screens-Connect	Screens Connect
+macos	remote-desktop-manager	com.devolutions.remotedesktopmanager	Remote Desktop Manager
+macos	nomachine	com.nomachine.nxdock	NoMachine
+macos	jump-desktop-connect	com.p5sys.jump.connect.agent	Jump Desktop Connect
+macos	hoptodesk	com.hoptodesk.hoptodesk	HopToDesk
+macos	splashtop-streamer	com.splashtop.Splashtop-Streamer	Splashtop Streamer
+macos	send-anywhere	com.estmob.osx.sendanywhere	Send Anywhere
+macos	proton-drive	ch.protonmail.drive.agent	Proton Drive
+macos	pgadmin4	org.pgadmin.pgadmin4	pgAdmin4
+macos	mysqlworkbench	com.oracle.mysqlworkbench	MySQL Workbench
+macos	maestral	com.samschott.maestral	Maestral
+linux	postfix-master	/usr/lib/postfix/sbin/master	Postfix master daemon
+linux	dovecot	dovecot	Dovecot
+linux	dovecot-imap	/usr/lib/dovecot/imap	Dovecot IMAP process
+linux	dovecot-pop3	/usr/lib/dovecot/pop3	Dovecot POP3 process
+linux	exim4	exim4	Exim 4
+linux	courierpop3d	courierpop3d	Courier POP3 daemon
+linux	couriertcpd	couriertcpd	Courier TCP daemon
+linux	sendmail	sendmail	Sendmail
+linux	rspamd	rspamd	Rspamd
+linux	opendkim	opendkim	OpenDKIM
+linux	opendmarc	opendmarc	OpenDMARC
+linux	postsrsd	postsrsd	PostSRSd
+linux	clamsmtpd	clamsmtpd	ClamSMTP daemon
+linux	chasquid	chasquid	chasquid
+linux	ntpd	ntpd	NTPsec daemon
+linux	named	named	BIND named
+linux	unbound	unbound	Unbound
+linux	nsd	nsd	NSD
+linux	knotd	knotd	Knot DNS daemon
+linux	pdns-server	pdns_server	PowerDNS authoritative server
+linux	dnsdist	dnsdist	dnsdist
+linux	dnscrypt-proxy	dnscrypt-proxy	dnscrypt-proxy
+linux	stubby	stubby	Stubby
+linux	pdns-recursor	pdns_recursor	PowerDNS Recursor
+linux	rbldnsd	rbldnsd	rbldnsd
+linux	tinydns	tinydns	tinydns
+linux	djbdns-dnscache	dnscache	dnscache
+linux	inadyn	inadyn	inadyn
+linux	unbound-host	unbound-host	unbound-host
+linux	caddy	caddy	Caddy
+linux	lighttpd	lighttpd	Lighttpd
+linux	haproxy	haproxy	Haproxy
+linux	varnishd	varnishd	Varnishd
+linux	tinyproxy	tinyproxy	Tinyproxy
+linux	privoxy	privoxy	Privoxy
+linux	icecast2	icecast2	Icecast2
+linux	mpd	mpd	Music Player Daemon
+linux	minidlnad	minidlnad	MiniDLNA daemon
+linux	gerbera	gerbera	Gerbera
+linux	e2guardian	e2guardian	E2Guardian
+linux	sslh	sslh	sslh
+linux	stunnel	stunnel	stunnel
+linux	obfs4proxy	obfs4proxy	obfs4proxy
+linux	php-fpm8-4	php-fpm8.4	PHP-FPM 8.4
+linux	ganesha-nfsd	ganesha.nfsd	NFS Ganesha daemon
+linux	rpc-mountd	rpc.mountd	NFS mount daemon
+linux	rpc-statd	rpc.statd	NFS status daemon
+linux	memcached	memcached	Memcached
+linux	etcd	etcd	Etcd
+linux	influxd	influxd	Influxd
+linux	valkey-server	valkey-server	Valkey server
+linux	mosquitto	mosquitto	Mosquitto
+linux	turnserver	turnserver	coturn TURN server
+linux	glusterd	glusterd	Glusterd
+linux	glusterfsd	glusterfsd	Glusterfsd
+linux	ceph-mon	ceph-mon	Ceph monitor
+linux	ceph-osd	ceph-osd	Ceph OSD
+linux	iscsid	iscsid	iSCSI daemon
+linux	iscsiuio	iscsiuio	iSCSI user-space I/O daemon
+linux	tgtd	tgtd	TGT iSCSI target daemon
+linux	multipathd	multipathd	device-mapper multipath daemon
+linux	samba-ad-dc	samba	Samba AD DC daemon
+linux	ctdbd	ctdbd	CTDB daemon
+linux	bacula-dir	bacula-dir	Bacula Director
+linux	bacula-sd	bacula-sd	Bacula Storage daemon
+linux	bacula-fd	bacula-fd	Bacula File daemon
+linux	pgbouncer	pgbouncer	PgBouncer
+linux	pgpool	pgpool	Pgpool-II
+linux	slapd	slapd	OpenLDAP slapd
+linux	krb5kdc	krb5kdc	MIT Kerberos KDC
+linux	mit-kadmind	/usr/sbin/kadmind	MIT Kerberos admin daemon
+linux	freeradius	freeradius	FreeRADIUS
+linux	dhcpd	dhcpd	ISC DHCP server
+linux	dhcrelay	dhcrelay	ISC DHCP relay
+linux	kea-dhcp4	kea-dhcp4	Kea DHCPv4 server
+linux	kea-dhcp6	kea-dhcp6	Kea DHCPv6 server
+linux	kea-dhcp-ddns	kea-dhcp-ddns	Kea DHCP DDNS server
+linux	kea-ctrl-agent	kea-ctrl-agent	Kea control agent
+linux	tftpd-hpa	in.tftpd	TFTP daemon
+linux	vsftpd	vsftpd	vsftpd
+linux	pure-ftpd	pure-ftpd	Pure-FTPd
+linux	proftpd	proftpd	ProFTPD
+linux	charon	charon	strongSwan charon
+linux	xl2tpd	xl2tpd	xl2tpd
+linux	pppd	pppd	PPP daemon
+linux	pptpd	pptpd	PPTP daemon
+linux	radvd	radvd	IPv6 router advertisement daemon
+linux	ndppd	ndppd	NDP proxy daemon
+linux	frr-zebra	zebra	FRR zebra
+linux	bgpd	bgpd	OpenBGPD daemon
+linux	frr-ospfd	ospfd	FRR ospfd
+linux	frr-ospf6d	ospf6d	FRR ospf6d
+linux	frr-ripd	ripd	FRR ripd
+linux	frr-isisd	isisd	FRR isisd
+linux	babeld	babeld	Babel routing daemon
+linux	frr-bfdd	bfdd	FRR bfdd
+linux	corosync	corosync	Corosync
+linux	pacemakerd	pacemakerd	Pacemaker daemon
+linux	keepalived	keepalived	Keepalived
+linux	ucarp	ucarp	UCarp
+linux	i2pd	i2pd	I2P daemon
+linux	yggdrasil	yggdrasil	Yggdrasil daemon
+linux	tincd	tincd	tinc daemon
+linux	nebula	nebula	Nebula daemon
+linux	epmd	epmd	Erlang Port Mapper daemon
+linux	kamailio	kamailio	Kamailio
+linux	rtpengine	rtpengine	rtpengine
+linux	mumble-server	mumble-server	Mumble server
+linux	bitlbee	bitlbee	BitlBee
+linux	znc	znc	ZNC
+linux	ngircd	ngircd	ngIRCd
+linux	soju	soju	soju
+linux	amuled	amuled	aMule daemon
+linux	prometheus-alertmanager	prometheus-alertmanager	Prometheus Alertmanager
+linux	prometheus-node-exporter	prometheus-node-exporter	Prometheus Node Exporter
+linux	prometheus-blackbox-exporter	prometheus-blackbox-exporter	Prometheus Blackbox Exporter
+linux	prometheus-apache-exporter	prometheus-apache-exporter	Prometheus Apache Exporter
+linux	prometheus-bind-exporter	prometheus-bind-exporter	Prometheus Bind Exporter
+linux	prometheus-bird-exporter	prometheus-bird-exporter	Prometheus Bird Exporter
+linux	prometheus-dnsmasq-exporter	prometheus-dnsmasq-exporter	Prometheus Dnsmasq Exporter
+linux	prometheus-elasticsearch-exporter	prometheus-elasticsearch-exporter	Prometheus Elasticsearch Exporter
+linux	prometheus-exporter-exporter	prometheus-exporter-exporter	Prometheus Exporter Exporter
+linux	prometheus-frr-exporter	prometheus-frr-exporter	Prometheus Frr Exporter
+linux	prometheus-haproxy-exporter	prometheus-haproxy-exporter	Prometheus Haproxy Exporter
+linux	prometheus-ipmi-exporter	prometheus-ipmi-exporter	Prometheus Ipmi Exporter
+linux	prometheus-libvirt-exporter	prometheus-libvirt-exporter	Prometheus Libvirt Exporter
+linux	prometheus-mongodb-exporter	prometheus-mongodb-exporter	Prometheus Mongodb Exporter
+linux	prometheus-mqtt-exporter	prometheus-mqtt-exporter	Prometheus Mqtt Exporter
+linux	prometheus-mysqld-exporter	prometheus-mysqld-exporter	Prometheus Mysqld Exporter
+linux	prometheus-nginx-exporter	prometheus-nginx-exporter	Prometheus Nginx Exporter
+linux	prometheus-nextcloud-exporter	prometheus-nextcloud-exporter	Prometheus Nextcloud Exporter
+linux	prometheus-pgbackrest-exporter	prometheus-pgbackrest-exporter	Prometheus Pgbackrest Exporter
+linux	prometheus-pgbouncer-exporter	prometheus-pgbouncer-exporter	Prometheus Pgbouncer Exporter
+linux	prometheus-phpfpm-exporter	prometheus-phpfpm-exporter	Prometheus Phpfpm Exporter
+linux	prometheus-postfix-exporter	prometheus-postfix-exporter	Prometheus Postfix Exporter
+linux	prometheus-postgres-exporter	prometheus-postgres-exporter	Prometheus Postgres Exporter
+linux	prometheus-process-exporter	prometheus-process-exporter	Prometheus Process Exporter
+linux	prometheus-pushgateway	prometheus-pushgateway	Prometheus Pushgateway
+linux	prometheus-redis-exporter	prometheus-redis-exporter	Prometheus Redis Exporter
+linux	prometheus-smokeping-prober	prometheus-smokeping-prober	Prometheus Smokeping Prober
+linux	prometheus-snmp-exporter	prometheus-snmp-exporter	Prometheus Snmp Exporter
+linux	prometheus-sql-exporter	prometheus-sql-exporter	Prometheus Sql Exporter
+linux	prometheus-squid-exporter	prometheus-squid-exporter	Prometheus Squid Exporter
+linux	prometheus-tplink-plug-exporter	prometheus-tplink-plug-exporter	Prometheus Tplink Plug Exporter
+linux	prometheus-homeplug-exporter	prometheus-homeplug-exporter	Prometheus Homeplug Exporter
+linux	prometheus-varnish-exporter	prometheus-varnish-exporter	Prometheus Varnish Exporter
+linux	ha-cluster-exporter	ha_cluster_exporter	Prometheus HA cluster exporter
+linux	mailexporter	mailexporter	Prometheus mail exporter
+linux	mysqlrouter-exporter	mysqlrouter_exporter	Prometheus MySQL Router exporter
+linux	munin-node-c	munin-node-c	Munin node C daemon
+linux	zabbix-server	zabbix_server	Zabbix server
+linux	monit	monit	Monit
+linux	collectd	collectd	collectd
+linux	systemd-journal-remote	systemd-journal-remote	systemd journal remote
+linux	systemd-journal-upload	systemd-journal-upload	systemd journal upload
+linux	apt-cacher-ng	apt-cacher-ng	apt-cacher-ng
+linux	approx	approx	approx
+linux	arpwatch	arpwatch	arpwatch
+linux	bandwidthd	bandwidthd	bandwidthd
+linux	softflowd	softflowd	softflowd
+linux	pmacctd	pmacctd	pmacct daemon
+linux	nfacctd	nfacctd	NetFlow accounting daemon
+linux	uacctd	uacctd	Linux ULPC accounting daemon
+linux	sfacctd	sfacctd	sFlow accounting daemon
+linux	nfpcapd	nfpcapd	nfdump capture daemon
+linux	crowdsec-firewall-bouncer	crowdsec-firewall-bouncer	CrowdSec firewall bouncer
+linux	crun	crun	crun
+linux	xinetd	xinetd	xinetd
+linux	docker-proxy	docker-proxy	Docker userland proxy
+linux	conmon	conmon	conmon
+linux	netavark	netavark	netavark
+linux	aardvark-dns	aardvark-dns	aardvark-dns
+linux	slirp4netns	slirp4netns	slirp4netns
+linux	passt	passt	passt
+linux	virtiofsd	virtiofsd	virtiofsd
+linux	sddm	sddm	SDDM
+linux	colord	colord	colord daemon
+linux	baloo-file	baloo_file	KDE Baloo file indexer
+linux	ibus-daemon	ibus-daemon	IBus daemon
+linux	gvfsd	gvfsd	GVfs daemon
+linux	tumblerd	tumblerd	Xfce Tumbler daemon
+linux	zeitgeist-daemon	zeitgeist-daemon	Zeitgeist daemon
+linux	zeitgeist-datahub	zeitgeist-datahub	Zeitgeist datahub
+linux	boltd	boltd	Thunderbolt daemon
+linux	thermald	thermald	Linux thermal daemon
+linux	obexd	obexd	Bluetooth OBEX daemon
+linux	rtkit-daemon	rtkit-daemon	RealtimeKit daemon
+linux	low-memory-monitor	low-memory-monitor	low-memory-monitor
+linux	xdg-permission-store	xdg-permission-store	xdg permission store
+linux	xdg-desktop-portal-gnome	xdg-desktop-portal-gnome	GNOME desktop portal
+linux	xdg-desktop-portal-kde	xdg-desktop-portal-kde	KDE desktop portal
+linux	gnome-shell-calendar-server	gnome-shell-calendar-server	GNOME Shell calendar server
+linux	evolution-alarm-notify	evolution-alarm-notify	Evolution alarm notifier
+linux	mission-control-5	mission-control-5	Telepathy Mission Control
+linux	kwalletd6	kwalletd6	KWallet daemon
+linux	kactivitymanagerd	kactivitymanagerd	KDE activity manager
+linux	kio-http-cache-cleaner	kio_http_cache_cleaner	KIO HTTP cache cleaner
+linux	xembedsniproxy	xembedsniproxy	XEmbed SNI proxy
+linux	polkit-kde-authentication-agent-1	polkit-kde-authentication-agent-1	KDE polkit authentication agent
+linux	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	wlroots desktop portal

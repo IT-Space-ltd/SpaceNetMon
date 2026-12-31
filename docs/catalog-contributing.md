@@ -21,7 +21,14 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
 - `core-identifiers.tsv` — identifier rows with `entry_name`, `id_type`,
   `value`, `protocol`, and `platform`.
 - `core-process-aliases.tsv` — bounded process aliases with `alias`,
-  `entry_name`, and `platform`.
+  `entry_name`, and `platform`. The table is capped at 1,024 rows and at
+  two aliases per entry. Aliases are lowercase-normalized process names with
+  the same evidence burden as executable identifiers. They are normally
+  distinct alternate process names; repeating an exact already-evidenced
+  executable spelling is exceptional and acceptable only when an owner-required
+  batch shape leaves no distinct evidenced alias. Unsupported normalized,
+  compressed, service-name, or generic ambiguous forms must be omitted rather
+  than guessed. They are not signatures or proof of executable-path identity.
 - `core-related.tsv` — curated base-catalog relation rows with `entry_name`,
   `relation`, and `related_entry_name`.
 - `core-expected-domains.tsv` — schema-3 additive expected-domain facts with

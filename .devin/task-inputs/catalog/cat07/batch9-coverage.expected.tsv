@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	postfix-master	/usr/lib/postfix/sbin/master	Postfix master daemon
+linux	dovecot	dovecot	Dovecot
+linux	dovecot-imap	/usr/lib/dovecot/imap	Dovecot IMAP process
+linux	dovecot-pop3	/usr/lib/dovecot/pop3	Dovecot POP3 process
+linux	exim4	exim4	Exim 4
+linux	courierpop3d	courierpop3d	Courier POP3 daemon
+linux	couriertcpd	couriertcpd	Courier TCP daemon
+linux	sendmail	sendmail	Sendmail
+linux	rspamd	rspamd	Rspamd
+linux	opendkim	opendkim	OpenDKIM
+linux	opendmarc	opendmarc	OpenDMARC
+linux	postsrsd	postsrsd	PostSRSd
+linux	clamsmtpd	clamsmtpd	ClamSMTP daemon
+linux	chasquid	chasquid	chasquid
+linux	ntpd	ntpd	NTPsec daemon
+linux	named	named	BIND named
+linux	unbound	unbound	Unbound
+linux	nsd	nsd	NSD
+linux	knotd	knotd	Knot DNS daemon
+linux	pdns-server	pdns_server	PowerDNS authoritative server
+linux	dnsdist	dnsdist	dnsdist
+linux	dnscrypt-proxy	dnscrypt-proxy	dnscrypt-proxy
+linux	stubby	stubby	Stubby
+linux	pdns-recursor	pdns_recursor	PowerDNS Recursor
+linux	rbldnsd	rbldnsd	rbldnsd
+linux	tinydns	tinydns	tinydns
+linux	djbdns-dnscache	dnscache	dnscache
+linux	inadyn	inadyn	inadyn
+linux	unbound-host	unbound-host	unbound-host
+linux	caddy	caddy	Caddy
+linux	lighttpd	lighttpd	Lighttpd
+linux	haproxy	haproxy	Haproxy
+linux	varnishd	varnishd	Varnishd
+linux	tinyproxy	tinyproxy	Tinyproxy
+linux	privoxy	privoxy	Privoxy
+linux	icecast2	icecast2	Icecast2
+linux	mpd	mpd	Music Player Daemon
+linux	minidlnad	minidlnad	MiniDLNA daemon
+linux	gerbera	gerbera	Gerbera
+linux	e2guardian	e2guardian	E2Guardian
+linux	sslh	sslh	sslh
+linux	stunnel	stunnel	stunnel
+linux	obfs4proxy	obfs4proxy	obfs4proxy
+linux	php-fpm8-4	php-fpm8.4	PHP-FPM 8.4
+linux	ganesha-nfsd	ganesha.nfsd	NFS Ganesha daemon
+linux	rpc-mountd	rpc.mountd	NFS mount daemon
+linux	rpc-statd	rpc.statd	NFS status daemon
+linux	memcached	memcached	Memcached
+linux	etcd	etcd	Etcd
+linux	influxd	influxd	Influxd

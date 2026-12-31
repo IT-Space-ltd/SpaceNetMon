@@ -1,0 +1,5 @@
+alias	entry_name	platform
+ijhttp	ijhttp	macos
+gwscli	gwscli	macos
+dbeaver	dbeaver-community	macos
+confluent	confluent-cli	macos

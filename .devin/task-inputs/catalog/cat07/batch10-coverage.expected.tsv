@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	valkey-server	valkey-server	Valkey server
+linux	mosquitto	mosquitto	Mosquitto
+linux	turnserver	turnserver	coturn TURN server
+linux	glusterd	glusterd	Glusterd
+linux	glusterfsd	glusterfsd	Glusterfsd
+linux	ceph-mon	ceph-mon	Ceph monitor
+linux	ceph-osd	ceph-osd	Ceph OSD
+linux	iscsid	iscsid	iSCSI daemon
+linux	iscsiuio	iscsiuio	iSCSI user-space I/O daemon
+linux	tgtd	tgtd	TGT iSCSI target daemon
+linux	multipathd	multipathd	device-mapper multipath daemon
+linux	samba-ad-dc	samba	Samba AD DC daemon
+linux	ctdbd	ctdbd	CTDB daemon
+linux	bacula-dir	bacula-dir	Bacula Director
+linux	bacula-sd	bacula-sd	Bacula Storage daemon
+linux	bacula-fd	bacula-fd	Bacula File daemon
+linux	pgbouncer	pgbouncer	PgBouncer
+linux	pgpool	pgpool	Pgpool-II
+linux	slapd	slapd	OpenLDAP slapd
+linux	krb5kdc	krb5kdc	MIT Kerberos KDC
+linux	mit-kadmind	/usr/sbin/kadmind	MIT Kerberos admin daemon
+linux	freeradius	freeradius	FreeRADIUS
+linux	dhcpd	dhcpd	ISC DHCP server
+linux	dhcrelay	dhcrelay	ISC DHCP relay
+linux	kea-dhcp4	kea-dhcp4	Kea DHCPv4 server
+linux	kea-dhcp6	kea-dhcp6	Kea DHCPv6 server
+linux	kea-dhcp-ddns	kea-dhcp-ddns	Kea DHCP DDNS server
+linux	kea-ctrl-agent	kea-ctrl-agent	Kea control agent
+linux	tftpd-hpa	in.tftpd	TFTP daemon
+linux	vsftpd	vsftpd	vsftpd
+linux	pure-ftpd	pure-ftpd	Pure-FTPd
+linux	proftpd	proftpd	ProFTPD
+linux	charon	charon	strongSwan charon
+linux	xl2tpd	xl2tpd	xl2tpd
+linux	pppd	pppd	PPP daemon
+linux	pptpd	pptpd	PPTP daemon
+linux	radvd	radvd	IPv6 router advertisement daemon
+linux	ndppd	ndppd	NDP proxy daemon
+linux	frr-zebra	zebra	FRR zebra
+linux	bgpd	bgpd	OpenBGPD daemon
+linux	frr-ospfd	ospfd	FRR ospfd
+linux	frr-ospf6d	ospf6d	FRR ospf6d
+linux	frr-ripd	ripd	FRR ripd
+linux	frr-isisd	isisd	FRR isisd
+linux	babeld	babeld	Babel routing daemon
+linux	frr-bfdd	bfdd	FRR bfdd
+linux	corosync	corosync	Corosync
+linux	pacemakerd	pacemakerd	Pacemaker daemon
+linux	keepalived	keepalived	Keepalived
+linux	ucarp	ucarp	UCarp

@@ -126,7 +126,7 @@ fi
 # artifact can be rebuilt inside the implementation phase. Refresh that artifact
 # immediately after the compile check so the ordinary workspace catalog tests
 # below exercise the same post-CAT06 asset as the focused gates.
-if [ "$ID" = "CAT06" ]; then
+if [ "$ID" = "CAT06" ] || [ "$ID" = "CAT07" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
 fi
 
@@ -468,6 +468,21 @@ if [ "$ID" = "CAT06" ]; then
     rm -f "$semantic_dir/semantic-snapshot.json"
     rmdir "$semantic_dir" 2>/dev/null || true
     run_step python3 ./.devin/check-cat06-identifiers.py || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "CAT07" ]; then
+    # The pre-test refresh above makes the artifact post-CAT07. Snapshot it,
+    # rebuild once more, and compare to prove deterministic semantic regeneration.
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cat07-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step python3 ./.devin/check-cat07-new-entries.py || exit 1
     run_step ./.devin/check-catalog-final.sh || exit 1
     run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1

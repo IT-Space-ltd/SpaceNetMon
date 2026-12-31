@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+macos	open-screen-sharing	io.nekohasekai.screensharing	Open Screen Sharing
+macos	nosql-workbench	com.dynamodb.workbench	NoSQL Workbench
+macos	upload-remote	com.ntwind.remote.upload	Upload Remote
+macos	drivecraft	io.github.fballiano.drivecraft	DriveCraft
+macos	dnclient-server	dnclient	DNClient Server
+macos	shellrs	com.shellrs.ShellRS	ShellRS
+macos	realvnc-connect	com.realvnc.rvncserver	RealVNC Connect
+macos	electerm	electerm	electerm
+macos	chronoagent	com.econtechnologies.backgrounder.CAMonitorBackgrounder	ChronoAgent
+macos	awesun	com.oray.sunlogin.macclient	Sunlogin Client
+macos	cloudnet	world.cloudnet.client	CloudNet for Mac client
+macos	zoho-mail	com.zoho.mail.desktop	Zoho Mail
+macos	seafile-client	com.seafile.seafile-client	Seafile Client
+macos	qsync-client	com.qnap.qsync	Qnap Qsync
+macos	oxideterm	oxideterm	OxideTerm
+macos	mia-for-gmail	com.sovapps.gmailnotifier	Mia for Gmail
+macos	matterhorn	matterhorn	Matterhorn
+macos	hoppscotch-selfhost	io.hoppscotch.desktop	Hoppscotch SelfHost
+macos	forklift	com.binarynights.ForkLiftMini	ForkLift
+macos	druva-insync	com.druva.inSyncClient	Druva inSync
+macos	chrome-remote-desktop-host	org.chromium.chromoting	Chrome Remote Desktop
+macos	virtualhereserver	com.virtualhere.vhusbd	VirtualHereServer
+macos	tunnelbear	com.tunnelbear.mac.TunnelBear	TunnelBear
+macos	tresorit	com.tresorit.mac.ExtensionHelper	Tresorit
+macos	tencent-meeting	com.tencent.meeting	Tencent Meeting
+macos	teamwork-graph-cli	com.atlassian.twg.upkeep	Teamwork Graph CLI
+macos	shimo	com.feingeist.Shimo	Shimo
+macos	sable	moe.sable.client	Sable
+macos	openvpn-connect	org.openvpn.client.app	OpenVPN Connect client
+macos	odrive	com.oxygen.odriveapp	odrive
+macos	mountain-duck	io.mountainduck.loginitem	Mountain Duck
+macos	kdrive	com.infomaniak.drive.desktopclient	kDrive
+macos	egnyte	com.egnyte.DesktopApp	Egnyte
+macos	box-drive	com.box.Box-Local-Com-Server	Box Drive
+macos	appgate-sdp-client	com.appgate.sdp	AppGate SDP Client for macOS
+macos	amazon-workspaces	com.amazon.workspaces.updater	Amazon Workspaces
+macos	macupdater	com.corecode.MacUpdater	MacUpdater
+macos	garmin-express	com.garmin.renu.client	Garmin Express
+macos	cardo-update	com.cardo.fwupdater	Cardo Update
+macos	yosei	app.yosei.mac	Yosei
+macos	webull	com.webull.desktop.v1	Webull
+macos	syncalicious	com.zenangst.Syncalicious	Syncalicious
+macos	sunlogincontrol	com.oray.remote	SunloginControl
+macos	sharefile	com.citrixfiles.ens.service	ShareFile
+macos	postbird	org.paxa.postbird	Postbird
+macos	pcoipclient	com.teradici.swiftclient	Teradici PCoIP Software Client for macOS
+macos	navicat-for-sql-server	com.navicat.NavicatForSQLServer	Navicat for SQL Server
+macos	mailmate	emate	MailMate
+macos	mailmaster	com.netease.macmail	NetEase Mail Master
+macos	macpass	com.hicknhacksoftware.MacPass	MacPass

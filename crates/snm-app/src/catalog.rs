@@ -2191,11 +2191,15 @@ mod tests {
                 row.line_number,
                 row.exe_or_bundle_id
             );
+            let owned_identifier_rows: Vec<_> = identifier_rows
+                .iter()
+                .filter(|identifier| {
+                    identifier.0.eq_ignore_ascii_case(&row.app_name)
+                        && coverage_platform_matches(&row.platform, &identifier.2)
+                })
+                .collect();
             assert!(
-                identifier_rows.iter().any(|(entry, _, platform)| {
-                    entry.eq_ignore_ascii_case(&row.app_name)
-                        && coverage_platform_matches(&row.platform, platform)
-                }),
+                !owned_identifier_rows.is_empty(),
                 "coverage line {}: identifier {} is not owned by app entry {} for platform {}",
                 row.line_number,
                 row.exe_or_bundle_id,
@@ -2203,19 +2207,19 @@ mod tests {
                 row.platform
             );
 
-            let is_path_row = identifier_rows
+            let is_path_row = owned_identifier_rows
                 .iter()
-                .any(|(_, id_type, _)| id_type == "exe_path");
-            let service_row_type = identifier_rows.iter().find_map(|(_, id_type, _)| {
+                .any(|identifier| identifier.1 == "exe_path");
+            let service_row_type = owned_identifier_rows.iter().find_map(|identifier| {
                 matches!(
-                    id_type.as_str(),
+                    identifier.1.as_str(),
                     "launchd_label" | "systemd_unit" | "win_service"
                 )
-                .then_some(id_type.as_str())
+                .then_some(identifier.1.as_str())
             });
-            let is_bundle_row = identifier_rows
+            let is_bundle_row = owned_identifier_rows
                 .iter()
-                .any(|(_, id_type, _)| id_type == "bundle_id");
+                .any(|identifier| identifier.1 == "bundle_id");
             let found = if is_path_row {
                 catalog.lookup_exe_path_for_platform(&row.exe_or_bundle_id, &row.platform)
             } else if is_bundle_row {

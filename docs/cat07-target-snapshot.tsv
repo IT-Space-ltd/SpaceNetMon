@@ -1,0 +1,601 @@
+target_index	batch	entry_name	category	platform	target_gaps	outcome	added_identifiers	skip_code	reason
+1	1	axinstsv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+2	1	ajrouter	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+3	1	appreadiness	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+4	1	appidsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+5	1	appinfo	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+6	1	alg	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+7	1	appmgmt	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+8	1	appxsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+9	1	tzautoupdate	update	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+10	1	bits	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+11	1	brokerinfrastructure	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+12	1	bfe	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+13	1	bthserv	bluetooth	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+14	1	cdpusersvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+15	1	certpropsvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+16	1	clipsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+17	1	eventsystem	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+18	1	comsysapp	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+19	1	browser	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+20	1	cdpsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+21	1	diagtrack	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+22	1	pimindexmaintenancesvc	communication	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+23	1	coremessagingregistrar	communication	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+24	1	vaultsvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+25	1	cryptsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+26	1	dssvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+27	1	dcpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+28	1	dcomlaunch	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+29	1	deviceassociationservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+30	1	deviceinstall	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+31	1	dmenrollmentsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+32	1	dsmsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+33	1	devquerybroker	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+34	1	dhcp	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+35	1	dps	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+36	1	wdiservicehost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+37	1	wdisystemhost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+38	1	trkwks	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+39	1	dmwappushservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+40	1	mapsbroker	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+41	1	embeddedmode	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+42	1	efs	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+43	1	entappsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+44	1	eaphost	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+45	1	fdphost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+46	1	fdrespub	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+47	1	lfsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+48	1	gpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+49	1	hidserv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+50	1	hvhost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+51	2	vmickvpexchange	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+52	2	vmicguestinterface	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+53	2	vmicshutdown	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+54	2	vmicheartbeat	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+55	2	vmicvmsession	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+56	2	vmicrdv	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+57	2	vmictimesync	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+58	2	vmicvss	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+59	2	ikeext	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+60	2	ui0detect	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+61	2	sharedaccess	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+62	2	iphlpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+63	2	policyagent	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+64	2	kpssvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+65	2	ktmrm	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+66	2	lltdsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+67	2	lsm	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+68	2	diagnosticshub.standardcollector.service	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+69	2	wlidsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+70	2	appvclient	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+71	2	msiscsi	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+72	2	ngcsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+73	2	ngcctnrsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+74	2	swprv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+75	2	smphost	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+76	2	nettcpportsharing	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+77	2	netlogon	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+78	2	ncbservice	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+79	2	netman	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+80	2	ncasvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+81	2	netprofm	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+82	2	nlasvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+83	2	netsetupsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+84	2	nsi	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+85	2	cscservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+86	2	defragsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+87	2	perfhost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+88	2	pla	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+89	2	phonesvc	communication	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+90	2	plugplay	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+91	2	wpdbusenum	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+92	2	power	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+93	2	printnotify	printing	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+94	2	wercplsupport	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+95	2	pcasvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+96	2	qwave	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+97	2	rmsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+98	2	rasauto	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+99	2	rasman	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+100	2	sessionenv	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+101	3	termservice	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+102	3	umrdpservice	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+103	3	rpcss	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+104	3	rpclocator	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+105	3	remoteregistry	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+106	3	rsopprov	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+107	3	remoteaccess	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+108	3	rpceptmapper	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+109	3	seclogon	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+110	3	sstpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+111	3	samss	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+112	3	sensordataservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+113	3	sensrsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+114	3	sensorservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+115	3	lanmanserver	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+116	3	shellhwdetection	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+117	3	scardsvr	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+118	3	scdeviceenum	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+119	3	scpolicysvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+120	3	snmptrap	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+121	3	sacsvr	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+122	3	svsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+123	3	ssdpsrv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+124	3	staterepository	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+125	3	wiarpc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+126	3	storsvc	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+127	3	tieringengineservice	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+128	3	sysmain	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+129	3	onesyncsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+130	3	sens	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+131	3	systemeventsbroker	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+132	3	schedule	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+133	3	lmhosts	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+134	3	tapisrv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+135	3	themes	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+136	3	tiledatamodelsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+137	3	timebrokersvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+138	3	tabletinputservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+139	3	usosvc	update	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+140	3	upnphost	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+141	3	ualsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+142	3	userdatasvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+143	3	unistoresvc	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+144	3	uevagentservice	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+145	3	usermanager	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+146	3	profsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+147	3	vds	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+148	3	vss	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+149	3	walletservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+150	3	audiosrv	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+151	4	audioendpointbuilder	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+152	4	wbiosrvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+153	4	frameserver	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+154	4	wcmsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+155	4	wdnissvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+156	4	windefend	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+157	4	wudfsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+158	4	wephostsvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+159	4	wersvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+160	4	wecsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+161	4	eventlog	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+162	4	mpssvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+163	4	fontcache	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+164	4	stisvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+165	4	wisvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+166	4	licensemanager	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+167	4	winmgmt	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+168	4	icssvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+169	4	wpnservice	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+170	4	wpnuserservice	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+171	4	winrm	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+172	4	wsearch	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+173	4	w32time	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+174	4	wuauserv	update	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+175	4	winhttpautoproxysvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+176	4	dot3svc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+177	4	wmiapsrv	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+178	4	lanmanworkstation	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+179	4	xblauthmanager	gaming	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+180	4	xblgamesave	gaming	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+181	4	aarsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+182	4	bluetoothuserservice	bluetooth	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+183	4	captureservice	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+184	4	cbdhsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+185	4	cloudbackuprestoresvc	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+186	4	consentuxusersvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+187	4	credentialenrollmentmanagerusersvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+188	4	deviceassociationbroker	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+189	4	devicepickerusersvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+190	4	devicesflowusersvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+191	4	bcastdvruserservice	gaming	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+192	4	messagingservice	communication	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+193	4	npsmsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+194	4	penservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+195	4	p9rdrsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+196	4	printworkflowusersvc	printing	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+197	4	udkusersvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+198	4	assignedaccessmanagersvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+199	4	bthavctpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+200	4	bdesvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+201	5	wbengine	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+202	5	btagservice	bluetooth	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+203	5	peerdistsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+204	5	camsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+205	5	autotimesvc	communication	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+206	5	keyiso	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+207	5	dusmsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+208	5	dosvc	update	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+209	5	diagsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+210	5	dialogblockingservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+211	5	displayenhancementservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+212	5	dispbrokerdesktopsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+213	5	fax	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+214	5	fhsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+215	5	graphicsperfsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+216	5	ipxlatcfgsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+217	5	lxpsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+218	5	wlpasvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+219	5	microsoftedgeelevationservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+220	5	mskeyboardfilter	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+221	5	installservice	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+222	5	smsrouter	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+223	5	naturalauthentication	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+224	5	ncdautosetup	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+225	5	ssh-agent	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+226	5	wpcmonsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+227	5	semgrsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+228	5	pnrpsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+229	5	p2psvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+230	5	p2pimsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+231	5	pnrpautoreg	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+232	5	troubleshootingsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+233	5	retaildemo	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+234	5	wscsvc	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+235	5	shpamsvc	user-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+236	5	tokenbroker	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+237	5	webclient	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+238	5	wfdsconmgrsvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+239	5	sdrsvc	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+240	5	wcncsvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+241	5	sense	security	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+242	5	wmansvc	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+243	5	wmpnetworksvc	audio-video	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+244	5	pushtoinstall	system-management	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+245	5	waasmedicsvc	update	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+246	5	wlansvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+247	5	workfolderssvc	storage	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+248	5	wwansvc	networking	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+249	5	xboxgipsvc	gaming	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+250	5	xboxnetapisvc	gaming	windows	new-entry	partial	1	service-name-not-process-evidence	service-table evidence names the service identity but no same-named executable image or distinct process alias; unsupported service-form alias omitted
+251	6	mediaremoted	audio-video	macos	new-entry	added	3		
+252	6	bootpd	server	macos	new-entry	added	3		
+253	6	socketfilterfw	security	macos	new-entry	added	3		
+254	6	applefileserver	file-sharing	macos	new-entry	added	3		
+255	6	autofsd	file-sharing	macos	new-entry	added	3		
+256	6	automountd	file-sharing	macos	new-entry	added	3		
+257	6	awacsd	remote-access	macos	new-entry	added	3		
+258	6	bnepd	bluetooth	macos	new-entry	added	3		
+259	6	captiveagent	networking	macos	new-entry	added	3		
+260	6	corecaptured	network-tools	macos	new-entry	added	3		
+261	6	nfsd	file-sharing	macos	new-entry	added	3		
+262	6	rpcbind	networking	macos	new-entry	added	3		
+263	6	racoon	vpn	macos	new-entry	added	3		
+264	6	ftp-proxy	networking	macos	new-entry	added	3		
+265	6	ocspd	security	macos	new-entry	added	3		
+266	6	nehelper	networking	macos	new-entry	added	3		
+267	6	nesessionmanager	networking	macos	new-entry	added	3		
+268	6	internetsharing	networking	macos	new-entry	added	3		
+269	6	netbootclientstatus	networking	macos	new-entry	added	3		
+270	6	kcproxy	user-management	macos	new-entry	added	3		
+271	6	gssd	user-management	macos	new-entry	added	3		
+272	6	rpc-lockd	file-sharing	macos	new-entry	added	3		
+273	6	ypbind	user-management	macos	new-entry	added	3		
+274	6	opendirectoryd	user-management	macos	new-entry	added	3		
+275	6	passwordservice	user-management	macos	new-entry	added	3		
+276	6	kadmind	user-management	macos	new-entry	added	3		
+277	6	kdc	user-management	macos	new-entry	added	3		
+278	6	kpasswdd	user-management	macos	new-entry	added	3		
+279	6	digest-service	user-management	macos	new-entry	added	3		
+280	6	softwareupdate-download-service	update	macos	new-entry	added	3		
+281	6	rtcreportingd	telemetry	macos	new-entry	added	3		
+282	6	schelper	networking	macos	new-entry	added	3		
+283	6	smb-sync-preferences	file-sharing	macos	new-entry	added	3		
+284	6	appleidauthagent	user-management	macos	new-entry	added	3		
+285	6	cfnetworkagent	networking	macos	new-entry	added	3		
+286	6	authbrokeragent	networking	macos	new-entry	added	3		
+287	6	useractivityd	cloud-sync	macos	new-entry	added	3		
+288	6	cdpd	user-management	macos	new-entry	added	3		
+289	6	cloudphotosd	cloud-sync	macos	new-entry	added	3		
+290	6	commcenter	communication	macos	new-entry	added	3		
+291	6	contactsagent	cloud-sync	macos	new-entry	added	3		
+292	6	calendaragent	cloud-sync	macos	new-entry	added	3		
+293	6	familycircled	cloud-sync	macos	new-entry	added	3		
+294	6	gamed	gaming	macos	new-entry	added	3		
+295	6	geodmachservicebridge	networking	macos	new-entry	added	3		
+296	6	helpd	desktop	macos	new-entry	added	3		
+297	6	diagnostics-agent	telemetry	macos	new-entry	added	3		
+298	6	filestatsagent	telemetry	macos	new-entry	added	3		
+299	6	awdd	telemetry	macos	new-entry	added	3		
+300	6	bluetoothreporter	bluetooth	macos	new-entry	added	3		
+301	7	open-screen-sharing	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+302	7	nosql-workbench	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+303	7	upload-remote	network-tools	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+304	7	drivecraft	cloud-sync	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+305	7	dnclient-server	vpn	macos	new-entry	added	1		
+306	7	shellrs	network-tools	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+307	7	realvnc-connect	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+308	7	electerm	network-tools	macos	new-entry	added	1		
+309	7	chronoagent	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+310	7	awesun	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+311	7	cloudnet	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+312	7	zoho-mail	email	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+313	7	seafile-client	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+314	7	qsync-client	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+315	7	oxideterm	network-tools	macos	new-entry	added	1		
+316	7	mia-for-gmail	email	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+317	7	matterhorn	communication	macos	new-entry	added	1		
+318	7	hoppscotch-selfhost	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+319	7	forklift	file-management	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+320	7	druva-insync	backup	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+321	7	chrome-remote-desktop-host	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+322	7	virtualhereserver	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+323	7	tunnelbear	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+324	7	tresorit	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+325	7	tencent-meeting	communication	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+326	7	teamwork-graph-cli	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+327	7	shimo	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+328	7	sable	communication	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+329	7	openvpn-connect	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+330	7	odrive	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+331	7	mountain-duck	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+332	7	kdrive	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+333	7	egnyte	cloud-sync	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+334	7	box-drive	cloud-sync	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+335	7	appgate-sdp-client	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+336	7	amazon-workspaces	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+337	7	macupdater	update	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+338	7	garmin-express	update	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+339	7	cardo-update	update	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+340	7	yosei	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+341	7	webull	productivity	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+342	7	syncalicious	backup	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+343	7	sunlogincontrol	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+344	7	sharefile	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+345	7	postbird	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+346	7	pcoipclient	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+347	7	navicat-for-sql-server	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+348	7	mailmate	email	macos	new-entry	added	1		
+349	7	mailmaster	email	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+350	7	macpass	password-manager	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+351	8	kmeet	communication	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+352	8	ijhttp	development	macos	new-entry	added	1		
+353	8	gwscli	development	macos	new-entry	added	1		
+354	8	goodsync	backup	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+355	8	filemaker-pro	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+356	8	dbeaver-community	development	macos	new-entry	added	1		
+357	8	cisco-proximity	network-tools	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+358	8	box-tools	cloud-sync	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+359	8	atv-remote	network-tools	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+360	8	vyprvpn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+361	8	viscosity	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+362	8	veepn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+363	8	tunnelblick	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+364	8	speedify	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+365	8	rancher	containers	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+366	8	purevpn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+367	8	privadovpn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+368	8	pritunl	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+369	8	perimeter81	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+370	8	passepartout	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+371	8	netbird-app	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+372	8	mozilla-vpn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+373	8	ivpn	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+374	8	idrive	backup	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+375	8	gp-connect	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+376	8	confluent-cli	development	macos	new-entry	added	1		
+377	8	clearvpn	vpn	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+378	8	aws-vpn-client	vpn	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+379	8	aks-desktop	containers	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+380	8	airtable	collaboration	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+381	8	floodtide	update	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+382	8	bose-updater	update	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+383	8	wordpresscom	productivity	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+384	8	voov-meeting	communication	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+385	8	uuremote	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+386	8	trivial	file-transfer	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+387	8	tower	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+388	8	synology-surveillance-station-client	network-tools	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+389	8	sequel-ace	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+390	8	screens-connect	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+391	8	remote-desktop-manager	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+392	8	nomachine	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+393	8	jump-desktop-connect	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+394	8	hoptodesk	remote-access	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+395	8	splashtop-streamer	remote-access	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+396	8	send-anywhere	file-transfer	macos	new-entry	partial	2	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+397	8	proton-drive	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+398	8	pgadmin4	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+399	8	mysqlworkbench	development	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+400	8	maestral	cloud-sync	macos	new-entry	partial	1	no-evidenced-process-alias	pinned cask metadata evidences bundle or launchd identity but no executable process spelling or distinct process alias; unsupported compressed token alias omitted
+401	9	postfix-master	email	linux	new-entry	partial	1	generic-or-ambiguous-name	only a generic or ambiguous process spelling was available; using it as an alias would preserve the false-positive path, so the alias is omitted
+402	9	dovecot	email	linux	new-entry	added	3		
+403	9	dovecot-imap	email	linux	new-entry	partial	1	generic-or-ambiguous-name	only a generic or ambiguous process spelling was available; using it as an alias would preserve the false-positive path, so the alias is omitted
+404	9	dovecot-pop3	email	linux	new-entry	partial	1	generic-or-ambiguous-name	only a generic or ambiguous process spelling was available; using it as an alias would preserve the false-positive path, so the alias is omitted
+405	9	exim4	email	linux	new-entry	added	3		
+406	9	courierpop3d	email	linux	new-entry	added	2		
+407	9	couriertcpd	email	linux	new-entry	added	2		
+408	9	sendmail	email	linux	new-entry	added	3		
+409	9	rspamd	email	linux	new-entry	added	3		
+410	9	opendkim	email	linux	new-entry	added	3		
+411	9	opendmarc	email	linux	new-entry	added	3		
+412	9	postsrsd	email	linux	new-entry	added	3		
+413	9	clamsmtpd	email	linux	new-entry	added	3		
+414	9	chasquid	email	linux	new-entry	added	3		
+415	9	ntpd	dns	linux	new-entry	added	2		
+416	9	named	dns	linux	new-entry	added	3		
+417	9	unbound	dns	linux	new-entry	added	3		
+418	9	nsd	dns	linux	new-entry	added	3		
+419	9	knotd	dns	linux	new-entry	added	3		
+420	9	pdns-server	dns	linux	new-entry	added	2		
+421	9	dnsdist	dns	linux	new-entry	added	3		
+422	9	dnscrypt-proxy	dns	linux	new-entry	added	3		
+423	9	stubby	dns	linux	new-entry	added	3		
+424	9	pdns-recursor	dns	linux	new-entry	added	3		
+425	9	rbldnsd	dns	linux	new-entry	added	3		
+426	9	tinydns	dns	linux	new-entry	added	3		
+427	9	djbdns-dnscache	dns	linux	new-entry	added	3		
+428	9	inadyn	dns	linux	new-entry	added	2		
+429	9	unbound-host	dns	linux	new-entry	added	2		
+430	9	caddy	server	linux	new-entry	added	3		
+431	9	lighttpd	server	linux	new-entry	added	3		
+432	9	haproxy	networking	linux	new-entry	added	3		
+433	9	varnishd	server	linux	new-entry	added	2		
+434	9	tinyproxy	networking	linux	new-entry	added	2		
+435	9	privoxy	networking	linux	new-entry	added	3		
+436	9	icecast2	streaming-media	linux	new-entry	added	2		
+437	9	mpd	audio	linux	new-entry	added	3		
+438	9	minidlnad	server	linux	new-entry	added	3		
+439	9	gerbera	server	linux	new-entry	added	3		
+440	9	e2guardian	server	linux	new-entry	added	3		
+441	9	sslh	networking	linux	new-entry	added	3		
+442	9	stunnel	security	linux	new-entry	added	2		
+443	9	obfs4proxy	privacy	linux	new-entry	added	2		
+444	9	php-fpm8-4	server	linux	new-entry	added	3		
+445	9	ganesha-nfsd	server	linux	new-entry	added	2		
+446	9	rpc-mountd	server	linux	new-entry	added	2		
+447	9	rpc-statd	server	linux	new-entry	added	3		
+448	9	memcached	server	linux	new-entry	added	3		
+449	9	etcd	server	linux	new-entry	added	3		
+450	9	influxd	server	linux	new-entry	added	3		
+451	10	valkey-server	server	linux	new-entry	added	3		
+452	10	mosquitto	server	linux	new-entry	added	3		
+453	10	turnserver	server	linux	new-entry	added	3		
+454	10	glusterd	server	linux	new-entry	added	3		
+455	10	glusterfsd	server	linux	new-entry	added	2		
+456	10	ceph-mon	server	linux	new-entry	added	3		
+457	10	ceph-osd	server	linux	new-entry	added	3		
+458	10	iscsid	server	linux	new-entry	added	3		
+459	10	iscsiuio	server	linux	new-entry	added	3		
+460	10	tgtd	server	linux	new-entry	added	3		
+461	10	multipathd	server	linux	new-entry	added	3		
+462	10	samba-ad-dc	server	linux	new-entry	added	3		
+463	10	ctdbd	server	linux	new-entry	added	3		
+464	10	bacula-dir	server	linux	new-entry	added	3		
+465	10	bacula-sd	server	linux	new-entry	added	3		
+466	10	bacula-fd	server	linux	new-entry	added	3		
+467	10	pgbouncer	server	linux	new-entry	added	3		
+468	10	pgpool	server	linux	new-entry	added	3		
+469	10	slapd	server	linux	new-entry	added	3		
+470	10	krb5kdc	server	linux	new-entry	added	3		
+471	10	mit-kadmind	server	linux	new-entry	partial	2	generic-or-ambiguous-name	only a generic or ambiguous process spelling was available; using it as an alias would preserve the false-positive path, so the alias is omitted
+472	10	freeradius	server	linux	new-entry	added	3		
+473	10	dhcpd	server	linux	new-entry	added	2		
+474	10	dhcrelay	server	linux	new-entry	added	2		
+475	10	kea-dhcp4	server	linux	new-entry	added	3		
+476	10	kea-dhcp6	server	linux	new-entry	added	3		
+477	10	kea-dhcp-ddns	server	linux	new-entry	added	3		
+478	10	kea-ctrl-agent	server	linux	new-entry	added	3		
+479	10	tftpd-hpa	server	linux	new-entry	added	3		
+480	10	vsftpd	server	linux	new-entry	added	3		
+481	10	pure-ftpd	server	linux	new-entry	added	2		
+482	10	proftpd	server	linux	new-entry	added	3		
+483	10	charon	vpn	linux	new-entry	added	2		
+484	10	xl2tpd	vpn	linux	new-entry	added	2		
+485	10	pppd	server	linux	new-entry	added	3		
+486	10	pptpd	vpn	linux	new-entry	added	3		
+487	10	radvd	server	linux	new-entry	added	3		
+488	10	ndppd	server	linux	new-entry	added	2		
+489	10	frr-zebra	server	linux	new-entry	added	2		
+490	10	bgpd	server	linux	new-entry	added	2		
+491	10	frr-ospfd	server	linux	new-entry	added	2		
+492	10	frr-ospf6d	server	linux	new-entry	added	2		
+493	10	frr-ripd	server	linux	new-entry	added	2		
+494	10	frr-isisd	server	linux	new-entry	added	2		
+495	10	babeld	server	linux	new-entry	added	3		
+496	10	frr-bfdd	server	linux	new-entry	added	2		
+497	10	corosync	server	linux	new-entry	added	3		
+498	10	pacemakerd	server	linux	new-entry	added	3		
+499	10	keepalived	server	linux	new-entry	added	3		
+500	10	ucarp	server	linux	new-entry	added	2		
+501	11	i2pd	privacy	linux	new-entry	added	3		
+502	11	yggdrasil	server	linux	new-entry	added	3		
+503	11	tincd	vpn	linux	new-entry	added	2		
+504	11	nebula	vpn	linux	new-entry	added	3		
+505	11	epmd	server	linux	new-entry	added	3		
+506	11	kamailio	server	linux	new-entry	added	3		
+507	11	rtpengine	server	linux	new-entry	added	3		
+508	11	mumble-server	communication	linux	new-entry	added	3		
+509	11	bitlbee	communication	linux	new-entry	added	2		
+510	11	znc	communication	linux	new-entry	added	3		
+511	11	ngircd	communication	linux	new-entry	added	3		
+512	11	soju	communication	linux	new-entry	added	3		
+513	11	amuled	file-sharing	linux	new-entry	added	2		
+514	11	prometheus-alertmanager	system-management	linux	new-entry	added	3		
+515	11	prometheus-node-exporter	system-management	linux	new-entry	added	3		
+516	11	prometheus-blackbox-exporter	system-management	linux	new-entry	added	3		
+517	11	prometheus-apache-exporter	system-management	linux	new-entry	added	3		
+518	11	prometheus-bind-exporter	system-management	linux	new-entry	added	3		
+519	11	prometheus-bird-exporter	system-management	linux	new-entry	added	3		
+520	11	prometheus-dnsmasq-exporter	system-management	linux	new-entry	added	3		
+521	11	prometheus-elasticsearch-exporter	system-management	linux	new-entry	added	3		
+522	11	prometheus-exporter-exporter	system-management	linux	new-entry	added	3		
+523	11	prometheus-frr-exporter	system-management	linux	new-entry	added	3		
+524	11	prometheus-haproxy-exporter	system-management	linux	new-entry	added	3		
+525	11	prometheus-ipmi-exporter	system-management	linux	new-entry	added	3		
+526	11	prometheus-libvirt-exporter	system-management	linux	new-entry	added	3		
+527	11	prometheus-mongodb-exporter	system-management	linux	new-entry	added	3		
+528	11	prometheus-mqtt-exporter	system-management	linux	new-entry	added	3		
+529	11	prometheus-mysqld-exporter	system-management	linux	new-entry	added	3		
+530	11	prometheus-nginx-exporter	system-management	linux	new-entry	added	3		
+531	11	prometheus-nextcloud-exporter	system-management	linux	new-entry	added	3		
+532	11	prometheus-pgbackrest-exporter	system-management	linux	new-entry	added	3		
+533	11	prometheus-pgbouncer-exporter	system-management	linux	new-entry	added	3		
+534	11	prometheus-phpfpm-exporter	system-management	linux	new-entry	added	3		
+535	11	prometheus-postfix-exporter	system-management	linux	new-entry	added	3		
+536	11	prometheus-postgres-exporter	system-management	linux	new-entry	added	3		
+537	11	prometheus-process-exporter	system-management	linux	new-entry	added	3		
+538	11	prometheus-pushgateway	system-management	linux	new-entry	added	3		
+539	11	prometheus-redis-exporter	system-management	linux	new-entry	added	3		
+540	11	prometheus-smokeping-prober	system-management	linux	new-entry	added	3		
+541	11	prometheus-snmp-exporter	system-management	linux	new-entry	added	3		
+542	11	prometheus-sql-exporter	system-management	linux	new-entry	added	3		
+543	11	prometheus-squid-exporter	system-management	linux	new-entry	added	3		
+544	11	prometheus-tplink-plug-exporter	system-management	linux	new-entry	added	3		
+545	11	prometheus-homeplug-exporter	system-management	linux	new-entry	added	3		
+546	11	prometheus-varnish-exporter	system-management	linux	new-entry	added	3		
+547	11	ha-cluster-exporter	system-management	linux	new-entry	added	3		
+548	11	mailexporter	system-management	linux	new-entry	added	2		
+549	11	mysqlrouter-exporter	system-management	linux	new-entry	added	2		
+550	11	munin-node-c	system-management	linux	new-entry	added	3		
+551	12	zabbix-server	system-management	linux	new-entry	added	3		
+552	12	monit	system-management	linux	new-entry	added	3		
+553	12	collectd	system-management	linux	new-entry	added	3		
+554	12	systemd-journal-remote	system-management	linux	new-entry	added	3		
+555	12	systemd-journal-upload	system-management	linux	new-entry	added	3		
+556	12	apt-cacher-ng	system-management	linux	new-entry	added	3		
+557	12	approx	system-management	linux	new-entry	added	3		
+558	12	arpwatch	network-tools	linux	new-entry	added	3		
+559	12	bandwidthd	network-tools	linux	new-entry	added	3		
+560	12	softflowd	network-tools	linux	new-entry	added	3		
+561	12	pmacctd	network-tools	linux	new-entry	added	3		
+562	12	nfacctd	network-tools	linux	new-entry	added	3		
+563	12	uacctd	network-tools	linux	new-entry	added	3		
+564	12	sfacctd	network-tools	linux	new-entry	added	3		
+565	12	nfpcapd	network-tools	linux	new-entry	added	2		
+566	12	crowdsec-firewall-bouncer	network-tools	linux	new-entry	added	3		
+567	12	crun	containers	linux	new-entry	added	2		
+568	12	xinetd	server	linux	new-entry	added	3		
+569	12	docker-proxy	containers	linux	new-entry	added	2		
+570	12	conmon	containers	linux	new-entry	added	2		
+571	12	netavark	containers	linux	new-entry	added	2		
+572	12	aardvark-dns	containers	linux	new-entry	added	2		
+573	12	slirp4netns	containers	linux	new-entry	added	2		
+574	12	passt	containers	linux	new-entry	added	2		
+575	12	virtiofsd	containers	linux	new-entry	added	2		
+576	12	sddm	session-management	linux	new-entry	added	3		
+577	12	colord	desktop	linux	new-entry	added	3		
+578	12	baloo-file	desktop-integration	linux	new-entry	added	3		
+579	12	ibus-daemon	desktop	linux	new-entry	added	2		
+580	12	gvfsd	desktop-integration	linux	new-entry	added	2		
+581	12	tumblerd	desktop-integration	linux	new-entry	added	3		
+582	12	zeitgeist-daemon	desktop-integration	linux	new-entry	added	2		
+583	12	zeitgeist-datahub	desktop-integration	linux	new-entry	added	2		
+584	12	boltd	desktop-integration	linux	new-entry	added	3		
+585	12	thermald	power-management	linux	new-entry	added	3		
+586	12	obexd	bluetooth	linux	new-entry	added	2		
+587	12	rtkit-daemon	system-management	linux	new-entry	added	3		
+588	12	low-memory-monitor	desktop-integration	linux	new-entry	added	3		
+589	12	xdg-permission-store	desktop-integration	linux	new-entry	added	3		
+590	12	xdg-desktop-portal-gnome	desktop-integration	linux	new-entry	added	3		
+591	12	xdg-desktop-portal-kde	desktop-integration	linux	new-entry	added	3		
+592	12	gnome-shell-calendar-server	desktop	linux	new-entry	added	2		
+593	12	evolution-alarm-notify	email	linux	new-entry	added	2		
+594	12	mission-control-5	desktop-integration	linux	new-entry	added	3		
+595	12	kwalletd6	password-manager	linux	new-entry	added	2		
+596	12	kactivitymanagerd	desktop-integration	linux	new-entry	added	3		
+597	12	kio-http-cache-cleaner	desktop-integration	linux	new-entry	added	2		
+598	12	xembedsniproxy	desktop-integration	linux	new-entry	added	2		
+599	12	polkit-kde-authentication-agent-1	desktop-integration	linux	new-entry	added	3		
+600	12	xdg-desktop-portal-wlr	desktop-integration	linux	new-entry	added	3		

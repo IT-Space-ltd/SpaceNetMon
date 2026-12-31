@@ -1,0 +1,51 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+windows	termservice	TermService	Remote Desktop Services
+windows	umrdpservice	UmRdpService	Remote Desktop Services UserMode Port Redirector
+windows	rpcss	RpcSs	Remote Procedure Call (RPC)
+windows	rpclocator	RpcLocator	Remote Procedure Call (RPC) Locator
+windows	remoteregistry	RemoteRegistry	Remote Registry
+windows	rsopprov	RSoPProv	Resultant Set of Policy Provider
+windows	remoteaccess	RemoteAccess	Routing and Remote Access
+windows	rpceptmapper	RpcEptMapper	RPC Endpoint Mapper
+windows	seclogon	seclogon	Secondary Logon
+windows	sstpsvc	SstpSvc	Secure Socket Tunneling Protocol Service
+windows	samss	SamSs	Security Accounts Manager
+windows	sensordataservice	SensorDataService	Sensor Data Service
+windows	sensrsvc	SensrSvc	Sensor Monitoring Service
+windows	sensorservice	SensorService	Sensor Service
+windows	lanmanserver	LanmanServer	Server
+windows	shellhwdetection	ShellHWDetection	Shell Hardware Detection
+windows	scardsvr	SCardSvr	Smart Card
+windows	scdeviceenum	ScDeviceEnum	Smart Card Device Enumeration Service
+windows	scpolicysvc	SCPolicySvc	Smart Card Removal Policy
+windows	snmptrap	SNMPTRAP	SNMP Trap
+windows	sacsvr	sacsvr	Special Administration Console Helper
+windows	svsvc	svsvc	Spot Verifier
+windows	ssdpsrv	SSDPSRV	SSDP Discovery
+windows	staterepository	StateRepository	State Repository Service
+windows	wiarpc	WiaRpc	Still Image Acquisition Events
+windows	storsvc	StorSvc	Storage Service
+windows	tieringengineservice	TieringEngineService	Storage Tiers Management
+windows	sysmain	SysMain	Superfetch
+windows	onesyncsvc	OneSyncSvc	Sync Host
+windows	sens	SENS	System Event Notification Service
+windows	systemeventsbroker	SystemEventsBroker	System Events Broker
+windows	schedule	Schedule	Task Scheduler
+windows	lmhosts	lmhosts	TCP/IP NetBIOS Helper
+windows	tapisrv	TapiSrv	Telephony
+windows	themes	Themes	Themes
+windows	tiledatamodelsvc	tiledatamodelsvc	Tile Data model server
+windows	timebrokersvc	TimeBrokerSvc	Time Broker
+windows	tabletinputservice	TabletInputService	Touch Keyboard and Handwriting Panel Service
+windows	usosvc	UsoSvc	Update Orchestrator Service for Windows Update
+windows	upnphost	upnphost	UPnP Device Host
+windows	ualsvc	UALSVC	User Access Logging Service
+windows	userdatasvc	UserDataSvc	User Data Access
+windows	unistoresvc	UnistoreSvc	User Data Storage
+windows	uevagentservice	UevAgentService	User Experience Virtualization Service
+windows	usermanager	UserManager	User Manager
+windows	profsvc	ProfSvc	User Profile Service
+windows	vds	vds	Virtual Disk
+windows	vss	VSS	Volume Shadow Copy
+windows	walletservice	WalletService	WalletService
+windows	audiosrv	Audiosrv	Windows Audio
