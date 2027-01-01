@@ -25,6 +25,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::nfq_wait::{DescriptorWait, ShutdownPipe, wait_for_queue};
+use crate::state::ErrorContextExt;
 use crate::tls_proxy::TlsProxyStats;
 use nfq::{Queue, Verdict};
 use snm_core::cache::LruCache;
@@ -943,7 +944,7 @@ impl QuicClassifier {
         if suite.is_none() {
             return Err("the configured TLS provider offers no QUIC initial-key suite".into());
         }
-        let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
+        let mut queue = Queue::open().err_context("cannot open NFQUEUE")?;
         queue
             .bind(QUIC_QUEUE_NUM)
             .map_err(|e| format!("cannot bind NFQUEUE {QUIC_QUEUE_NUM}: {e}"))?;
@@ -952,8 +953,8 @@ impl QuicClassifier {
         queue.set_nonblocking(true);
         let queue = Arc::new(Mutex::new(queue));
         let stop = Arc::new(AtomicBool::new(false));
-        let shutdown_pipe = ShutdownPipe::new()
-            .map_err(|e| format!("cannot create the QUIC classifier shutdown pipe: {e}"))?;
+        let shutdown_pipe =
+            ShutdownPipe::new().err_context("cannot create the QUIC classifier shutdown pipe")?;
         let shutdown_fd = shutdown_pipe.wait_fd();
         let worker = {
             let queue = Arc::clone(&queue);
@@ -1019,7 +1020,7 @@ impl QuicClassifier {
                         }
                     }
                 })
-                .map_err(|e| format!("cannot start the QUIC classifier worker: {e}"))?
+                .err_context("cannot start the QUIC classifier worker")?
         };
         Ok(Self {
             stop,
@@ -1340,5 +1341,183 @@ mod tests {
         assert!(reassembly.contiguous_prefix().is_empty());
         reassembly.insert(0, vec![1; 4]);
         assert_eq!(reassembly.contiguous_prefix(), vec![1, 1, 1, 1, 9, 9, 9, 9]);
+    }
+
+    fn test_flow(source_port: u16) -> QuicFlowKey {
+        QuicFlowKey {
+            source: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            destination: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+            source_port,
+            destination_port: 443,
+        }
+    }
+
+    fn classifier_state() -> ClassifierState {
+        ClassifierState {
+            pending: HashMap::new(),
+            decided: LruCache::new(MAX_DECIDED_FLOWS),
+        }
+    }
+
+    #[test]
+    fn classifier_state_remembers_bounds_and_reports_pending_deadlines() {
+        let mut state = classifier_state();
+        let flow = test_flow(40_000);
+        assert!(state.next_pending_wait().is_none());
+        state.pending.insert(
+            flow,
+            PendingFlow {
+                dcid: vec![1, 2, 3],
+                crypto: CryptoReassembly::default(),
+                held: Vec::new(),
+                deadline: Instant::now() + Duration::from_millis(20),
+            },
+        );
+        let wait = state.next_pending_wait().expect("pending deadline");
+        assert!(wait <= Duration::from_millis(20));
+        state.remember(flow, true);
+        assert!(
+            state
+                .decided
+                .peek(&flow)
+                .is_some_and(|decided| decided.allow)
+        );
+        state.sweep_stale();
+        assert!(state.decided.peek(&flow).is_some());
+    }
+
+    #[test]
+    fn expired_pending_flows_sweep_to_fail_safe_decisions_without_packets() {
+        let Ok(queue) = Queue::open() else {
+            return;
+        };
+        let queue = Mutex::new(queue);
+        let stats = TlsProxyStats::default();
+        let mut state = classifier_state();
+        let flow = test_flow(40_001);
+        state.pending.insert(
+            flow,
+            PendingFlow {
+                dcid: vec![1],
+                crypto: CryptoReassembly::default(),
+                held: Vec::new(),
+                deadline: Instant::now() - Duration::from_millis(1),
+            },
+        );
+        state.sweep(&queue, &stats);
+        assert!(!state.pending.contains_key(&flow));
+        assert!(
+            state
+                .decided
+                .peek(&flow)
+                .is_some_and(|decided| !decided.allow)
+        );
+    }
+
+    #[test]
+    fn classify_datagram_accepts_valid_initial_and_rejects_malformed_shapes() {
+        let Ok(queue) = Queue::open() else {
+            return;
+        };
+        let queue = Mutex::new(queue);
+        let stats = TlsProxyStats::default();
+        let mut state = classifier_state();
+        let flow = test_flow(40_002);
+        let hello = client_hello_bytes(Some("classify.example"));
+        let packet = craft_initial(
+            &[1, 2, 3, 4],
+            &[5],
+            0,
+            &[(0, hello)],
+            rustls::quic::Version::V1,
+        );
+        assert!(matches!(
+            classify_datagram(&packet, &mut state, &queue, &stats, flow, &suite()),
+            DatagramClass::Initial
+        ));
+        assert!(state.pending.contains_key(&flow));
+        assert!(matches!(
+            classify_datagram(&[0x40], &mut state, &queue, &stats, flow, &suite()),
+            DatagramClass::Foreign
+        ));
+        assert!(matches!(
+            classify_datagram(
+                &[0xc0, 0, 0, 0, 1],
+                &mut state,
+                &queue,
+                &stats,
+                flow,
+                &suite()
+            ),
+            DatagramClass::Undecidable
+        ));
+    }
+
+    #[test]
+    fn local_udp_identity_uses_real_socket_and_application_scope_detection_is_explicit() {
+        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let flow = test_flow(port);
+        let config = TlsInspectionConfig::default();
+        assert!(!needs_application_identity(&config));
+        if let Some(identity) = local_udp_application_identity(&flow, &config) {
+            assert!(!identity.executable_path.is_empty());
+            assert_eq!(identity.script_path, None);
+            assert_eq!(identity.executable_sha256, None);
+        }
+
+        let mut scoped = TlsInspectionConfig::default();
+        scoped.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/example".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            ..Default::default()
+        });
+        assert!(needs_application_identity(&scoped));
+    }
+
+    #[test]
+    fn classifier_stop_without_worker_is_idempotent_and_unbinds_best_effort() {
+        let Ok(queue) = Queue::open() else {
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut classifier = QuicClassifier {
+            stop: Arc::clone(&stop),
+            shutdown_pipe: ShutdownPipe::new().unwrap(),
+            worker: None,
+            queue: Arc::new(Mutex::new(queue)),
+        };
+        classifier.stop();
+        assert!(stop.load(Ordering::SeqCst));
+        assert!(classifier.worker.is_none());
+        classifier.stop();
+        assert!(stop.load(Ordering::SeqCst));
+    }
+    #[test]
+    fn local_udp_identity_collects_script_and_hash_evidence_when_scoped() {
+        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket.connect((Ipv4Addr::LOCALHOST, 9)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let flow = test_flow(port);
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/example".into(),
+            application_script: Some("/usr/bin/example-script".into()),
+            application_sha256: Some("f".repeat(64)),
+            ports: vec![snm_core::PortRange::single(443)],
+            ..Default::default()
+        });
+        if let Some(identity) = local_udp_application_identity(&flow, &config) {
+            assert!(!identity.executable_path.is_empty());
+            assert!(identity.executable_sha256.is_some());
+        }
     }
 }

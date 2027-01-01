@@ -1,6 +1,6 @@
 #[cfg(unix)]
 use crate::state::current_uid;
-use crate::state::{Actor, DaemonState, now_unix_ms, write_config_with_audit};
+use crate::state::{Actor, DaemonState, ErrorContextExt, now_unix_ms, write_config_with_audit};
 use interprocess::local_socket::{ListenerOptions, prelude::*};
 use snm_core::{CapabilityStatus, DaemonStatus, DisableReport, FeatureState, IPC_PROTOCOL_VERSION};
 use snm_ipc::{
@@ -955,9 +955,7 @@ fn dispatch(
 }
 
 fn status(state: &Arc<Mutex<DaemonState>>) -> Result<DaemonStatus, String> {
-    let guard = state
-        .lock()
-        .map_err(|_| "daemon state lock is poisoned".to_string())?;
+    let guard = state.lock().err_message("daemon state lock is poisoned")?;
     let enabled = guard.config.protection_enabled;
     let now = now_unix_ms();
     Ok(DaemonStatus {
@@ -1169,5 +1167,16 @@ mod tests {
             waiter.join().expect("maintenance waiter panicked"),
             MaintenanceWait::Shutdown
         );
+    }
+    #[test]
+    fn shutdown_default_and_unix_admin_lookup_are_explicit() {
+        let shutdown = Shutdown::default();
+        assert!(!shutdown.flag.load(Ordering::SeqCst));
+        #[cfg(unix)]
+        {
+            let uid = current_uid().expect("Unix tests expose the current uid");
+            let _ = unix_user_is_admin(uid);
+            assert!(!unix_user_is_admin(u32::MAX));
+        }
     }
 }

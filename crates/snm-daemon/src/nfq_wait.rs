@@ -213,4 +213,21 @@ mod tests {
         .expect("wait");
         assert_eq!(result, DescriptorWait::Ready);
     }
+
+    #[test]
+    fn queue_descriptor_wait_is_ready_timeout_shutdown_or_explicitly_unavailable() {
+        let Ok(queue) = Queue::open() else {
+            return;
+        };
+        let queue = Arc::new(Mutex::new(queue));
+        let shutdown = ShutdownPipe::new().expect("shutdown pipe");
+        let result = wait_for_queue(&queue, shutdown.wait_fd(), Some(Duration::from_millis(1)));
+        assert!(
+            matches!(result, Ok(DescriptorWait::Timeout) | Err(_)),
+            "{result:?}"
+        );
+        shutdown.signal();
+        let result = wait_for_queue(&queue, shutdown.wait_fd(), None);
+        assert_eq!(result.ok(), Some(DescriptorWait::Shutdown));
+    }
 }

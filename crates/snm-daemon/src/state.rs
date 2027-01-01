@@ -185,6 +185,36 @@ fn io_db_error(context: &str, error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{context}: {error}"))
 }
 
+pub(crate) trait ErrorContextExt<T> {
+    fn err_context(self, context: &str) -> Result<T, String>;
+    fn err_to_string(self) -> Result<T, String>;
+    fn err_message(self, message: &str) -> Result<T, String>;
+    fn io_db_context(self, context: &str) -> io::Result<T>;
+    fn db_lock_error(self) -> io::Result<T>;
+}
+
+impl<T, E: std::fmt::Display> ErrorContextExt<T> for Result<T, E> {
+    fn err_context(self, context: &str) -> Result<T, String> {
+        self.map_err(|error| format!("{context}: {error}"))
+    }
+
+    fn err_to_string(self) -> Result<T, String> {
+        self.map_err(|error| error.to_string())
+    }
+
+    fn err_message(self, message: &str) -> Result<T, String> {
+        self.map_err(|_| message.to_string())
+    }
+
+    fn io_db_context(self, context: &str) -> io::Result<T> {
+        self.map_err(|error| io_db_error(context, error))
+    }
+
+    fn db_lock_error(self) -> io::Result<T> {
+        self.map_err(|_| io::Error::other("daemon policy database lock is poisoned"))
+    }
+}
+
 fn open_database() -> io::Result<Database> {
     let dir = state_dir();
     fs::create_dir_all(&dir)?;
@@ -201,7 +231,7 @@ fn open_database() -> io::Result<Database> {
     } else {
         Database::create(&path)
     }
-    .map_err(|e| io_db_error("cannot open daemon policy database", e))?;
+    .io_db_context("cannot open daemon policy database")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -214,13 +244,11 @@ pub fn read_config() -> io::Result<DaemonConfig> {
     if !config_path().exists() {
         return Ok(DaemonConfig::default());
     }
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_read()
-        .map_err(|e| io_db_error("cannot read daemon policy database", e))?;
+        .io_db_context("cannot read daemon policy database")?;
     let mut config = DaemonConfig::default();
 
     if let Ok(settings) = txn.open_table(SETTINGS) {
@@ -251,9 +279,7 @@ pub fn read_config() -> io::Result<DaemonConfig> {
 }
 
 pub fn write_config(config: &DaemonConfig) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     write_config_locked(config, None)
 }
 
@@ -263,9 +289,7 @@ pub fn write_config_with_audit(
     action: &str,
     detail: &str,
 ) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     write_config_locked(config, Some((actor, action, detail)))
 }
 
@@ -276,14 +300,14 @@ fn write_config_locked(
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write daemon policy database", e))?;
+        .io_db_context("cannot write daemon policy database")?;
     {
         let mut settings = txn
             .open_table(SETTINGS)
-            .map_err(|e| io_db_error("cannot open settings table", e))?;
+            .io_db_context("cannot open settings table")?;
         settings
             .insert("schema_version", config.schema_version.to_string().as_str())
-            .map_err(|e| io_db_error("cannot write schema version", e))?;
+            .io_db_context("cannot write schema version")?;
         settings
             .insert(
                 "protection_enabled",
@@ -293,28 +317,28 @@ fn write_config_locked(
                     "false"
                 },
             )
-            .map_err(|e| io_db_error("cannot write protection state", e))?;
+            .io_db_context("cannot write protection state")?;
 
         let mut unix = txn
             .open_table(AUTHORIZED_UNIX_UIDS)
-            .map_err(|e| io_db_error("cannot open Unix authorization table", e))?;
+            .io_db_context("cannot open Unix authorization table")?;
         unix.retain(|_, _| false)
-            .map_err(|e| io_db_error("cannot replace Unix authorization table", e))?;
+            .io_db_context("cannot replace Unix authorization table")?;
         for uid in &config.authorized_unix_uids {
             unix.insert(*uid, 0u8)
-                .map_err(|e| io_db_error("cannot write authorized Unix uid", e))?;
+                .io_db_context("cannot write authorized Unix uid")?;
         }
 
         let mut windows = txn
             .open_table(AUTHORIZED_WINDOWS_SIDS)
-            .map_err(|e| io_db_error("cannot open Windows authorization table", e))?;
+            .io_db_context("cannot open Windows authorization table")?;
         windows
             .retain(|_, _| false)
-            .map_err(|e| io_db_error("cannot replace Windows authorization table", e))?;
+            .io_db_context("cannot replace Windows authorization table")?;
         for sid in &config.authorized_windows_sids {
             windows
                 .insert(sid.as_str(), 0u8)
-                .map_err(|e| io_db_error("cannot write authorized Windows SID", e))?;
+                .io_db_context("cannot write authorized Windows SID")?;
         }
 
         if let Some((actor, action, detail)) = audit {
@@ -322,33 +346,29 @@ fn write_config_locked(
         }
     }
     txn.commit()
-        .map_err(|e| io_db_error("cannot commit daemon policy database", e))
+        .io_db_context("cannot commit daemon policy database")
 }
 
 pub fn append_audit(actor: Actor, action: &str, detail: &str) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write daemon audit database", e))?;
+        .io_db_context("cannot write daemon audit database")?;
     insert_audit_in_transaction(&txn, actor, action, detail)?;
     txn.commit()
-        .map_err(|e| io_db_error("cannot commit daemon audit entry", e))
+        .io_db_context("cannot commit daemon audit entry")
 }
 
 pub fn read_setting(key: &str) -> io::Result<Option<String>> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     if !config_path().exists() {
         return Ok(None);
     }
     let db = open_database()?;
     let txn = db
         .begin_read()
-        .map_err(|e| io_db_error("cannot read daemon policy database", e))?;
+        .io_db_context("cannot read daemon policy database")?;
     let settings = match txn.open_table(SETTINGS) {
         Ok(table) => table,
         Err(_) => return Ok(None),
@@ -356,109 +376,94 @@ pub fn read_setting(key: &str) -> io::Result<Option<String>> {
     settings
         .get(key)
         .map(|value| value.map(|v| v.value().to_string()))
-        .map_err(|e| io_db_error("cannot read daemon setting", e))
+        .io_db_context("cannot read daemon setting")
 }
 
 pub fn write_setting(key: &str, value: &str) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write daemon policy database", e))?;
+        .io_db_context("cannot write daemon policy database")?;
     {
         let mut settings = txn
             .open_table(SETTINGS)
-            .map_err(|e| io_db_error("cannot open settings table", e))?;
+            .io_db_context("cannot open settings table")?;
         settings
             .insert(key, value)
-            .map_err(|e| io_db_error("cannot write daemon setting", e))?;
+            .io_db_context("cannot write daemon setting")?;
     }
-    txn.commit()
-        .map_err(|e| io_db_error("cannot commit daemon setting", e))
+    txn.commit().io_db_context("cannot commit daemon setting")
 }
 
 pub fn replace_adblock_list(list_id: u32, metadata_json: &str, content: &str) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write adblock list", e))?;
+        .io_db_context("cannot write adblock list")?;
     {
         let mut lists = txn
             .open_table(ADBLOCK_LISTS)
-            .map_err(|e| io_db_error("cannot open adblock list table", e))?;
+            .io_db_context("cannot open adblock list table")?;
         lists
             .insert(list_id, content)
-            .map_err(|e| io_db_error("cannot write adblock list content", e))?;
+            .io_db_context("cannot write adblock list content")?;
         let mut meta = txn
             .open_table(ADBLOCK_LIST_META)
-            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+            .io_db_context("cannot open adblock metadata table")?;
         meta.insert(list_id, metadata_json)
-            .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+            .io_db_context("cannot write adblock metadata")?;
     }
-    txn.commit()
-        .map_err(|e| io_db_error("cannot commit adblock list", e))
+    txn.commit().io_db_context("cannot commit adblock list")
 }
 
 pub fn update_adblock_list_metadata(list_id: u32, metadata_json: &str) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+        .io_db_context("cannot write adblock metadata")?;
     {
         let mut meta = txn
             .open_table(ADBLOCK_LIST_META)
-            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+            .io_db_context("cannot open adblock metadata table")?;
         meta.insert(list_id, metadata_json)
-            .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+            .io_db_context("cannot write adblock metadata")?;
     }
-    txn.commit()
-        .map_err(|e| io_db_error("cannot commit adblock metadata", e))
+    txn.commit().io_db_context("cannot commit adblock metadata")
 }
 
 pub fn remove_adblock_list(list_id: u32) -> io::Result<()> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     let db = open_database()?;
     let txn = db
         .begin_write()
-        .map_err(|e| io_db_error("cannot write adblock list", e))?;
+        .io_db_context("cannot write adblock list")?;
     {
         let mut lists = txn
             .open_table(ADBLOCK_LISTS)
-            .map_err(|e| io_db_error("cannot open adblock list table", e))?;
+            .io_db_context("cannot open adblock list table")?;
         lists
             .remove(list_id)
-            .map_err(|e| io_db_error("cannot remove adblock list content", e))?;
+            .io_db_context("cannot remove adblock list content")?;
         let mut meta = txn
             .open_table(ADBLOCK_LIST_META)
-            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+            .io_db_context("cannot open adblock metadata table")?;
         meta.remove(list_id)
-            .map_err(|e| io_db_error("cannot remove adblock metadata", e))?;
+            .io_db_context("cannot remove adblock metadata")?;
     }
     txn.commit()
-        .map_err(|e| io_db_error("cannot commit adblock list removal", e))
+        .io_db_context("cannot commit adblock list removal")
 }
 
 pub fn adblock_lists() -> io::Result<Vec<(u32, String, String)>> {
-    let _serialization = DB_OPERATION_LOCK
-        .lock()
-        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let _serialization = DB_OPERATION_LOCK.lock().db_lock_error()?;
     if !config_path().exists() {
         return Ok(Vec::new());
     }
     let db = open_database()?;
-    let txn = db
-        .begin_read()
-        .map_err(|e| io_db_error("cannot read adblock lists", e))?;
+    let txn = db.begin_read().io_db_context("cannot read adblock lists")?;
     let lists = match txn.open_table(ADBLOCK_LISTS) {
         Ok(table) => table,
         Err(_) => return Ok(Vec::new()),
@@ -468,9 +473,7 @@ pub fn adblock_lists() -> io::Result<Vec<(u32, String, String)>> {
         Err(_) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
-    let rows = lists
-        .iter()
-        .map_err(|e| io_db_error("cannot scan adblock lists", e))?;
+    let rows = lists.iter().io_db_context("cannot scan adblock lists")?;
     for row in rows.flatten() {
         let id = row.0.value();
         let content = row.1.value().to_string();
@@ -653,19 +656,65 @@ fn insert_audit_in_transaction(
     let line = audit_json(actor, action, detail);
     let mut table = txn
         .open_table(AUDIT)
-        .map_err(|e| io_db_error("cannot open audit table", e))?;
+        .io_db_context("cannot open audit table")?;
     let mut key = now_unix_ns();
     while table
         .get(key)
-        .map_err(|e| io_db_error("cannot check audit key", e))?
+        .io_db_context("cannot check audit key")?
         .is_some()
     {
         key = key.saturating_add(1);
     }
     table
         .insert(key, line.as_str())
-        .map_err(|e| io_db_error("cannot append audit entry", e))?;
+        .io_db_context("cannot append audit entry")?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) static STATE_ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) struct StateDirTestGuard {
+    previous: Option<std::ffi::OsString>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl StateDirTestGuard {
+    pub(crate) fn set(dir: &std::path::Path) -> Self {
+        let lock = STATE_ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var_os("SNM_DAEMON_STATE_DIR");
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", dir) };
+        Self {
+            previous,
+            _lock: lock,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for StateDirTestGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = &self.previous {
+            unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", previous) };
+        } else {
+            unsafe { std::env::remove_var("SNM_DAEMON_STATE_DIR") };
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn isolated_state_dir(test_name: &str) -> (StateDirTestGuard, PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "snm-daemon-state-{test_name}-{}-{}",
+        std::process::id(),
+        now_unix_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    (StateDirTestGuard::set(&dir), dir)
 }
 
 #[cfg(test)]
@@ -679,5 +728,161 @@ mod tests {
         let decoded: DaemonConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(decoded.schema_version, cfg.schema_version);
         assert!(!decoded.protection_enabled);
+    }
+
+    #[test]
+    fn missing_policy_database_reads_are_empty_defaults() {
+        let (_guard, dir) = isolated_state_dir("missing-defaults");
+        assert_eq!(state_dir(), dir);
+        assert_eq!(
+            read_config().unwrap().schema_version,
+            DaemonConfig::default().schema_version
+        );
+        assert!(!read_config().unwrap().protection_enabled);
+        assert_eq!(read_setting("missing").unwrap(), None);
+        assert!(adblock_lists().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(state_dir());
+    }
+
+    #[test]
+    fn config_settings_and_audit_entries_roundtrip_through_redb() {
+        let (_guard, dir) = isolated_state_dir("config-roundtrip");
+        let mut config = DaemonConfig {
+            protection_enabled: true,
+            ..Default::default()
+        };
+        config.authorized_unix_uids = vec![1000, 1001];
+        config.authorized_windows_sids = vec!["S-1-5-21-test".into()];
+        write_config(&config).unwrap();
+        write_setting("custom-key", "custom-value").unwrap();
+        assert_eq!(
+            read_setting("custom-key").unwrap().as_deref(),
+            Some("custom-value")
+        );
+        let decoded = read_config().unwrap();
+        assert!(decoded.protection_enabled);
+        assert_eq!(decoded.authorized_unix_uids, vec![1000, 1001]);
+        assert_eq!(decoded.authorized_windows_sids, vec!["S-1-5-21-test"]);
+
+        write_config_with_audit(&config, local_cli_actor(), "test_action", "first detail").unwrap();
+        append_audit(local_cli_actor(), "test_append", "second detail").unwrap();
+        let db = Database::open(config_path()).unwrap();
+        let read = db.begin_read().unwrap();
+        let audit = read.open_table(AUDIT).unwrap();
+        let entries: Vec<String> = audit
+            .iter()
+            .unwrap()
+            .flatten()
+            .map(|(_, value)| value.value().to_string())
+            .collect();
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.contains("test_action") && entry.contains("first detail"))
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.contains("test_append") && entry.contains("second detail"))
+        );
+        assert!(entries.iter().all(|entry| entry.contains("time_unix_ms")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn adblock_list_crud_preserves_content_and_metadata_order() {
+        let (_guard, dir) = isolated_state_dir("adblock-crud");
+        replace_adblock_list(7, r#"{"name":"Seven"}"#, "seven.example\n").unwrap();
+        replace_adblock_list(3, r#"{"name":"Three"}"#, "three.example\n").unwrap();
+        update_adblock_list_metadata(7, r#"{"name":"Seven updated","enabled":false}"#).unwrap();
+        let rows = adblock_lists().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, 3);
+        assert_eq!(rows[0].2, "three.example\n");
+        assert_eq!(rows[1].0, 7);
+        assert_eq!(rows[1].1, r#"{"name":"Seven updated","enabled":false}"#);
+        assert_eq!(rows[1].2, "seven.example\n");
+        remove_adblock_list(3).unwrap();
+        let rows = adblock_lists().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, 7);
+        remove_adblock_list(7).unwrap();
+        assert!(adblock_lists().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_policy_database_path_surfaces_an_explicit_error() {
+        let (_guard, dir) = isolated_state_dir("invalid-db");
+        std::fs::create_dir_all(config_path()).unwrap();
+        let error = write_setting("key", "value").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("cannot open daemon policy database"),
+            "{error}"
+        );
+        let error = read_config().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("cannot open daemon policy database"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn error_context_helpers_preserve_exact_failure_text() {
+        let error = Err::<(), &str>("backend failed")
+            .err_context("operation context")
+            .unwrap_err();
+        assert_eq!(error, "operation context: backend failed");
+        let error = Err::<(), &str>("backend failed")
+            .err_to_string()
+            .unwrap_err();
+        assert_eq!(error, "backend failed");
+        let error = Err::<(), &str>("backend failed")
+            .err_message("fixed failure")
+            .unwrap_err();
+        assert_eq!(error, "fixed failure");
+        let error = Err::<(), &str>("database failed")
+            .io_db_context("database context")
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "database context: database failed");
+        let error = Err::<(), &str>("poisoned").db_lock_error().unwrap_err();
+        assert_eq!(error.to_string(), "daemon policy database lock is poisoned");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_identity_helpers_report_real_user_and_filter_installer_uids() {
+        let (_guard, dir) = isolated_state_dir("unix-identity");
+        let previous_sudo = std::env::var_os("SUDO_UID");
+        let previous_pkexec = std::env::var_os("PKEXEC_UID");
+        unsafe {
+            std::env::set_var("SUDO_UID", "0");
+            std::env::set_var("PKEXEC_UID", "0");
+        }
+        assert_eq!(installer_user_ids(), Vec::<u32>::new());
+        unsafe {
+            std::env::set_var("SUDO_UID", "1001");
+            std::env::set_var("PKEXEC_UID", "1002");
+        }
+        assert_eq!(installer_user_ids(), vec![1001, 1002]);
+        assert_eq!(current_uid(), Some(unsafe { libc::geteuid() }));
+        assert_eq!(is_root(), unsafe { libc::geteuid() } == 0);
+        if let Some(value) = previous_sudo {
+            unsafe { std::env::set_var("SUDO_UID", value) };
+        } else {
+            unsafe { std::env::remove_var("SUDO_UID") };
+        }
+        if let Some(value) = previous_pkexec {
+            unsafe { std::env::set_var("PKEXEC_UID", value) };
+        } else {
+            unsafe { std::env::remove_var("PKEXEC_UID") };
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

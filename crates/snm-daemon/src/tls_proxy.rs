@@ -1,3 +1,4 @@
+use crate::state::ErrorContextExt;
 use crate::tls::TlsLeafIssuer;
 #[cfg(target_os = "linux")]
 use crate::tls_redirect;
@@ -889,10 +890,10 @@ fn bind_lan_proxy_listener(
         .map_err(|e| format!("cannot bind {} port {port}: {e}", binding.address))?;
     listener
         .set_nonblocking(true)
-        .map_err(|e| format!("cannot configure LAN explicit proxy listener: {e}"))?;
+        .err_context("cannot configure LAN explicit proxy listener")?;
     let local_addr = listener
         .local_addr()
-        .map_err(|e| format!("cannot inspect LAN explicit proxy listener: {e}"))?;
+        .err_context("cannot inspect LAN explicit proxy listener")?;
     Ok((listener, local_addr))
 }
 
@@ -1259,10 +1260,10 @@ fn bind_forwarded_listeners(
     }
     let first_ipv6 = !ipv4_required && ipv6_required;
     let first = bind_forwarded_tcp_listener(first_ipv6, 0)
-        .map_err(|e| format!("cannot bind forwarded TLS proxy listener: {e}"))?;
+        .err_context("cannot bind forwarded TLS proxy listener")?;
     let port = first
         .local_addr()
-        .map_err(|e| format!("cannot inspect forwarded TLS proxy listener: {e}"))?
+        .err_context("cannot inspect forwarded TLS proxy listener")?
         .port();
     let mut listeners = vec![(first, first_ipv6)];
     if ipv4_required && first_ipv6 {
@@ -1294,11 +1295,11 @@ pub fn start_listener(
     filter_runtime: FilterRuntime,
 ) -> Result<TlsProxyControl, String> {
     let listener = TcpListener::bind(("127.0.0.1", config.proxy_port))
-        .map_err(|e| format!("cannot bind TLS inspection localhost proxy: {e}"))?;
+        .err_context("cannot bind TLS inspection localhost proxy")?;
     listener
         .set_nonblocking(true)
-        .map_err(|e| format!("cannot configure TLS inspection proxy: {e}"))?;
-    let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
+        .err_context("cannot configure TLS inspection proxy")?;
+    let local_addr = listener.local_addr().err_to_string()?;
     let endpoint = local_addr.to_string();
     let mut ipv6_bind_error = None;
     let ipv6_listener = match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, local_addr.port()))
@@ -1306,7 +1307,7 @@ pub fn start_listener(
         Ok(listener) => {
             listener
                 .set_nonblocking(true)
-                .map_err(|e| format!("cannot configure TLS inspection IPv6 proxy: {e}"))?;
+                .err_context("cannot configure TLS inspection IPv6 proxy")?;
             Some(listener)
         }
         Err(e) => {
@@ -1371,12 +1372,10 @@ pub fn start_listener(
     );
     let mut wake_parts = Vec::with_capacity(listeners.len());
     for _ in &listeners {
-        let wake = Arc::new(
-            AcceptWake::new()
-                .map_err(|error| format!("cannot initialize TLS accept shutdown wake: {error}"))?,
-        );
+        let wake =
+            Arc::new(AcceptWake::new().err_context("cannot initialize TLS accept shutdown wake")?);
         let waiter = AcceptWaiter::new(Arc::clone(&wake))
-            .map_err(|error| format!("cannot initialize TLS listener readiness wait: {error}"))?;
+            .err_context("cannot initialize TLS listener readiness wait")?;
         wake_parts.push((wake, waiter));
     }
     let mut accept_wakes = Vec::with_capacity(listeners.len());
@@ -1873,7 +1872,7 @@ fn original_destination(stream: &TcpStream) -> Result<SocketAddr, String> {
     use std::os::unix::io::AsRawFd;
     const SO_ORIGINAL_DST: libc::c_int = 80;
 
-    if stream.local_addr().map_err(|e| e.to_string())?.is_ipv6() {
+    if stream.local_addr().err_to_string()?.is_ipv6() {
         let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
         let mut len = size_of::<libc::sockaddr_in6>() as libc::socklen_t;
         let result = unsafe {
@@ -2429,8 +2428,7 @@ fn set_test_platform_extra_root(root: Option<rustls::pki_types::CertificateDer<'
 
 #[cfg(not(test))]
 fn upstream_tls_client_config() -> Result<ClientConfig, String> {
-    ClientConfig::with_platform_verifier()
-        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))
+    ClientConfig::with_platform_verifier().err_context("platform TLS verifier unavailable")
 }
 
 #[cfg(test)]
@@ -2441,10 +2439,10 @@ fn upstream_tls_client_config() -> Result<ClientConfig, String> {
     } else {
         rustls_platform_verifier::Verifier::new(provider.clone())
     }
-    .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    .err_context("platform TLS verifier unavailable")?;
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| format!("platform TLS protocol versions unavailable: {e}"))?
+        .err_context("platform TLS protocol versions unavailable")?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth())
@@ -2466,13 +2464,13 @@ fn accept_client_tls(
     };
     let mut config = ServerConfig::builder_with_provider(tls_crypto_provider())
         .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
+        .err_to_string()?
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(resolver));
     if let Some(alpn) = alpn {
         config.alpn_protocols = vec![alpn];
     }
-    let conn = ServerConnection::new(Arc::new(config)).map_err(|e| e.to_string())?;
+    let conn = ServerConnection::new(Arc::new(config)).err_to_string()?;
     let mut tls = StreamOwned::new(conn, client);
     for _ in 0..256 {
         if !tls.conn.is_handshaking() {
@@ -2480,13 +2478,13 @@ fn accept_client_tls(
         }
         tls.conn
             .complete_io(&mut tls.sock)
-            .map_err(|e| format!("client TLS handshake failed: {e}"))?;
+            .err_context("client TLS handshake failed")?;
     }
     if tls.conn.is_handshaking() {
         return Err("client TLS handshake did not complete".into());
     }
     let (conn, sock) = tls.into_parts();
-    let close = sock.try_clone().map_err(|e| e.to_string())?;
+    let close = sock.try_clone().err_to_string()?;
     Ok((conn, sock, close))
 }
 
@@ -2496,17 +2494,16 @@ fn connect_upstream_tls(
     alpn_protocols: Option<Vec<Vec<u8>>>,
     dial_addr: Option<SocketAddr>,
 ) -> Result<(ClientConnection, TcpStream, TcpStream), String> {
-    let sock =
-        connect_tcp(host, port, dial_addr).map_err(|e| format!("upstream connect failed: {e}"))?;
+    let sock = connect_tcp(host, port, dial_addr).err_context("upstream connect failed")?;
     let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
     let mut config = upstream_tls_client_config()?;
     if let Some(protocols) = alpn_protocols {
         config.alpn_protocols = protocols;
     }
-    let name = ServerName::try_from(host.to_string())
-        .map_err(|_| "invalid upstream TLS server name".to_string())?;
-    let conn = ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
+    let name =
+        ServerName::try_from(host.to_string()).err_message("invalid upstream TLS server name")?;
+    let conn = ClientConnection::new(Arc::new(config), name).err_to_string()?;
     let mut tls = StreamOwned::new(conn, sock);
     for _ in 0..256 {
         if !tls.conn.is_handshaking() {
@@ -2520,7 +2517,7 @@ fn connect_upstream_tls(
         return Err("upstream TLS handshake did not complete".into());
     }
     let (conn, sock) = tls.into_parts();
-    let close = sock.try_clone().map_err(|e| e.to_string())?;
+    let close = sock.try_clone().err_to_string()?;
     Ok((conn, sock, close))
 }
 
@@ -6967,5 +6964,283 @@ mod tests {
             encoded_bytes,
             checksum
         );
+    }
+
+    #[test]
+    fn proxy_stats_bound_update_and_report_http_and_flow_history() {
+        let stats = TlsProxyStats::default();
+        for index in 0..105 {
+            stats.record_http(TlsHttpMetadataEntry {
+                time_unix_ms: index,
+                connect_host: "connect.example".into(),
+                method: "GET".into(),
+                host: format!("host{index}.example"),
+                target: "/".into(),
+                decision: "forwarded".into(),
+                detail: "test".into(),
+                headers: String::new(),
+            });
+        }
+        let http = stats.recent_http_entries();
+        assert_eq!(http.len(), 100);
+        assert_eq!(http[0].host, "host104.example");
+        assert_eq!(http[99].host, "host5.example");
+
+        let remote = "198.51.100.20:443".parse().unwrap();
+        stats.record_flow(None, "WWW.Example.com.", 443, "passed-through", "initial");
+        stats.record_flow(Some(remote), "www.example.com", 443, "inspected", "updated");
+        for index in 0..520 {
+            stats.record_flow(
+                None,
+                &format!("flow{index}.example"),
+                443,
+                "blocked",
+                "bounded",
+            );
+        }
+        let flows = stats.recent_flow_entries();
+        assert_eq!(flows.len(), MAX_TLS_FLOW_RECORDS);
+        assert_eq!(flows[0].host, "flow519.example");
+        assert!(flows.iter().all(|flow| flow.port == 443));
+        assert!(!flows.iter().any(|flow| flow.detail == "updated"));
+    }
+
+    #[test]
+    fn shutdown_signal_and_unix_accept_wake_are_lossless_and_interrupting() {
+        let signal = ShutdownSignal::new();
+        assert!(!signal.is_set());
+        assert!(!signal.wait_timeout(Duration::from_millis(2)));
+        signal.trigger();
+        assert!(signal.is_set());
+        assert!(signal.wait_timeout(Duration::from_secs(1)));
+
+        #[cfg(unix)]
+        {
+            let wake = Arc::new(AcceptWake::new().unwrap());
+            wake.trigger();
+            wake.trigger();
+            wake.drain();
+            let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let waiter = AcceptWaiter::new(Arc::clone(&wake)).unwrap();
+            wake.trigger();
+            assert_eq!(
+                waiter.wait(&listener, &ShutdownSignal::new()).unwrap(),
+                AcceptWaitOutcome::Shutdown
+            );
+            let ready_wake = Arc::new(AcceptWake::new().unwrap());
+            let ready_waiter = AcceptWaiter::new(ready_wake).unwrap();
+            assert_eq!(
+                ready_waiter
+                    .wait(&listener, &{
+                        let shutdown = ShutdownSignal::new();
+                        shutdown.trigger();
+                        shutdown
+                    })
+                    .unwrap(),
+                AcceptWaitOutcome::Shutdown
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lan_proxy_supervisor_binds_real_loopback_and_shutdown_recovers_cleanly() {
+        let inventory = assigned_interface_addresses().unwrap();
+        let (interface, address) = inventory
+            .iter()
+            .flat_map(|(name, entry)| entry.addresses.iter().map(move |address| (name, address)))
+            .find(|(_, address)| **address == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+            .map(|(name, address)| (name.clone(), *address))
+            .expect("loopback interface inventory must contain 127.0.0.1");
+        assert!(unix_interface_scope_id(&interface) != 0);
+        assert!(inventory_entry(&inventory, &interface.to_uppercase()).is_some());
+
+        let mut config = TlsInspectionConfig::default();
+        config.lan_proxy.enabled = true;
+        config.lan_proxy.port = 0;
+        config.lan_proxy.bindings = vec![snm_core::TlsLanProxyBinding {
+            interface,
+            address: address.to_string(),
+        }];
+        config.lan_proxy.allowed_sources = vec!["192.168.0.0/16".into()];
+        let stats = Arc::new(TlsProxyStats::default());
+        let control = start_lan_proxy(config, Arc::clone(&stats), None, FilterRuntime::default())
+            .expect("enabled LAN proxy control");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let status = control.status();
+            if status.active_bindings == 1 && !status.endpoints.is_empty() {
+                assert!(
+                    status
+                        .detail
+                        .contains("1/1 exact-address binding(s) active")
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "LAN proxy did not bind: {}",
+                status.detail
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        control.stop();
+        let stopped = control.status();
+        assert_eq!(stopped.active_bindings, 0);
+        assert!(stopped.detail.contains("LAN explicit proxy stopped"));
+        drop(control);
+    }
+
+    #[test]
+    fn proxy_and_lan_control_stop_paths_are_idempotent_without_workers() {
+        let lan = TlsLanProxyControl {
+            shutdown: ShutdownSignal::new(),
+            state: Arc::new(Mutex::new(TlsLanProxyRuntimeStatus {
+                endpoints: vec!["lan0 192.0.2.1:18081".into()],
+                detail: "test active".into(),
+                active_bindings: 1,
+                total_bindings: 1,
+            })),
+            supervisor: Mutex::new(None),
+        };
+        let status = lan.status();
+        assert_eq!(status.active_bindings, 1);
+        assert_eq!(status.total_bindings, 1);
+        lan.stop();
+        drop(lan);
+
+        #[cfg(unix)]
+        {
+            let wake = Arc::new(AcceptWake::new().unwrap());
+            let proxy = TlsProxyControl {
+                endpoint: "127.0.0.1:1".into(),
+                ipv6_endpoint: None,
+                ipv6_bind_error: None,
+                forwarded_proxy_port: None,
+                forwarded_bind_error: None,
+                lan_proxy: None,
+                shutdown: ShutdownSignal::new(),
+                accept_wakes: vec![wake],
+                threads: Mutex::new(Vec::new()),
+            };
+            proxy.stop();
+            proxy.stop();
+        }
+    }
+
+    #[test]
+    fn connect_tcp_uses_explicit_loopback_dial_address_and_clearing_timeouts_is_safe() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || listener.accept().map(|accepted| accepted.0));
+        let stream = connect_tcp("ignored.example", 1, Some(addr)).unwrap();
+        clear_socket_timeouts(&stream);
+        assert_eq!(stream.peer_addr().unwrap(), addr);
+        let accepted = server.join().unwrap().unwrap();
+        close_pair(Some(stream), Some(accepted));
+
+        let error = connect_tcp("127.0.0.1", 1, None).unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn prepared_lan_client_restores_blocking_and_tls_endpoint_write_reaches_client() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || listener.accept().unwrap().0);
+        let client = TcpStream::connect(addr).unwrap();
+        let accepted = server.join().unwrap();
+        accepted.set_nonblocking(true).unwrap();
+        let mut accepted =
+            prepare_accepted_lan_client(accepted, restore_accepted_lan_client_blocking).unwrap();
+        assert!(accepted.write_all(b"ok").is_ok());
+        let mut buf = [0u8; 2];
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client.try_clone().unwrap().read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ok");
+        close_pair(Some(client), Some(accepted));
+
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            accept_client_tls(stream, "www.example.com", 443, None, issuer, None)
+                .unwrap_or_else(|e| panic!("server handshake failed: {e}"))
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
+            roots.add(cert.unwrap()).unwrap();
+        }
+        let config = ClientConfig::builder_with_provider(tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = ServerName::try_from("www.example.com".to_string()).unwrap();
+        let conn = ClientConnection::new(Arc::new(config), name).unwrap();
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut tls = StreamOwned::new(conn, sock);
+        for _ in 0..256 {
+            if !tls.conn.is_handshaking() {
+                break;
+            }
+            tls.conn.complete_io(&mut tls.sock).unwrap();
+        }
+        assert!(!tls.conn.is_handshaking());
+        let (conn, sock, close) = server.join().unwrap();
+        let endpoint = Arc::new(Mutex::new(TlsEndpointState {
+            conn: Connection::Server(conn),
+            sock,
+        }));
+        assert!(write_endpoint(&endpoint, b"ping"));
+        let mut plaintext = [0u8; 4];
+        tls.read_exact(&mut plaintext).unwrap();
+        assert_eq!(&plaintext, b"ping");
+        write_tls_plaintext(&endpoint, b"!");
+        close_notify(&endpoint);
+        drop(endpoint);
+        close_pair(Some(tls.sock), Some(close));
+    }
+    #[test]
+    fn queued_h2_bytes_are_taken_atomically() {
+        let queue = Mutex::new(b"first".to_vec());
+        assert_eq!(take_queued(&queue), b"first");
+        assert_eq!(take_queued(&queue), Vec::<u8>::new());
+        queue.lock().unwrap().extend_from_slice(b"second");
+        assert_eq!(take_queued(&queue), b"second");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn forwarded_listeners_bind_dual_stack_ephemeral_ports() {
+        let (port, listeners) = match bind_forwarded_listeners(true, true) {
+            Ok(result) => result,
+            Err(error) if error.contains("IPv6") || error.contains("forwarded TLS") => return,
+            Err(error) => panic!("unexpected forwarded listener failure: {error}"),
+        };
+        assert_ne!(port, 0);
+        assert_eq!(listeners.len(), 2);
+        assert!(listeners.iter().any(|(_, ipv6)| !ipv6));
+        assert!(listeners.iter().any(|(_, ipv6)| *ipv6));
+        for (listener, _) in listeners {
+            assert_eq!(listener.local_addr().unwrap().port(), port);
+        }
+    }
+
+    #[test]
+    fn h2_headers_without_path_use_root_target() {
+        let head = parse_h2_request_headers(
+            &[
+                (b":method".to_vec(), b"GET".to_vec()),
+                (b":authority".to_vec(), b"example.com".to_vec()),
+            ],
+            false,
+        )
+        .expect("required pseudo-headers must parse");
+        assert_eq!(head.target, "/");
+        assert_eq!(head.host, "example.com");
     }
 }

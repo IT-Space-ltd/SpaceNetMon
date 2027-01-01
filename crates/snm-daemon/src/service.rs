@@ -684,4 +684,104 @@ mod tests {
         assert!(rendered.contains("/Library"));
         assert!(rendered.contains("uid 501"));
     }
+
+    #[test]
+    fn current_exe_copy_and_command_status_report_real_results() {
+        let exe = super::current_exe().unwrap();
+        assert!(
+            exe.exists(),
+            "current test executable must exist: {}",
+            exe.display()
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "snm-service-copy-{}-{}",
+            std::process::id(),
+            crate::state::now_unix_ms()
+        ));
+        let dest = dir.join("nested").join("spacenetmond-copy");
+        super::copy_daemon_binary(dest.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&dest).unwrap().len(),
+            std::fs::metadata(&exe).unwrap().len()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        super::command_status("true", &[], true).unwrap();
+        super::command_status("false", &[], false).unwrap();
+        assert!(
+            super::command_status("false", &[], true)
+                .unwrap_err()
+                .contains("failed")
+        );
+        assert!(
+            super::command_status("spacenetmon-definitely-missing-command", &[], true)
+                .unwrap_err()
+                .contains("cannot execute")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_ipc_cleanup_removes_only_the_configured_socket_and_parent() {
+        let unique = format!(
+            "snm-service-ipc-{}-{}",
+            std::process::id(),
+            crate::state::now_unix_ms()
+        );
+        let dir = std::env::temp_dir().join(&unique);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join(format!("{unique}.sock"));
+        std::fs::write(&socket, b"fixture").unwrap();
+        let (_guard, _state_dir) = crate::state::isolated_state_dir("service-ipc-env");
+        let old_namespace = std::env::var_os("SNM_IPC_NAMESPACE");
+        let old_dir = std::env::var_os("SNM_IPC_DIR");
+        unsafe {
+            std::env::set_var("SNM_IPC_NAMESPACE", &unique);
+            std::env::set_var("SNM_IPC_DIR", &dir);
+        }
+        let mut warnings = Vec::new();
+        super::remove_runtime_ipc_objects(&mut warnings);
+        if let Some(value) = old_namespace {
+            unsafe { std::env::set_var("SNM_IPC_NAMESPACE", value) };
+        } else {
+            unsafe { std::env::remove_var("SNM_IPC_NAMESPACE") };
+        }
+        if let Some(value) = old_dir {
+            unsafe { std::env::set_var("SNM_IPC_DIR", value) };
+        } else {
+            unsafe { std::env::remove_var("SNM_IPC_DIR") };
+        }
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!socket.exists());
+        assert!(!dir.exists());
+    }
+    #[test]
+    fn copy_daemon_binary_reports_destination_creation_and_copy_failures() {
+        let unique = format!(
+            "snm-service-copy-errors-{}-{}",
+            std::process::id(),
+            crate::state::now_unix_ms()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"file").unwrap();
+        let error = super::copy_daemon_binary(blocker.join("child").to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cannot create"), "{error}");
+
+        let directory_destination = dir.join("destination-directory");
+        std::fs::create_dir_all(&directory_destination).unwrap();
+        let error = super::copy_daemon_binary(directory_destination.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cannot copy"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

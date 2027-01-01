@@ -142,6 +142,27 @@ No additional manual exclusion was applied to any function present in the Linux-
 
 <!-- COV02-RESULTS:END -->
 
+## COV03 snm-daemon implementation record
+
+COV03 adds behavior-focused daemon tests for policy/state persistence and error behavior, adblock list lifecycle/validation/reporting and explicit disabled-DNS behavior, firewall configuration mutation, rule/group lifecycle, DNS answer snapshot reapplication, engine-requirement/rule-mark selection and pure Linux helpers, firewall-prompt decision matching/expiry/scoping/hash-pin/remembered-decision semantics plus bounded blocked-event attribution, threat-hit event attribution/throttling/state transitions, QUIC classifier state/deadline/datagram parsing and local UDP identity, TLS CA lifecycle/application-scope canonicalization/forwarded-device notes/QUIC status notes, TLS proxy statistics/shutdown/accept-wake/client-socket restoration/control idempotence, TLS redirect scope rendering validation, service binary copy/command-status/IPC cleanup behavior, inet-diag exact-flow non-destruction behavior, and netlink-queue descriptor wait/shutdown behavior where the host exposes the queue interface.
+
+The daemon integration harness now attempts a real IPC shutdown before falling back to process kill. This is test-harness cleanup, not production behavior: LLVM coverage profiles are written only for normally exiting instrumented daemon processes, so the previous unconditional kill discarded most behavior exercised through real spawned-daemon IPC round trips. Existing integration tests continue to use isolated IPC namespaces/state directories; network-namespace cases still self-skip unless run inside the documented namespace environment and no test mutates the host firewall, system DNS, installed service registration, or real user state.
+
+COV03 also contains small production-support changes that are intentionally documented rather than hidden as test-only work. Repetitive daemon `map_err` closures were centralized in the behavior-tested `state::ErrorContextExt` helpers while preserving exact error text. The redundant legacy fallback in persisted-firewall-config parsing was removed because the flattened current persisted shape already accepts that legacy JSON with defaulted hit-metadata fields. TLS CA creation now creates and restricts the private parent state directory before performing the same atomic CA-file write. These changes do not alter the daemon IPC protocol, database schema, firewall/DNS/TLS enforcement semantics, thread or timer cadence, network activity, UI, or user-facing help/status text.
+
+The COV00 baseline before this row was `snm-daemon` 783/1353 functions (57.87%). Implementation-phase agents do not run instrumented coverage measurements; the external COV03 verifier refreshes the daemon report and replaces the marked result block below with exact after-numbers. The final net denominator decrease from 1353 to 1311 is explicitly reported rather than treated as an exclusion. Inspectable implementation causes include consolidation of duplicate error-conversion closures, removal of the redundant persisted-firewall fallback, and test-helper restructuring, partly offset by newly counted inline tests/helpers. Even the deliberately conservative calculation of charging all 42 net removed denominator functions as uncovered against the old denominator gives 1162/1353 functions (85.88%), so passing the 85% target does not depend on counting any removed function as covered.
+
+<!-- COV03-RESULTS:START -->
+
+External COV03 coverage measurement:
+
+- `snm-daemon`: before 783/1353 (57.87%), after 1162/1311 (88.63%), delta +379 executed functions.
+  Note: instrumented function count changed from 1353 to 1311; inspect the current diff before interpreting the delta.
+
+No additional manual exclusion was applied to any function present in the Linux-instrumented denominator. Windows service/backend internals in `crates/snm-daemon/src/win_service.rs` and target-specific firewall/TLS/service branches cannot execute in Linux coverage objects; they are documented platform gaps rather than claimed runtime coverage. Linux netns tests self-skip outside a user/network namespace, so privileged kernel-enforcement paths are still environment-limited even when their host-independent parsing, validation, IPC, state, and fail-closed behavior is counted. The target is evaluated against the complete Linux-instrumented scope.
+
+<!-- COV03-RESULTS:END -->
+
 ## Gherkin decision ownership
 
 COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.

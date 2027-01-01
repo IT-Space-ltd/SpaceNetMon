@@ -1,4 +1,4 @@
-use crate::state::{self, Actor};
+use crate::state::{self, Actor, ErrorContextExt};
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use snm_core::ThreatIndicatorHit;
 use snm_core::{
@@ -348,16 +348,15 @@ fn parse_persisted_firewall_config(
     std::collections::HashMap<String, u64>,
     HashSet<String>,
 )> {
-    if let Ok(persisted) = serde_json::from_str::<PersistedFirewallConfig>(text) {
-        return Some((
-            persisted.config,
-            persisted.kernel_counter_samples,
-            persisted.lifetime_process_seen,
-        ));
-    }
-    serde_json::from_str::<FirewallConfigState>(text)
+    serde_json::from_str::<PersistedFirewallConfig>(text)
         .ok()
-        .map(|config| (config, std::collections::HashMap::new(), HashSet::new()))
+        .map(|persisted| {
+            (
+                persisted.config,
+                persisted.kernel_counter_samples,
+                persisted.lifetime_process_seen,
+            )
+        })
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -967,7 +966,7 @@ fn read_linux_neighbour_table() -> Result<Vec<LinuxNeighborEntry>, String> {
     let output = std::process::Command::new("ip")
         .args(["neigh", "show"])
         .output()
-        .map_err(|e| format!("cannot run ip neigh show: {e}"))?;
+        .err_context("cannot run ip neigh show")?;
     if !output.status.success() {
         return Err(format!(
             "ip neigh show failed: {}",
@@ -2339,14 +2338,14 @@ impl FirewallManager {
             kernel_counter_samples,
             lifetime_process_seen,
         };
-        let serialized = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
+        let serialized = serde_json::to_string(&persisted).err_to_string()?;
         state::write_setting(CONFIG_KEY, &serialized)
-            .map_err(|e| format!("could not persist firewall configuration: {e}"))?;
+            .err_context("could not persist firewall configuration")?;
         match &self.pending {
             Some(pending) => {
-                let serialized = serde_json::to_string(pending).map_err(|e| e.to_string())?;
+                let serialized = serde_json::to_string(pending).err_to_string()?;
                 state::write_setting(PENDING_KEY, &serialized)
-                    .map_err(|e| format!("could not persist firewall rollback state: {e}"))?;
+                    .err_context("could not persist firewall rollback state")?;
             }
             None => clear_pending_key()?,
         }
@@ -2464,7 +2463,7 @@ impl FirewallManager {
                 "applied"
             },
         )
-        .map_err(|e| format!("could not audit firewall change: {e}"))?;
+        .err_context("could not audit firewall change")?;
         Ok(())
     }
 
@@ -2786,7 +2785,7 @@ impl FirewallManager {
             "set_firewall_enabled",
             if enabled { "enabled" } else { "disabled" },
         )
-        .map_err(|e| format!("could not audit firewall state: {e}"))?;
+        .err_context("could not audit firewall state")?;
         Ok(())
     }
 
@@ -2802,7 +2801,7 @@ impl FirewallManager {
             "confirm_firewall_apply",
             "confirmed",
         )
-        .map_err(|e| format!("could not audit firewall confirmation: {e}"))?;
+        .err_context("could not audit firewall confirmation")?;
         Ok(())
     }
 
@@ -2821,7 +2820,7 @@ impl FirewallManager {
         self.config = rollback_config_preserving_hit_metadata(&self.config, pending.previous);
         if self.config.enabled {
             self.apply_current()
-                .map_err(|e| format!("firewall rollback apply failed: {e}"))?;
+                .err_context("firewall rollback apply failed")?;
         } else {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.harvest_kernel_counters(true);
@@ -2837,7 +2836,7 @@ impl FirewallManager {
             self.active = false;
             self.executor
                 .clear()
-                .map_err(|e| format!("firewall rollback cleanup failed: {e}"))?;
+                .err_context("firewall rollback cleanup failed")?;
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 self.kernel_counter_samples.clear();
@@ -2846,14 +2845,14 @@ impl FirewallManager {
         }
         queue_forwarded_device_rule_events(&self.forwarded_device_rule_events, device_events);
         self.persist()
-            .map_err(|e| format!("firewall rollback persistence failed: {e}"))?;
+            .err_context("firewall rollback persistence failed")?;
         state::write_config_with_audit(
             &state::read_config().unwrap_or_default(),
             actor,
             "rollback_firewall_apply",
             "manual",
         )
-        .map_err(|e| format!("could not audit firewall rollback: {e}"))?;
+        .err_context("could not audit firewall rollback")?;
         Ok(())
     }
 
@@ -3195,7 +3194,7 @@ impl FirewallManager {
             }
         }
         self.active = false;
-        self.persist().map_err(|e| e.to_string())
+        self.persist().err_to_string()
     }
 
     pub fn prompts(&self) -> Vec<snm_core::FirewallPrompt> {
@@ -3838,44 +3837,14 @@ impl FirewallManager {
 }
 
 fn clear_pending_key() -> Result<(), String> {
-    state::write_setting(PENDING_KEY, "").map_err(|e| e.to_string())
+    state::write_setting(PENDING_KEY, "").err_to_string()
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::state::StateDirTestGuard;
     use std::sync::{Arc, Mutex};
-
-    static STATE_DIR_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-    struct StateDirTestGuard {
-        previous: Option<std::ffi::OsString>,
-        _lock: std::sync::MutexGuard<'static, ()>,
-    }
-
-    impl StateDirTestGuard {
-        fn set(dir: &std::path::Path) -> Self {
-            let lock = STATE_DIR_TEST_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let previous = std::env::var_os("SNM_DAEMON_STATE_DIR");
-            unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", dir) };
-            Self {
-                previous,
-                _lock: lock,
-            }
-        }
-    }
-
-    impl Drop for StateDirTestGuard {
-        fn drop(&mut self) {
-            if let Some(previous) = &self.previous {
-                unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", previous) };
-            } else {
-                unsafe { std::env::remove_var("SNM_DAEMON_STATE_DIR") };
-            }
-        }
-    }
 
     struct FakeExecutor {
         calls: Arc<Mutex<Vec<String>>>,
@@ -5217,5 +5186,409 @@ mod tests {
         assert!(!v4.contains(&"192.0.2.13".parse().unwrap()));
         let v6 = desired.get("snm_dev6_one").expect("missing IPv6 set");
         assert!(v6.contains(&"2001:db8:1::10".parse().unwrap()));
+    }
+
+    fn fake_manager() -> FirewallManager {
+        FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+            }),
+            false,
+        )
+    }
+
+    #[test]
+    fn configuration_mutations_validate_persist_and_report_without_kernel_enforcement() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-config-mutations-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let actor = state::local_cli_actor();
+        let mut manager = fake_manager();
+
+        manager.set_mode(FirewallMode::Ask, actor.clone()).unwrap();
+        manager
+            .set_input_policy(FirewallInputPolicy::Drop, actor.clone())
+            .unwrap();
+        manager.set_prompt_fail_open(false, actor.clone()).unwrap();
+        manager
+            .set_prompt_timeout_seconds(10, actor.clone())
+            .unwrap();
+        assert!(
+            manager
+                .set_prompt_timeout_seconds(4, actor.clone())
+                .unwrap_err()
+                .contains("5-300")
+        );
+        manager
+            .set_inbound_services(snm_core::inbound_service_presets(), actor.clone())
+            .unwrap();
+        manager
+            .set_forwarding_config(FirewallForwardingConfig::default(), actor.clone())
+            .unwrap();
+        let mut threat = snm_core::ThreatFirewallConfig::default();
+        threat.revision = 7;
+        threat.domains = vec!["threat.example".into()];
+        manager.set_threat_firewall(threat, actor.clone()).unwrap();
+        manager
+            .set_dns_bypass(snm_core::DnsBypassConfig::default(), actor.clone())
+            .unwrap();
+        manager.set_local_dns_ready(true);
+        assert!(manager.dns_bypass_enabled() == manager.config.dns_bypass.enabled);
+        assert!(!manager.dns_bypass_active());
+        manager
+            .set_rule_group_enabled("User rules".into(), false, actor.clone())
+            .unwrap();
+        manager
+            .set_rule_group_enabled("User rules".into(), true, actor.clone())
+            .unwrap();
+        assert!(
+            manager
+                .set_rule_group_enabled("missing".into(), true, actor.clone())
+                .unwrap_err()
+                .contains("does not exist")
+        );
+
+        let status = manager.status();
+        assert_eq!(status.input_policy, "drop");
+        assert_eq!(status.prompt_timeout_seconds, 10);
+        assert!(!status.prompt_fail_open);
+        assert_eq!(manager.config.threat_firewall.revision, 7);
+        assert_eq!(
+            manager.config.threat_firewall.domains,
+            vec!["threat.example"]
+        );
+        assert!(manager.prompts().is_empty());
+        assert!(
+            manager
+                .decide_prompt(
+                    "missing".into(),
+                    snm_core::FirewallPromptDecision::default(),
+                    actor.clone(),
+                )
+                .unwrap_err()
+                .contains("not active")
+        );
+
+        manager.config.enabled = true;
+        manager.refresh_derived_rules();
+        manager.recovery_disable().unwrap();
+        assert!(!manager.config.enabled);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn engine_requirements_and_rule_marks_follow_rule_shape() {
+        assert!(default_prompt_fail_open());
+        let mut manager = fake_manager();
+        assert!(!manager.wants_prompt_engine());
+        assert!(!manager.wants_block_log_engine());
+        assert!(!manager.wants_inbound_block_log_engine());
+        assert!(!manager.wants_threat_hit_engine());
+
+        manager.config.enabled = true;
+        manager.config.mode = FirewallMode::Ask;
+        assert!(manager.wants_prompt_engine());
+        manager.config.mode = FirewallMode::SilentDeny;
+        assert!(manager.wants_block_log_engine());
+        manager.config.input_policy = FirewallInputPolicy::Drop;
+        assert!(manager.wants_inbound_block_log_engine());
+        manager.config.threat_firewall.enabled = true;
+        manager.config.threat_firewall.domains = vec!["threat.example".into()];
+        manager.config.threat_firewall.domain_indicators = 1;
+        assert!(!manager.wants_threat_hit_engine());
+        manager.config.threat_firewall.ips = vec!["192.0.2.10".into()];
+        assert!(manager.wants_threat_hit_engine());
+
+        let mut plain_block = FirewallRule {
+            id: "plain-block".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        plain_block.remote_port = Some(443);
+        let mut program_rule = plain_block.clone();
+        program_rule.id = "program-rule".into();
+        program_rule.program = Some("/usr/bin/example".into());
+        let mut prompt_rule = plain_block.clone();
+        prompt_rule.id = "prompt-rule".into();
+        prompt_rule.action = RuleAction::Prompt;
+        manager.config.rules = vec![plain_block, program_rule, prompt_rule];
+        let block_marks = manager.block_log_rule_marks();
+        let program_marks = manager.program_rule_marks();
+        let prompt_marks = manager.prompt_rule_marks();
+        assert!(block_marks.values().any(|rule| rule.id == "plain-block"));
+        assert!(!block_marks.values().any(|rule| rule.id == "program-rule"));
+        assert!(program_marks.values().any(|rule| rule.id == "program-rule"));
+        assert!(prompt_marks.values().any(|rule| rule.id == "prompt-rule"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pure_linux_firewall_helpers_cover_ports_threat_notes_and_neighbours() {
+        let mut rule = FirewallRule {
+            remote_port: Some(443),
+            remote_ports: vec![
+                snm_core::PortRange::single(443),
+                snm_core::PortRange::single(8443),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            firewall_rule_ports(&rule),
+            vec![
+                snm_core::PortRange::single(443),
+                snm_core::PortRange::single(8443)
+            ]
+        );
+        rule.remote_port = Some(444);
+        assert!(firewall_rule_ports(&rule).contains(&snm_core::PortRange::single(444)));
+        assert!(firewall_ports_cover(
+            &[snm_core::PortRange {
+                start: 400,
+                end: 500
+            }],
+            &[snm_core::PortRange::single(443)]
+        ));
+        assert!(!firewall_ports_cover(
+            &[snm_core::PortRange {
+                start: 400,
+                end: 442
+            }],
+            &[snm_core::PortRange::single(443)]
+        ));
+
+        let notes = routed_threat_exception_notes(&[
+            "192.0.2.10".into(),
+            "192.0.2.11 | if=snm-missing0".into(),
+            "192.0.2.12/31 | mac=02:11:22:33:44:55".into(),
+        ]);
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("does not currently exist")),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|note| note.contains("source-address")),
+            "{notes:?}"
+        );
+        let _real_neighbours = read_linux_neighbour_table();
+    }
+
+    #[test]
+    fn rule_and_group_lifecycle_rewrites_membership_and_preserves_validation() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-rule-group-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let actor = state::local_cli_actor();
+        let mut manager = fake_manager();
+
+        assert!(
+            manager
+                .create_rule_group("  ".into(), actor.clone())
+                .unwrap_err()
+                .contains("1-96")
+        );
+        manager
+            .create_rule_group("Testing".into(), actor.clone())
+            .unwrap();
+        assert!(
+            manager
+                .create_rule_group("Testing".into(), actor.clone())
+                .unwrap_err()
+                .contains("already exists")
+        );
+
+        let rule = FirewallRule {
+            id: "testing-rule".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            protocol: Some("tcp".into()),
+            remote_host: Some("198.51.100.20".into()),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            group: "Testing".into(),
+            ..Default::default()
+        };
+        manager.set_rules(vec![rule], actor.clone()).unwrap();
+        assert_eq!(manager.config.rules[0].group, "Testing");
+        manager
+            .rename_rule_group("Testing".into(), "Renamed".into(), actor.clone())
+            .unwrap();
+        assert_eq!(manager.config.rules[0].group, "Renamed");
+        assert!(
+            manager
+                .rename_rule_group("Renamed".into(), "User rules".into(), actor.clone())
+                .unwrap_err()
+                .contains("already exists")
+        );
+        assert!(
+            manager
+                .rename_rule_group("missing".into(), "Other".into(), actor.clone())
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        manager
+            .set_rule_group_enabled("Renamed".into(), false, actor.clone())
+            .unwrap();
+        assert!(
+            !manager
+                .config
+                .groups
+                .iter()
+                .find(|group| group.name == "Renamed")
+                .unwrap()
+                .enabled
+        );
+        manager
+            .delete_rule_group("Renamed".into(), actor.clone())
+            .unwrap();
+        assert!(manager.config.rules.is_empty());
+        assert!(
+            !manager
+                .config
+                .groups
+                .iter()
+                .any(|group| group.name == "Renamed")
+        );
+        assert!(
+            manager
+                .delete_rule_group("Essentials".into(), actor.clone())
+                .unwrap_err()
+                .contains("built-in")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dns_answer_snapshots_reapply_only_hostname_backed_enabled_firewalls() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-dns-answers-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let snapshots = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+                answer_snapshots: Arc::clone(&snapshots),
+            }),
+            false,
+        );
+        let mut answers = snm_core::DnsAnswerSnapshot::new();
+        answers.insert("host.example".into(), vec!["192.0.2.10".parse().unwrap()]);
+        manager.update_dns_answers(1, Some(answers.clone()));
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "disabled firewall must not reapply"
+        );
+
+        manager.config.enabled = true;
+        manager.active = true;
+        manager.update_dns_answers(1, Some(answers.clone()));
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "numeric-only firewall must not reapply"
+        );
+
+        manager.config.rules = vec![FirewallRule {
+            id: "host-rule".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("host.example".into()),
+            ..Default::default()
+        }];
+        answers.insert("other.example".into(), vec!["192.0.2.11".parse().unwrap()]);
+        manager.update_dns_answers(2, Some(answers.clone()));
+        assert_eq!(calls.lock().unwrap().as_slice(), &["apply"]);
+        assert_eq!(snapshots.lock().unwrap().len(), 1);
+        manager.update_dns_answers(2, Some(answers.clone()));
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &["apply"],
+            "unchanged snapshot must not reapply"
+        );
+        assert_eq!(manager.threat_domain_sync_key(), (true, false, 0, 0));
+        assert!(manager.threat_runtime_domains().is_empty());
+        manager.config.dns_bypass.block_public_doh = false;
+        assert_eq!(
+            manager.doh_bypass_domain_sync_key(),
+            (true, false, false, false)
+        );
+        assert!(manager.doh_bypass_runtime_domains().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn validation_rejects_control_bytes_and_nonhex_identity_pins() {
+        let mut config = FirewallConfigState::default();
+        config.rules = vec![FirewallRule {
+            id: "bad-program".into(),
+            program: Some("/usr/bin/bad\npath".into()),
+            ..Default::default()
+        }];
+        assert!(
+            FirewallManager::validate(&config)
+                .unwrap_err()
+                .contains("invalid executable path")
+        );
+
+        config.rules[0].program = Some("/usr/bin/example".into());
+        config.rules[0].program_sha256 = Some("z".repeat(64));
+        assert!(
+            FirewallManager::validate(&config)
+                .unwrap_err()
+                .contains("invalid executable SHA-256")
+        );
+
+        config.rules[0].program_sha256 = None;
+        config.rules[0].program_script = Some("/opt/script.py".into());
+        config.rules[0].program_script_sha256 = Some("z".repeat(64));
+        assert!(
+            FirewallManager::validate(&config)
+                .unwrap_err()
+                .contains("invalid interpreter script SHA-256")
+        );
+    }
+
+    #[test]
+    fn rule_shapes_drive_engine_requirements_without_mode_short_circuit() {
+        let mut manager = fake_manager();
+        manager.config.enabled = true;
+        manager.config.mode = FirewallMode::SilentAllow;
+        manager.config.input_policy = FirewallInputPolicy::AllowAll;
+        manager.config.rules = vec![FirewallRule {
+            id: "shapes".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            program: Some("/usr/bin/example".into()),
+            ..Default::default()
+        }];
+        assert!(manager.wants_prompt_engine());
+        assert!(manager.wants_block_log_engine());
+        assert!(!manager.wants_inbound_block_log_engine());
+        manager.config.rules[0].direction = RuleDirection::Inbound;
+        assert!(manager.wants_inbound_block_log_engine());
+    }
+
+    #[test]
+    fn hit_metadata_persistence_waits_for_the_throttle_interval() {
+        let mut manager = fake_manager();
+        manager.kernel_counter_persisted_at = Some(Instant::now());
+        let before = manager.kernel_counter_persisted_at;
+        manager.persist_hit_metadata_if_due(true);
+        assert_eq!(manager.kernel_counter_persisted_at, before);
     }
 }

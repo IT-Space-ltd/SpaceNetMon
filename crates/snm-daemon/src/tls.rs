@@ -1,4 +1,6 @@
-use crate::state::{Actor, append_audit, now_unix_ms, read_setting, state_dir, write_setting};
+use crate::state::{
+    Actor, ErrorContextExt, append_audit, now_unix_ms, read_setting, state_dir, write_setting,
+};
 use crate::tls_proxy::{TlsProxyControl, TlsProxyStats, start_listener};
 use crate::tls_redirect;
 use rcgen::{
@@ -571,13 +573,13 @@ impl TlsInspectionManager {
                 self.config.scope.len()
             ),
         )
-        .map_err(|e| format!("cannot write TLS inspection audit entry: {e}"))?;
+        .err_context("cannot write TLS inspection audit entry")?;
         Ok(())
     }
 
     pub fn rotate_ca(&mut self, actor: Actor) -> Result<(), String> {
         let ca = generate_ca(&self.config.effective_never_intercept())
-            .map_err(|e| format!("cannot generate TLS inspection CA: {e}"))?;
+            .err_context("cannot generate TLS inspection CA")?;
         write_ca_file(&ca)?;
         self.ca = Some(ca);
         self.last_error.clear();
@@ -586,7 +588,7 @@ impl TlsInspectionManager {
             "tls_inspection_ca_rotate",
             "generated a new local CA",
         )
-        .map_err(|e| format!("cannot write TLS CA rotation audit entry: {e}"))?;
+        .err_context("cannot write TLS CA rotation audit entry")?;
         if self.config.enabled {
             self.start_proxy()?;
         }
@@ -601,7 +603,7 @@ impl TlsInspectionManager {
             "tls_inspection_ca_delete",
             "removed the local CA private key",
         )
-        .map_err(|e| format!("cannot write TLS CA deletion audit entry: {e}"))?;
+        .err_context("cannot write TLS CA deletion audit entry")?;
         Ok(())
     }
 
@@ -859,9 +861,8 @@ impl TlsInspectionManager {
     }
 
     fn persist_config(&self) -> Result<(), String> {
-        let json = serde_json::to_string(&self.config).map_err(|e| e.to_string())?;
-        write_setting(CONFIG_KEY, &json)
-            .map_err(|e| format!("cannot store TLS inspection configuration: {e}"))
+        let json = serde_json::to_string(&self.config).err_to_string()?;
+        write_setting(CONFIG_KEY, &json).err_context("cannot store TLS inspection configuration")
     }
 }
 
@@ -900,7 +901,7 @@ fn read_ipv6_neighbors() -> Result<std::collections::HashMap<std::net::Ipv6Addr,
     let output = std::process::Command::new("ip")
         .args(["-6", "neigh", "show"])
         .output()
-        .map_err(|e| format!("cannot run `ip -6 neigh`: {e}"))?;
+        .err_context("cannot run `ip -6 neigh`")?;
     if !output.status.success() {
         return Err(format!(
             "`ip -6 neigh` failed: {}",
@@ -940,7 +941,7 @@ fn linux_ipv6_neighbors() -> Result<Ipv6NeighborTable, String> {
     static CACHE: Ipv6NeighborCache = Mutex::new(None);
     let mut cache = CACHE
         .lock()
-        .map_err(|_| "IPv6 neighbor cache is poisoned".to_string())?;
+        .err_message("IPv6 neighbor cache is poisoned")?;
     if let Some((at, result)) = cache.as_ref()
         && at.elapsed() < std::time::Duration::from_secs(10)
     {
@@ -988,10 +989,10 @@ fn issue_leaf_material(
     if !in_scope {
         return Err("flow is outside the configured TLS inspection scope".into());
     }
-    let ca_key = KeyPair::from_pem(ca_key_pem).map_err(|e| e.to_string())?;
+    let ca_key = KeyPair::from_pem(ca_key_pem).err_to_string()?;
     let issuer = Issuer::new(ca_params(&[]), ca_key);
-    let leaf_key = KeyPair::generate().map_err(|e| e.to_string())?;
-    let mut params = CertificateParams::new(vec![host.clone()]).map_err(|e| e.to_string())?;
+    let leaf_key = KeyPair::generate().err_to_string()?;
+    let mut params = CertificateParams::new(vec![host.clone()]).err_to_string()?;
     let now = OffsetDateTime::now_utc();
     params.not_before = now - Duration::minutes(5);
     params.not_after = now + Duration::hours(24);
@@ -1002,9 +1003,7 @@ fn issue_leaf_material(
     ];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     params.use_authority_key_identifier_extension = true;
-    let cert = params
-        .signed_by(&leaf_key, &issuer)
-        .map_err(|e| e.to_string())?;
+    let cert = params.signed_by(&leaf_key, &issuer).err_to_string()?;
     stats.inspected_total.fetch_add(1, Ordering::Relaxed);
     Ok((cert, leaf_key))
 }
@@ -1049,12 +1048,21 @@ fn read_ca_file() -> Option<StoredTlsCa> {
 }
 
 fn write_ca_file(ca: &StoredTlsCa) -> Result<(), String> {
-    write_ca_file_at(&ca_path(), ca)
+    let path = ca_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).err_context("cannot create TLS inspection CA directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    write_ca_file_at(&path, ca)
 }
 
 fn write_ca_file_at(path: &std::path::Path, ca: &StoredTlsCa) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
-    let json = serde_json::to_vec(ca).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec(ca).err_to_string()?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -1064,20 +1072,20 @@ fn write_ca_file_at(path: &std::path::Path, ca: &StoredTlsCa) -> Result<(), Stri
     }
     let mut file = options
         .open(&tmp)
-        .map_err(|e| format!("cannot open TLS inspection CA temporary file: {e}"))?;
+        .err_context("cannot open TLS inspection CA temporary file")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot restrict TLS inspection CA permissions: {e}"))?;
+            .err_context("cannot restrict TLS inspection CA permissions")?;
     }
     use std::io::Write as _;
     file.write_all(&json)
-        .map_err(|e| format!("cannot write TLS inspection CA: {e}"))?;
+        .err_context("cannot write TLS inspection CA")?;
     file.sync_all()
-        .map_err(|e| format!("cannot sync TLS inspection CA: {e}"))?;
+        .err_context("cannot sync TLS inspection CA")?;
     drop(file);
-    fs::rename(&tmp, path).map_err(|e| format!("cannot install TLS inspection CA: {e}"))
+    fs::rename(&tmp, path).err_context("cannot install TLS inspection CA")
 }
 
 fn delete_ca_file() -> Result<(), String> {
@@ -1546,5 +1554,209 @@ mod tests {
                 .issue_certified_key("anything.example", 443, Some(&pinned))
                 .is_err()
         );
+    }
+
+    fn empty_manager(config: TlsInspectionConfig) -> TlsInspectionManager {
+        TlsInspectionManager {
+            config,
+            ca: None,
+            stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime: FilterRuntime::default(),
+            proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
+            redirect_active: false,
+            forwarded_active: false,
+            last_error: String::new(),
+        }
+    }
+
+    #[test]
+    fn manager_ca_lifecycle_status_and_persistence_are_explicit_without_proxy() {
+        let (_guard, dir) = crate::state::isolated_state_dir("tls-manager-lifecycle");
+        let actor = crate::state::local_cli_actor();
+        let mut manager = TlsInspectionManager::load(FilterRuntime::default());
+        assert!(!manager.config().enabled);
+        assert!(!manager.status().ca_present);
+        assert!(
+            manager
+                .export_ca_pem()
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        assert_eq!(
+            manager.quic_status_note(),
+            "per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
+        );
+
+        manager.rotate_ca(actor.clone()).unwrap();
+        assert!(ca_path().exists());
+        let exported = manager.export_ca_pem().unwrap();
+        assert!(exported.contains("BEGIN CERTIFICATE"));
+        let status = manager.status();
+        assert!(status.ca_present);
+        assert_eq!(status.ca_subject, CA_SUBJECT);
+        assert!(status.ca_days_remaining > 0);
+        let issuer = manager.leaf_issuer().expect("valid CA must issue leaves");
+        assert!(format!("{issuer:?}").contains("TlsLeafIssuer"));
+        assert!(
+            issuer
+                .issue_certified_key("outside.example", 443, None)
+                .is_err()
+        );
+
+        manager.persist_config().unwrap();
+        let reloaded = TlsInspectionManager::load(FilterRuntime::default());
+        assert!(reloaded.status().ca_present);
+        assert_eq!(reloaded.export_ca_pem().unwrap(), exported);
+
+        manager.delete_ca(actor).unwrap();
+        assert!(!ca_path().exists());
+        assert!(manager.leaf_issuer().is_none());
+        assert!(
+            manager
+                .export_ca_pem()
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stored_ca_file_roundtrip_rejects_empty_or_wrong_version_material() {
+        let (_guard, dir) = crate::state::isolated_state_dir("tls-ca-storage");
+        let ca = generate_ca(&[]).unwrap();
+        write_ca_file(&ca).unwrap();
+        let decoded = read_ca_file().expect("stored CA");
+        assert_eq!(decoded.cert_pem, ca.cert_pem);
+        assert_eq!(decoded.key_pem, ca.key_pem);
+        delete_ca_file().unwrap();
+        assert!(read_ca_file().is_none());
+        delete_ca_file().unwrap();
+
+        let mut invalid = ca.clone();
+        invalid.key_pem.clear();
+        write_ca_file(&invalid).unwrap();
+        assert!(read_ca_file().is_none());
+        invalid.key_pem = ca.key_pem.clone();
+        invalid.version = 99;
+        write_ca_file(&invalid).unwrap();
+        assert!(read_ca_file().is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn application_scope_paths_and_hashes_are_canonicalized_in_place() {
+        let exe = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let canonical = snm_fw::tls_process::canonical_identity_path(std::path::Path::new(&exe))
+            .expect("current executable canonicalizes");
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: exe,
+            application_script: Some("/definitely/missing/script.py".into()),
+            application_sha256: Some("ABCDEF".into()),
+            application_script_sha256: Some("FEDCBA".into()),
+            ports: vec![snm_core::PortRange::single(443)],
+            ..Default::default()
+        });
+        normalize_application_scope_paths(&mut config);
+        assert_eq!(config.scope[0].value, canonical);
+        assert_eq!(
+            config.scope[0].application_script.as_deref(),
+            Some("/definitely/missing/script.py")
+        );
+        assert_eq!(
+            config.scope[0].application_sha256.as_deref(),
+            Some("abcdef")
+        );
+        assert_eq!(
+            config.scope[0].application_script_sha256.as_deref(),
+            Some("fedcba")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn forwarded_device_notes_read_only_neighbor_tables_and_explain_pin_limits() {
+        let mut config = TlsInspectionConfig::default();
+        config.forwarded_devices = vec![
+            "192.0.2.10".into(),
+            "192.0.2.11 | if=snm-missing0".into(),
+            "192.0.2.12 | mac=02:11:22:33:44:55".into(),
+            "2001:db8::12 | mac=02:11:22:33:44:55".into(),
+        ];
+        let manager = empty_manager(config);
+        let notes = manager.forwarded_device_notes();
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("does not currently exist")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("source address only")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("no complete ARP neighbor entry")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("no IPv6 neighbor entry")),
+            "{notes:?}"
+        );
+        let _arp = read_arp_table();
+        let _v6 = linux_ipv6_neighbors();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn quic_status_note_distinguishes_disabled_unavailable_and_broad_fallback() {
+        let mut manager = empty_manager(TlsInspectionConfig::default());
+        manager.config.quic_mode = snm_core::TlsQuicMode::Block;
+        assert!(
+            manager
+                .quic_status_note()
+                .contains("no enforcement rules are active")
+        );
+        manager.quic_broad_fallback = true;
+        assert!(
+            manager
+                .quic_status_note()
+                .contains("degraded to broad UDP/443")
+        );
+    }
+    #[test]
+    fn ca_temporary_file_open_failure_is_explicit_and_nondestructive() {
+        let unique = format!(
+            "snm-ca-write-error-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        );
+        let blocker = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&blocker).unwrap();
+        let target = blocker.join("not-a-directory");
+        fs::write(&target, b"file").unwrap();
+        let ca = generate_ca(&[]).unwrap();
+        let error = write_ca_file_at(&target.join("tls-inspection-ca.json"), &ca).unwrap_err();
+        assert!(
+            error.contains("cannot open TLS inspection CA temporary file"),
+            "{error}"
+        );
+        let _ = fs::remove_dir_all(&blocker);
     }
 }

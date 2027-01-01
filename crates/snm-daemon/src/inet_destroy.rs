@@ -18,6 +18,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::state::ErrorContextExt;
 use netlink_packet_core::{
     NLM_F_ACK, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage, NetlinkPayload,
 };
@@ -87,7 +88,7 @@ fn send_request(
     packet.serialize(&mut buffer);
     socket
         .send(&buffer, 0)
-        .map_err(|error| format!("cannot send inet_diag request: {error}"))?;
+        .err_context("cannot send inet_diag request")?;
     Ok(())
 }
 
@@ -95,9 +96,9 @@ fn recv_message(socket: &Socket) -> Result<NetlinkMessage<SockDiagMessage>, Stri
     let mut buffer = vec![0_u8; 8192];
     let size = socket
         .recv(&mut &mut buffer[..], 0)
-        .map_err(|error| format!("cannot receive inet_diag reply: {error}"))?;
+        .err_context("cannot receive inet_diag reply")?;
     NetlinkMessage::<SockDiagMessage>::deserialize(&buffer[..size])
-        .map_err(|error| format!("cannot parse inet_diag reply: {error}"))
+        .err_context("cannot parse inet_diag reply")
 }
 
 fn ack_error(message: &NetlinkMessage<SockDiagMessage>) -> Option<Option<i32>> {
@@ -236,5 +237,22 @@ mod tests {
         flow.protocol = 6;
         flow.source_port = 0;
         assert_eq!(destroy_flow_socket(&flow), FlowTeardown::NoExactSocket);
+    }
+
+    #[test]
+    fn inet_diag_query_for_absent_exact_flow_is_explicitly_nondestructive() {
+        let mut flow = flow(6);
+        flow.source = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        flow.source_port = 1;
+        flow.destination_port = 9;
+        match destroy_flow_socket(&flow) {
+            FlowTeardown::NoExactSocket => {}
+            FlowTeardown::Failed(error) => {
+                assert!(!error.is_empty());
+            }
+            FlowTeardown::Destroyed => {
+                panic!("a TEST-NET destination on source port 1 must not have an exact socket")
+            }
+        }
     }
 }

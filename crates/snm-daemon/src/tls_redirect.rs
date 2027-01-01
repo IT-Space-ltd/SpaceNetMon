@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-use crate::state::state_dir;
+use crate::state::{ErrorContextExt, state_dir};
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 use snm_core::PortRange;
 #[cfg(feature = "tls-inspection")]
@@ -611,7 +611,7 @@ fn run_nft(args: &[&str]) -> Result<String, String> {
     let output = Command::new("nft")
         .args(args)
         .output()
-        .map_err(|e| format!("cannot run nft: {e}"))?;
+        .err_context("cannot run nft")?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     } else {
@@ -679,13 +679,12 @@ pub fn install_redirect(
         )?
     };
     let path = redirect_script_path();
-    std::fs::write(&path, script)
-        .map_err(|e| format!("cannot write TLS redirection nftables script: {e}"))?;
+    std::fs::write(&path, script).err_context("cannot write TLS redirection nftables script")?;
     let path = path.to_string_lossy().to_string();
-    run_nft(&["-c", "-f", &path]).map_err(|e| format!("invalid TLS redirection rules: {e}"))?;
+    run_nft(&["-c", "-f", &path]).err_context("invalid TLS redirection rules")?;
     run_nft(&["-f", &path])
         .map(|_| ())
-        .map_err(|e| format!("cannot install TLS redirection rules: {e}"))?;
+        .err_context("cannot install TLS redirection rules")?;
     REDIRECT_ACTIVE.store(redirect_tcp, Ordering::SeqCst);
     LAN_UDP443_FALLBACK_ACTIVE.store(lan_udp443_requested, Ordering::SeqCst);
     Ok(())
@@ -1059,5 +1058,57 @@ mod tests {
         assert!(script.contains(
             "meta nfproto ipv6 meta iifname \"uplink\" ip6 saddr { 2001:db8:2::/48 } udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104 bypass"
         ));
+    }
+
+    #[test]
+    fn redirect_port_ranges_deduplicate_sort_and_fail_closed_on_invalid_scope_shapes() {
+        let mut config = TlsInspectionConfig::default();
+        for (id, enabled, start, end) in [
+            ("disabled", false, 1u16, 1u16),
+            ("wide", true, 8443u16, 8444u16),
+            ("https-a", true, 443u16, 443u16),
+            ("https-b", true, 443u16, 443u16),
+        ] {
+            config.scope.push(snm_core::TlsInspectionScopeEntry {
+                id: id.into(),
+                enabled,
+                kind: snm_core::TlsInspectionScopeKind::Domain,
+                action: snm_core::TlsInspectionAction::Inspect,
+                value: format!("{id}.example"),
+                ports: vec![snm_core::PortRange { start, end }],
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            port_ranges_for_redirect(&config).unwrap(),
+            vec![
+                snm_core::PortRange::single(443),
+                snm_core::PortRange {
+                    start: 8443,
+                    end: 8444
+                },
+            ]
+        );
+        config.scope[1].ports.clear();
+        assert!(
+            port_ranges_for_redirect(&config)
+                .unwrap_err()
+                .contains("requires explicit TCP port ranges")
+        );
+    }
+
+    #[test]
+    fn lan_input_rule_rendering_rejects_non_ip_bindings_explicitly() {
+        let mut config = TlsInspectionConfig::default();
+        config.lan_proxy.enabled = true;
+        config.lan_proxy.bindings = vec![snm_core::TlsLanProxyBinding {
+            interface: "lan0".into(),
+            address: "not-an-ip".into(),
+        }];
+        assert!(
+            lan_proxy_input_rules(&config)
+                .unwrap_err()
+                .contains("invalid LAN explicit proxy binding address")
+        );
     }
 }

@@ -27,6 +27,7 @@ mod tls_redirect;
 #[cfg(windows)]
 mod win_service;
 
+use crate::state::ErrorContextExt;
 use snm_ipc::{IpcCommand, IpcResult};
 use std::env;
 use std::process::ExitCode;
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
     };
 
     let result = match command {
-        "run" => run_daemon().map_err(|e| e.to_string()),
+        "run" => run_daemon().err_to_string(),
         "install" => service::install(),
         "uninstall" => service::uninstall(),
         "disable-all" | "--disable-all" => disable_all_command(),
@@ -96,7 +97,11 @@ fn main() -> ExitCode {
                     name: args[2].clone(),
                     license: args[3].clone(),
                     category: String::new(),
-                    url: (!args[4].is_empty() && args[4] != "-").then(|| args[4].clone()),
+                    url: if !args[4].is_empty() && args[4] != "-" {
+                        Some(args[4].clone())
+                    } else {
+                        None
+                    },
                     content,
                 }),
                 Err(e) => Err(format!("cannot read {}: {e}", args[5])),
@@ -168,13 +173,10 @@ fn run_daemon() -> std::io::Result<()> {
 }
 
 fn print_json_command(command: IpcCommand) -> Result<(), String> {
-    match snm_ipc::request(command).map_err(|e| format!("cannot connect to daemon: {e}"))? {
+    match snm_ipc::request(command).err_context("cannot connect to daemon")? {
         IpcResult::Error { code, message } => Err(format!("daemon returned {code}: {message}")),
         result => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
-            );
+            println!("{}", serde_json::to_string_pretty(&result).err_to_string()?);
             Ok(())
         }
     }
@@ -183,10 +185,7 @@ fn print_json_command(command: IpcCommand) -> Result<(), String> {
 fn disable_all_command() -> Result<(), String> {
     match snm_ipc::request(IpcCommand::DisableAll) {
         Ok(IpcResult::DisableReport(report)) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
+            println!("{}", serde_json::to_string_pretty(&report).err_to_string()?);
             Ok(())
         }
         Ok(IpcResult::Error { code, message }) => Err(format!("daemon returned {code}: {message}")),
@@ -244,10 +243,7 @@ fn disable_all_command() -> Result<(), String> {
                 kernel_objects_removed: dns_removed && firewall_removed && tls_redirect_removed,
                 warnings,
             };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
+            println!("{}", serde_json::to_string_pretty(&report).err_to_string()?);
             Ok(())
         }
     }
