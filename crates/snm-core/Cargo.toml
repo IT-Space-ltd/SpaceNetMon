@@ -15,3 +15,19 @@ memmap2 = "=0.9.12"
 [dev-dependencies]
 serde_json = "1.0.157"
 proptest = "=1.12.0"
+
+[[test]]
+name = "cache_behavior"
+path = "../../tests/crates/snm-core/cache_behavior.rs"
+
+[[test]]
+name = "domain_behavior"
+path = "../../tests/crates/snm-core/domain_behavior.rs"
+
+[[test]]
+name = "filter_mapped_index"
+path = "../../tests/crates/snm-core/filter_mapped_index.rs"
+
+[[test]]
+name = "no_alloc_lookup"
+path = "../../tests/crates/snm-core/no_alloc_lookup.rs"

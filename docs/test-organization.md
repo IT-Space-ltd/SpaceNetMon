@@ -84,11 +84,28 @@ The `name` field preserves the compiled test binary name and focused `cargo test
 
 Expected pilot test inventory remains exactly two unit tests (`tests::request_envelope_roundtrip`, `tests::oversized_length_is_rejected`) and four integration tests (`endpoint_names_and_paths_follow_the_selected_namespace`, `serialization_and_decode_failures_are_invalid_data_not_panics`, `request_roundtrips_a_frame_over_a_real_local_socket`, `protocol_mismatch_is_reported_as_an_ipc_error_result`).
 
+## TORG02 migration state
+
+TORG02 completes the small enforcement-support crates. In total it migrates 260 direct file-level unit tests and 17 crate integration tests while preserving the source-order test-name inventory:
+
+- `snm-core`: five direct file-level inline unit-test modules (`cache`, `catalog_path`, `catalog_publisher`, `filter`, and crate-root `lib`; 47 tests) moved to `tests/unit/snm-core/`; four integration targets (`cache_behavior`, `domain_behavior`, `filter_mapped_index`, and `no_alloc_lookup`; 13 tests) moved byte-identically to `tests/crates/snm-core/` with explicit manifest target wiring;
+- `snm-dns`: four direct file-level inline unit-test modules (`encrypted`, crate-root `lib`, `resolver`, and `system`; 84 tests) moved to `tests/unit/snm-dns/`; the COV06 `cov06_adblock_behaviour` integration target (4 tests) moved byte-identically to `tests/crates/snm-dns/` with explicit manifest target wiring;
+- `snm-fw`: six direct file-level inline unit-test modules (crate-root `lib`, `linux`, `macos`, `tls_process`, `windows`, and `windows_plan`; 129 tests) moved to `tests/unit/snm-fw/`; the crate had no integration-test files to move;
+- `snm-ipc` had no remainder after the TORG01 pilot.
+
+No nested-inline-module exception or production visibility widening was needed. Two small pieces of test-only support previously lived outside the inline modules and were relocated mechanically rather than left as production-source `cfg(test)` logic: the `snm-dns` resolver `process_query_packet` test-facing wrapper is now a helper inside `tests/unit/snm-dns/resolver.rs`, and the `snm-fw` Linux test-only `snm_core::RulePriority` import is now inside `tests/unit/snm-fw/linux.rs`. Neither change alters production visibility, structure, or runtime behavior.
+
+The moved unit-test bodies were mechanically dedented by one module indentation level. Where the narrower top-level indentation crossed Rustfmt's normal width decisions, `cargo fmt` rewrapped layout and applied its normal formatting-only punctuation normalization (for example trailing-comma or single-expression closure-brace shape); assertions, names, ordering, and logic were not edited. Multiline string literal bytes are deliberately preserved rather than whitespace-normalized: indentation inside ordinary and raw string literals is string content, not removable Rust code indentation.
+
+The 260-test count is the platform-independent source-order inventory, not the number compiled on every host. Three of those tests live in `crates/snm-fw/src/windows.rs`, whose entire module is target-gated to Windows; Linux verification therefore compiles/runs 257 unit tests across the TORG02 crates (46 passed/1 ignored in `snm-core`, 80 passed/4 ignored in `snm-dns`, and 125 passed/1 ignored in `snm-fw`) while the Windows-only tests remain unexecuted compile-target limitations rather than deleted or skipped-by-attribute cases.
+
 ## Coverage compatibility decision
 
 Coverage measurement must remain crate-oriented rather than test-file-location-oriented. The production source file is still the file whose functions are aggregated into the crate scope. Moving unit-test functions out of that source file removes the known LLVM same-file accounting artifact for the migrated crate: test functions no longer inflate either the denominator or numerator of the production-file summary. Production functions executed by those tests must still be attributed to `crates/<crate>/src/...` because the tests remain compiled inside the same crate through `#[path]`.
 
 For the `snm-ipc` pilot the pre-migration COV07 measurement was 15/17 functions (88.24%) in `crates/snm-ipc/src/lib.rs`; exactly two of those instrumented functions were the two inline test functions. External TORG01 verification measured the mechanically relocated production-source row as exactly 13/15 functions (86.67%), still above the 85% final-gate threshold. This is a measurement-accounting correction, not a loss of behavior coverage: the two covered/countable inline test functions left both the numerator and denominator while production functions remained attributed to `crates/snm-ipc/src/lib.rs`.
+
+TORG02 applies the same accounting rule to `snm-core`, `snm-dns`, and `snm-fw`. Those larger modules also contained helper functions inside the inline test modules, so future LLVM denominator/numerator decreases can be larger than the number of `#[test]` functions alone. That is still test-location accounting rather than production-code removal or a behavior-coverage loss. TORG02 verifies the mechanical layout and test inventory; it does not regenerate the all-scope final coverage report, which remains a dedicated coverage-gate measurement.
 
 The COV00 fixed baseline remains a historical before/after comparison. Later coverage reports must explain denominator decreases caused by test relocation rather than treating them as product-function removals or manual exclusions.
 

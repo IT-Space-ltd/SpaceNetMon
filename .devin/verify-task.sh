@@ -369,6 +369,20 @@ if [ "$ID" = "TORG01" ]; then
     run_step python3 ./.devin/check-torg01-test-reorg.py --coverage || exit 1
 fi
 
+if [ "$ID" = "TORG02" ]; then
+    # TORG02 applies the pilot layout to the small enforcement-support crates.
+    # The ordinary workspace validation above remains in force; these checks
+    # then prove the exact mechanical layout/inventory and run each migrated
+    # crate's complete unit plus integration test selection serially.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py ./.devin/check-torg02-test-reorg.py || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg02-test-reorg.py --static || exit 1
+    run_step cargo test -p snm-ipc --tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-core --tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-dns --tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-fw --tests -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
