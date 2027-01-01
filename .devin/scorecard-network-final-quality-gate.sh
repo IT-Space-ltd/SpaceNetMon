@@ -96,10 +96,11 @@ run_step "cargo build --release" \
     "$CAPPED" cargo build --release
 
 # quality-gate.sh composes check-static.sh, check-leaks.sh, check-cpu.sh,
-# the PF05 protection-idle measurement, and check-security.sh sequentially.
+# the PF05 protection-idle measurement, check-security.sh, and the heavyweight
+# check-coverage.sh instrumented measurement sequentially.
 # The extra PF05 measurement is intentional inherited QL06/QL07 coverage and
 # is reported as such rather than silently hidden.
-run_step ".devin/quality-gate.sh (static/leak/CPU/PF05/security)" \
+run_step ".devin/quality-gate.sh (static/leak/CPU/PF05/security/coverage)" \
     "$CAPPED" ./.devin/quality-gate.sh
 
 run_step "reduced-width Scorecard release GUI smoke" \
@@ -289,6 +290,7 @@ STATIC: $(grep -m1 '^- result:' .devin/STATIC.md 2>/dev/null || echo missing)
 LEAKS package results: $(grep '^- result:' .devin/LEAKS.md 2>/dev/null | tr '\n' ' '; echo)
 CPU: $(grep -E '^- (average cpu|growth:|peak RSS|RSS growth|result:)' .devin/CPU.md 2>/dev/null | tr '\n' ' '; echo)
 SECURITY: $(grep -m1 '^- result:' .devin/SECURITY.md 2>/dev/null || echo missing)
+COVERAGE: $(grep -m1 '^- result:' .devin/COVERAGE.md 2>/dev/null || echo missing)
 \`\`\`
 
 ## Reduced-width GUI smoke evidence

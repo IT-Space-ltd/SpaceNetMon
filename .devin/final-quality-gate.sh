@@ -317,6 +317,7 @@ STATIC: $(grep -m1 '^- result:' .devin/STATIC.md 2>/dev/null || echo missing)
 LEAKS package results: $(grep '^- result:' .devin/LEAKS.md 2>/dev/null | tr '\n' ' '; echo)
 CPU: $(grep -E '^- (average cpu|growth:|peak RSS|RSS growth|result:)' .devin/CPU.md 2>/dev/null | tr '\n' ' '; echo)
 SECURITY: $(grep -m1 '^- result:' .devin/SECURITY.md 2>/dev/null || echo missing)
+COVERAGE: $(grep -m1 '^- result:' .devin/COVERAGE.md 2>/dev/null || echo missing)
 \`\`\`
 
 ## Namespace and GUI smoke summaries

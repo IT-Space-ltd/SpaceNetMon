@@ -84,17 +84,17 @@ run_step "focused Network graph tests" \
 run_step "focused Assistant boundary tests" \
     "$CAPPED" cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1
 
-# Build once so static/leak/CPU/security and the populated scale harness all
-# measure the same release artifact.
+# Build once so static/leak/CPU/security and the populated scale harness measure
+# the same release artifact; coverage uses its own instrumented build afterward.
 run_step "cargo build --release" \
     "$CAPPED" cargo build --release
 
 # quality-gate.sh itself is sequential and composes check-static.sh,
 # check-leaks.sh, check-cpu.sh, the inherited PF05 daemon idle measurement,
-# and check-security.sh. Keeping the composed invocation here prevents accidental
-# divergence from the repository's canonical quality gate while the report below
+# check-security.sh, and check-coverage.sh. Keeping the composed invocation here
+# prevents accidental divergence from the repository's canonical quality gate while the report below
 # names each component explicitly.
-run_step ".devin/quality-gate.sh (static/leak/CPU/PF05/security)" \
+run_step ".devin/quality-gate.sh (static/leak/CPU/PF05/security/coverage)" \
     "$CAPPED" ./.devin/quality-gate.sh
 
 run_step "populated Scorecard/Network graph scale harness" \
@@ -141,6 +141,7 @@ implementation_audit=$(cat "$ROOT/.devin/QL09-IMPLEMENTATION-AUDIT.md" 2>/dev/nu
 static_result=$(grep -m1 -- '- result:' .devin/STATIC.md 2>/dev/null || echo 'static result unavailable')
 cpu_result=$(grep -m1 -- '- result:' .devin/CPU.md 2>/dev/null || echo 'CPU result unavailable')
 security_result=$(grep -m1 -- '- result:' .devin/SECURITY.md 2>/dev/null || echo 'security result unavailable')
+coverage_result=$(grep -m1 -- '- result:' .devin/COVERAGE.md 2>/dev/null || echo 'coverage result unavailable')
 leak_results=$(grep -E '^- result:' .devin/LEAKS.md 2>/dev/null | sort | uniq -c | tr '\n' ';' || echo 'leak results unavailable')
 
 cgroup_peak_mib=unavailable
@@ -163,6 +164,7 @@ The step table above records exact externally executed commands and their result
 
 - code quality/static analysis: \`cargo fmt --check\`, \`cargo check --workspace\`, \`cargo test --workspace --no-fail-fast\`, and \`.devin/check-static.sh\` (inside the canonical quality gate);
 - security: \`.devin/check-security.sh\` (inside the canonical quality gate) plus the focused implementation review reproduced below and the queue/security preflight source invariants;
+- coverage: \`.devin/check-coverage.sh\` (inside the canonical quality gate), enforcing the documented 85% function-execution threshold and Gherkin-suite minimum;
 - memory leaks/lifetime growth: \`.devin/check-leaks.sh\` plus populated whole-process memory deltas and bounded-cache review;
 - CPU/resource use: \`.devin/check-cpu.sh\`, the inherited PF05 daemon-idle measurement, populated graph/scorecard timing evidence, and continuous-work review;
 - optimization: before/after populated measurements for the implemented low-risk clone/query elimination, plus explicit deferred ideas.
@@ -177,7 +179,8 @@ $workspace_test_summary
 - memory leak component package rows: $leak_results
 - CPU/resource component: $cpu_result
 - dependency/security component: $security_result
-- full component logs/reports: \`.devin/STATIC.md\`, \`.devin/LEAKS.md\`, \`.devin/CPU.md\`, \`.devin/SECURITY.md\`, and \`.devin/verification/ql09-steps/\`
+- coverage component: $coverage_result
+- full component logs/reports: \`.devin/STATIC.md\`, \`.devin/LEAKS.md\`, \`.devin/CPU.md\`, \`.devin/SECURITY.md\`, \`.devin/COVERAGE.md\`, and \`.devin/verification/ql09-steps/\`
 
 ## QL08-to-QL09 optimization comparison
 

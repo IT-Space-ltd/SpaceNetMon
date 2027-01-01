@@ -228,7 +228,8 @@ run_step "staged Linux catalog packaging lookup check" \
     "$CAPPED" ./.devin/check-hf101-hotfix.sh
 
 # quality-gate.sh composes the static clippy, leak, CPU/scheduler-wakeup,
-# protection-idle, cargo audit/deny, and committed-secret gates sequentially.
+# protection-idle, cargo audit/deny, committed-secret, and heavyweight coverage
+# gates sequentially.
 run_step ".devin/quality-gate.sh" \
     "$CAPPED" ./.devin/quality-gate.sh
 
@@ -412,6 +413,7 @@ STATIC: $(grep -m1 '^- result:' .devin/STATIC.md 2>/dev/null || echo missing)
 LEAKS package results: $(grep '^- result:' .devin/LEAKS.md 2>/dev/null | tr '\n' ' '; echo)
 CPU: $(grep -E '^- (average cpu|growth:|peak RSS|RSS growth|result:)' .devin/CPU.md 2>/dev/null | tr '\n' ' '; echo)
 SECURITY: $(grep -m1 '^- result:' .devin/SECURITY.md 2>/dev/null || echo missing)
+COVERAGE: $(grep -m1 '^- result:' .devin/COVERAGE.md 2>/dev/null || echo missing)
 \`\`\`
 
 ## Assistant GUI smoke evidence

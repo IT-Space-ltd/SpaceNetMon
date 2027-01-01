@@ -15,6 +15,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -244,6 +245,61 @@ def remove_stale_ui_objects(target_dir: Path) -> int:
     return removed
 
 
+def measurement_env(target_dir: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "CARGO_BUILD_JOBS": "1",
+            "CARGO_NET_CONCURRENCY": "1",
+            "MAKEFLAGS": "-j1",
+            "RAYON_NUM_THREADS": "1",
+            "TOKIO_WORKER_THREADS": "1",
+            "CARGO_LLVM_COV_TARGET_DIR": str(target_dir.relative_to(ROOT)),
+        }
+    )
+    return env
+
+
+def clean_workspace_measurement_artifacts(target_dir: Path) -> None:
+    """Remove stale workspace-owned objects before a measurement invocation.
+
+    cargo-llvm-cov discovers object files by scanning its target directory.  Its
+    automatic per-command cleanup is package-scoped, and the COV07 failure
+    showed that stale pre-edit `snm-core` objects left by dependent-crate
+    measurements could be merged as zero-count functions at their old line
+    numbers.  Clean every workspace member in the exact custom target directory
+    once per invocation instead: current-source duplicates are merged by LLVM,
+    while stale pre-edit objects cannot masquerade as newly uncovered code.
+    Third-party build cache entries are intentionally retained. LLVM profile
+    files and doctest executables are measurement-local state rather than Cargo
+    package artifacts, so they are removed explicitly as well.
+    """
+
+    if not target_dir.exists():
+        return
+    relative_target = str(target_dir.relative_to(ROOT))
+    command = [
+        "cargo",
+        "clean",
+        "--workspace",
+        "--target-dir",
+        relative_target,
+        "--locked",
+    ]
+    print(f"==> {shell_join(command)}", flush=True)
+    result = subprocess.run(command, cwd=ROOT, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"workspace coverage-artifact cleanup failed for {relative_target}")
+
+    for pattern in ("*.profraw", "*.profdata", "*-profraw-list"):
+        for path in target_dir.glob(pattern):
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+    doctest_dir = target_dir / "doctestbins"
+    if doctest_dir.exists():
+        shutil.rmtree(doctest_dir)
+
+
 def measure_one(measurement: Measurement) -> None:
     measurement.json_path.parent.mkdir(parents=True, exist_ok=True)
     measurement.target_dir.mkdir(parents=True, exist_ok=True)
@@ -255,17 +311,7 @@ def measure_one(measurement: Measurement) -> None:
     measurement.json_path.unlink(missing_ok=True)
 
     command = measurement_command(measurement)
-    env = os.environ.copy()
-    env.update(
-        {
-            "CARGO_BUILD_JOBS": "1",
-            "CARGO_NET_CONCURRENCY": "1",
-            "MAKEFLAGS": "-j1",
-            "RAYON_NUM_THREADS": "1",
-            "TOKIO_WORKER_THREADS": "1",
-            "CARGO_LLVM_COV_TARGET_DIR": str(measurement.target_dir.relative_to(ROOT)),
-        }
-    )
+    env = measurement_env(measurement.target_dir)
     print(f"==> {shell_join(command)}", flush=True)
     print(f"    CARGO_LLVM_COV_TARGET_DIR={env['CARGO_LLVM_COV_TARGET_DIR']}", flush=True)
     result = subprocess.run(command, cwd=ROOT, env=env, check=False)
@@ -282,9 +328,13 @@ def measure(selected: set[str] | None = None) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
     )
+    cleaned_target_dirs: set[Path] = set()
     for measurement in MEASUREMENTS:
         if selected is not None and measurement.key not in selected:
             continue
+        if measurement.target_dir not in cleaned_target_dirs:
+            clean_workspace_measurement_artifacts(measurement.target_dir)
+            cleaned_target_dirs.add(measurement.target_dir)
         measure_one(measurement)
 
 
@@ -511,7 +561,9 @@ def render_baseline(metadata: dict[str, str], allow_incomplete: bool) -> str:
         ".devin/run-capped.sh python3 .devin/coverage-baseline.py --measure --write-docs",
         "```",
         "",
-        "The script executes these cargo-llvm-cov commands strictly sequentially:",
+        "Before the first measurement in each custom target directory, the script fail-closed cleans all workspace-member artifacts in that exact directory and removes stale LLVM profile files. This is required because cargo-llvm-cov scans object files in the target directory; otherwise objects compiled from a pre-edit source layout can be merged as zero-count functions at obsolete line numbers. Third-party dependency build cache entries are retained.",
+        "",
+        "The script then executes these cargo-llvm-cov commands strictly sequentially:",
         "",
         *render_measurement_commands(),
         "",

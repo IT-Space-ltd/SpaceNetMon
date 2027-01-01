@@ -323,6 +323,35 @@ if [ "$ID" = "COV06" ]; then
     run_step cargo test -p snm-app --test cov06_behaviour -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "COV07" ]; then
+    # COV07 is the final coverage gate. Implementation agents do not run any
+    # instrumented measurement themselves; this block executes the complete
+    # seven-scope measurement only after the agent exits. The row is normally
+    # automation/documentation-only, so the ordinary change-dependent workspace
+    # test/release steps above may be skipped, but the coverage measurement
+    # itself runs the instrumented test selections for every measured scope.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV07"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/coverage-final.py || exit 1
+    run_step python3 ./.devin/coverage-final.py --self-test || exit 1
+    run_step test -x ./.devin/check-coverage.sh || exit 1
+    run_step grep -q 'check-coverage.sh' ./.devin/quality-gate.sh || exit 1
+    run_step grep -q 'coverage-final-report' ./.devin/README.md || exit 1
+    run_step grep -q 'COV07 final-gate workflow' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'check-coverage.sh' AGENTS.md || exit 1
+    run_step grep -q 'check-coverage.sh' HANDOVER.md || exit 1
+    run_step ./.devin/check-coverage.sh || exit 1
+    run_step python3 ./.devin/coverage-final.py --check || exit 1
+    run_step test -f .devin/COVERAGE.md || exit 1
+    run_step grep -q 'result: PASS' .devin/COVERAGE.md || exit 1
+    run_step test -f docs/coverage-final-report.md || exit 1
+    run_step grep -qF 'Gate status: **PASS**' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'Total scenarios:' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'No additional manual production-function exclusion' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'Remaining uncovered code' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'seven sequential instrumented compile/test measurements' docs/coverage-final-report.md || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
