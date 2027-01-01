@@ -42,3 +42,5 @@ docs/archive/model-evaluation/__pycache__/
 .devin/ux01-badge-harness/__pycache__/
 .devin/ux02-font-harness/evidence/
 .devin/ux02-font-harness/__pycache__/
+.devin/ux03-layout-harness/evidence/
+.devin/ux03-layout-harness/__pycache__/

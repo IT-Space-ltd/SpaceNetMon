@@ -235,6 +235,14 @@ slint::slint! {
         overflow: elide;
     }
 
+    component SettingsParagraph inherits Text {
+        color: ItSpaceTheme.foreground.transparentize(0.24);
+        font-size: 14px;
+        wrap: word-wrap;
+        line-height-factor: 1.15;
+        horizontal-stretch: 1;
+    }
+
     component SelectableText inherits TextInput {
         read-only: true;
         color: ItSpaceTheme.foreground;
@@ -1319,8 +1327,8 @@ slint::slint! {
         in property <string> text;
         in property <bool> checked;
         callback toggled(bool);
-        width: 320px;
-        height: 34px;
+        width: max(320px, switch_text.preferred-width + 58px);
+        height: 38px;
         horizontal-stretch: 1;
         border-radius: 8px;
         background: touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.foreground.transparentize(0.965);
@@ -1354,13 +1362,12 @@ slint::slint! {
                     }
                 }
             }
-            Text {
+            switch_text := Text {
                 text: root.text;
                 color: ItSpaceTheme.foreground;
-                font-size: 13px;
+                font-size: 14px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
-                overflow: elide;
             }
         }
     }
@@ -2578,18 +2585,20 @@ slint::slint! {
 
 
                         if root.settings_category_safe == 3: VerticalLayout {
+                            alignment: start;
                             spacing: 9px;
                             Panel {
-                                height: 180px;
                                 VerticalLayout {
-                                    padding: 11px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
                                     spacing: 7px;
                                     Text { text: "Recommended permissively licensed lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                    Text {
+                                    SettingsParagraph {
                                         text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
                                         color: ItSpaceTheme.foreground.transparentize(0.2);
-                                        font-size: 14px;
-                                        wrap: word-wrap;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
@@ -2621,66 +2630,66 @@ slint::slint! {
                                         ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
                                     }
                                     Text {
-                                        height: 15px;
                                         text: root.protection_service_state_hint_text;
                                         color: ItSpaceTheme.foreground.transparentize(0.34);
                                         font-size: 13px;
-                                        overflow: elide;
+                                        wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
                                     }
                                     Text {
-                                        height: 15px;
                                         text: root.adblock_notice_text;
                                         color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
                                         font-size: 13px;
-                                        overflow: elide;
+                                        wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
                                     }
                                     Text {
-                                        height: 15px;
                                         text: root.adblock_error_text;
                                         color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
                                         font-size: 13px;
-                                        overflow: elide;
+                                        wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
                                     }
                                 }
                             }
 
                             Panel {
-                                height: 354px;
                                 VerticalLayout {
-                                    padding: 8px;
-                                    spacing: 4px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
+                                    spacing: 7px;
                                     Text { text: "Community adblock lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                    Text {
-                                        height: 18px;
+                                    SettingsParagraph {
                                         text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 14px;
-                                        overflow: elide;
                                     }
-                                    Text {
-                                        height: 18px;
+                                    SettingsParagraph {
                                         text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
                                         color: ItSpaceTheme.foreground.transparentize(0.26);
-                                        font-size: 14px;
-                                        overflow: elide;
                                     }
                                     Rectangle {
                                         height: 28px;
                                         background: ItSpaceTheme.surface;
                                         border-radius: 6px;
                                         HorizontalLayout {
-                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                            padding-left: 10px; padding-right: 10px; spacing: 8px;
                                             HeaderText { text: "List"; width: 210px; }
                                             HeaderText { text: "Category"; width: 118px; }
-                                            HeaderText { text: "License"; width: 112px; }
+                                            HeaderText { text: "License"; width: 164px; }
                                             HeaderText { text: "Description"; horizontal-stretch: 1; }
                                             HeaderText { text: ""; width: 82px; }
                                         }
                                     }
                                     ListView {
-                                        vertical-stretch: 1;
+                                        height: 216px;
                                         for row in root.suggested_adblock_rows: Rectangle {
-                                            height: row.is-header ? 30px : 32px;
+                                            height: row.is-header ? 32px : 36px;
                                             if row.is-header: Rectangle {
                                                 x: 0px;
                                                 y: 0px;
@@ -2725,11 +2734,11 @@ slint::slint! {
                                             }
                                             if !row.is-header: HorizontalLayout {
                                                 y: 0px;
-                                                height: 32px;
-                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                height: 36px;
+                                                padding-left: 10px; padding-right: 10px; spacing: 8px;
                                                 RowText { text: row.name; width: 210px; font-size: 14px; }
                                                 RowText { text: row.category; width: 118px; font-size: 14px; color: ItSpaceTheme.foreground.transparentize(0.2); }
-                                                RowText { text: row.license; width: 112px; font-size: 14px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
+                                                RowText { text: row.license; width: 164px; font-size: 14px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
                                                 RowText { text: row.description; horizontal-stretch: 1; font-size: 14px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                 Rectangle {
                                                     width: 82px;
@@ -2768,9 +2777,12 @@ slint::slint! {
                             }
 
                             Panel {
-                                height: 346px;
                                 VerticalLayout {
-                                    padding: 11px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
                                     spacing: 7px;
                                     Text { text: "Resolver options"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                     HorizontalLayout {
@@ -2841,18 +2853,20 @@ slint::slint! {
                                         }
                                     }
                                     Text {
-                                        height: 17px;
                                         text: root.adblock_encrypted_status_text;
                                         color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
                                         font-size: 13px;
-                                        overflow: elide;
+                                        wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
                                     }
                                     Text {
-                                        height: 16px;
                                         text: root.adblock_encrypted_test_result_text;
                                         color: ItSpaceTheme.info;
                                         font-size: 13px;
-                                        overflow: elide;
+                                        wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
                                     }
                                     HorizontalLayout {
                                         spacing: 8px;
@@ -2879,32 +2893,48 @@ slint::slint! {
                                         }
                                     }
                                     Text {
-                                        height: 17px;
                                         text: root.dns_bypass_status;
                                         color: ItSpaceTheme.accent;
                                         font-size: 13px;
-                                        overflow: elide;
-                                    }
-                                    Text {
-                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
-                                        color: ItSpaceTheme.foreground.transparentize(0.28);
-                                        font-size: 14px;
                                         wrap: word-wrap;
+                                        line-height-factor: 1.1;
+                                        horizontal-stretch: 1;
+                                    }
+                                    VerticalLayout {
+                                        alignment: start;
+                                        spacing: 5px;
+                                        horizontal-stretch: 1;
+                                        SettingsParagraph {
+                                            text: "The selected encrypted-DNS provider can see lookups.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.28);
+                                        }
+                                        SettingsParagraph {
+                                            text: "Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.28);
+                                        }
+                                        SettingsParagraph {
+                                            text: "Query logs remain local.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.28);
+                                        }
                                     }
                                 }
                             }
 
                             Panel {
-                                height: 205px;
                                 VerticalLayout {
-                                    padding: 8px;
-                                    spacing: 4px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Installed subscriptions"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                     Rectangle {
                                         height: 30px;
                                         background: ItSpaceTheme.surface;
                                         border-radius: 6px;
                                         HorizontalLayout {
-                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                            padding-left: 10px; padding-right: 10px; spacing: 8px;
                                             HeaderText { text: "List"; width: 200px; }
                                             HeaderText { text: "URL"; horizontal-stretch: 1; }
                                             HeaderText { text: "Category"; width: 110px; }
@@ -2917,7 +2947,7 @@ slint::slint! {
                                         }
                                     }
                                     ListView {
-                                        vertical-stretch: 1;
+                                        height: 152px;
                                         for row in root.adblock_list_rows: Rectangle {
                                             height: 34px;
                                             border-radius: 4px;
@@ -2925,7 +2955,7 @@ slint::slint! {
                                             border-color: ItSpaceTheme.warning-text;
                                             background: row.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.88) : transparent;
                                             HorizontalLayout {
-                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                padding-left: 10px; padding-right: 10px; spacing: 8px;
                                                 RowText { text: row.name; width: 200px; font-size: 14px; }
                                                 SelectableText { text: row.url; horizontal-stretch: 1; font-size: 14px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
                                                 RowText { text: row.category; width: 110px; font-size: 14px; }
@@ -3155,11 +3185,15 @@ slint::slint! {
                         }
 
                         if root.settings_category_safe == 5: VerticalLayout {
+                            alignment: start;
                             spacing: 9px;
                             Panel {
-                                height: 220px;
                                 VerticalLayout {
-                                    padding: 11px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
                                     spacing: 7px;
                                     Text { text: "Local learning"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                     NotificationSwitch {
@@ -3178,19 +3212,26 @@ slint::slint! {
                                         }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
-                                    Text {
-                                        height: 82px;
-                                        text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
-                                        color: ItSpaceTheme.foreground.transparentize(0.24);
-                                        font-size: 14px;
-                                        wrap: word-wrap;
+                                    VerticalLayout {
+                                        alignment: start;
+                                        spacing: 5px;
+                                        horizontal-stretch: 1;
+                                        SettingsParagraph {
+                                            text: root.scorecard_learning_disclosure;
+                                        }
+                                        SettingsParagraph {
+                                            text: "Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
+                                        }
                                     }
                                 }
                             }
                             Panel {
-                                height: 180px;
                                 VerticalLayout {
-                                    padding: 11px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
                                     spacing: 8px;
                                     Text { text: "Learned data and suggestions"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                     HorizontalLayout {
@@ -3203,18 +3244,36 @@ slint::slint! {
                                         AppButton { text: "Reset suggestions"; clicked => { root.scorecard_reset_suggestions(); } }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
-                                    Text {
-                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history. Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
-                                        color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
-                                        font-size: 14px;
-                                        wrap: word-wrap;
+                                    if root.scorecard_clear_confirm: SettingsParagraph {
+                                        text: "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, scoped marks, and daily score history on this computer.";
+                                        color: ItSpaceTheme.warning-text;
+                                    }
+                                    if !root.scorecard_clear_confirm: VerticalLayout {
+                                        alignment: start;
+                                        spacing: 5px;
+                                        horizontal-stretch: 1;
+                                        SettingsParagraph {
+                                            text: "Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        }
+                                        SettingsParagraph {
+                                            text: "Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        }
+                                        SettingsParagraph {
+                                            text: "Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
+                                            color: ItSpaceTheme.foreground.transparentize(0.3);
+                                        }
                                     }
                                 }
                             }
                             Panel {
-                                height: 132px;
                                 VerticalLayout {
-                                    padding: 11px;
+                                    alignment: start;
+                                    padding-left: 11px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
                                     spacing: 7px;
                                     Text { text: "Visibility"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                     NotificationSwitch {

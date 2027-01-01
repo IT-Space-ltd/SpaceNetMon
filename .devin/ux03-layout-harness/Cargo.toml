@@ -1,0 +1,11 @@
+[package]
+name = "ux03-layout-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+slint = { version = "=1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
+
+[workspace]

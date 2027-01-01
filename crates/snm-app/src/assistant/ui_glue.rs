@@ -2885,6 +2885,115 @@ On this computer, rules cannot target a single program, so blocking applies to t
     }
 
     #[test]
+    fn ux03_spacing_alignment_sources_use_validated_rhythm() {
+        let ui_source = include_str!("../ui.rs");
+        let panel_source = include_str!("../assistant_review_panel.slint");
+
+        assert!(ui_source.contains("component SettingsParagraph inherits Text {\n        color: ItSpaceTheme.foreground.transparentize(0.24);\n        font-size: 14px;\n        wrap: word-wrap;\n        line-height-factor: 1.15;"));
+        let switch_start = ui_source
+            .find("component NotificationSwitch inherits Rectangle")
+            .expect("NotificationSwitch component");
+        let switch_end = ui_source[switch_start..]
+            .find("component IconTabButton")
+            .map(|offset| switch_start + offset)
+            .expect("NotificationSwitch end");
+        let switch_source = &ui_source[switch_start..switch_end];
+        assert!(switch_source.contains("width: max(320px, switch_text.preferred-width + 58px);"));
+        assert!(switch_source.contains("font-size: 14px;"));
+        assert!(!switch_source.contains("width: 320px;"));
+        assert!(!switch_source.contains("overflow: elide;"));
+
+        let settings_start = ui_source
+            .find("component SettingsTab inherits HorizontalLayout")
+            .expect("SettingsTab component");
+        let settings_end = ui_source
+            .find("export component AppWindow inherits Window")
+            .expect("AppWindow component");
+        let settings_source = &ui_source[settings_start..settings_end];
+        let adblock_start = settings_source
+            .find("if root.settings_category_safe == 3: VerticalLayout")
+            .expect("Adblock settings category");
+        let adblock_end = settings_source[adblock_start..]
+            .find("if root.settings_category_safe == 4: VerticalLayout")
+            .map(|offset| adblock_start + offset)
+            .expect("Adblock settings category end");
+        let adblock_source = &settings_source[adblock_start..adblock_end];
+        let scorecard_start = settings_source
+            .find("if root.settings_category_safe == 5: VerticalLayout")
+            .expect("Scorecard settings category");
+        let scorecard_end = settings_source[scorecard_start..]
+            .find("if root.settings_category_safe == 8: VerticalLayout")
+            .map(|offset| scorecard_start + offset)
+            .expect("Scorecard settings category end");
+        let scorecard_source = &settings_source[scorecard_start..scorecard_end];
+        assert!(adblock_source.starts_with(
+            "if root.settings_category_safe == 3: VerticalLayout {\n                            alignment: start;"
+        ));
+        assert!(scorecard_source.starts_with(
+            "if root.settings_category_safe == 5: VerticalLayout {\n                            alignment: start;"
+        ));
+        let auto_height_panel = "Panel {\n                                VerticalLayout {\n                                    alignment: start;\n                                    padding-left: 11px;";
+        assert_eq!(adblock_source.matches(auto_height_panel).count(), 4);
+        assert_eq!(scorecard_source.matches(auto_height_panel).count(), 3);
+        assert_eq!(
+            settings_source
+                .matches("VerticalLayout {\n                                        alignment: start;\n                                        spacing: 5px;")
+                .count(),
+            3
+        );
+        assert!(adblock_source.contains("height: 216px;"));
+        assert!(adblock_source.contains("height: 152px;"));
+        assert!(!adblock_source.contains("height: 382px;"));
+        assert!(!adblock_source.contains("height: 236px;"));
+        assert!(!scorecard_source.contains("height: 340px;"));
+        assert!(!scorecard_source.contains("height: 470px;"));
+        assert!(settings_source.contains("text: root.scorecard_learning_disclosure;"));
+        assert!(settings_source.contains("text: \"Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.\";"));
+        assert!(
+            !settings_source
+                .contains("root.scorecard_learning_disclosure + \" Learning is off by default.")
+        );
+        assert!(settings_source.contains("text: \"Clear learned data asks for confirmation and removes learned rows, feedback decisions, scoped marks, and daily score history.\";"));
+        assert!(settings_source.contains("text: \"Reset suggestions removes the local suggestion model, scoped marks, and daily score history; item decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03.\";"));
+        assert!(settings_source.contains("text: \"Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.\";"));
+
+        for fragment in [
+            "padding-left: 11px;\n                                    padding-right: 14px;",
+            "padding-left: 10px; padding-right: 10px; spacing: 8px;",
+            "HeaderText { text: \"License\"; width: 164px; }",
+            "RowText { text: row.license; width: 164px; font-size: 14px;",
+            "height: row.is-header ? 32px : 36px;",
+            "Text { text: \"Installed subscriptions\"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }",
+            "text: \"The selected encrypted-DNS provider can see lookups.\";",
+            "text: \"Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS.\";",
+            "text: \"Query logs remain local.\";",
+        ] {
+            assert!(
+                settings_source.contains(fragment),
+                "missing UX03 settings fragment {fragment}"
+            );
+        }
+        assert!(!settings_source.contains("text: \"Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.\";\n                                        color: ItSpaceTheme.foreground.transparentize(0.26);\n                                        font-size: 14px;\n                                        overflow: elide;"));
+
+        assert!(panel_source.contains("component AssistantMetaText inherits Text {\n    color: ItSpaceTheme.foreground.transparentize(0.45);\n    font-size: 13px;"));
+        assert!(panel_source.contains("text: root.last_review_text;\n                    color: ItSpaceTheme.foreground.transparentize(0.34);\n                    font-size: 13px;"));
+        assert!(panel_source.contains("text: root.status_text;\n            color: ItSpaceTheme.foreground.transparentize(0.32);\n            font-size: 13px;"));
+        assert!(panel_source.contains("text: row.context;\n                                    color: ItSpaceTheme.foreground.transparentize(0.38);\n                                    font-size: 14px;"));
+        for fragment in [
+            "AssistantMetaText {\n                                        text: \"Underlined terms in this finding open definitions below.\";",
+            "AssistantMetaText {\n                                        text: \"Confidence describes the breadth of displayed deterministic evidence. It does not change severity, ordering, dismissal, or the approved explanation.\";",
+            "AssistantMetaText {\n                                    text: \"Dismissal is stored only on this device",
+            "AssistantMetaText {\n                                    text: \"Feedback is local-only. It is never uploaded and does not change rules, blocking, or future review ordering.\";",
+            "AssistantMetaText {\n                                        text: \"Buttons open the existing editor only. Review the normal preview or Save/Apply control there; the Assistant never applies a change by itself.\";",
+        ] {
+            assert!(
+                panel_source.contains(fragment),
+                "missing UX03 assistant fragment {fragment}"
+            );
+        }
+    }
+
+    #[test]
     fn settings_category_seven_is_assistant_without_moving_existing_indexes() {
         let ui_source = include_str!("../ui.rs");
         let main_source = include_str!("../main.rs");

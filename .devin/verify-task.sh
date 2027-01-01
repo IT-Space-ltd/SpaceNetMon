@@ -1610,6 +1610,16 @@ if [ "$ID" = "UX02" ]; then
     run_step cargo test -p snm-app --lib assistant::ui_glue::tests::font_role_parity_sources_use_validated_surface_sizes -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "UX03" ]; then
+    run_step cargo fmt --manifest-path .devin/ux03-layout-harness/Cargo.toml --check || exit 1
+    run_step python3 -m py_compile ./.devin/ux03-layout-harness/check-evidence.py ./.devin/ux03-layout-harness/capture.py || exit 1
+    run_step cargo build --manifest-path .devin/ux03-layout-harness/Cargo.toml --locked --target-dir target/ux03-harness || exit 1
+    run_step ./.devin/ux03-layout-harness/run-xvfb.sh "$ROOT/target/ux03-harness/debug/ux03-layout-harness" "$ROOT/.devin/verification/ux03-layout-harness" || exit 1
+    run_step python3 ./.devin/ux03-layout-harness/check-evidence.py "$ROOT/.devin/verification/ux03-layout-harness" || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::ux03_spacing_alignment_sources_use_validated_rhythm -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::font_role_parity_sources_use_validated_surface_sizes -- --test-threads=1 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1
