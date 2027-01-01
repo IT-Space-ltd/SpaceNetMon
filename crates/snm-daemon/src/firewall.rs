@@ -3224,82 +3224,11 @@ impl FirewallManager {
             let prompt = engine
                 .get_prompt(&id)
                 .ok_or_else(|| "firewall prompt no longer exists or has timed out".to_string())?;
-            let persistent_lifetime = match decision.duration {
-                snm_core::PromptDuration::Forever => Some(snm_core::RuleLifetime::Permanent),
-                snm_core::PromptDuration::FiveMinutes => {
-                    Some(snm_core::RuleLifetime::Timed { seconds: 5 * 60 })
-                }
-                snm_core::PromptDuration::OneHour => {
-                    Some(snm_core::RuleLifetime::Timed { seconds: 60 * 60 })
-                }
-                snm_core::PromptDuration::UntilReboot => Some(snm_core::RuleLifetime::UntilReboot),
-                snm_core::PromptDuration::Once | snm_core::PromptDuration::UntilAppExits => None,
-            };
-            if let Some(lifetime) = persistent_lifetime {
-                let action = if decision.allow {
-                    RuleAction::Allow
-                } else {
-                    RuleAction::Block
-                };
+            if let Some(rule) =
+                snm_core::firewall_prompt_persistent_rule(&prompt, &decision, state::now_unix_ms())
+            {
                 let mut rules = self.config.rules.clone();
-                let now = state::now_unix_ms();
-                let process = prompt
-                    .process_path
-                    .as_deref()
-                    .unwrap_or(&prompt.process_name);
-                let destination_is_ip = prompt.destination.parse::<std::net::IpAddr>().is_ok();
-                let remote_host = match decision.destination_scope {
-                    snm_core::PromptDestinationScope::AnyDestination => None,
-                    snm_core::PromptDestinationScope::WholeDomain if !destination_is_ip => {
-                        let host = prompt.destination.trim_end_matches('.').to_lowercase();
-                        let mut parts = host.split('.').collect::<Vec<_>>();
-                        if parts.len() > 2 {
-                            parts.remove(0);
-                        }
-                        Some(format!("*.{}", parts.join(".")))
-                    }
-                    _ => Some(prompt.destination.clone()),
-                };
-                let remote_ports = match decision.port_scope {
-                    snm_core::PromptPortScope::ThisPort => prompt
-                        .destination_port
-                        .map(snm_core::PortRange::single)
-                        .into_iter()
-                        .collect(),
-                    snm_core::PromptPortScope::AnyPort => Vec::new(),
-                };
-                rules.push(FirewallRule {
-                    id: format!("prompt-{}-{now:x}", prompt.id),
-                    enabled: true,
-                    action,
-                    direction: RuleDirection::Outbound,
-                    program: prompt.process_path.clone(),
-                    program_sha256: prompt.process_sha256.clone(),
-                    program_script: prompt.process_script_path.clone(),
-                    program_script_sha256: prompt.process_script_sha256.clone(),
-                    remote_host,
-                    remote_port: None,
-                    remote_ports,
-                    protocol: matches!(prompt.protocol.as_str(), "tcp" | "udp")
-                        .then_some(prompt.protocol.clone()),
-                    user: None,
-                    interface: None,
-                    lifetime,
-                    priority: snm_core::RulePriority::Normal,
-                    group: decision.group.clone(),
-                    note: format!(
-                        "Created from a connection prompt for {process}{}",
-                        if prompt.process_path.is_some() {
-                            "; scoped to the pinned observed executable"
-                        } else {
-                            "; application identity unavailable, so destination-scoped"
-                        }
-                    ),
-                    created_unix_ms: now,
-                    hit_count: 0,
-                    lifetime_hit_baseline: 0,
-                    last_hit_unix_ms: 0,
-                });
+                rules.push(rule);
                 self.set_rules(rules, actor)?;
             }
             let Some(engine) = &self.prompt_engine else {

@@ -205,6 +205,34 @@ No additional manual exclusion was applied to any function present in the Linux-
 
 The 2257-to-2280 denominator increase is inspected rather than hidden: the row introduces binary-test-only dialog/fixture scaffolding in `main.rs` plus one behavior-preserving production helper extraction, and LLVM same-file accounting can compile test scaffolding into the measured binary test target. As a conservative worst case, even if every one of the 23 additional instrumented functions were executed test-only scaffolding, subtracting them from both numerator and denominator leaves 1947/2257 (86.26%). The measured 86.40% pass therefore does not depend on inflating the target with harness scaffolding.
 
-## Gherkin decision ownership
+## COV06 Gherkin behaviour-test implementation record
 
-COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.
+COV06 selects **lightweight `.feature` files mapped to hand-written Rust integration tests** rather than `cucumber-rs`.
+
+The evaluated `cucumber` crate version was 0.23.0 (`MIT OR Apache-2.0`, MSRV 1.88). Its license is compatible with the `deny.toml` MIT/Apache-2.0 allowlist and it would be dev-time only, but its current dependency tree would introduce roughly 56 crate names not already exact-locked by this workspace, including CLI/console/glob/inventory/regex/proc-macro support crates. That supply-chain, compile-time, and maintenance cost is disproportionate for the required small behaviour suite because the project does not need a business-user report generator or a runtime plug-in framework. The lightweight mapping adds no crate dependency and therefore cannot affect release binary size; it also keeps the normal Rust test runner as the sole executor.
+
+The behaviour specifications live in `tests/features/`:
+
+- `firewall_prompts.feature`
+- `scorecard_review_decisions.feature`
+- `assistant_review_cards.feature`
+- `catalog_lookup.feature`
+- `settings_persistence.feature`
+- `adblock_decisions.feature`
+- `connection_details.feature`
+
+The initial suite contains 22 scenarios.
+
+`tests/support/gherkin.rs` is a deliberately small test-support parser/validator, not a replacement Gherkin framework. It checks that every feature has a title and uniquely named scenarios, that every scenario has substantive plain-language Given/When/Then steps, and that implementation jargon does not enter the behaviour text. Each integration-test target also registers the exact scenario names it implements; adding a scenario without a mapped Rust test, renaming one side, or removing the mapping therefore fails the normal workspace test run.
+
+The mapped integration tests are:
+
+- `crates/snm-daemon/tests/cov06_firewall_prompt_behaviour.rs`
+- `crates/snm-app/tests/cov06_behaviour.rs`
+- `crates/snm-dns/tests/cov06_adblock_behaviour.rs`
+
+They execute UI-independent production/domain logic rather than the Slint UI. The suite covers scorecard mark precedence/expiry and the explicit separation of Favorites watching from safety feedback, Assistant stable card identity plus always/once dismissal lifecycle through real review execution, bundled offline catalog process/domain/unknown lookup behavior, reopenable settings persistence and invalid-setting fallback, adblock suffix/personal-exception/pause-versus-threat precedence through the real DNS filter runtime, connection endpoint fallback and stored detail facts without fabricated byte counters, and firewall prompt decision-to-policy plus unknown-prompt rejection semantics.
+
+COV06 includes one small production-support refactor so the firewall scenarios execute the real production mapping rather than a copied fixture: durable prompt-decision rule construction is now the shared pure function `snm_core::firewall_prompt_persistent_rule`, and the Linux daemon's prompt-decision path calls that function. The refactor preserves the existing rule identity scoping, executable/script hash pinning, destination and port scope, protocol, group, lifetime, note, and once/until-app-exits non-persistence semantics. Kernel NFQUEUE packet holding still requires the pre-existing Linux network-namespace integration environment; COV06 does not claim that unsupported hosts prove kernel packet enforcement. The ordinary always-runnable scenarios honestly cover the decision/policy contract, while the existing environment-gated netns test remains the kernel-flow evidence.
+
+No scenario is intended as a vacuous coverage invocation. Implementation-phase verification was limited to formatting and small non-UI crate checking. Final external verification passed at 2027-01-01T17:48:45+01:00 with workspace formatting/check/test/release validation, Windows `snm-fw` compile checking, exact feature/test-layout drift checks, and focused mapped targets passing `snm-dns` 4/4, `snm-daemon` 5/5, and `snm-app` 16/16. This remains Linux x86_64 domain-test evidence plus Windows compile-only evidence; it is not Slint visual interaction proof, non-Linux runtime validation, or kernel NFQUEUE packet-holding proof.

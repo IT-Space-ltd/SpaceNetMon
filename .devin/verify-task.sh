@@ -294,6 +294,35 @@ if [ "$ID" = "COV05" ]; then
     run_step python3 ./.devin/check-cov05-coverage.py || exit 1
 fi
 
+if [ "$ID" = "COV06" ]; then
+    # COV06 chooses dependency-free lightweight feature files. The ordinary
+    # workspace test run above already includes the mappings; these focused
+    # commands make the row evidence explicit and fail drift between feature
+    # text and registered Rust scenarios.
+    run_step test -f tests/support/gherkin.rs || exit 1
+    for feature in \
+        firewall_prompts.feature \
+        scorecard_review_decisions.feature \
+        assistant_review_cards.feature \
+        catalog_lookup.feature \
+        settings_persistence.feature \
+        adblock_decisions.feature \
+        connection_details.feature; do
+        run_step test -f "tests/features/$feature" || exit 1
+    done
+    run_step test -f crates/snm-daemon/tests/cov06_firewall_prompt_behaviour.rs || exit 1
+    run_step test -f crates/snm-app/tests/cov06_behaviour.rs || exit 1
+    run_step test -f crates/snm-dns/tests/cov06_adblock_behaviour.rs || exit 1
+    run_step grep -q 'lightweight `.feature` files mapped to hand-written Rust integration tests' docs/coverage-decisions.md || exit 1
+    if grep -n 'cucumber' Cargo.toml Cargo.lock crates/*/Cargo.toml >/dev/null 2>&1; then
+        echo "COV06 dependency gate failed: cucumber must not become a crate dependency"
+        exit 1
+    fi
+    run_step cargo test -p snm-dns --test cov06_adblock_behaviour -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon --test cov06_firewall_prompt_behaviour -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --test cov06_behaviour -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

@@ -489,6 +489,91 @@ impl FirewallPromptDecision {
     }
 }
 
+/// Build the durable firewall rule promised by a prompt decision, when the
+/// selected duration is durable. `Once` and `UntilAppExits` intentionally
+/// return `None`: those decisions are held only in the live prompt/decision
+/// cache and must not silently become permanent policy.
+///
+/// This pure mapping is shared core behaviour rather than UI glue. The Linux
+/// daemon uses it after a person answers a prompt, and behaviour tests can
+/// exercise the same production mapping without requiring kernel NFQUEUE
+/// ownership.
+pub fn firewall_prompt_persistent_rule(
+    prompt: &FirewallPrompt,
+    decision: &FirewallPromptDecision,
+    now_unix_ms: u64,
+) -> Option<FirewallRule> {
+    let lifetime = match decision.duration {
+        PromptDuration::Forever => RuleLifetime::Permanent,
+        PromptDuration::FiveMinutes => RuleLifetime::Timed { seconds: 5 * 60 },
+        PromptDuration::OneHour => RuleLifetime::Timed { seconds: 60 * 60 },
+        PromptDuration::UntilReboot => RuleLifetime::UntilReboot,
+        PromptDuration::Once | PromptDuration::UntilAppExits => return None,
+    };
+    let action = if decision.allow {
+        RuleAction::Allow
+    } else {
+        RuleAction::Block
+    };
+    let process = prompt
+        .process_path
+        .as_deref()
+        .unwrap_or(&prompt.process_name);
+    let destination_is_ip = prompt.destination.parse::<std::net::IpAddr>().is_ok();
+    let remote_host = match decision.destination_scope {
+        PromptDestinationScope::AnyDestination => None,
+        PromptDestinationScope::WholeDomain if !destination_is_ip => {
+            let host = prompt.destination.trim_end_matches('.').to_lowercase();
+            let mut parts = host.split('.').collect::<Vec<_>>();
+            if parts.len() > 2 {
+                parts.remove(0);
+            }
+            Some(format!("*.{}", parts.join(".")))
+        }
+        _ => Some(prompt.destination.clone()),
+    };
+    let remote_ports = match decision.port_scope {
+        PromptPortScope::ThisPort => prompt
+            .destination_port
+            .map(PortRange::single)
+            .into_iter()
+            .collect(),
+        PromptPortScope::AnyPort => Vec::new(),
+    };
+    Some(FirewallRule {
+        id: format!("prompt-{}-{now_unix_ms:x}", prompt.id),
+        enabled: true,
+        action,
+        direction: RuleDirection::Outbound,
+        program: prompt.process_path.clone(),
+        program_sha256: prompt.process_sha256.clone(),
+        program_script: prompt.process_script_path.clone(),
+        program_script_sha256: prompt.process_script_sha256.clone(),
+        remote_host,
+        remote_port: None,
+        remote_ports,
+        protocol: matches!(prompt.protocol.as_str(), "tcp" | "udp")
+            .then_some(prompt.protocol.clone()),
+        user: None,
+        interface: None,
+        lifetime,
+        priority: RulePriority::Normal,
+        group: decision.group.clone(),
+        note: format!(
+            "Created from a connection prompt for {process}{}",
+            if prompt.process_path.is_some() {
+                "; scoped to the pinned observed executable"
+            } else {
+                "; application identity unavailable, so destination-scoped"
+            }
+        ),
+        created_unix_ms: now_unix_ms,
+        hit_count: 0,
+        lifetime_hit_baseline: 0,
+        last_hit_unix_ms: 0,
+    })
+}
+
 fn default_blocked_count() -> u32 {
     1
 }
