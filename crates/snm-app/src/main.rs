@@ -2,6 +2,8 @@ mod adblock_ui;
 mod assistant_panel;
 mod background_workers;
 mod connections_view;
+#[cfg(test)]
+mod cov05_tests;
 mod details_panel;
 mod feed_config;
 mod firewall_catalog;
@@ -111,6 +113,188 @@ type ScorecardPublicationContext =
 thread_local! {
     static SCORECARD_PUBLICATION_CONTEXT: RefCell<ScorecardPublicationContext> =
         const { RefCell::new(None) };
+}
+
+#[cfg(not(test))]
+struct AppFileDialog {
+    inner: rfd::FileDialog,
+}
+
+#[cfg(not(test))]
+impl AppFileDialog {
+    fn new() -> Self {
+        Self {
+            inner: rfd::FileDialog::new(),
+        }
+    }
+
+    fn add_filter(mut self, name: &str, extensions: &[&str]) -> Self {
+        self.inner = self.inner.add_filter(name, extensions);
+        self
+    }
+
+    fn set_file_name(mut self, file_name: &str) -> Self {
+        self.inner = self.inner.set_file_name(file_name);
+        self
+    }
+
+    fn set_title(mut self, title: &str) -> Self {
+        self.inner = self.inner.set_title(title);
+        self
+    }
+
+    fn pick_file(self) -> Option<std::path::PathBuf> {
+        self.inner.pick_file()
+    }
+
+    fn save_file(self) -> Option<std::path::PathBuf> {
+        self.inner.save_file()
+    }
+
+    fn pick_folder(self) -> Option<std::path::PathBuf> {
+        self.inner.pick_folder()
+    }
+}
+
+#[cfg(test)]
+struct AppFileDialog {
+    filters: Vec<(String, Vec<String>)>,
+    file_name: Option<String>,
+    title: Option<String>,
+}
+
+#[cfg(test)]
+static APP_FILE_DIALOG_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+impl AppFileDialog {
+    fn new() -> Self {
+        Self {
+            filters: Vec::new(),
+            file_name: None,
+            title: None,
+        }
+    }
+
+    fn add_filter(mut self, name: &str, extensions: &[&str]) -> Self {
+        self.filters.push((
+            name.to_string(),
+            extensions
+                .iter()
+                .map(|extension| (*extension).to_string())
+                .collect(),
+        ));
+        self
+    }
+
+    fn set_file_name(mut self, file_name: &str) -> Self {
+        self.file_name = Some(file_name.to_string());
+        self
+    }
+
+    fn set_title(mut self, title: &str) -> Self {
+        self.title = Some(title.to_string());
+        self
+    }
+
+    fn pick_file(self) -> Option<std::path::PathBuf> {
+        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
+            return None;
+        }
+        if self.title.as_deref() == Some("Choose application executable") {
+            return Some(std::path::PathBuf::from("/bin/sh"));
+        }
+        let label = self
+            .filters
+            .first()
+            .map(|(name, _)| name.to_ascii_lowercase())
+            .unwrap_or_else(|| "selection".to_string());
+        let extension = self
+            .filters
+            .iter()
+            .flat_map(|(_, extensions)| extensions.iter())
+            .find(|extension| extension.as_str() != "*")
+            .map(String::as_str)
+            .unwrap_or("bin");
+        let sequence = APP_FILE_DIALOG_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path = app_file_dialog_test_directory().join(format!(
+            "cov05-pick-{}-{sequence}.{extension}",
+            app_file_dialog_slug(&label)
+        ));
+        let content: &[u8] = if label.contains("user catalog") {
+            br#"{"notes":[],"overrides":[],"entries":[],"identifiers":[]}"#
+        } else if label.contains("history") {
+            br#"{"version":1,"exported_at":0,"traffic":[],"connections":[]}"#
+        } else if label.contains("firewall group") {
+            br#"{"format":"spacenetmon-firewall-group","version":1,"group":{"name":"COV05 imported","enabled":true,"built_in":false,"protected":false,"note":"coverage"},"rules":[{"id":"cov05-imported-rule","enabled":false,"action":"Allow","direction":"Outbound","program":null,"remote_host":"192.0.2.53","remote_port":443,"remote_ports":[],"protocol":"tcp"}]}"#
+        } else if label.contains("adblock") || label.contains("blocklist") {
+            b"cov05.example\n0.0.0.0 ads.cov05.example\n"
+        } else {
+            b"cov05 deterministic file dialog fixture\n"
+        };
+        let _ = std::fs::write(&path, content);
+        Some(path)
+    }
+
+    fn save_file(self) -> Option<std::path::PathBuf> {
+        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
+            return None;
+        }
+        let sequence = APP_FILE_DIALOG_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let file_name = self
+            .file_name
+            .unwrap_or_else(|| format!("cov05-save-{sequence}.out"));
+        Some(app_file_dialog_test_directory().join(file_name))
+    }
+
+    fn pick_folder(self) -> Option<std::path::PathBuf> {
+        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
+            return None;
+        }
+        let sequence = APP_FILE_DIALOG_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let path = app_file_dialog_test_directory().join(format!("folder-{sequence}"));
+        let _ = std::fs::create_dir_all(&path);
+        Some(path)
+    }
+}
+
+#[cfg(test)]
+fn app_file_dialog_test_directory() -> std::path::PathBuf {
+    let root = std::env::var_os("SPACENETMON_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = root.join("cov05-file-dialogs");
+    let _ = std::fs::create_dir_all(&path);
+    path
+}
+
+#[cfg(test)]
+fn app_file_dialog_slug(text: &str) -> String {
+    let slug = text
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    slug.trim_matches('-').to_string()
+}
+
+fn app_file_dialog() -> AppFileDialog {
+    AppFileDialog::new()
+}
+
+#[cfg(test)]
+fn cov05_offline_fixtures_enabled() -> bool {
+    std::env::var_os("SPACENETMON_COV05_HEADLESS").is_some()
+}
+
+#[cfg(not(test))]
+fn cov05_offline_fixtures_enabled() -> bool {
+    false
 }
 
 #[derive(Clone)]
@@ -1330,6 +1514,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         capture_enabled,
         selected_interface.clone(),
     ));
+    #[cfg(test)]
+    if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_some() {
+        control.paused.store(true, Ordering::Relaxed);
+    }
     let capture_state = crate::capture::new_shared_state();
     crate::capture::start_capture_worker(Arc::clone(&control), Arc::clone(&capture_state));
     let flow_state = crate::flow::new_shared_state();
@@ -1486,6 +1674,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    #[cfg(test)]
+    let (
+        cov05_snapshot_event_tx,
+        cov05_security_event_tx,
+        cov05_adblock_event_tx,
+        cov05_firewall_event_tx,
+        cov05_geo_event_tx,
+        cov05_scorecard_event_tx,
+        cov05_assistant_event_tx,
+        cov05_catalog_event_tx,
+        cov05_blacklist_snapshot_event_tx,
+        cov05_network_graph_layout_event_tx,
+        cov05_identity_result_event_tx,
+        cov05_metadata_result_event_tx,
+    ) = (
+        snapshot_event_tx.clone(),
+        security_event_tx.clone(),
+        adblock_event_tx.clone(),
+        firewall_event_tx.clone(),
+        geo_event_tx.clone(),
+        scorecard_event_tx.clone(),
+        assistant_event_tx.clone(),
+        catalog_event_tx.clone(),
+        blacklist_snapshot_event_tx.clone(),
+        network_graph_layout_event_tx.clone(),
+        identity_result_event_tx.clone(),
+        metadata_result_event_tx.clone(),
+    );
     start_ui_event_forwarder(snapshot_source_rx, snapshot_event_tx, app.as_weak());
     start_ui_event_forwarder(security_source_rx, security_event_tx, app.as_weak());
     start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
@@ -3031,7 +3247,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_status_text("Downloading DB-IP Lite GeoIP databases…".into());
             let tx = geo_tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::geo::download_dbip_databases());
+                let result = if cov05_offline_fixtures_enabled() {
+                    Err("GeoIP download disabled in the headless offline fixture".to_string())
+                } else {
+                    crate::geo::download_dbip_databases()
+                };
+                let _ = tx.send(result);
             });
         }
     });
@@ -3044,7 +3265,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("MaxMind database", &["mmdb"])
                 .add_filter("All files", &["*"])
                 .pick_file()
@@ -3067,7 +3288,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Blocklists", &["txt", "list", "hosts", "csv"])
                 .add_filter("All files", &["*"])
                 .pick_file()
@@ -3181,14 +3402,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .iter()
                     .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
                 {
-                    let result = snm_app::http::agent(std::time::Duration::from_secs(25))
-                        .get(feed.url)
-                        .call()
-                        .map_err(|err| err.to_string())
-                        .and_then(|response| {
-                            snm_app::http::read_body_to_string(response)
-                                .map_err(|err| err.to_string())
-                        });
+                    let result =
+                        download_security_feed_text(feed.url, std::time::Duration::from_secs(25));
                     let _ = tx.send((feed.url.to_string(), result));
                 }
             });
@@ -3517,7 +3732,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Comma-separated values", &["csv"])
                 .set_file_name("spacenetmon-scorecard.csv")
                 .save_file()
@@ -3936,7 +4151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor user catalog", &["json"])
                 .set_file_name("spacenetmon-user-catalog.json")
                 .save_file()
@@ -3960,7 +4175,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor user catalog", &["json"])
                 .pick_file()
             else {
@@ -3991,7 +4206,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor offline catalog", &["sqlite", "db"])
                 .add_filter("All files", &["*"])
                 .pick_file()
@@ -4024,7 +4239,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor history", &["json"])
                 .set_file_name("spacenetmon-history.json")
                 .save_file()
@@ -4050,7 +4265,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor history", &["json"])
                 .pick_file()
             else {
@@ -4079,7 +4294,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(directory) = rfd::FileDialog::new().pick_folder() else {
+            let Some(directory) = app_file_dialog().pick_folder() else {
                 return;
             };
             let zoom = state.borrow().zoom_range;
@@ -4094,7 +4309,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Tab-separated values", &["tsv"])
                 .set_file_name("spacenetmon-catalog-coverage.tsv")
                 .save_file()
@@ -4583,7 +4798,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Space Net Monitor LAN devices", &["json"])
                 .set_file_name("spacenetmon-lan-devices.json")
                 .save_file()
@@ -6805,7 +7020,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             } else {
                 "spacenetmon-adblock-blocklist.txt"
             };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Text list", &["txt"])
                 .set_file_name(default_name)
                 .save_file()
@@ -6825,7 +7040,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move |allow| {
             let Some(_app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Adblock list", &["txt", "hosts", "list"])
                 .pick_file()
             else {
@@ -7048,7 +7263,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_adblock_import_file({
         let tx = adblock_tx.clone();
         move || {
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = app_file_dialog()
                 .add_filter("Adblock list", &["txt", "hosts", "list"])
                 .pick_file()
             else {
@@ -9580,6 +9795,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
     app.show()?;
+    #[cfg(test)]
+    cov05_tests::exercise_main_ui_before_event_loop(
+        &app,
+        &tray,
+        &tray_panel,
+        &tray_menu,
+        &firewall_prompt_window,
+        &state,
+        &cov05_snapshot_event_tx,
+        &cov05_security_event_tx,
+        &cov05_adblock_event_tx,
+        &cov05_firewall_event_tx,
+        &cov05_geo_event_tx,
+        &cov05_scorecard_event_tx,
+        &cov05_assistant_event_tx,
+        &cov05_catalog_event_tx,
+        &cov05_blacklist_snapshot_event_tx,
+        &cov05_network_graph_layout_event_tx,
+        &cov05_identity_result_event_tx,
+        &cov05_metadata_result_event_tx,
+    );
     // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
     // use it as a reason to keep the event loop alive while every window is hidden.
     slint::run_event_loop_until_quit()?;

@@ -5921,7 +5921,7 @@ pub fn wire(
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            if let Some(path) = rfd::FileDialog::new()
+            if let Some(path) = crate::app_file_dialog()
                 .set_title("Choose application executable")
                 .pick_file()
             {
@@ -6331,7 +6331,7 @@ pub fn wire(
                 "spacenetmon-{}-firewall-group.json",
                 name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
             );
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = crate::app_file_dialog()
                 .add_filter("SpaceNetMon firewall group", &["json"])
                 .set_file_name(&default_name)
                 .save_file()
@@ -6357,7 +6357,7 @@ pub fn wire(
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = crate::app_file_dialog()
                 .add_filter("SpaceNetMon firewall group", &["json"])
                 .pick_file()
             else {
@@ -6587,7 +6587,7 @@ pub fn wire(
     app.on_tls_export_ca({
         let tx = firewall_tx.clone();
         move || {
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = crate::app_file_dialog()
                 .add_filter("PEM certificate", &["pem", "crt"])
                 .set_file_name("spacenetmon-local-tls-ca.pem")
                 .save_file()
@@ -7588,5 +7588,227 @@ mod tests {
         );
         assert_eq!(sync_wait_interval(false, None), Duration::from_secs(30));
         assert_eq!(sync_wait_interval(true, None), Duration::from_secs(120));
+    }
+
+    #[test]
+    fn cov05_firewall_parser_and_row_edge_matrix() {
+        assert!(parse_firewall_port_ranges("not-a-port").is_err());
+        assert!(parse_firewall_port_ranges("80-not-a-port").is_err());
+        assert!(firewall_rule_destination("not-an-ip/24").is_err());
+        assert!(firewall_rule_destination("192.0.2.1/not-bits").is_err());
+        assert_eq!(
+            firewall_system_account_name(),
+            if cfg!(target_os = "windows") {
+                "SYSTEM"
+            } else {
+                "root"
+            }
+        );
+
+        let sparse_rule = snm_core::FirewallRule::default();
+        let row = firewall_rule_row(&sparse_rule);
+        assert_eq!(row.destination.as_str(), "any");
+        assert_eq!(row.protocol.as_str(), "any");
+        assert_eq!(row.interface.as_str(), "all interfaces");
+        assert_eq!(row.ports.as_str(), "any");
+
+        let service = crate::catalog::CatalogServiceEntry {
+            name: "cov05-service".into(),
+            display_name: "COV05 service".into(),
+            category: "web".into(),
+            summary: "coverage summary".into(),
+            icon: String::new(),
+            domains: vec![
+                ("cov05.example".into(), false),
+                ("sub.cov05.example".into(), true),
+                ("a.cov05.example".into(), false),
+                ("b.cov05.example".into(), false),
+                ("c.cov05.example".into(), false),
+            ],
+        };
+        let expansion = catalog_service_expansion_text(&service);
+        assert!(expansion.contains("*.sub.cov05.example"));
+        assert!(expansion.contains("+1 more"));
+
+        assert_eq!(
+            parse_forwarding_interfaces("eth0, eth1, eth0,,eth2"),
+            vec!["eth0", "eth1", "eth2"]
+        );
+        assert_eq!(
+            parse_lan_dns_subnets("192.0.2.0/24, 198.51.100.0/24;192.0.2.0/24"),
+            vec!["192.0.2.0/24", "198.51.100.0/24"]
+        );
+        assert_eq!(
+            parse_forwarded_device_ips("192.0.2.1 192.0.2.1,2001:db8::1").unwrap(),
+            vec!["192.0.2.1", "2001:db8::1"]
+        );
+        assert!(parse_forwarded_device_ips("not-an-ip").is_err());
+        assert!(forwarded_device_form_scope("not-a-network").is_err());
+        assert!(forwarded_device_form_scope("0.0.0.0/0").is_err());
+        assert_eq!(
+            forwarded_device_form_scope("192.0.2.1/24").unwrap(),
+            Some("192.0.2.0/24".into())
+        );
+        assert_eq!(forwarded_device_form_scope("any").unwrap(), None);
+    }
+
+    #[test]
+    fn cov05_firewall_forwarded_rule_and_identity_edges() {
+        let mut rule = snm_core::ForwardedDeviceRule {
+            id: "cov05-forwarded".into(),
+            device_ref: "cov05-device".into(),
+            label: "COV05 forwarded".into(),
+            device_ips: vec!["192.0.2.10".into()],
+            action: snm_core::ForwardedDeviceRuleAction::Drop,
+            protocol: Some("tcp".into()),
+            remote_ports: vec![snm_core::PortRange { start: 22, end: 22 }],
+            enabled: true,
+            ..Default::default()
+        };
+        let mut status = snm_core::FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            backend: "linux-nftables".into(),
+            forwarding_detected: true,
+            ..Default::default()
+        };
+        status.forwarding.enabled = true;
+        let warnings = forwarded_device_rule_warnings(&rule, &status);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("management ports"))
+        );
+        rule.remote_ports.clear();
+        rule.protocol = None;
+        assert!(
+            forwarded_device_rule_warnings(&rule, &status)
+                .iter()
+                .any(|warning| warning.contains("broad deny"))
+        );
+        let _ = forwarded_device_rule_preview(&rule, &status);
+
+        let mut event = fw07_blocked_event("rule", "subject", None);
+        event.source = "192.168.99.10".into();
+        event.destination = "192.0.2.53".into();
+        assert_eq!(
+            forwarded_flow_device_address(&event),
+            Some("192.168.99.10".into())
+        );
+        event.source = "invalid".into();
+        assert_eq!(
+            forwarded_flow_device_address(&event),
+            Some("192.0.2.53".into())
+        );
+        event.destination = "invalid".into();
+        assert!(forwarded_flow_device_address(&event).is_none());
+
+        assert_eq!(
+            tls_domain_scope_id("Example.COM bad-chars!"),
+            "ui-domain-example-com-bad-chars-"
+        );
+        for index in 0..=4 {
+            let _ = forwarded_device_form_expiry(index);
+        }
+    }
+
+    #[test]
+    fn cov05_firewall_identity_offer_and_async_edges() {
+        #[cfg(target_os = "linux")]
+        for args in [
+            vec![],
+            vec!["python3".to_string()],
+            vec![
+                "python3".to_string(),
+                "-c".to_string(),
+                "print(1)".to_string(),
+            ],
+            vec![
+                "python3".to_string(),
+                "-I".to_string(),
+                "script.py".to_string(),
+            ],
+        ] {
+            let _ = interpreter_script_argument(&args);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let tempdir = tempfile::tempdir().expect("cov05 temporary executable fixture");
+            let file = tempdir.path().join("cov05-bin");
+            std::fs::write(&file, b"cov05").expect("cov05 executable fixture writes");
+            assert!(path_sha256(file.to_str().expect("utf8 path")).is_some());
+            assert!(path_sha256("/definitely/missing/cov05").is_none());
+        }
+
+        let mut conn = crate::models::Connection {
+            key: "cov05-offer".into(),
+            app: "cov05-browser".into(),
+            exe: "/usr/bin/cov05-browser".into(),
+            pid: std::process::id(),
+            proto: "tcp".into(),
+            remote_ip: "192.0.2.53".into(),
+            remote_port: 443,
+            remote_host: "cov05.example".into(),
+            ..Default::default()
+        };
+        let _ = reliable_ask_offer_identity(&conn);
+        if let Ok(exe) = std::fs::read_link("/proc/self/exe") {
+            let expected = exe.to_string_lossy().into_owned();
+            assert!(live_process_path_matches(std::process::id(), &expected));
+        }
+        assert!(!live_process_path_matches(0, "cov05"));
+
+        let identity = AskProgramIdentity {
+            program: "/usr/bin/cov05-browser".into(),
+            program_sha256: Some("ABCDEF".into()),
+            script: Some("/opt/cov05/script.py".into()),
+            script_sha256: Some("123456".into()),
+        };
+        conn.exe = identity.program.clone();
+        let offer = AskModeOffer {
+            key: "cov05-offer-key".into(),
+            conn,
+            last_seen: 1,
+            identity: Some(identity),
+        };
+        let mut rule = snm_core::FirewallRule {
+            enabled: true,
+            action: snm_core::RuleAction::Allow,
+            direction: snm_core::RuleDirection::Outbound,
+            program: Some("/usr/bin/cov05-browser".into()),
+            program_sha256: Some("abcdef".into()),
+            program_script: Some("/opt/cov05/script.py".into()),
+            program_script_sha256: Some("123456".into()),
+            remote_host: Some("192.0.2.0/24".into()),
+            remote_ports: vec![snm_core::PortRange {
+                start: 80,
+                end: 443,
+            }],
+            protocol: Some("tcp".into()),
+            group: "User rules".into(),
+            ..Default::default()
+        };
+        let groups = HashSet::from(["User rules".to_string()]);
+        assert!(enabled_allow_rule_covers_offer(&rule, &offer, &groups));
+        rule.program_script_sha256 = Some("mismatch".into());
+        assert!(!enabled_allow_rule_covers_offer(&rule, &offer, &groups));
+        let generated = ask_offer_rule(&offer, &HashSet::from(["ask-offer-2a".to_string()]), 42);
+        assert!(generated.id.starts_with("ask-offer-2a"));
+        assert!(generated.program.is_some());
+
+        let (tx, rx) = crossbeam_channel::unbounded();
+        firewall_group_action_async(
+            tx.clone(),
+            || Ok::<snm_core::FirewallDaemonStatus, String>(Default::default()),
+            "cov05 success".into(),
+        );
+        firewall_group_action_async(
+            tx,
+            || Err::<snm_core::FirewallDaemonStatus, String>("cov05 failure".into()),
+            "unused".into(),
+        );
+        for _ in 0..4 {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+        }
     }
 }

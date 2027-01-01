@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-fn env_flag_enabled(name: &str) -> bool {
+pub(crate) fn env_flag_enabled(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| {
         let value = value.trim().to_ascii_lowercase();
         !matches!(value.as_str(), "" | "0" | "false" | "no")
@@ -7,12 +7,12 @@ fn env_flag_enabled(name: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn env_var_present(name: &str) -> bool {
+pub(crate) fn env_var_present(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
 #[cfg(target_os = "linux")]
-fn forced_software_gl() -> bool {
+pub(crate) fn forced_software_gl() -> bool {
     env_flag_enabled("LIBGL_ALWAYS_SOFTWARE")
         || std::env::var("GALLIUM_DRIVER").is_ok_and(|value| {
             matches!(
@@ -39,7 +39,7 @@ fn x11_direct_rendering_present() -> Option<bool> {
 }
 
 #[cfg(target_os = "linux")]
-fn drm_device_present() -> bool {
+pub(crate) fn drm_device_present() -> bool {
     std::fs::read_dir("/dev/dri").is_ok_and(|entries| {
         entries.filter_map(Result::ok).any(|entry| {
             let name = entry.file_name();

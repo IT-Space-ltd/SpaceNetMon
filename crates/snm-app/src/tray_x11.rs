@@ -402,7 +402,7 @@ fn event_loop(
     }
 }
 
-fn panel_rectangle(
+pub(crate) fn panel_rectangle(
     anchor: TrayAnchor,
     screen: &x11rb::protocol::xproto::Screen,
 ) -> (i16, i16, u16, u16) {
@@ -421,7 +421,7 @@ fn panel_rectangle(
     (x, y, width, height)
 }
 
-fn menu_rectangle(
+pub(crate) fn menu_rectangle(
     anchor: TrayAnchor,
     screen: &x11rb::protocol::xproto::Screen,
 ) -> (i16, i16, u16, u16) {

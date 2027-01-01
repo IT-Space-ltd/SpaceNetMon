@@ -121,6 +121,22 @@ pub(crate) fn refresh_blacklist_text(db: &Db, text: &str, source: &str) -> Strin
     format!("Updated {added} indicators from {source} ({added} supported entries)")
 }
 
+pub(crate) fn download_security_feed_text(
+    url: &str,
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    if cov05_offline_fixtures_enabled() {
+        return Err("network download disabled in the headless offline fixture".into());
+    }
+    snm_app::http::agent(timeout)
+        .get(url)
+        .call()
+        .map_err(|err| err.to_string())
+        .and_then(|response| {
+            snm_app::http::read_body_to_string(response).map_err(|err| err.to_string())
+        })
+}
+
 pub(crate) fn start_blacklist_updates(
     sources: Vec<String>,
     security_tx: &crossbeam_channel::Sender<(String, Result<String, String>)>,
@@ -132,13 +148,7 @@ pub(crate) fn start_blacklist_updates(
     let tx = security_tx.clone();
     std::thread::spawn(move || {
         for url in sources {
-            let result = snm_app::http::agent(std::time::Duration::from_secs(25))
-                .get(&url)
-                .call()
-                .map_err(|err| err.to_string())
-                .and_then(|response| {
-                    snm_app::http::read_body_to_string(response).map_err(|err| err.to_string())
-                });
+            let result = download_security_feed_text(&url, std::time::Duration::from_secs(25));
             let _ = tx.send((url, result));
         }
     });

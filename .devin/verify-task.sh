@@ -282,6 +282,18 @@ if [ "$ID" = "COV04" ]; then
     run_step python3 ./.devin/check-cov04-coverage.py || exit 1
 fi
 
+if [ "$ID" = "COV05" ]; then
+    # COV05 implementation agents are forbidden from compiling or measuring the
+    # heavyweight Slint app target themselves. Refresh only the binary-module
+    # report here after the agent exits, then let the row gate record exact
+    # numbers in docs/coverage-decisions.md and enforce the 85% target.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV05"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/check-cov05-coverage.py || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure-only snm-app-binary || exit 1
+    run_step python3 ./.devin/check-cov05-coverage.py || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

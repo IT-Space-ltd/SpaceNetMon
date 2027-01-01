@@ -42,6 +42,9 @@ pub(crate) fn download_text_capped_with_cache(
 ) -> Result<Option<String>, String> {
     use std::io::Read;
     const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
+    if cov05_offline_fixtures_enabled() {
+        return Err("network download disabled in the headless offline fixture".into());
+    }
     let mut request = snm_app::http::agent(Duration::from_secs(45)).get(url);
     let etag_key = adblock_http_cache_key(url, "etag");
     let modified_key = adblock_http_cache_key(url, "last_modified");
@@ -182,11 +185,17 @@ pub(crate) fn run_daemon_uninstaller(daemon: &std::path::Path) -> Result<String,
 }
 
 pub(crate) fn install_daemon_service() -> Result<String, String> {
+    if cov05_offline_fixtures_enabled() {
+        return Err("service installation disabled in the headless offline fixture".into());
+    }
     let daemon = daemon_binary_path()?;
     run_daemon_installer(&daemon)
 }
 
 pub(crate) fn uninstall_daemon_service() -> Result<String, String> {
+    if cov05_offline_fixtures_enabled() {
+        return Err("service removal disabled in the headless offline fixture".into());
+    }
     let daemon = daemon_binary_path()?;
     run_daemon_uninstaller(&daemon)
 }

@@ -335,7 +335,10 @@ def binary_module_files() -> set[str]:
         if not match:
             continue
         module = match.group(1)
-        if module == "tests":
+        if module in {"tests", "cov05_tests"}:
+            # Test-only harness modules are not product binary modules. Keeping
+            # them out preserves the documented preference for separate test
+            # files instead of letting scaffolding alter the product target.
             continue
         flat = Path("crates/snm-app/src") / f"{module}.rs"
         nested = Path("crates/snm-app/src") / module / "mod.rs"
