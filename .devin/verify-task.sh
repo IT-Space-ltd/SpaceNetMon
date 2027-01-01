@@ -352,6 +352,23 @@ if [ "$ID" = "COV07" ]; then
     run_step grep -q 'seven sequential instrumented compile/test measurements' docs/coverage-final-report.md || exit 1
 fi
 
+if [ "$ID" = "TORG01" ]; then
+    # TORG01 is the test-organization pilot. The ordinary workspace test and
+    # release validation above intentionally remains in force because Cargo and
+    # Rust source layout changed. These row-specific checks prove the mechanical
+    # snm-ipc migration, preserve focused target evidence, and measure the
+    # coverage attribution impact only after the implementation agent has exited.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step cargo test -p snm-ipc --lib -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-ipc --test transport -- --test-threads=1 || exit 1
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for TORG01 coverage compatibility measurement"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure-only snm-ipc || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --coverage || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
