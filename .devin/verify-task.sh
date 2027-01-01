@@ -383,6 +383,20 @@ if [ "$ID" = "TORG02" ]; then
     run_step cargo test -p snm-fw --tests -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "TORG03" ]; then
+    # TORG03 applies the same mechanical-layout rules to the privileged daemon.
+    # The ordinary workspace validation above remains in force; these checks pin
+    # the exact daemon inventory/layout, then execute the default-feature daemon
+    # tests, feature-off binary tests, and feature-off-only ipc case serially.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py ./.devin/check-torg02-test-reorg.py ./.devin/check-torg03-test-reorg.py || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg02-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg03-test-reorg.py --static || exit 1
+    run_step cargo test -p snm-daemon --tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon --no-default-features --bin spacenetmond -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-daemon --no-default-features --test ipc tls_feature_off_status_is_explicit_and_enablement_is_rejected -- --exact --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

@@ -61,3 +61,11 @@ windows-service = "=0.8.1"
 [dev-dependencies]
 proptest = "=1.12.0"
 x509-parser = "=0.18.1"
+
+[[test]]
+name = "cov06_firewall_prompt_behaviour"
+path = "../../tests/crates/snm-daemon/cov06_firewall_prompt_behaviour.rs"
+
+[[test]]
+name = "ipc"
+path = "../../tests/crates/snm-daemon/ipc.rs"
