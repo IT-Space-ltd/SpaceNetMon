@@ -195,11 +195,17 @@ Rules for the agent working this file:
 | COV02 | Coverage: snm-dns + snm-fw to 85% function coverage | done | 2 | done: COV02 coverage raise completed. Added behavior-focused snm-dns tests for resolver validation/runtime control/statistics, poisoned-lock fail-closed behavior, LAN ACL UDP/TCP handling, plaintext loopback UDP/TCP forwarding, TCP error paths, malformed manual encrypted fallback, encrypted transport framing/TLS validation/DoT/DoH failure paths, backup serialization/state-dir recovery/foreign-backend refusal, and read-only Linux system probes. Added snm-fw tests for Linux nftables validation/rendering/parsing/counters/forwarded-device expressions, host-independent macOS pf planners/parsers/probes, Windows WFP forwarded-device planning, TLS process identity, and backend identity. Added .devin/check-cov02-coverage.py, verification wiring, exact coverage-decision records/platform-gap notes, automation README, and HANDOVER documentation. No production behavior, UI/help/status text, schema, dependency, runtime thread/timer/network activity, or enforcement behavior changed. External verification PASS 2026-12-31T23:34:22+01:00: cargo fmt --check PASS; cargo check --workspace PASS 3.75s; cargo test --workspace --no-fail-fast aggregate 1584 passed/0 failed/14 ignored/126 filtered across 27 targets; cargo check -p snm-fw --target x86_64-pc-windows-gnu PASS 0.55s; cargo build --release PASS 9m11s; cargo-llvm-cov/Python syntax PASS; instrumented snm-dns 80 passed/0 failed/4 ignored; instrumented snm-fw 125 passed/0 failed/1 ignored/126 filtered across two targets; COV02 coverage gate PASS; cgroup peak reported 4096 MiB. Coverage: snm-dns 235/355 (66.20%) -> 354/401 (88.28%, +119); snm-fw 389/491 (79.23%) -> 471/523 (90.06%, +82). Denominator increases are explicitly reported and partly reflect documented LLVM inline-test accounting, but added tests assert real behavior. No additional manual exclusion exists in the Linux-instrumented denominator. Caveats: Linux compile/test plus Windows compile evidence only; no Windows/macOS/FreeBSD runtime coverage claim; Windows WFP runtime internals and target-cfg TLS branches are documented platform gaps; real macOS pf enforcement remains unvalidated; ignored/network/release-performance tests remain outside default coverage. |
 | COV03 | Coverage: snm-daemon to 85% function coverage | done | 4 | done: COV03 daemon coverage raise completed. Added behavior-focused inline daemon tests plus real spawned-daemon IPC cleanup coverage for policy/settings/audit/adblock persistence and validation, firewall config/rule/prompt/blocked-event behavior, threat hits, QUIC classification, TLS CA/scope/status/proxy/redirect behavior, service copy/status/IPC cleanup, inet-diag non-destruction, and NFQUEUE waits. The IPC harness now requests graceful Shutdown before fallback kill so llvm-cov retains real daemon coverage. Narrow production-support changes are explicit: repetitive error conversion closures were consolidated into exact-text behavior-tested helpers, a redundant persisted-firewall legacy fallback was removed because flattened current metadata already accepts it, and TLS CA writing now creates/restricts the private parent directory before the same atomic write. No daemon IPC protocol/schema, UI/help/status text, dependency, thread/timer cadence, network activity, or firewall/DNS/TLS enforcement semantics changed. External verification PASS 2027-01-01T01:10:52+01:00: cargo fmt --check PASS; cargo check --workspace PASS 1.17s; cargo test --workspace --no-fail-fast aggregate 1648 passed/0 failed/14 ignored/126 filtered across 27 targets; cargo check -p snm-fw --target x86_64-pc-windows-gnu PASS 0.14s; cargo build --release PASS 50.47s; cargo-llvm-cov 0.9.1 and Python syntax PASS; instrumented snm-daemon aggregate 257 passed/0 failed/1 ignored across 2 targets (229 passed/1 ignored unit, 28 passed IPC); COV03 coverage gate PASS; cgroup peak 2322 MiB. Coverage: snm-daemon 783/1353 (57.87%) -> 1162/1311 (88.63%, +379), no manual exclusions. The net denominator decrease 1353->1311 is documented; conservative charging of all 42 removed functions as uncovered still gives 1162/1353 (85.88%). Finalize reviewed implementation/log and updated documentation/bookkeeping only, without heavyweight verification or quality-gate reruns. Caveats: Linux compile/test plus Windows snm-fw compile evidence only; no Windows/macOS/FreeBSD runtime coverage/behavior claim; Windows service/backend internals and target-specific branches are documented platform gaps absent from Linux objects; netns enforcement tests remain environment-limited self-skips; ignored/network/release-performance tests are outside default instrumentation; metric means functions executed at least once rather than line completion inside each function. |
 | COV04 | Coverage: snm-app library target to 85% function coverage | done | 5 | done: COV04 app-library coverage raise completed. Added 17 behavior integration tests across 6 files covering collector/capture/NetFlow/network/discovery/mDNS/graph/absent-daemon client errors, SQLite/scorecard/userdb/GeoIP persistence, scorecard projection and worker scoring, Assistant network-history/review orchestration, and UI-independent icon/metadata/chart/tray/identity/security/OUI/flags/model logic. Added the COV04 gate, verifier measure-only wiring, README wording, coverage-decisions record, and HANDOVER final state. No production source/runtime/UI/help/schema/dependency behavior changed. Final external verification PASS 2027-01-01T03:34:04+01:00 after repair of a test-only cfg(test) tray-helper compile error: cargo fmt --check PASS, cargo check --workspace PASS 0.51s, workspace tests aggregate 1665 passed/0 failed/14 ignored/126 filtered across 33 targets, Windows snm-fw cross-check correctly skipped, cargo build --release PASS 0.37s, cargo-llvm-cov 0.9.1/Python syntax PASS, instrumented app-library aggregate 1045 passed/0 failed/7 ignored across 13 targets, COV04 gate PASS, cgroup peak 2854 MiB. Coverage: snm-app library 5044/6196 (81.41%) -> 5470/6196 (88.28%, +426), no manual exclusions or denominator change. Finalize updated documentation/bookkeeping only and did not rerun heavyweight verification or quality gates. Caveats: Linux compile/test measurement only; no Windows/macOS/FreeBSD runtime coverage claim; target-specific cfg branches are absent from Linux objects; ignored/network/release-performance tests are outside default coverage; host-state assertions are intentionally coarse; capture/firewall/daemon paths are hermetic/read-only/loopback/absent-daemon; active LAN probing is planning-only; positive GeoIP evidence used present local PF10 fixtures; the metric is functions executed at least once rather than line completion inside every function. |
-| COV05 | Coverage: snm-app binary modules to 85% function coverage | pending | 0 |  |
+| COV05 | Coverage: snm-app binary modules to 85% function coverage | in_progress | 2 | verify: Implemented a test-only headless Slint binary harness that installs a minimal software-window platform, isolates the data directory and IPC namespace, starts the real main wiring, publishes deterministic offline connection security adblock firewall forwarding TLS scorecard Assistant network graph identity and metadata fixtures through real worker channels, invokes broad production UI tray prompt and detail callbacks, and adds behavior assertions for binary-module data-shaping helpers. Added the COV05 external coverage gate, measure-only verifier wiring, binary-scope exclusion for the test harness file, and coverage-decision documentation. Implementation feedback was limited to cargo fmt --check, Python syntax validation, and git diff --check; no snm-app compile test or coverage measurement was run in this phase. |
 | COV06 | Gherkin-style behaviour tests for user-facing features | pending | 0 |  |
 | COV07 | Coverage final gate: enforce 85% in quality gates, documentation | pending | 0 |  |
 | UX03 | Settings/Adblock alignment+spacing, truncated toggles, Assistant small grey meta text (owner 2.0.3 feedback) | pending | 0 |  |
 | RELEASE03 | 2.0.4 GitHub release after DEP02+COV series+UX03 (owner-instructed 2026-12-31) | pending | 0 |  |
+| TORG01 | Test reorg pilot: conventions, #[path] pattern, directory layout, gate design | pending | 0 |  |
+| TORG02 | Test reorg: migrate snm-core + snm-dns + snm-fw + snm-ipc | pending | 0 |  |
+| TORG03 | Test reorg: migrate snm-daemon | pending | 0 |  |
+| TORG04 | Test reorg: migrate snm-app library inline tests | pending | 0 |  |
+| TORG05 | Test reorg: migrate snm-app binary-module inline tests | pending | 0 |  |
+| TORG06 | Test reorg: enforcement gate, docs, final verification | pending | 0 |  |
 
 ## Task details
 
@@ -2864,3 +2870,73 @@ Owner instruction verbatim: "Fix these and create a 2.0.4. After the crates upgr
 ### Steps — follow RELEASE02 exactly (read its detail section first)
 
 Version bump to 2.0.4 in all crates/Info.plist/NSIS/workflow-default with the careful workspace-only Cargo.lock sync, changelog section compiled honestly since 2.0.3 (coverage series is test-only — mention accurately; UX03 is the user-facing fix), compile verification through run-capped, annotated tag v2.0.4, push, monitor the release run with the known macOS runner-cancellation remediation (rerun --failed; escalate to runner pinning if it happens twice), verify all five artifacts, README version touch-up keeping owner-approved text byte-identical. The RELEASE02 amendment logic applies: rows created after this one never block it.
+
+### TORG01
+
+### TORG01
+
+## TORG01 — test reorganization pilot (owner instruction 2026-01-01)
+
+Owner instruction verbatim: "All tests should be in /test folder. The unit tests should be in /test/unit, the crates tests should be in /test/crates. The unit tests shouldn't be inline. Should keep the code clean." Follow-up: "/tests can be acceptable as well" — the folder name `tests` is acceptable.
+
+Series runs after RELEASE03 (test-only restructure, must not delay the 2.0.4 release). Everything test-related moves; product code stays byte-identical except the minimal module-declaration residue described below.
+
+### The Rust constraint and the chosen pattern — decide in the pilot, document in docs/test-organization.md
+
+Rust unit tests need crate-internal visibility. Two options:
+1. **`#[path]` external test modules (PREFERRED)**: test code lives in the external folder (for example `tests/unit/snm-app/collector.rs`) and each source file keeps ONLY a minimal declaration, e.g. `#[cfg(test)] #[path = "../../tests/unit/snm-app/collector.rs"] mod tests;` — the test file compiles inside the crate, keeps private access, and all test CODE is out of the source tree. Source files keep a two-line residue; verify the owner-visible cleanliness goal is met despite it.
+2. Black-box external tests with widened visibility: REJECTED by default — changing pub visibility of internal items purely for tests harms encapsulation, the opposite of clean code. Document this reasoning; use only for items that are already public.
+
+Evaluate honestly in the pilot: if the residue-per-file turns out ugly at scale (deep nesting means long relative paths), document it and consider one consolidated test-module declaration per parent module instead of per file.
+
+### Pilot scope
+1. Directory layout: `tests/unit/<crate>/<module-path>.rs` mirroring the source module structure, `tests/crates/<crate>/<test-name>.rs` for integration tests (moved from `crates/*/tests/`), plus `tests/features/` reserved for the COV06 gherkin files. Confirm the exact root name `tests/` (owner-approved alternative).
+2. Migrate snm-ipc completely (smallest crate: 1 inline file + 1 integration file) as the proof.
+3. Cargo integration: `[[test]]` target entries with explicit `path` for relocated integration tests; verify `cargo test --workspace` discovers and runs everything identically.
+4. Coverage compatibility: verify the COV00 llvm-cov measurement still attributes coverage correctly after relocation (it should — instrumentation follows the crate, not the test file location — but measure, don't assume).
+5. Design the enforcement approach for TORG06: a static gate failing on new `#[cfg(test)]` test logic inside src (the #[path] declaration residue whitelisted by exact pattern).
+6. Record the conventions, the residue pattern decision, and any adaptation in docs/test-organization.md.
+
+### TORG02
+
+### TORG02
+
+## TORG02 — migrate snm-core + snm-dns + snm-fw + snm-ipc-remainder
+
+Apply the TORG01 conventions to all inline test modules and integration tests in snm-core (5 inline files + 4 integration), snm-dns (4), snm-fw (6), and any snm-ipc remainder. Mechanical migration, one crate at a time, tests must pass identically before and after — same count, same names. Test logic itself is never edited beyond mechanical path/visibility adjustments; if a test cannot move without semantic change, document it in docs/test-organization.md as an exception with the reason. Full external verification per crate.
+
+### TORG03
+
+### TORG03
+
+## TORG03 — migrate snm-daemon
+
+Apply the TORG01 conventions to snm-daemon (13 inline files + 1 integration). Same rules as TORG02: identical pass counts, mechanical-only edits, exceptions documented.
+
+### TORG04
+
+### TORG04
+
+## TORG04 — migrate snm-app library inline tests
+
+The big one: snm-app src has ~85 files with inline test modules, most of them in the library target tree. Apply TORG01 conventions. Work in module-sized batches within the row (collector/capture/db/scorecard/assistant/network/catalog/icons/oui/mdns/flow...), committing per batch inside the row's normal flow if the tooling allows, or one final commit if not. Same rules: identical test counts before/after per batch, mechanical-only edits, memory-capped external verification. lib target tests run with --no-default-features where the architecture notes require it.
+
+### TORG05
+
+### TORG05
+
+## TORG05 — migrate snm-app binary-module inline tests
+
+Binary-crate modules (main.rs tree: rendering, details_panel, connections_view, scorecard_panel, tray_popover, ui_glue, etc. — including the new cov05-era tests). Same conventions. The binary target compile is heavyweight: batch the migration so verification runs once per coherent group, not per file. Identical test counts, mechanical-only edits.
+
+### TORG06
+
+### TORG06
+
+## TORG06 — enforcement gate, docs, final verification
+
+1. Enforcement: implement the TORG01-designed static gate (.devin/ script in the existing gate style) that fails when test logic appears inside src files — the exact #[cfg(test)] #[path] declaration residue whitelisted by pattern. Wire into the verification flow so the convention cannot decay.
+2. Also enforce: crates/*/tests/ directories must not reappear (integration tests live in tests/crates/).
+3. Update AGENTS.md (test layout rules), HANDOVER.md, docs/test-organization.md final state.
+4. Final verification: full workspace test run identical to pre-series counts (compare against the recorded baseline), coverage measurement re-run confirming no regression, quality gates green.
+5. Report in the row notes: total files moved, exceptions list, residue pattern final form.
