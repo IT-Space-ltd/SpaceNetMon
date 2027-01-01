@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.4 — 2027-01-01
+
+### Fixed
+
+- Fixed owner-reported Settings → Scorecard and Settings → Adblock lists spacing and alignment defects. Scorecard notification toggles size to their full labels in the measured cases instead of ellipsizing; long disclosure and resolver paragraphs wrap with right-side panel margins, line spacing, and sentence-boundary paragraph separation; community-list license and description columns have explicit boundaries and padding; dynamic status lines wrap; and installed subscriptions are visually separated. Owner-approved wording was reflowed only, not reworded.
+- Raised genuinely undersized Assistant review explanatory/meta text to the validated 13px caption role while leaving already-correct status text, body text, and dense chips unchanged. Linux Xvfb rendered-pixel comparisons matched the validated reference geometry for the fixed roles.
+
+### Changed
+
+- Refreshed compatible dependencies and minimum security-advisory fixes. Direct exact pins now include mdns-sd 0.23.1, zip 9.10.1, and tokio 1.55.0; compatible transitive maintenance updates include libc, maxminddb, notify-rust, rustix, smallvec, thiserror, and uuid; zbus/zvariant moved to the minimum versions needed for RUSTSEC-2026-0724/0740/0741. Slint remains pinned at the load-bearing 1.19.1 version, and the vendored systemicons/netstat2 forks are unchanged. This is dependency maintenance rather than an intended user-facing behavior change.
+- Expanded development-time verification without adding runtime features: the Linux workspace suite passed 1,695 tests with zero failures, the repeatable coverage gate now enforces at least 85% function execution in every required scope, and 22 plain-language Gherkin-style scenarios cover firewall prompt decisions, Scorecard review decisions, Assistant review-card lifecycle, catalog lookup/display naming, settings persistence, adblock/threat decisions, and connection-detail honesty. Generated Slint UI coverage is measured separately and excluded from the product target as documented.
+
+### Platform and validation notes
+
+- The layout evidence is Linux Xvfb representative rendered-pixel geometry plus production-source regression coverage. It is not a full production-window screenshot and not Windows, macOS, or FreeBSD runtime validation.
+- The dependency and coverage evidence is Linux compile/test/static supply-chain validation unless explicitly stated otherwise. No Windows, macOS, or FreeBSD runtime validation is claimed.
+
 ## 2.0.3 — 2026-12-31
 
 ### Added

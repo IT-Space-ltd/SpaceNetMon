@@ -1512,6 +1512,52 @@ PY
     run_step git diff --check || exit 1
 fi
 
+if [ "$ID" = "RELEASE03" ]; then
+    echo
+    echo "==> RELEASE03 queue precondition check"
+    python3 - <<'PY' || exit 1
+import sys
+from pathlib import Path
+
+terminal = {'done', 'done-partial', 'blocked', 'blocked-manual'}
+required = {'DEP02', 'UX03'} | {f'COV0{index}' for index in range(8)}
+seen = {}
+failures = []
+for line in Path('.devin/SpaceNetMon-Task.md').read_text(encoding='utf-8').splitlines():
+    if line.startswith('## Task details'):
+        break
+    text = line.strip()
+    if not (text.startswith('|') and text.endswith('|')):
+        continue
+    cells = [cell.strip() for cell in text.strip('|').split('|')]
+    if len(cells) != 5 or cells[0] in {'ID', '----'} or cells[0].startswith('---'):
+        continue
+    task_id, status = cells[0], cells[2]
+    if task_id == 'RELEASE03':
+        break
+    seen[task_id] = status
+    if status not in terminal:
+        failures.append(f'{task_id} status is {status!r}; rows before RELEASE03 must be terminal before release')
+for task_id in sorted(required):
+    status = seen.get(task_id)
+    if status not in {'done', 'done-partial'}:
+        failures.append(f'{task_id} status is {status!r}; RELEASE03 requires done or done-partial')
+if failures:
+    for failure in failures:
+        print(failure, file=sys.stderr)
+    raise SystemExit(1)
+print('RELEASE03 pre-TORG queue preconditions PASS')
+PY
+    echo "<== PASS: RELEASE03 queue precondition check"
+    run_step python3 -m py_compile ./.devin/check-mac08-signing.py ./.devin/check-mac10-metadata.py ./.devin/check-cat11-release-catalog.py || exit 1
+    run_step python3 ./.devin/check-mac08-signing.py || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py --self-test || exit 1
+    run_step python3 ./.devin/check-mac10-metadata.py || exit 1
+    run_step python3 ./.devin/check-cat11-release-catalog.py || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step git diff --check || exit 1
+fi
+
 if [ "$ID" = "CB01j" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
     run_step ./.devin/check-catalog-final.sh || exit 1

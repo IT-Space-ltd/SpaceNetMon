@@ -9,7 +9,7 @@ on:
       version:
         description: "Version to build without creating a GitHub release"
         required: true
-        default: "2.0.3"
+        default: "2.0.4"
 
 permissions:
   contents: write
@@ -421,7 +421,14 @@ jobs:
 
           Release of the local-first Rust/Slint network visibility and opt-in enforcement application.
 
-          ### New in 2.0.3
+          ### New in 2.0.4
+
+          - Fixed the owner-reported Settings → Scorecard and Settings → Adblock lists layout defects: toggle labels no longer ellipsize in the measured cases, disclosure and resolver paragraphs wrap with panel margins and paragraph separation, community-list license/description columns have explicit spacing, and installed subscriptions are visually separated. Owner-approved wording was reflowed without rewording it.
+          - Raised genuinely undersized Assistant review explanatory/meta text to the validated caption role while leaving already-correct status, body, and dense-chip roles unchanged. Evidence is Linux Xvfb representative rendered-pixel geometry plus production-source regression coverage; no Windows/macOS/FreeBSD runtime validation is claimed.
+          - Refreshed compatible dependencies and minimum advisory fixes, including mdns-sd, zip, tokio, zbus, and zvariant maintenance updates. Slint remains pinned at 1.19.1; the dependency pass is maintenance rather than a user-facing behavior change.
+          - Expanded development-time validation: the Linux workspace suite passed 1,695 tests with zero failures, the repeatable coverage gate requires at least 85% function execution in each required scope, and 22 plain-language Gherkin-style scenarios exercise user-facing domain behavior. These are test/validation improvements, not new runtime features.
+
+          ### Included from 2.0.3
 
           - Expanded the offline schema-6 application/service catalog to 15,109 entries and 65,721 identifiers with additional process entries, identifiers, expected-domain facts, install-location hints, process-profile rows, publisher profiles, and a 45-row MIT-licensed winget factual import. Catalog rows remain advisory factual metadata, not signatures, trust verdicts, firewall inputs, or automatic decisions.
           - Added deterministic process-to-cloud-service catalog relations. The deterministic Assistant uses those links only as suppress-only evidence for the PB-C01/PB-C06 expected-domain cards; links never create findings and do not affect threat-card suppression, scoring, firewall behavior, automatic rules, or defaults.
