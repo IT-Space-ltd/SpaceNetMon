@@ -163,6 +163,24 @@ No additional manual exclusion was applied to any function present in the Linux-
 
 <!-- COV03-RESULTS:END -->
 
+## COV04 snm-app library implementation record
+
+COV04 adds behavior-focused integration tests for the Slint-independent `snm-app` library surface. The new tests exercise real collector snapshots and process normalization against isolated settings, capture-state/socket-map/helper failure behavior, loopback NetFlow collector ingestion and persistence, deterministic network inventory merge/classification/graph/discovery/mDNS projections, absent-daemon firewall/adblock IPC failure behavior, SQLite settings/service/blacklist/traffic/connection/flow/maintenance round trips, scorecard learning/marks/feedback/projection/detail/notification/outbound-initiation behavior, scorecard worker scoring of a live connection, Assistant network-history ingestion/device transitions/review throttling/end-to-end empty local review behavior, userdb and network-history persistence, GeoIP import/reload using the local PF10 DB-IP Lite verification fixtures when present, icon-cache/icon-pack/app-metadata local-file behavior, chart/tray rendering boundaries, process identity and host-independent macOS identity-command helpers, security indicator parsing/matching, offline OUI lookup, flags, and model conversion helpers.
+
+The tests use isolated temporary data directories, in-memory databases, loopback sockets, synthetic inventory/connection fixtures, missing-daemon IPC namespaces, disabled or deliberately unreachable capture inputs, and local fixture files. They do not mutate the host firewall, system DNS, installed service registration, real capture devices, or real user state. Active LAN probing remains bounded to planning/validation and explicitly non-public local inputs; no cloud lookup or platform runtime support is claimed. The DB-IP Lite files are inputs only, and the assertions check availability/path/shape rather than hardcoding vendor-specific database contents. In the final verification workspace both local PF10 DB-IP Lite fixture files were present, so the positive country/ASN import/reload path executed; they remain uncommitted verification inputs rather than product fixtures.
+
+The COV00 baseline before this row was the `snm-app` library target at 5044/6196 functions (81.41%). Implementation-phase agents do not run instrumented coverage measurements; the external COV04 verifier refreshes the Slint-independent app-library report with the established `--tests --no-default-features` measurement and replaces the marked result block below with exact after-numbers.
+
+<!-- COV04-RESULTS:START -->
+
+External COV04 coverage measurement:
+
+- `snm-app` library target: before 5044/6196 (81.41%), after 5470/6196 (88.28%), delta +426 executed functions.
+
+No additional manual exclusion was applied to any function present in the Linux-instrumented denominator. Target-specific Windows/macOS implementation branches cannot execute in Linux coverage objects; they are documented platform gaps rather than claimed runtime coverage. Capture/firewall/daemon interactions are tested through disabled, loopback, absent-daemon, or read-only paths and do not mutate the host firewall, system DNS, installed service registration, real capture devices, or real user state. The target is evaluated against the complete Linux-instrumented `snm-app` library scope.
+
+<!-- COV04-RESULTS:END -->
+
 ## Gherkin decision ownership
 
 COV06 owns the choice between `cucumber-rs` and lightweight `.feature` files mapped to Rust integration tests. COV00 does not choose or install a Gherkin dependency. The eventual implementation must be a dev-time test dependency only, license/security-gate compatible, and must execute real domain behavior rather than the Slint UI or vacuous coverage-oriented scenarios.
