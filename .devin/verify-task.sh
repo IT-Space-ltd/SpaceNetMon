@@ -406,6 +406,41 @@ if [ "$ID" = "COV11" ]; then
     run_step python3 ./.devin/check-cov11-coverage.py || exit 1
 fi
 
+if [ "$ID" = "COV12" ]; then
+    # COV12 raises the canonical final gate rather than adding product tests.
+    # Implementation agents still do not run instrumented measurements; this
+    # external block first validates the threshold/self-test/wiring and then
+    # performs the complete seven-scope measurement in the fresh capped scope.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV12"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/coverage-final.py || exit 1
+    run_step python3 ./.devin/coverage-final.py --self-test || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --static || exit 1
+    run_step test -x ./.devin/check-coverage.sh || exit 1
+    run_step grep -q '^THRESHOLD_PERCENT = 90$' ./.devin/coverage-final.py || exit 1
+    run_step grep -q 'SERIES90_BASELINE' ./.devin/coverage-final.py || exit 1
+    run_step grep -q 'exact 90% coverage must pass' ./.devin/coverage-final.py || exit 1
+    run_step grep -q '89% coverage must fail' ./.devin/coverage-final.py || exit 1
+    run_step grep -q 'enforcing the 90% function gate' ./.devin/check-coverage.sh || exit 1
+    run_step grep -q 'fails below 90% function coverage' AGENTS.md || exit 1
+    run_step grep -q 'Current coverage-gate threshold' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'COV12 90% final-gate implementation record' docs/coverage-decisions.md || exit 1
+    run_step grep -q 'current coverage gate threshold is 90%' HANDOVER.md || exit 1
+    run_step ./.devin/check-coverage.sh || exit 1
+    run_step python3 ./.devin/coverage-final.py --check || exit 1
+    run_step test -f .devin/COVERAGE.md || exit 1
+    run_step grep -q 'result: PASS' .devin/COVERAGE.md || exit 1
+    run_step test -f docs/coverage-final-report.md || exit 1
+    run_step grep -qF 'Gate status: **PASS**' docs/coverage-final-report.md || exit 1
+    run_step grep -qF 'Required threshold: at least 90%' docs/coverage-final-report.md || exit 1
+    run_step grep -q '90% series before' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'COV12 after' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'Total scenarios:' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'No additional manual production-function exclusion' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'Remaining uncovered code' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'seven sequential instrumented compile/test measurements' docs/coverage-final-report.md || exit 1
+fi
+
 if [ "$ID" = "TORG01" ]; then
     # TORG01 is the test-organization pilot. The ordinary workspace test and
     # release validation above intentionally remains in force because Cargo and

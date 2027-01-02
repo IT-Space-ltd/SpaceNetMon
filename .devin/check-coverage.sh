@@ -8,7 +8,7 @@ REPORT="$ROOT/.devin/COVERAGE.md"
 LOG="$ROOT/.devin/coverage-gate.log"
 cd "$ROOT" || exit 1
 
-echo "coverage: measuring all scopes sequentially and enforcing the 85% function gate"
+echo "coverage: measuring all scopes sequentially and enforcing the 90% function gate"
 : >"$LOG"
 measure_rc=0
 gate_rc=0

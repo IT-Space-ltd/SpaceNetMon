@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""COV07 final coverage gate and report generator.
+"""Final coverage gate and report generator.
 
 This script consumes the JSON measurements produced by coverage-baseline.py,
-enforces the owner-visible 85% function-execution threshold for every required
+enforces the owner-visible 90% function-execution threshold for every required
 scope, counts the lightweight Gherkin behaviour scenarios, and renders
-docs/coverage-final-report.md.  It is development-time tooling only.
+docs/coverage-final-report.md.  COV07 created the repeatable gate at 85%;
+COV12 raised the same metric's enforcement threshold to 90%.  It is
+development-time tooling only.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ BASELINE_SCRIPT = ROOT / ".devin" / "coverage-baseline.py"
 FINAL_REPORT = ROOT / "docs" / "coverage-final-report.md"
 FEATURE_DIR = ROOT / "tests" / "features"
 MIN_GHERKIN_SCENARIOS = 22
-THRESHOLD_PERCENT = 85
+THRESHOLD_PERCENT = 90
 
 BASELINE = {
     "snm-core": (293, 395),
@@ -35,6 +37,21 @@ BASELINE = {
     "snm-app-lib": (5044, 6196),
     "snm-app-binary": (338, 2257),
     "snm-app-ui": (0, 2),
+}
+
+# Post-TORG06 measurement immediately before the COV08-COV11 90% series.
+# This is the like-for-like production-source baseline for that series; raw
+# COV00 comparisons span the test relocation and therefore mix behavioral
+# coverage with LLVM file-accounting changes.
+SERIES90_BASELINE = {
+    "snm-core": (314, 324),
+    "snm-ipc": (13, 15),
+    "snm-dns": (229, 267),
+    "snm-fw": (272, 313),
+    "snm-daemon": (743, 874),
+    "snm-app-lib": (3520, 4098),
+    "snm-app-binary": (1836, 2146),
+    "snm-app-ui": (2, 2),
 }
 
 SCOPE_ORDER = (
@@ -124,6 +141,8 @@ class GateRow:
     target_required: bool
     baseline_covered: int
     baseline_count: int
+    series_baseline_covered: int
+    series_baseline_count: int
     covered: int
     count: int
     uncovered_files: tuple[object, ...]
@@ -137,18 +156,22 @@ class GateRow:
         return baseline_module.percent(self.covered, self.count)
 
     @property
-    def covered_delta(self) -> int:
-        return self.covered - self.baseline_covered
+    def series_baseline_percent(self) -> float:
+        return baseline_module.percent(self.series_baseline_covered, self.series_baseline_count)
+
+    @property
+    def series_covered_delta(self) -> int:
+        return self.covered - self.series_baseline_covered
+
+    @property
+    def series_denominator_note(self) -> str:
+        if self.count == self.series_baseline_count:
+            return "unchanged"
+        return f"{self.series_baseline_count} → {self.count}"
 
     @property
     def uncovered_count(self) -> int:
         return self.count - self.covered
-
-    @property
-    def denominator_note(self) -> str:
-        if self.count == self.baseline_count:
-            return "unchanged"
-        return f"{self.baseline_count} → {self.count}"
 
     @property
     def passes(self) -> bool:
@@ -183,6 +206,7 @@ def collect_gate_rows() -> tuple[GateRow, ...]:
         if aggregate is None:
             raise RuntimeError(f"missing coverage aggregate for {key}")
         baseline_covered, baseline_count = BASELINE[key]
+        series_baseline_covered, series_baseline_count = SERIES90_BASELINE[key]
         uncovered = tuple(
             sorted(
                 (row for row in aggregate.rows if row.uncovered_functions > 0),
@@ -197,6 +221,8 @@ def collect_gate_rows() -> tuple[GateRow, ...]:
                 target_required=scope.target_required,
                 baseline_covered=baseline_covered,
                 baseline_count=baseline_count,
+                series_baseline_covered=series_baseline_covered,
+                series_baseline_count=series_baseline_count,
                 covered=aggregate.functions_covered,
                 count=aggregate.functions_count,
                 uncovered_files=uncovered,
@@ -245,6 +271,7 @@ def canonical_fingerprint(rows: tuple[GateRow, ...], feature_stats: FeatureStats
             {
                 "key": row.key,
                 "baseline": [row.baseline_covered, row.baseline_count],
+                "series90_baseline": [row.series_baseline_covered, row.series_baseline_count],
                 "covered": row.covered,
                 "count": row.count,
                 "target_required": row.target_required,
@@ -303,25 +330,28 @@ def render_report(
         [
             "## Per-scope before/after function coverage",
             "",
-            "The before numbers are the fixed COV00 baseline. After numbers come from the current LLVM JSON measurement used to generate this report. A covered delta is the change in functions executed at least once; denominator changes are called out separately because refactoring and LLVM inline-test accounting can change them.",
+            "The COV00 before numbers are the fixed original baseline for provenance. Because TORG moved test functions out of measured production files, raw COV00-to-current numerator/denominator comparisons mix behavior coverage with test-location accounting. The 90% series before numbers are therefore the like-for-like post-TORG06 production-source measurement immediately before COV08; COV12 after numbers come from the current LLVM JSON measurement used to generate this report. A 90% covered delta is the change in functions executed at least once across COV08-COV12; denominator changes are called out separately.",
             "",
-            "| Scope | COV00 before | COV07 after | Covered delta | Denominator | Gate |",
-            "| --- | ---: | ---: | ---: | --- | --- |",
+            "| Scope | COV00 before | 90% series before | COV12 after | 90% covered delta | Series denominator | Gate |",
+            "| --- | ---: | ---: | ---: | ---: | --- | --- |",
         ]
     )
     for row in rows:
         gate = "excluded" if not row.target_required else ("PASS" if row.passes else "FAIL")
         lines.append(
-            "| {} | {}/{} ({}) | {}/{} ({}) | {} | {} | {} |".format(
+            "| {} | {}/{} ({}) | {}/{} ({}) | {}/{} ({}) | {} | {} | {} |".format(
                 row.title,
                 row.baseline_covered,
                 row.baseline_count,
                 fmt_percent(row.baseline_percent),
+                row.series_baseline_covered,
+                row.series_baseline_count,
+                fmt_percent(row.series_baseline_percent),
                 row.covered,
                 row.count,
                 fmt_percent(row.percent),
-                signed(row.covered_delta),
-                row.denominator_note,
+                signed(row.series_covered_delta),
+                row.series_denominator_note,
                 gate,
             )
         )
@@ -332,12 +362,12 @@ def render_report(
             "## Documented exclusions and interpretation boundaries",
             "",
             "- `snm-app-ui` generated Slint expansion is measured for honesty but excluded from the product target because it is compiler-generated layout/rendering glue; covering it primarily tests the Slint compiler rather than SpaceNetMon behaviour.",
-            "- Utility binaries under `crates/snm-app/src/bin/` are outside the owner's COV00 scope list and are not separate 85% scopes. Shared library code they exercise can still count in the app-library scope.",
+            "- Utility binaries under `crates/snm-app/src/bin/` are outside the owner's COV00 scope list and are not separate required function-coverage scopes. Shared library code they exercise can still count in the app-library scope.",
             "- The COV05 headless harness file `cov05_tests.rs` and ordinary test-only modules are excluded from product binary-module scope as test scaffolding; they are not production behaviour.",
-            "- No additional manual production-function exclusion is applied inside any required scope. Every required percentage above is evaluated against the complete Linux-instrumented denominator for that scope.",
+            "- No additional manual production-function exclusion is applied inside any required scope. COV12 raises the threshold without adding exceptions: every required percentage above is evaluated against the complete Linux-instrumented denominator for that scope using the established scope boundaries.",
             "- Windows-only and macOS-only implementation branches behind inoperative `cfg(target_os)` gates are absent from Linux coverage objects. They are neither counted nor claimed as covered; host-independent planners/parsers that compile on Linux remain in scope.",
             "- Ignored, network-dependent, release-performance, and externally gated tests are not part of the default measurement. Linux network-namespace enforcement evidence remains environment-limited.",
-            "- LLVM counts a function as covered when it executes at least once. This is not 85% line or branch completion inside every individual function. After TORG05, test functions live outside measured production source files; remaining cfg(test) scaffolding or alternate test implementations in production files are documented exceptions rather than a substitute for meaningful behavioural assertions.",
+            "- LLVM counts a function as covered when it executes at least once. This is not line or branch completion inside every individual function. After TORG05, test functions live outside measured production source files; remaining cfg(test) scaffolding or alternate test implementations in production files are documented exceptions rather than a substitute for meaningful behavioural assertions.",
             "- LLVM can account closures and generic instantiations as separate functions. The remaining-uncovered inventory is therefore file-level rather than a misleading raw-symbol dump; exact zero-count symbols remain inspectable in the ignored LLVM JSON artifacts.",
             "",
             "## Gherkin behaviour suite",
@@ -388,10 +418,10 @@ def render_report(
             "## Repeatability",
             "",
             "1. Run `.devin/check-coverage.sh` from the repository root, or let external task verification run it.",
-            "2. The script sequentially measures all coverage scopes inside the fail-closed memory-capped harness, rewrites this report, writes `.devin/COVERAGE.md`, and exits nonzero when any required scope falls below 85% or the established Gherkin suite regresses.",
+            f"2. The script sequentially measures all coverage scopes inside the fail-closed memory-capped harness, rewrites this report, writes `.devin/COVERAGE.md`, and exits nonzero when any required scope falls below {THRESHOLD_PERCENT}% or the established Gherkin suite regresses.",
             "3. Coverage JSON and instrumented build artifacts remain ignored local evidence under `target/coverage-baseline/`; the committed report is the inspectable summary.",
             "",
-            "No release, tag, version bump, runtime dependency, application behavior change, platform-support expansion, or Windows/macOS/FreeBSD runtime-validation claim is part of COV07.",
+            "No release, tag, version bump, runtime dependency, application behavior change, platform-support expansion, or Windows/macOS/FreeBSD runtime-validation claim is part of COV12.",
             "",
             f"<!-- COVERAGE-FINAL-FINGERPRINT: {fingerprint} -->",
             "",
@@ -444,23 +474,26 @@ def check_report() -> None:
     errors.extend(failures)
     if errors:
         raise RuntimeError("; ".join(errors))
-    print("coverage final report matches the current measurement JSON and passes the 85% gate")
+    print(f"coverage final report matches the current measurement JSON and passes the {THRESHOLD_PERCENT}% gate")
 
 
 def self_test() -> None:
     row_type = baseline_module.CoverageRow
     aggregate_rows = (
-        row_type("crates/example/src/lib.rs", 20, 17, 30, 20, 40, 25),
+        row_type("crates/example/src/lib.rs", 100, 90, 120, 100, 160, 130),
     )
     uncovered = tuple(row for row in aggregate_rows if row.uncovered_functions > 0)
-    passing = GateRow("snm-core", "snm-core", "library target", True, 1, 2, 17, 20, uncovered)
-    failing = GateRow("snm-core", "snm-core", "library target", True, 1, 2, 16, 20, uncovered)
-    excluded = GateRow("snm-app-ui", "snm-app-ui generated Slint expansion", "generated UI", False, 0, 2, 0, 2, uncovered)
+    passing = GateRow("snm-core", "snm-core", "library target", True, 1, 2, 80, 100, 90, 100, uncovered)
+    failing = GateRow("snm-core", "snm-core", "library target", True, 1, 2, 80, 100, 89, 100, uncovered)
+    excluded = GateRow("snm-app-ui", "snm-app-ui generated Slint expansion", "generated UI", False, 0, 2, 0, 2, 0, 2, uncovered)
     stats = FeatureStats((("example.feature", MIN_GHERKIN_SCENARIOS),))
     if gate_failures((passing,), stats):
-        raise RuntimeError("self-test: exact 85% coverage must pass")
-    if not gate_failures((failing,), stats):
-        raise RuntimeError("self-test: 80% coverage must fail")
+        raise RuntimeError("self-test: exact 90% coverage must pass")
+    failing_messages = gate_failures((failing,), stats)
+    if not failing_messages:
+        raise RuntimeError("self-test: 89% coverage must fail")
+    if not any("below the required 90.00%" in failure for failure in failing_messages):
+        raise RuntimeError("self-test: below-threshold failure must name the required 90.00% gate")
     if gate_failures((excluded,), stats):
         raise RuntimeError("self-test: excluded generated UI must not enforce the target")
     low_stats = FeatureStats((("example.feature", MIN_GHERKIN_SCENARIOS - 1),))
@@ -491,6 +524,13 @@ def self_test() -> None:
     ):
         if required not in rendered:
             raise RuntimeError(f"self-test: rendered report lacks {required}")
+    failed_rendered = render_report((failing,), stats, metadata)
+    for required in (
+        "Gate status: **FAIL**",
+        "snm-core: 89.00% is below the required 90.00% (89/100)",
+    ):
+        if required not in failed_rendered:
+            raise RuntimeError(f"self-test: failed rendered report lacks {required}")
     print("coverage-final self-test passed")
 
 

@@ -164,7 +164,7 @@ The step table above records exact externally executed commands and their result
 
 - code quality/static analysis: \`cargo fmt --check\`, \`cargo check --workspace\`, \`cargo test --workspace --no-fail-fast\`, and \`.devin/check-static.sh\` (inside the canonical quality gate);
 - security: \`.devin/check-security.sh\` (inside the canonical quality gate) plus the focused implementation review reproduced below and the queue/security preflight source invariants;
-- coverage: \`.devin/check-coverage.sh\` (inside the canonical quality gate), enforcing the documented 85% function-execution threshold and Gherkin-suite minimum;
+- coverage: \`.devin/check-coverage.sh\` (inside the canonical quality gate), enforcing the documented 90% function-execution threshold and Gherkin-suite minimum;
 - memory leaks/lifetime growth: \`.devin/check-leaks.sh\` plus populated whole-process memory deltas and bounded-cache review;
 - CPU/resource use: \`.devin/check-cpu.sh\`, the inherited PF05 daemon-idle measurement, populated graph/scorecard timing evidence, and continuous-work review;
 - optimization: before/after populated measurements for the implemented low-risk clone/query elimination, plus explicit deferred ideas.

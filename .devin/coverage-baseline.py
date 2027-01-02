@@ -487,7 +487,7 @@ def scopes() -> tuple[Scope, ...]:
             "snm-app-ui",
             "snm-app-ui generated Slint expansion",
             "snm-app-binary",
-            "generated UI (measured, excluded from the 85% product target)",
+            "generated UI (measured, excluded from the product target)",
             False,
             is_app_ui_file,
         ),

@@ -20,13 +20,21 @@ No coverage tool or coverage runtime is shipped in the application.
 
 ## Metric interpretation
 
-For this series, “85% coverage on all functions” means:
+For the original COV01-COV07 series, “85% coverage on all functions” meant:
 
 > **At least 85% of instrumented source functions in each required crate/scope are executed at least once, as reported by cargo-llvm-cov/LLVM function coverage after the documented scope exclusions.**
 
 This is a per-crate/per-scope function-count metric. It does **not** mean that every individual function is 85% line covered; “per-function percentage line coverage” is not the metric being gated. A function is counted as covered when its LLVM execution count is non-zero, even if some branches or lines inside it remain uncovered.
 
 The COV00 report also prints line and region percentages as diagnostic context, but COV01-COV05 are seeded by function coverage. COV07 owns final gate wiring and may tighten implementation details, but it must not silently change the owner-visible meaning of the target.
+
+## Current coverage-gate threshold
+
+COV12 is the owner-instructed threshold raise after COV08-COV11 closed the 90% residuals. The current repeatable gate means:
+
+> **At least 90% of instrumented source functions in each required crate/scope are executed at least once, as reported by cargo-llvm-cov/LLVM function coverage after the documented scope exclusions.**
+
+The metric, required scopes, generated-UI honesty row, utility-binary boundary, and platform-honesty rules are unchanged; only the enforcement threshold changed from 85% to 90%. The 85% passages in the COV00-COV07 records below remain accurate point-in-time history for that earlier series, not the current quality-gate threshold.
 
 ### Historical counting caveat: inline test functions
 
@@ -60,7 +68,7 @@ This boundary mirrors the repository's load-bearing compile partitioning. It avo
 
 ## Generated Slint UI exclusion
 
-`snm-app-ui` is measured for honesty, but it is **excluded from the 85% product target**.
+`snm-app-ui` is measured for honesty, but it is **excluded from the product target**. The historical COV00 wording “excluded from the 85% product target” and the current 90% target refer to the same scope exclusion.
 
 Reasons:
 
@@ -73,7 +81,7 @@ The baseline report keeps a separate generated-UI row so the measurement remains
 
 ## Utility binaries
 
-The utility binaries under `crates/snm-app/src/bin/` (`catalog-builder`, `icon-pack-builder`, `oui-builder`, and `playbook-lint`) are outside the owner's COV00 crate/scope list and are not separate 85% scopes. Their test execution may still cover shared library code during the app-library measurement, but their binary entrypoint files are not counted as product binary modules.
+The utility binaries under `crates/snm-app/src/bin/` (`catalog-builder`, `icon-pack-builder`, `oui-builder`, and `playbook-lint`) are outside the owner's COV00 crate/scope list and are not separate required function-coverage scopes. They were not separate 85% scopes in the original series and are not separate 90% scopes after COV12. Their test execution may still cover shared library code during the app-library measurement, but their binary entrypoint files are not counted as product binary modules.
 
 If a future owner instruction requires utility-entrypoint coverage, add a separate explicitly named scope rather than silently widening COV05.
 
@@ -251,9 +259,9 @@ The script runs `python3 .devin/coverage-baseline.py --measure` through `.devin/
 
 `.devin/quality-gate.sh` includes `.devin/check-coverage.sh` as its final component. The ordering is deliberate: static, leak, CPU/scheduler, protection-wakeup, and security evidence is collected before the most expensive instrumented measurement starts. Every quality-gate child still runs sequentially inside the same fail-closed memory budget; nested `run-capped.sh` invocation does not create a sibling scope or increase the total budget.
 
-The final gate enforces the unchanged owner-visible metric: at least 85% of instrumented source functions executed at least once in every required scope. The required scopes remain `snm-core`, `snm-ipc`, `snm-dns`, `snm-fw`, `snm-daemon`, the Slint-independent `snm-app` library target, and the private `snm-app` binary modules. `snm-app-ui` generated Slint expansion continues to be measured for honesty but excluded from the product target for the reasons above. Utility binaries remain outside the owner's scope list. No additional manual production-function exclusion is introduced by COV07.
+At COV07 completion, the final gate enforced the then-current owner-visible metric: at least 85% of instrumented source functions executed at least once in every required scope. The required scopes remained `snm-core`, `snm-ipc`, `snm-dns`, `snm-fw`, `snm-daemon`, the Slint-independent `snm-app` library target, and the private `snm-app` binary modules. `snm-app-ui` generated Slint expansion continued to be measured for honesty but excluded from the product target for the reasons above. Utility binaries remained outside the owner's scope list. No additional manual production-function exclusion was introduced by COV07. COV12 later raised only the threshold to 90%; the rest of this workflow description remains the canonical measurement shape.
 
-`docs/coverage-final-report.md` is generated, not hand-edited. It records fixed COV00-before/COV07-after numbers, denominator changes, documented exclusions, the Gherkin scenario count, and a complete file-level inventory of files that still contain zero-count functions. The gate also protects the established minimum of 22 Gherkin scenarios so the behavior-documentation suite cannot silently regress. Because LLVM coverage is a Linux x86_64 compile/test measurement, target-specific Windows/macOS implementation branches absent from Linux objects remain documented platform gaps rather than claimed coverage or hidden manual exclusions.
+`docs/coverage-final-report.md` is generated, not hand-edited. At COV07 it recorded fixed COV00-before/COV07-after numbers; after COV12 it records the COV00 provenance baseline, the like-for-like 90%-series baseline, current COV12 numbers, denominator changes, documented exclusions, the Gherkin scenario count, and a complete file-level inventory of files that still contain zero-count functions. The gate also protects the established minimum of 22 Gherkin scenarios so the behavior-documentation suite cannot silently regress. Because LLVM coverage is a Linux x86_64 compile/test measurement, target-specific Windows/macOS implementation branches absent from Linux objects remain documented platform gaps rather than claimed coverage or hidden manual exclusions.
 
 Final external verification passed at 2027-01-01T18:58:34+01:00 after the measurement-hygiene repair described above. The ordinary workspace test, Windows cross-check, and release-build steps were correctly skipped because COV07 changed automation/documentation rather than Rust/Cargo product source; formatting and workspace checking passed, the final gate ran the complete instrumented measurement, and `coverage-final.py --check` validated the generated report fingerprint and threshold. The passing required-scope results are snm-core 381/396 (96.21%), snm-ipc 15/17 (88.24%), snm-dns 354/401 (88.28%), snm-fw 471/523 (90.06%), snm-daemon 1164/1311 (88.79%), snm-app library 5468/6196 (88.25%), and snm-app binary modules 1970/2280 (86.40%); generated snm-app-ui is 2/2 but remains excluded. The first verification attempt's artificial snm-core 381/557 failure is not a coverage regression and is recorded only as evidence for why exact-target cleanup is required.
 
@@ -349,3 +357,16 @@ No additional manual exclusion was applied to any function present in the Linux-
 <!-- COV11-RESULTS:END -->
 
 COV11 external verification passed at `2027-01-02T19:41:46+01:00`. Formatting, workspace checking (0.96s), workspace tests (aggregate 1857 passed/0 failed/14 ignored/0 measured/133 filtered across 36 sections), the release build (0.96s), Python compile checks, the permanent TORG06 static layout gate, the serial `snm-app-binary` instrumented measurement, and the 90% result gate all passed; the Windows `snm-fw` compile-only cross-check was correctly skipped because no firewall/core/daemon production source changed. During the instrumented run the monolithic binary harness ran 97 tests with 97 passed/0 failed. The verification history is fail-closed and honest: the first workspace-test attempt did not compile because new fixtures used the unavailable `LruCache::put` API; the second complete attempt failed `tray::tests::scorecard_review_state_is_bounded_to_visibility_and_count` because global tray state was not reset deterministically; the third measurement was terminated when unoptimized instrumented generated-UI rustc codegen hit the 4 GiB cgroup ceiling; the final complete run passed after those fixture repairs and the measurement-only `coverage-app-binary` profile repair. The instrumented denominator changed from 2146 to 2147 because the test-only offline-download seam helper is compiled in the binary-module source scope; this is disclosed rather than treated as an exclusion. These measurements are Linux x86_64 evidence only, loopback/headless evidence is not real desktop tray, privileged capture, external-network download, or kernel-enforcement proof, function execution is not complete line/branch proof, and no Windows/macOS/FreeBSD runtime or test-execution coverage is claimed.
+
+
+## COV12 90% final-gate implementation record
+
+COV12 changes development-time coverage automation and documentation only; no product Rust source, runtime behavior, dependency, schema, UI/help/status text, network activity, daemon protocol, release version, tag, or platform-support claim is intentionally changed. The owner-visible metric remains LLVM function execution at least once per required scope. `.devin/coverage-final.py` now sets `THRESHOLD_PERCENT = 90`, so `.devin/check-coverage.sh`, `.devin/quality-gate.sh`, and the generated final report all enforce at least 90% in `snm-core`, `snm-ipc`, `snm-dns`, `snm-fw`, `snm-daemon`, the Slint-independent `snm-app` library target, and the private `snm-app` binary modules.
+
+The gate logic is directly self-tested without needing a destructive or fake measurement: exact 90/100 synthetic coverage passes, 89/100 fails and names the required 90.00% threshold, the excluded generated-UI row still does not enforce the product target, and the Gherkin minimum regression check remains active. External COV12 verification runs this dependency-free `--self-test` before the heavyweight measurement. This tests the real `gate_failures` implementation used by both report generation and `--check` rather than a copied threshold comparison.
+
+`docs/coverage-final-report.md` is regenerated rather than hand-edited. Its before/after table now distinguishes the fixed COV00 provenance baseline from the like-for-like post-TORG06 measurement immediately before COV08. That 90%-series baseline is required for honest comparison because relocating tests out of production files changed LLVM numerator/denominator accounting; raw COV00 deltas otherwise mix behavior improvement with test-location accounting. The current table records the COV08-COV11 after values and per-series denominator drift, including the disclosed `snm-fw` 313→321 and `snm-app` binary 2146→2147 changes. The established generated-UI and utility-binary exclusions are unchanged, the test-harness exclusion remains explicit, and COV12 adds no production-function exclusion.
+
+Implementation-phase verification was intentionally limited to Python syntax/self-test execution and regeneration of the report from the already existing ignored LLVM JSON artifacts produced by the completed COV08-COV11/TORG06 measurements. The canonical complete seven-scope instrumented measurement was deferred to external verification through `.devin/check-coverage.sh`; no implementation agent may run that memory-heavy measurement inside its own cgroup.
+
+COV12 external verification passed at `2027-01-02T20:15:26+01:00`. Formatting and workspace checking passed (`cargo check --workspace` in 1.15s); ordinary workspace tests, the Windows `snm-fw` cross-check, and the release build were correctly skipped because the row changes no Rust/Cargo product source or tests. Python compilation, the dependency-free final-gate self-test, the permanent TORG06 static layout gate, executable/wiring/report checks, the complete seven-scope `.devin/check-coverage.sh` measurement, and the final report fingerprint/gate check all passed. Final required measurements are `snm-core` 314/324 (96.91%), `snm-ipc` 14/15 (93.33%), `snm-dns` 245/267 (91.76%), `snm-fw` 290/321 (90.34%), `snm-daemon` 797/874 (91.19%), the Slint-independent `snm-app` library 3715/4098 (90.65%), and private `snm-app` binary modules 1946/2147 (90.64%); generated `snm-app-ui` is 2/2 (100.00%) but remains excluded, and the Gherkin count is 22 scenarios across 7 files. The verification cgroup peak was 4096 MiB. These are Linux x86_64 LLVM compile/test measurements only; they do not add Windows/macOS/FreeBSD runtime or test-execution evidence, do not prove complete line/branch coverage, and do not replace the dedicated static-analysis, leak/CPU, security, or final quality-gate rows.

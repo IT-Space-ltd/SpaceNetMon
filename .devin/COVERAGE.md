@@ -1,6 +1,6 @@
 # Coverage quality gate
 
-Date: 2027-01-02T05:27:06Z
+Date: 2027-01-02T19:15:25Z
 
 - command: `.devin/run-capped.sh python3 .devin/coverage-baseline.py --measure && .devin/run-capped.sh python3 .devin/coverage-final.py --write-report`
 - canonical entry point: `.devin/check-coverage.sh`
@@ -10,14 +10,14 @@ Date: 2027-01-02T05:27:06Z
 - result: PASS
 
 ```text
-   Compiling snm-fw v2.0.4 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-fw)
-   Compiling snm-app-ui v2.0.4 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-app-ui)
-   Compiling snm-ipc v2.0.4 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-ipc)
-    Finished `test` profile [unoptimized] target(s) in 1m 29s
-     Running unittests src/main.rs (target/coverage-baseline/build/app-binary/debug/deps/spacenetmon-6f84585504d15afc)
+     Running unittests src/main.rs (target/coverage-baseline/build/app-binary/coverage-app-binary/deps/spacenetmon-0ac6dfbb522354a3)
 
 running 97 tests
-test cov05_tests::cov05_headless_main_exercises_binary_ui_behavior ... ok
+test cov05_tests::cov05_headless_main_exercises_binary_ui_behavior ... Error loading image from /usr/share/pixmaps/veracrypt.xpm: The image format could not be determined
+Error loading image from /usr/share/pixmaps/veracrypt.xpm: The image format could not be determined
+Error loading image from /usr/share/pixmaps/python3.xpm: The image format could not be determined
+Error loading image from /usr/share/pixmaps/python3.xpm: The image format could not be determined
+ok
 test firewall_ui::tests::builtin_group_coverage_lists_catalog_domains ... ok
 test firewall_ui::tests::cov05_firewall_forwarded_rule_and_identity_edges ... ok
 test firewall_ui::tests::cov05_firewall_identity_offer_and_async_edges ... ok
@@ -115,18 +115,18 @@ test tray::tests::tray_input_policy_cycle_matches_backend_capabilities ... ok
 test tray_x11::tests::opaque_pixels_scale_without_color_channel_swap ... ok
 test tray_x11::tests::transparent_pixels_are_composited_to_tray_background ... ok
 
-test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.43s
+test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.05s
 
 
     Finished report saved to target/coverage-baseline/json/snm-app-binary.json
 wrote docs/coverage-final-report.md
 snm-core: 314/324 (96.91%), baseline 293/395 (74.18%), required
-snm-ipc: 13/15 (86.67%), baseline 4/17 (23.53%), required
-snm-dns: 229/267 (85.77%), baseline 235/355 (66.20%), required
-snm-fw: 272/313 (86.90%), baseline 389/491 (79.23%), required
-snm-daemon: 743/874 (85.01%), baseline 783/1353 (57.87%), required
-snm-app library target: 3520/4098 (85.90%), baseline 5044/6196 (81.41%), required
-snm-app binary modules: 1836/2146 (85.55%), baseline 338/2257 (14.98%), required
+snm-ipc: 14/15 (93.33%), baseline 4/17 (23.53%), required
+snm-dns: 245/267 (91.76%), baseline 235/355 (66.20%), required
+snm-fw: 290/321 (90.34%), baseline 389/491 (79.23%), required
+snm-daemon: 797/874 (91.19%), baseline 783/1353 (57.87%), required
+snm-app library target: 3715/4098 (90.65%), baseline 5044/6196 (81.41%), required
+snm-app binary modules: 1946/2147 (90.64%), baseline 338/2257 (14.98%), required
 snm-app-ui generated Slint expansion: 2/2 (100.00%), baseline 0/2 (0.00%), excluded
 Gherkin scenarios: 22 across 7 feature files
 coverage final gate passed
