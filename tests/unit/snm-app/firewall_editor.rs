@@ -15,6 +15,27 @@ fn macos_firewall_rule_editor_state_disables_exact_owner_approved_controls() {
 
 #[test]
 fn linux_and_windows_firewall_rule_editor_state_stays_enabled_without_reasons() {
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        current_firewall_rule_editor_platform(),
+        FirewallRuleEditorPlatform::Linux
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        current_firewall_rule_editor_platform(),
+        FirewallRuleEditorPlatform::Macos
+    );
+    #[cfg(target_os = "windows")]
+    assert_eq!(
+        current_firewall_rule_editor_platform(),
+        FirewallRuleEditorPlatform::Windows
+    );
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    assert_eq!(
+        current_firewall_rule_editor_platform(),
+        FirewallRuleEditorPlatform::Other
+    );
+
     for platform in [
         FirewallRuleEditorPlatform::Linux,
         FirewallRuleEditorPlatform::Windows,

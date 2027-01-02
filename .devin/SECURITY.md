@@ -1,6 +1,6 @@
 # Security gate
 
-Date: 2026-12-24T06:19:07Z
+Date: 2027-01-02T05:21:39Z
 
 - cargo audit with warnings denied
 - cargo deny license/advisory/ban/source checks
@@ -29,16 +29,16 @@ Date: 2026-12-24T06:19:07Z
 ```text
 == cargo audit --deny warnings ==
     Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
-      Loaded 1691 security advisories (from /home/szefi/.cargo/advisory-db)
+      Loaded 1729 security advisories (from /home/szefi/.cargo/advisory-db)
     Updating crates.io index
-    Scanning Cargo.lock for vulnerabilities (717 crate dependencies)
+    Scanning Cargo.lock for vulnerabilities (714 crate dependencies)
 rc=0
 == cargo deny check ==
 warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:47:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:49:1
    │
-47 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
-48 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
+49 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
+50 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
    │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ bitflags v1.3.2
@@ -48,9 +48,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │       │   └── i-slint-backend-winit v1.19.1
      │       │       ├── i-slint-backend-selector v1.19.1
      │       │       │   └── slint v1.19.1
-     │       │       │       ├── snm-app v1.0.2
-     │       │       │       └── snm-app-ui v1.0.2
-     │       │       │           └── snm-app v1.0.2 (*)
+     │       │       │       ├── snm-app v2.0.4
+     │       │       │       └── snm-app-ui v2.0.4
+     │       │       │           └── snm-app v2.0.4 (*)
      │       │       └── slint v1.19.1 (*)
      │       ├── glutin-winit v0.5.0
      │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -60,28 +60,28 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      └── redox_syscall v0.4.1
          └── winit v0.30.13 (*)
    ├ bitflags v2.13.2
-     ├── android-activity v0.6.1
+     ├── android-activity v0.6.2
      │   └── winit v0.30.13
      │       ├── accesskit_winit v0.34.3
      │       │   └── i-slint-backend-winit v1.19.1
      │       │       ├── i-slint-backend-selector v1.19.1
      │       │       │   └── slint v1.19.1
-     │       │       │       ├── snm-app v1.0.2
-     │       │       │       └── snm-app-ui v1.0.2
-     │       │       │           └── snm-app v1.0.2 (*)
+     │       │       │       ├── snm-app v2.0.4
+     │       │       │       └── snm-app-ui v2.0.4
+     │       │       │           └── snm-app v2.0.4 (*)
      │       │       └── slint v1.19.1 (*)
      │       ├── glutin-winit v0.5.0
      │       │   └── i-slint-backend-winit v1.19.1 (*)
      │       └── i-slint-backend-winit v1.19.1 (*)
      ├── bindgen v0.73.2
      │   ├── (build) libproc v0.15.0
-     │   │   └── snm-fw v1.0.2
-     │   │       ├── snm-app v1.0.2 (*)
-     │   │       └── snm-daemon v1.0.2
+     │   │   └── snm-fw v2.0.4
+     │   │       ├── snm-app v2.0.4 (*)
+     │   │       └── snm-daemon v2.0.4
      │   ├── (build) netstat2 v0.11.2
-     │   │   ├── snm-app v1.0.2 (*)
-     │   │   ├── snm-daemon v1.0.2 (*)
-     │   │   └── snm-fw v1.0.2 (*)
+     │   │   ├── snm-app v2.0.4 (*)
+     │   │   ├── snm-daemon v2.0.4 (*)
+     │   │   └── snm-fw v2.0.4 (*)
      │   └── (build) skia-bindings v0.157.0
      │       └── skia-safe v0.157.0
      │           └── i-slint-renderer-skia v1.19.1
@@ -101,7 +101,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │           └── i-slint-backend-winit v1.19.1 (*)
      │   └── smithay-client-toolkit v0.20.0 (*)
      ├── core-graphics v0.25.0
-     │   └── snm-app v1.0.2 (*)
+     │   └── snm-app v2.0.4 (*)
      ├── core-graphics-types v0.2.0
      │   └── core-graphics v0.25.0 (*)
      ├── dispatch2 v0.3.1
@@ -110,7 +110,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   ├── i-slint-backend-winit v1.19.1 (*)
      │   │   └── i-slint-renderer-skia v1.19.1 (*)
      │   └── rfd v0.18.0
-     │       └── snm-app v1.0.2 (*)
+     │       └── snm-app v2.0.4 (*)
      ├── femtovg v0.28.0
      │   └── i-slint-renderer-femtovg v1.19.1
      │       ├── i-slint-backend-selector v1.19.1 (*)
@@ -149,14 +149,14 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   └── i-slint-backend-winit v1.19.1 (*)
      │   └── muda v0.22.3
      │       └── tray-icon v0.28.0
-     │           └── snm-app v1.0.2 (*)
+     │           └── snm-app v2.0.4 (*)
      ├── libredox v0.1.25
      │   ├── orbclient v0.3.55
      │   │   └── winit v0.30.13 (*)
      │   └── redox_users v0.5.3
      │       └── dirs-sys v0.5.0
      │           └── dirs v7.0.0
-     │               └── snm-app v1.0.2 (*)
+     │               └── snm-app v2.0.4 (*)
      ├── naga v30.0.2
      │   ├── wgpu-core v30.0.2
      │   │   └── wgpu v30.0.2
@@ -174,18 +174,18 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │       ├── wgpu-core v30.0.2 (*)
      │       └── wgpu-hal v30.0.2 (*)
      ├── ndk v0.9.0
-     │   ├── android-activity v0.6.1 (*)
+     │   ├── android-activity v0.6.2 (*)
      │   ├── softbuffer v0.4.8
      │   │   ├── i-slint-backend-winit v1.19.1 (*)
      │   │   └── i-slint-renderer-skia v1.19.1 (*)
      │   └── winit v0.30.13 (*)
      ├── netlink-packet-sock-diag v0.5.0
      │   ├── netstat2 v0.11.2 (*)
-     │   └── snm-daemon v1.0.2 (*)
+     │   └── snm-daemon v2.0.4 (*)
      ├── netstat2 v0.11.2 (*)
-     ├── nix v0.32.0
-     │   └── zip v9.9.0
-     │       └── snm-app v1.0.2 (*)
+     ├── nix v0.31.4
+     │   └── zip v9.10.1
+     │       └── snm-app v2.0.4 (*)
      ├── objc2-app-kit v0.2.2
      │   ├── accesskit_macos v0.27.3
      │   │   └── accesskit_winit v0.34.3 (*)
@@ -193,7 +193,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      ├── objc2-app-kit v0.3.2
      │   ├── arboard v3.7.0
      │   │   ├── i-slint-backend-winit v1.19.1 (*)
-     │   │   └── snm-app v1.0.2 (*)
+     │   │   └── snm-app v2.0.4 (*)
      │   ├── glutin v0.32.3 (*)
      │   ├── i-slint-backend-winit v1.19.1 (*)
      │   ├── i-slint-core v1.19.1 (*)
@@ -204,7 +204,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   ├── tray-icon v0.28.0 (*)
      │   └── webbrowser v1.2.8
      │       ├── i-slint-backend-winit v1.19.1 (*)
-     │       └── snm-app v1.0.2 (*)
+     │       └── snm-app v2.0.4 (*)
      ├── objc2-core-foundation v0.3.2
      │   ├── arboard v3.7.0 (*)
      │   ├── fontique v0.12.0
@@ -243,8 +243,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   ├── i-slint-core v1.19.1 (*)
      │   │   ├── i-slint-renderer-skia v1.19.1 (*)
      │   │   ├── mac-notification-sys v0.6.16
-     │   │   │   └── notify-rust v4.19.0
-     │   │   │       └── snm-app v1.0.2 (*)
+     │   │   │   └── notify-rust v4.19.1
+     │   │   │       └── snm-app v2.0.4 (*)
      │   │   ├── muda v0.21.2 (*)
      │   │   ├── muda v0.22.3 (*)
      │   │   ├── objc2-app-kit v0.3.2 (*)
@@ -265,8 +265,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   └── wgpu-hal v30.0.2 (*)
      │   ├── objc2-io-kit v0.3.2
      │   │   └── sysinfo v0.40.5
-     │   │       ├── snm-app v1.0.2 (*)
-     │   │       └── snm-fw v1.0.2 (*)
+     │   │       ├── snm-app v2.0.4 (*)
+     │   │       └── snm-fw v2.0.4 (*)
      │   ├── objc2-quartz-core v0.3.2 (*)
      │   ├── objc2-ui-kit v0.3.2 (*)
      │   ├── raw-window-metal v1.1.0 (*)
@@ -296,23 +296,23 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   ├── arboard v3.7.0 (*)
      │   │   ├── i-slint-core v1.19.1 (*)
      │   │   └── systemicons v0.9.13
-     │   │       └── snm-app v1.0.2 (*)
+     │   │       └── snm-app v2.0.4 (*)
      │   ├── muda v0.21.2 (*)
      │   ├── muda v0.22.3 (*)
      │   ├── tiny-skia v0.12.0
      │   │   └── resvg v0.49.0 (*)
      │   └── tray-icon v0.28.0 (*)
      ├── proptest v1.12.0
-     │   ├── (dev) snm-core v1.0.2
-     │   │   ├── snm-app v1.0.2 (*)
-     │   │   ├── snm-daemon v1.0.2 (*)
-     │   │   ├── snm-dns v1.0.2
-     │   │   │   └── snm-daemon v1.0.2 (*)
-     │   │   ├── snm-fw v1.0.2 (*)
-     │   │   └── snm-ipc v1.0.2
-     │   │       ├── snm-app v1.0.2 (*)
-     │   │       └── snm-daemon v1.0.2 (*)
-     │   └── (dev) snm-daemon v1.0.2 (*)
+     │   ├── (dev) snm-core v2.0.4
+     │   │   ├── snm-app v2.0.4 (*)
+     │   │   ├── snm-daemon v2.0.4 (*)
+     │   │   ├── snm-dns v2.0.4
+     │   │   │   └── snm-daemon v2.0.4 (*)
+     │   │   ├── snm-fw v2.0.4 (*)
+     │   │   └── snm-ipc v2.0.4
+     │   │       ├── snm-app v2.0.4 (*)
+     │   │       └── snm-daemon v2.0.4 (*)
+     │   └── (dev) snm-daemon v2.0.4 (*)
      ├── pulldown-cmark v0.13.6
      │   └── i-slint-common v1.19.1 (*)
      ├── redox_syscall v0.5.18
@@ -325,16 +325,16 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      ├── redox_syscall v0.9.5
      │   └── libredox v0.1.25 (*)
      ├── rusqlite v0.44.0
-     │   └── snm-app v1.0.2 (*)
+     │   └── snm-app v2.0.4 (*)
      ├── rustix v0.38.44
      │   ├── calloop v0.13.0 (*)
      │   ├── calloop-wayland-source v0.3.0 (*)
      │   ├── smithay-client-toolkit v0.19.2 (*)
      │   └── winit v0.30.13 (*)
-     ├── rustix v1.1.6
-     │   ├── async-io v2.6.0
+     ├── rustix v1.1.7
+     │   ├── async-io v2.7.0
      │   │   ├── async-process v2.6.0
-     │   │   │   └── zbus v5.19.0
+     │   │   │   └── zbus v5.19.3
      │   │   │       ├── accesskit_unix v0.24.2
      │   │   │       │   └── accesskit_winit v0.34.3 (*)
      │   │   │       ├── atspi-common v0.13.0
@@ -348,12 +348,12 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   │       ├── i-slint-backend-winit v1.19.1 (*)
      │   │   │       └── ksni v0.3.9
      │   │   │           ├── i-slint-core v1.19.1 (*)
-     │   │   │           ├── snm-app v1.0.2 (*)
+     │   │   │           ├── snm-app v2.0.4 (*)
      │   │   │           └── tray-icon v0.28.0 (*)
      │   │   ├── async-signal v0.2.15
      │   │   │   └── async-process v2.6.0 (*)
      │   │   ├── ksni v0.3.9 (*)
-     │   │   └── zbus v5.19.0 (*)
+     │   │   └── zbus v5.19.3 (*)
      │   ├── async-process v2.6.0 (*)
      │   ├── async-signal v0.2.15 (*)
      │   ├── calloop v0.14.5 (*)
@@ -364,11 +364,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   │   ├── softbuffer v0.4.8 (*)
      │   │   │   └── winit v0.30.13 (*)
      │   │   └── x11rb v0.14.0
-     │   │       └── snm-app v1.0.2 (*)
+     │   │       └── snm-app v2.0.4 (*)
      │   ├── nfq v0.2.6
-     │   │   └── snm-daemon v1.0.2 (*)
+     │   │   └── snm-daemon v2.0.4 (*)
      │   ├── polling v3.12.0
-     │   │   ├── async-io v2.6.0 (*)
+     │   │   ├── async-io v2.7.0 (*)
      │   │   ├── calloop v0.13.0 (*)
      │   │   └── calloop v0.14.5 (*)
      │   ├── smithay-client-toolkit v0.20.0 (*)
@@ -377,11 +377,12 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │   ├── proptest v1.12.0 (*)
      │   │   ├── rusty-fork v0.3.1
      │   │   │   └── proptest v1.12.0 (*)
-     │   │   ├── snm-fw v1.0.2 (*)
+     │   │   ├── snm-app v2.0.4 (*)
+     │   │   ├── snm-fw v2.0.4 (*)
      │   │   └── uds_windows v1.2.1
-     │   │       ├── zbus v5.19.0 (*)
-     │   │       └── zbus v6.7.0
-     │   │           └── notify-rust v4.19.0 (*)
+     │   │       ├── zbus v5.19.3 (*)
+     │   │       └── zbus v6.12.0
+     │   │           └── notify-rust v4.19.1 (*)
      │   ├── wayland-backend v0.3.17
      │   │   ├── calloop-wayland-source v0.3.0 (*)
      │   │   ├── calloop-wayland-source v0.4.2 (*)
@@ -435,11 +436,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   ├── xattr v1.7.0
      │   │   └── tar v0.4.47
      │   │       └── (build) skia-bindings v0.157.0 (*)
-     │   └── zbus v5.19.0 (*)
+     │   └── zbus v5.19.3 (*)
      ├── security-framework v3.7.0
      │   ├── rustls-native-certs v0.8.5
      │   │   └── rustls-platform-verifier v0.7.1
-     │   │       └── snm-daemon v1.0.2 (*)
+     │   │       └── snm-daemon v2.0.4 (*)
      │   └── rustls-platform-verifier v0.7.1 (*)
      ├── skia-safe v0.157.0 (*)
      ├── smithay-client-toolkit v0.19.2 (*)
@@ -462,17 +463,17 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   ├── wgpu-hal v30.0.2 (*)
      │   └── wgpu-naga-bridge v30.0.2 (*)
      ├── windows-service v0.8.1
-     │   └── snm-daemon v1.0.2 (*)
+     │   └── snm-daemon v2.0.4 (*)
      ├── winit v0.30.13 (*)
      ├── xkbcommon-dl v0.4.2
      │   └── winit v0.30.13 (*)
-     └── zbus v6.7.0 (*)
+     └── zbus v6.12.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'block2'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:50:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:52:1
    │
-50 │ ╭ block2 0.5.1 registry+https://github.com/rust-lang/crates.io-index
-51 │ │ block2 0.6.2 registry+https://github.com/rust-lang/crates.io-index
+52 │ ╭ block2 0.5.1 registry+https://github.com/rust-lang/crates.io-index
+53 │ │ block2 0.6.2 registry+https://github.com/rust-lang/crates.io-index
    │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ block2 v0.5.1
@@ -482,9 +483,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      │   │       └── i-slint-backend-winit v1.19.1
      │   │           ├── i-slint-backend-selector v1.19.1
      │   │           │   └── slint v1.19.1
-     │   │           │       ├── snm-app v1.0.2
-     │   │           │       └── snm-app-ui v1.0.2
-     │   │           │           └── snm-app v1.0.2 (*)
+     │   │           │       ├── snm-app v2.0.4
+     │   │           │       └── snm-app-ui v2.0.4
+     │   │           │           └── snm-app v2.0.4 (*)
      │   │           └── slint v1.19.1 (*)
      │   ├── accesskit_macos v0.27.3
      │   │   └── accesskit_winit v0.34.3 (*)
@@ -507,23 +508,23 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      │   │   │   └── i-slint-backend-winit v1.19.1
      │   │   │       ├── i-slint-backend-selector v1.19.1
      │   │   │       │   └── slint v1.19.1
-     │   │   │       │       ├── snm-app v1.0.2
-     │   │   │       │       └── snm-app-ui v1.0.2
-     │   │   │       │           └── snm-app v1.0.2 (*)
+     │   │   │       │       ├── snm-app v2.0.4
+     │   │   │       │       └── snm-app-ui v2.0.4
+     │   │   │       │           └── snm-app v2.0.4 (*)
      │   │   │       └── slint v1.19.1 (*)
      │   │   ├── i-slint-backend-winit v1.19.1 (*)
      │   │   └── i-slint-renderer-skia v1.19.1
      │   │       └── i-slint-backend-winit v1.19.1 (*)
      │   └── rfd v0.18.0
-     │       └── snm-app v1.0.2 (*)
+     │       └── snm-app v2.0.4 (*)
      ├── i-slint-backend-winit v1.19.1 (*)
      ├── muda v0.22.3
      │   └── tray-icon v0.28.0
-     │       └── snm-app v1.0.2 (*)
+     │       └── snm-app v2.0.4 (*)
      ├── objc2-app-kit v0.3.2
      │   ├── arboard v3.7.0
      │   │   ├── i-slint-backend-winit v1.19.1 (*)
-     │   │   └── snm-app v1.0.2 (*)
+     │   │   └── snm-app v2.0.4 (*)
      │   ├── glutin v0.32.3 (*)
      │   ├── i-slint-backend-winit v1.19.1 (*)
      │   ├── i-slint-core v1.19.1
@@ -546,7 +547,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      │   ├── tray-icon v0.28.0 (*)
      │   └── webbrowser v1.2.8
      │       ├── i-slint-backend-winit v1.19.1 (*)
-     │       └── snm-app v1.0.2 (*)
+     │       └── snm-app v2.0.4 (*)
      ├── objc2-foundation v0.3.2
      │   ├── arboard v3.7.0 (*)
      │   ├── fontique v0.12.0
@@ -570,8 +571,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      │   ├── i-slint-core v1.19.1 (*)
      │   ├── i-slint-renderer-skia v1.19.1 (*)
      │   ├── mac-notification-sys v0.6.16
-     │   │   └── notify-rust v4.19.0
-     │   │       └── snm-app v1.0.2 (*)
+     │   │   └── notify-rust v4.19.1
+     │   │       └── snm-app v2.0.4 (*)
      │   ├── muda v0.21.2 (*)
      │   ├── muda v0.22.3 (*)
      │   ├── objc2-app-kit v0.3.2 (*)
@@ -618,10 +619,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'block2'
      └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'calloop'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:60:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:62:1
    │
-60 │ ╭ calloop 0.13.0 registry+https://github.com/rust-lang/crates.io-index
-61 │ │ calloop 0.14.5 registry+https://github.com/rust-lang/crates.io-index
+62 │ ╭ calloop 0.13.0 registry+https://github.com/rust-lang/crates.io-index
+63 │ │ calloop 0.14.5 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ calloop v0.13.0
@@ -633,9 +634,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop'
      │       │       │   └── i-slint-backend-winit v1.19.1
      │       │       │       ├── i-slint-backend-selector v1.19.1
      │       │       │       │   └── slint v1.19.1
-     │       │       │       │       ├── snm-app v1.0.2
-     │       │       │       │       └── snm-app-ui v1.0.2
-     │       │       │       │           └── snm-app v1.0.2 (*)
+     │       │       │       │       ├── snm-app v2.0.4
+     │       │       │       │       └── snm-app-ui v2.0.4
+     │       │       │       │           └── snm-app v2.0.4 (*)
      │       │       │       └── slint v1.19.1 (*)
      │       │       ├── glutin-winit v0.5.0
      │       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -650,17 +651,17 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop'
      │           └── i-slint-backend-winit v1.19.1
      │               ├── i-slint-backend-selector v1.19.1
      │               │   └── slint v1.19.1
-     │               │       ├── snm-app v1.0.2
-     │               │       └── snm-app-ui v1.0.2
-     │               │           └── snm-app v1.0.2 (*)
+     │               │       ├── snm-app v2.0.4
+     │               │       └── snm-app-ui v2.0.4
+     │               │           └── snm-app v2.0.4 (*)
      │               └── slint v1.19.1 (*)
      └── smithay-client-toolkit v0.20.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'calloop-wayland-source'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:62:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:64:1
    │
-62 │ ╭ calloop-wayland-source 0.3.0 registry+https://github.com/rust-lang/crates.io-index
-63 │ │ calloop-wayland-source 0.4.2 registry+https://github.com/rust-lang/crates.io-index
+64 │ ╭ calloop-wayland-source 0.3.0 registry+https://github.com/rust-lang/crates.io-index
+65 │ │ calloop-wayland-source 0.4.2 registry+https://github.com/rust-lang/crates.io-index
    │ ╰──────────────────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ calloop-wayland-source v0.3.0
@@ -671,9 +672,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop-wayland-source'
          │       │   └── i-slint-backend-winit v1.19.1
          │       │       ├── i-slint-backend-selector v1.19.1
          │       │       │   └── slint v1.19.1
-         │       │       │       ├── snm-app v1.0.2
-         │       │       │       └── snm-app-ui v1.0.2
-         │       │       │           └── snm-app v1.0.2 (*)
+         │       │       │       ├── snm-app v2.0.4
+         │       │       │       └── snm-app-ui v2.0.4
+         │       │       │           └── snm-app v2.0.4 (*)
          │       │       └── slint v1.19.1 (*)
          │       ├── glutin-winit v0.5.0
          │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -685,16 +686,16 @@ warning[duplicate]: found 2 duplicate entries for crate 'calloop-wayland-source'
              └── i-slint-backend-winit v1.19.1
                  ├── i-slint-backend-selector v1.19.1
                  │   └── slint v1.19.1
-                 │       ├── snm-app v1.0.2
-                 │       └── snm-app-ui v1.0.2
-                 │           └── snm-app v1.0.2 (*)
+                 │       ├── snm-app v2.0.4
+                 │       └── snm-app-ui v2.0.4
+                 │           └── snm-app v2.0.4 (*)
                  └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:82:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:84:1
    │
-82 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
-83 │ │ core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
+84 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
+85 │ │ core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ core-foundation v0.9.4
@@ -704,9 +705,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
      │       │   └── i-slint-backend-winit v1.19.1
      │       │       ├── i-slint-backend-selector v1.19.1
      │       │       │   └── slint v1.19.1
-     │       │       │       ├── snm-app v1.0.2
-     │       │       │       └── snm-app-ui v1.0.2
-     │       │       │           └── snm-app v1.0.2 (*)
+     │       │       │       ├── snm-app v2.0.4
+     │       │       │       └── snm-app-ui v2.0.4
+     │       │       │           └── snm-app v2.0.4 (*)
      │       │       └── slint v1.19.1 (*)
      │       ├── glutin-winit v0.5.0
      │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -716,21 +717,21 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
      └── winit v0.30.13 (*)
    ├ core-foundation v0.10.1
      ├── core-graphics v0.25.0
-     │   └── snm-app v1.0.2
+     │   └── snm-app v2.0.4
      ├── core-graphics-types v0.2.0
      │   └── core-graphics v0.25.0 (*)
      ├── rustls-platform-verifier v0.7.1
-     │   └── snm-daemon v1.0.2
+     │   └── snm-daemon v2.0.4
      └── security-framework v3.7.0
          ├── rustls-native-certs v0.8.5
          │   └── rustls-platform-verifier v0.7.1 (*)
          └── rustls-platform-verifier v0.7.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-graphics'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:85:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:87:1
    │
-85 │ ╭ core-graphics 0.23.2 registry+https://github.com/rust-lang/crates.io-index
-86 │ │ core-graphics 0.25.0 registry+https://github.com/rust-lang/crates.io-index
+87 │ ╭ core-graphics 0.23.2 registry+https://github.com/rust-lang/crates.io-index
+88 │ │ core-graphics 0.25.0 registry+https://github.com/rust-lang/crates.io-index
    │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ core-graphics v0.23.2
@@ -739,21 +740,21 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-graphics'
          │   └── i-slint-backend-winit v1.19.1
          │       ├── i-slint-backend-selector v1.19.1
          │       │   └── slint v1.19.1
-         │       │       ├── snm-app v1.0.2
-         │       │       └── snm-app-ui v1.0.2
-         │       │           └── snm-app v1.0.2 (*)
+         │       │       ├── snm-app v2.0.4
+         │       │       └── snm-app-ui v2.0.4
+         │       │           └── snm-app v2.0.4 (*)
          │       └── slint v1.19.1 (*)
          ├── glutin-winit v0.5.0
          │   └── i-slint-backend-winit v1.19.1 (*)
          └── i-slint-backend-winit v1.19.1 (*)
    ├ core-graphics v0.25.0
-     └── snm-app v1.0.2
+     └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-graphics-types'
-   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:87:1
+   ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:89:1
    │
-87 │ ╭ core-graphics-types 0.1.3 registry+https://github.com/rust-lang/crates.io-index
-88 │ │ core-graphics-types 0.2.0 registry+https://github.com/rust-lang/crates.io-index
+89 │ ╭ core-graphics-types 0.1.3 registry+https://github.com/rust-lang/crates.io-index
+90 │ │ core-graphics-types 0.2.0 registry+https://github.com/rust-lang/crates.io-index
    │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
    │
    ├ core-graphics-types v0.1.3
@@ -763,41 +764,41 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-graphics-types'
              │   └── i-slint-backend-winit v1.19.1
              │       ├── i-slint-backend-selector v1.19.1
              │       │   └── slint v1.19.1
-             │       │       ├── snm-app v1.0.2
-             │       │       └── snm-app-ui v1.0.2
-             │       │           └── snm-app v1.0.2 (*)
+             │       │       ├── snm-app v2.0.4
+             │       │       └── snm-app-ui v2.0.4
+             │       │           └── snm-app v2.0.4 (*)
              │       └── slint v1.19.1 (*)
              ├── glutin-winit v0.5.0
              │   └── i-slint-backend-winit v1.19.1 (*)
              └── i-slint-backend-winit v1.19.1 (*)
    ├ core-graphics-types v0.2.0
      └── core-graphics v0.25.0
-         └── snm-app v1.0.2
+         └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:165:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:168:1
     │
-165 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
-166 │ │ getrandom 0.4.4 registry+https://github.com/rust-lang/crates.io-index
+168 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+169 │ │ getrandom 0.4.4 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ getrandom v0.2.17
       └── ring v0.17.14
           ├── rcgen v0.14.12
-          │   └── snm-daemon v1.0.2
+          │   └── snm-daemon v2.0.4
           ├── rustls v0.23.49
           │   ├── hickory-net v0.26.4
-          │   │   └── snm-dns v1.0.2
-          │   │       └── snm-daemon v1.0.2 (*)
+          │   │   └── snm-dns v2.0.4
+          │   │       └── snm-daemon v2.0.4 (*)
           │   ├── rustls-platform-verifier v0.7.1
-          │   │   └── snm-daemon v1.0.2 (*)
-          │   ├── snm-app v1.0.2
-          │   ├── snm-daemon v1.0.2 (*)
-          │   ├── snm-dns v1.0.2 (*)
+          │   │   └── snm-daemon v2.0.4 (*)
+          │   ├── snm-app v2.0.4
+          │   ├── snm-daemon v2.0.4 (*)
+          │   ├── snm-dns v2.0.4 (*)
           │   ├── tokio-rustls v0.26.6
           │   │   └── hickory-net v0.26.4 (*)
           │   └── ureq v3.6.0
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           └── rustls-webpki v0.103.17
               ├── rustls v0.23.49 (*)
               └── rustls-platform-verifier v0.7.1 (*)
@@ -808,19 +809,19 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │       │   └── i-slint-backend-winit v1.19.1
       │       │       ├── i-slint-backend-selector v1.19.1
       │       │       │   └── slint v1.19.1
-      │       │       │       ├── snm-app v1.0.2
-      │       │       │       └── snm-app-ui v1.0.2
-      │       │       │           └── snm-app v1.0.2 (*)
+      │       │       │       ├── snm-app v2.0.4
+      │       │       │       └── snm-app-ui v2.0.4
+      │       │       │           └── snm-app v2.0.4 (*)
       │       │       └── slint v1.19.1 (*)
       │       ├── glutin-winit v0.5.0
       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │       └── i-slint-backend-winit v1.19.1 (*)
       ├── jobserver v0.1.36
-      │   └── cc v1.14.0
-      │       ├── (build) android-activity v0.6.1
+      │   └── cc v1.15.0
+      │       ├── (build) android-activity v0.6.2
       │       │   └── winit v0.30.13 (*)
       │       ├── embed-resource v3.0.12
-      │       │   └── (build) snm-app v1.0.2 (*)
+      │       │   └── (build) snm-app v2.0.4 (*)
       │       ├── (build) iana-time-zone-haiku v0.1.2
       │       │   └── iana-time-zone v0.1.65
       │       │       └── chrono v0.4.46
@@ -839,26 +840,26 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │       │               └── slint v1.19.1 (*)
       │       ├── (build) libsqlite3-sys v0.41.0
       │       │   └── rusqlite v0.44.0
-      │       │       └── snm-app v1.0.2 (*)
+      │       │       └── snm-app v2.0.4 (*)
       │       ├── (build) mac-notification-sys v0.6.16
-      │       │   └── notify-rust v4.19.0
-      │       │       └── snm-app v1.0.2 (*)
+      │       │   └── notify-rust v4.19.1
+      │       │       └── snm-app v2.0.4 (*)
       │       ├── (build) ring v0.17.14
       │       │   ├── rcgen v0.14.12
-      │       │   │   └── snm-daemon v1.0.2
+      │       │   │   └── snm-daemon v2.0.4
       │       │   ├── rustls v0.23.49
       │       │   │   ├── hickory-net v0.26.4
-      │       │   │   │   └── snm-dns v1.0.2
-      │       │   │   │       └── snm-daemon v1.0.2 (*)
+      │       │   │   │   └── snm-dns v2.0.4
+      │       │   │   │       └── snm-daemon v2.0.4 (*)
       │       │   │   ├── rustls-platform-verifier v0.7.1
-      │       │   │   │   └── snm-daemon v1.0.2 (*)
-      │       │   │   ├── snm-app v1.0.2 (*)
-      │       │   │   ├── snm-daemon v1.0.2 (*)
-      │       │   │   ├── snm-dns v1.0.2 (*)
+      │       │   │   │   └── snm-daemon v2.0.4 (*)
+      │       │   │   ├── snm-app v2.0.4 (*)
+      │       │   │   ├── snm-daemon v2.0.4 (*)
+      │       │   │   ├── snm-dns v2.0.4 (*)
       │       │   │   ├── tokio-rustls v0.26.6
       │       │   │   │   └── hickory-net v0.26.4 (*)
       │       │   │   └── ureq v3.6.0
-      │       │   │       └── snm-app v1.0.2 (*)
+      │       │   │       └── snm-app v2.0.4 (*)
       │       │   └── rustls-webpki v0.103.17
       │       │       ├── rustls v0.23.49 (*)
       │       │       └── rustls-platform-verifier v0.7.1 (*)
@@ -881,7 +882,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │           │       └── smithay-clipboard v0.7.3
       │           │           └── i-slint-backend-winit v1.19.1 (*)
       │           ├── rfd v0.18.0
-      │           │   └── snm-app v1.0.2 (*)
+      │           │   └── snm-app v2.0.4 (*)
       │           ├── smithay-client-toolkit v0.19.2 (*)
       │           ├── smithay-client-toolkit v0.20.0 (*)
       │           ├── smithay-clipboard v0.7.3 (*)
@@ -930,26 +931,28 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │   ├── hickory-net v0.26.4 (*)
       │   ├── hickory-proto v0.26.4
       │   │   ├── hickory-net v0.26.4 (*)
-      │   │   └── snm-dns v1.0.2 (*)
+      │   │   └── snm-dns v2.0.4 (*)
       │   └── proptest v1.12.0
-      │       ├── (dev) snm-core v1.0.2
-      │       │   ├── snm-app v1.0.2 (*)
-      │       │   ├── snm-daemon v1.0.2 (*)
-      │       │   ├── snm-dns v1.0.2 (*)
-      │       │   ├── snm-fw v1.0.2
-      │       │   │   ├── snm-app v1.0.2 (*)
-      │       │   │   └── snm-daemon v1.0.2 (*)
-      │       │   └── snm-ipc v1.0.2
-      │       │       ├── snm-app v1.0.2 (*)
-      │       │       └── snm-daemon v1.0.2 (*)
-      │       └── (dev) snm-daemon v1.0.2 (*)
+      │       ├── (dev) snm-core v2.0.4
+      │       │   ├── snm-app v2.0.4 (*)
+      │       │   ├── snm-daemon v2.0.4 (*)
+      │       │   ├── snm-dns v2.0.4 (*)
+      │       │   ├── snm-fw v2.0.4
+      │       │   │   ├── snm-app v2.0.4 (*)
+      │       │   │   └── snm-daemon v2.0.4 (*)
+      │       │   └── snm-ipc v2.0.4
+      │       │       ├── snm-app v2.0.4 (*)
+      │       │       └── snm-daemon v2.0.4 (*)
+      │       └── (dev) snm-daemon v2.0.4 (*)
+      ├── snm-app v2.0.4 (*)
       ├── tempfile v3.27.0
       │   ├── proptest v1.12.0 (*)
       │   ├── rusty-fork v0.3.1
       │   │   └── proptest v1.12.0 (*)
-      │   ├── snm-fw v1.0.2 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-fw v2.0.4 (*)
       │   └── uds_windows v1.2.1
-      │       ├── zbus v5.19.0
+      │       ├── zbus v5.19.3
       │       │   ├── accesskit_unix v0.24.2
       │       │   │   └── accesskit_winit v0.34.3 (*)
       │       │   ├── atspi-common v0.13.0
@@ -963,12 +966,12 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │       │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   └── ksni v0.3.9
       │       │       ├── i-slint-core v1.19.1 (*)
-      │       │       ├── snm-app v1.0.2 (*)
+      │       │       ├── snm-app v2.0.4 (*)
       │       │       └── tray-icon v0.28.0
-      │       │           └── snm-app v1.0.2 (*)
-      │       └── zbus v6.7.0
-      │           └── notify-rust v4.19.0 (*)
-      ├── uuid v1.29.3
+      │       │           └── snm-app v2.0.4 (*)
+      │       └── zbus v6.12.0
+      │           └── notify-rust v4.19.1 (*)
+      ├── uuid v1.30.0
       │   ├── accesskit v0.25.2
       │   │   ├── accesskit_atspi_common v0.21.2 (*)
       │   │   ├── accesskit_consumer v0.39.3
@@ -987,17 +990,17 @@ warning[duplicate]: found 2 duplicate entries for crate 'getrandom'
       │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │   └── i-slint-core v1.19.1 (*)
       │   ├── mac-notification-sys v0.6.16 (*)
-      │   ├── zbus v5.19.0 (*)
-      │   └── zbus v6.7.0 (*)
-      └── zip v9.9.0
-          └── snm-app v1.0.2 (*)
+      │   ├── zbus v5.19.3 (*)
+      │   └── zbus v6.12.0 (*)
+      └── zip v9.10.1
+          └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:180:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:183:1
     │
-180 │ ╭ hashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index
-181 │ │ hashbrown 0.16.1 registry+https://github.com/rust-lang/crates.io-index
-182 │ │ hashbrown 0.17.2 registry+https://github.com/rust-lang/crates.io-index
+183 │ ╭ hashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index
+184 │ │ hashbrown 0.16.1 registry+https://github.com/rust-lang/crates.io-index
+185 │ │ hashbrown 0.17.2 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ hashbrown v0.14.5
@@ -1005,17 +1008,17 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
           └── i-slint-compiler v1.19.1
               └── slint-macros v1.19.1
                   └── slint v1.19.1
-                      ├── snm-app v1.0.2
-                      └── snm-app-ui v1.0.2
-                          └── snm-app v1.0.2 (*)
+                      ├── snm-app v2.0.4
+                      └── snm-app-ui v2.0.4
+                          └── snm-app v2.0.4 (*)
     ├ hashbrown v0.16.1
       ├── clru v0.6.3
       │   ├── i-slint-core v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   ├── i-slint-backend-winit v1.19.1
       │   │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │   │   │   └── slint v1.19.1 (*)
@@ -1051,9 +1054,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │   │           └── i-slint-backend-winit v1.19.1
       │   │               ├── i-slint-backend-selector v1.19.1
       │   │               │   └── slint v1.19.1
-      │   │               │       ├── snm-app v1.0.2
-      │   │               │       └── snm-app-ui v1.0.2
-      │   │               │           └── snm-app v1.0.2 (*)
+      │   │               │       ├── snm-app v2.0.4
+      │   │               │       └── snm-app-ui v2.0.4
+      │   │               │           └── snm-app v2.0.4 (*)
       │   │               └── slint v1.19.1 (*)
       │   ├── accesskit_ios v0.3.0
       │   │   └── accesskit_winit v0.34.3 (*)
@@ -1094,12 +1097,12 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │       └── parley v0.12.0 (*)
       ├── hashlink v0.12.3
       │   └── rusqlite v0.44.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── indexmap v2.15.0
       │   ├── h2 v0.4.21
       │   │   └── hickory-net v0.26.4
-      │   │       └── snm-dns v1.0.2
-      │   │           └── snm-daemon v1.0.2
+      │   │       └── snm-dns v2.0.4
+      │   │           └── snm-daemon v2.0.4
       │   ├── i-slint-compiler v1.19.1 (*)
       │   ├── naga v30.0.2
       │   │   ├── wgpu-core v30.0.2
@@ -1130,7 +1133,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │   │   └── proc-macro-crate v3.5.0
       │   │       ├── num_enum_derive v0.7.6
       │   │       │   └── num_enum v0.7.6
-      │   │       │       ├── android-activity v0.6.1
+      │   │       │       ├── android-activity v0.6.2
       │   │       │       │   └── winit v0.30.13
       │   │       │       │       ├── accesskit_winit v0.34.3 (*)
       │   │       │       │       ├── glutin-winit v0.5.0
@@ -1138,13 +1141,13 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │   │       │       │       └── i-slint-backend-winit v1.19.1 (*)
       │   │       │       ├── i-slint-compiler v1.19.1 (*)
       │   │       │       └── ndk v0.9.0
-      │   │       │           ├── android-activity v0.6.1 (*)
+      │   │       │           ├── android-activity v0.6.2 (*)
       │   │       │           ├── softbuffer v0.4.8
       │   │       │           │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │       │           │   └── i-slint-renderer-skia v1.19.1 (*)
       │   │       │           └── winit v0.30.13 (*)
-      │   │       ├── zbus_macros v5.19.0
-      │   │       │   └── zbus v5.19.0
+      │   │       ├── zbus_macros v5.19.3
+      │   │       │   └── zbus v5.19.3
       │   │       │       ├── accesskit_unix v0.24.2 (*)
       │   │       │       ├── atspi-common v0.13.0
       │   │       │       │   ├── accesskit_atspi_common v0.21.2 (*)
@@ -1156,24 +1159,24 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │   │       │       ├── i-slint-backend-winit v1.19.1 (*)
       │   │       │       └── ksni v0.3.9
       │   │       │           ├── i-slint-core v1.19.1 (*)
-      │   │       │           ├── snm-app v1.0.2 (*)
+      │   │       │           ├── snm-app v2.0.4 (*)
       │   │       │           └── tray-icon v0.28.0
-      │   │       │               └── snm-app v1.0.2 (*)
+      │   │       │               └── snm-app v2.0.4 (*)
       │   │       └── zvariant_derive v5.15.1
-      │   │           └── zvariant v5.15.1
+      │   │           └── zvariant v5.15.2
       │   │               ├── accesskit_atspi_common v0.21.2 (*)
       │   │               ├── atspi-common v0.13.0 (*)
-      │   │               ├── zbus v5.19.0 (*)
+      │   │               ├── zbus v5.19.3 (*)
       │   │               ├── zbus-lockstep v0.5.2
       │   │               │   ├── atspi-common v0.13.0 (*)
       │   │               │   └── zbus-lockstep-macros v0.5.2
       │   │               │       └── atspi-common v0.13.0 (*)
       │   │               ├── zbus-lockstep-macros v0.5.2 (*)
-      │   │               ├── zbus_macros v5.19.0 (*)
+      │   │               ├── zbus_macros v5.19.3 (*)
       │   │               ├── zbus_names v4.3.5
       │   │               │   ├── atspi-common v0.13.0 (*)
-      │   │               │   ├── zbus v5.19.0 (*)
-      │   │               │   ├── zbus_macros v5.19.0 (*)
+      │   │               │   ├── zbus v5.19.3 (*)
+      │   │               │   ├── zbus_macros v5.19.3 (*)
       │   │               │   └── zbus_xml v5.2.1
       │   │               │       ├── zbus-lockstep v0.5.2 (*)
       │   │               │       └── zbus-lockstep-macros v0.5.2 (*)
@@ -1181,8 +1184,8 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       │   ├── wgpu-core v30.0.2 (*)
       │   ├── write-fonts v0.50.0
       │   │   └── i-slint-renderer-skia v1.19.1 (*)
-      │   └── zip v9.9.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── zip v9.10.1
+      │       └── snm-app v2.0.4 (*)
       ├── naga v30.0.2 (*)
       ├── naga-types v30.0.2 (*)
       ├── parley v0.12.0 (*)
@@ -1192,23 +1195,23 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'jni-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:233:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:236:1
     │
-233 │ ╭ jni-sys 0.3.1 registry+https://github.com/rust-lang/crates.io-index
-234 │ │ jni-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+236 │ ╭ jni-sys 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+237 │ │ jni-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ jni-sys v0.3.1
       ├── ndk v0.9.0
-      │   ├── android-activity v0.6.1
+      │   ├── android-activity v0.6.2
       │   │   └── winit v0.30.13
       │   │       ├── accesskit_winit v0.34.3
       │   │       │   └── i-slint-backend-winit v1.19.1
       │   │       │       ├── i-slint-backend-selector v1.19.1
       │   │       │       │   └── slint v1.19.1
-      │   │       │       │       ├── snm-app v1.0.2
-      │   │       │       │       └── snm-app-ui v1.0.2
-      │   │       │       │           └── snm-app v1.0.2 (*)
+      │   │       │       │       ├── snm-app v2.0.4
+      │   │       │       │       └── snm-app-ui v2.0.4
+      │   │       │       │           └── snm-app v2.0.4 (*)
       │   │       │       └── slint v1.19.1 (*)
       │   │       ├── glutin-winit v0.5.0
       │   │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -1219,51 +1222,51 @@ warning[duplicate]: found 2 duplicate entries for crate 'jni-sys'
       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   └── winit v0.30.13 (*)
       └── ndk-sys v0.6.0+11769913
-          ├── android-activity v0.6.1 (*)
+          ├── android-activity v0.6.2 (*)
           └── ndk v0.9.0 (*)
     ├ jni-sys v0.4.1
       ├── jni v0.22.5
-      │   ├── android-activity v0.6.1
+      │   ├── android-activity v0.6.2
       │   │   └── winit v0.30.13
       │   │       ├── accesskit_winit v0.34.3
       │   │       │   └── i-slint-backend-winit v1.19.1
       │   │       │       ├── i-slint-backend-selector v1.19.1
       │   │       │       │   └── slint v1.19.1
-      │   │       │       │       ├── snm-app v1.0.2
-      │   │       │       │       └── snm-app-ui v1.0.2
-      │   │       │       │           └── snm-app v1.0.2 (*)
+      │   │       │       │       ├── snm-app v2.0.4
+      │   │       │       │       └── snm-app-ui v2.0.4
+      │   │       │       │           └── snm-app v2.0.4 (*)
       │   │       │       └── slint v1.19.1 (*)
       │   │       ├── glutin-winit v0.5.0
       │   │       │   └── i-slint-backend-winit v1.19.1 (*)
       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   ├── hickory-net v0.26.4
-      │   │   └── snm-dns v1.0.2
-      │   │       └── snm-daemon v1.0.2
+      │   │   └── snm-dns v2.0.4
+      │   │       └── snm-daemon v2.0.4
       │   ├── hickory-proto v0.26.4
       │   │   ├── hickory-net v0.26.4 (*)
-      │   │   └── snm-dns v1.0.2 (*)
+      │   │   └── snm-dns v2.0.4 (*)
       │   ├── rustls-platform-verifier v0.7.1
-      │   │   └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-daemon v2.0.4 (*)
       │   └── webbrowser v1.2.8
       │       ├── i-slint-backend-winit v1.19.1 (*)
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       └── jni-sys v0.3.1
           ├── ndk v0.9.0
-          │   ├── android-activity v0.6.1 (*)
+          │   ├── android-activity v0.6.2 (*)
           │   ├── softbuffer v0.4.8
           │   │   ├── i-slint-backend-winit v1.19.1 (*)
           │   │   └── i-slint-renderer-skia v1.19.1
           │   │       └── i-slint-backend-winit v1.19.1 (*)
           │   └── winit v0.30.13 (*)
           └── ndk-sys v0.6.0+11769913
-              ├── android-activity v0.6.1 (*)
+              ├── android-activity v0.6.2 (*)
               └── ndk v0.9.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'libloading'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:243:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:247:1
     │
-243 │ ╭ libloading 0.8.9 registry+https://github.com/rust-lang/crates.io-index
-244 │ │ libloading 0.9.1 registry+https://github.com/rust-lang/crates.io-index
+247 │ ╭ libloading 0.8.9 registry+https://github.com/rust-lang/crates.io-index
+248 │ │ libloading 0.9.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ libloading v0.8.9
@@ -1274,9 +1277,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
       │   │       │   └── i-slint-backend-winit v1.19.1
       │   │       │       ├── i-slint-backend-selector v1.19.1
       │   │       │       │   └── slint v1.19.1
-      │   │       │       │       ├── snm-app v1.0.2
-      │   │       │       │       └── snm-app-ui v1.0.2
-      │   │       │       │           └── snm-app v1.0.2 (*)
+      │   │       │       │       ├── snm-app v2.0.4
+      │   │       │       │       └── snm-app-ui v2.0.4
+      │   │       │       │           └── snm-app v2.0.4 (*)
       │   │       │       └── slint v1.19.1 (*)
       │   │       ├── wgpu v30.0.2
       │   │       │   ├── i-slint-core v1.19.1
@@ -1302,13 +1305,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
       ├── clang-sys v1.9.1
       │   └── bindgen v0.73.2
       │       ├── (build) libproc v0.15.0
-      │       │   └── snm-fw v1.0.2
-      │       │       ├── snm-app v1.0.2 (*)
-      │       │       └── snm-daemon v1.0.2
+      │       │   └── snm-fw v2.0.4
+      │       │       ├── snm-app v2.0.4 (*)
+      │       │       └── snm-daemon v2.0.4
       │       ├── (build) netstat2 v0.11.2
-      │       │   ├── snm-app v1.0.2 (*)
-      │       │   ├── snm-daemon v1.0.2 (*)
-      │       │   └── snm-fw v1.0.2 (*)
+      │       │   ├── snm-app v2.0.4 (*)
+      │       │   ├── snm-daemon v2.0.4 (*)
+      │       │   └── snm-fw v2.0.4 (*)
       │       └── (build) skia-bindings v0.157.0
       │           └── skia-safe v0.157.0
       │               └── i-slint-renderer-skia v1.19.1 (*)
@@ -1337,7 +1340,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
       │   │       │       └── smithay-clipboard v0.7.3
       │   │       │           └── i-slint-backend-winit v1.19.1 (*)
       │   │       ├── rfd v0.18.0
-      │   │       │   └── snm-app v1.0.2 (*)
+      │   │       │   └── snm-app v2.0.4 (*)
       │   │       ├── smithay-client-toolkit v0.19.2 (*)
       │   │       ├── smithay-client-toolkit v0.20.0 (*)
       │   │       ├── smithay-clipboard v0.7.3 (*)
@@ -1406,17 +1409,17 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
       └── x11rb v0.13.2
           ├── arboard v3.7.0
           │   ├── i-slint-backend-winit v1.19.1 (*)
-          │   └── snm-app v1.0.2 (*)
+          │   └── snm-app v2.0.4 (*)
           ├── softbuffer v0.4.8 (*)
           └── winit v0.30.13 (*)
     ├ libloading v0.9.1
-      └── snm-app v1.0.2
+      └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:250:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:254:1
     │
-250 │ ╭ linux-raw-sys 0.4.15 registry+https://github.com/rust-lang/crates.io-index
-251 │ │ linux-raw-sys 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+254 │ ╭ linux-raw-sys 0.4.15 registry+https://github.com/rust-lang/crates.io-index
+255 │ │ linux-raw-sys 0.12.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ linux-raw-sys v0.4.15
@@ -1430,9 +1433,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           │   │       │       │   └── i-slint-backend-winit v1.19.1
           │   │       │       │       ├── i-slint-backend-selector v1.19.1
           │   │       │       │       │   └── slint v1.19.1
-          │   │       │       │       │       ├── snm-app v1.0.2
-          │   │       │       │       │       └── snm-app-ui v1.0.2
-          │   │       │       │       │           └── snm-app v1.0.2 (*)
+          │   │       │       │       │       ├── snm-app v2.0.4
+          │   │       │       │       │       └── snm-app-ui v2.0.4
+          │   │       │       │       │           └── snm-app v2.0.4 (*)
           │   │       │       │       └── slint v1.19.1 (*)
           │   │       │       ├── glutin-winit v0.5.0
           │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -1444,18 +1447,18 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           ├── smithay-client-toolkit v0.19.2 (*)
           └── winit v0.30.13 (*)
     ├ linux-raw-sys v0.12.1
-      └── rustix v1.1.6
-          ├── async-io v2.6.0
+      └── rustix v1.1.7
+          ├── async-io v2.7.0
           │   ├── async-process v2.6.0
-          │   │   └── zbus v5.19.0
+          │   │   └── zbus v5.19.3
           │   │       ├── accesskit_unix v0.24.2
           │   │       │   └── accesskit_winit v0.34.3
           │   │       │       └── i-slint-backend-winit v1.19.1
           │   │       │           ├── i-slint-backend-selector v1.19.1
           │   │       │           │   └── slint v1.19.1
-          │   │       │           │       ├── snm-app v1.0.2
-          │   │       │           │       └── snm-app-ui v1.0.2
-          │   │       │           │           └── snm-app v1.0.2 (*)
+          │   │       │           │       ├── snm-app v2.0.4
+          │   │       │           │       └── snm-app-ui v2.0.4
+          │   │       │           │           └── snm-app v2.0.4 (*)
           │   │       │           └── slint v1.19.1 (*)
           │   │       ├── atspi-common v0.13.0
           │   │       │   ├── accesskit_atspi_common v0.21.2
@@ -1480,13 +1483,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
           │   │           │   │   └── slint v1.19.1 (*)
           │   │           │   └── slint v1.19.1 (*)
-          │   │           ├── snm-app v1.0.2 (*)
+          │   │           ├── snm-app v2.0.4 (*)
           │   │           └── tray-icon v0.28.0
-          │   │               └── snm-app v1.0.2 (*)
+          │   │               └── snm-app v2.0.4 (*)
           │   ├── async-signal v0.2.15
           │   │   └── async-process v2.6.0 (*)
           │   ├── ksni v0.3.9 (*)
-          │   └── zbus v5.19.0 (*)
+          │   └── zbus v5.19.3 (*)
           ├── async-process v2.6.0 (*)
           ├── async-signal v0.2.15 (*)
           ├── calloop v0.14.5
@@ -1500,7 +1503,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           │   ├── x11rb v0.13.2
           │   │   ├── arboard v3.7.0
           │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
-          │   │   │   └── snm-app v1.0.2 (*)
+          │   │   │   └── snm-app v2.0.4 (*)
           │   │   ├── softbuffer v0.4.8
           │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
           │   │   │   └── i-slint-renderer-skia v1.19.1 (*)
@@ -1510,11 +1513,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           │   │       │   └── i-slint-backend-winit v1.19.1 (*)
           │   │       └── i-slint-backend-winit v1.19.1 (*)
           │   └── x11rb v0.14.0
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           ├── nfq v0.2.6
-          │   └── snm-daemon v1.0.2
+          │   └── snm-daemon v2.0.4
           ├── polling v3.12.0
-          │   ├── async-io v2.6.0 (*)
+          │   ├── async-io v2.7.0 (*)
           │   ├── calloop v0.13.0
           │   │   ├── calloop-wayland-source v0.3.0
           │   │   │   └── smithay-client-toolkit v0.19.2
@@ -1528,31 +1531,32 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           ├── softbuffer v0.4.8 (*)
           ├── tempfile v3.27.0
           │   ├── proptest v1.12.0
-          │   │   ├── (dev) snm-core v1.0.2
-          │   │   │   ├── snm-app v1.0.2 (*)
-          │   │   │   ├── snm-daemon v1.0.2 (*)
-          │   │   │   ├── snm-dns v1.0.2
-          │   │   │   │   └── snm-daemon v1.0.2 (*)
-          │   │   │   ├── snm-fw v1.0.2
-          │   │   │   │   ├── snm-app v1.0.2 (*)
-          │   │   │   │   └── snm-daemon v1.0.2 (*)
-          │   │   │   └── snm-ipc v1.0.2
-          │   │   │       ├── snm-app v1.0.2 (*)
-          │   │   │       └── snm-daemon v1.0.2 (*)
-          │   │   └── (dev) snm-daemon v1.0.2 (*)
+          │   │   ├── (dev) snm-core v2.0.4
+          │   │   │   ├── snm-app v2.0.4 (*)
+          │   │   │   ├── snm-daemon v2.0.4 (*)
+          │   │   │   ├── snm-dns v2.0.4
+          │   │   │   │   └── snm-daemon v2.0.4 (*)
+          │   │   │   ├── snm-fw v2.0.4
+          │   │   │   │   ├── snm-app v2.0.4 (*)
+          │   │   │   │   └── snm-daemon v2.0.4 (*)
+          │   │   │   └── snm-ipc v2.0.4
+          │   │   │       ├── snm-app v2.0.4 (*)
+          │   │   │       └── snm-daemon v2.0.4 (*)
+          │   │   └── (dev) snm-daemon v2.0.4 (*)
           │   ├── rusty-fork v0.3.1
           │   │   └── proptest v1.12.0 (*)
-          │   ├── snm-fw v1.0.2 (*)
+          │   ├── snm-app v2.0.4 (*)
+          │   ├── snm-fw v2.0.4 (*)
           │   └── uds_windows v1.2.1
-          │       ├── zbus v5.19.0 (*)
-          │       └── zbus v6.7.0
-          │           └── notify-rust v4.19.0
-          │               └── snm-app v1.0.2 (*)
+          │       ├── zbus v5.19.3 (*)
+          │       └── zbus v6.12.0
+          │           └── notify-rust v4.19.1
+          │               └── snm-app v2.0.4 (*)
           ├── wayland-backend v0.3.17
           │   ├── calloop-wayland-source v0.3.0 (*)
           │   ├── calloop-wayland-source v0.4.2 (*)
           │   ├── rfd v0.18.0
-          │   │   └── snm-app v1.0.2 (*)
+          │   │   └── snm-app v2.0.4 (*)
           │   ├── smithay-client-toolkit v0.19.2 (*)
           │   ├── smithay-client-toolkit v0.20.0 (*)
           │   ├── smithay-clipboard v0.7.3 (*)
@@ -1604,44 +1608,44 @@ warning[duplicate]: found 2 duplicate entries for crate 'linux-raw-sys'
           │       └── (build) skia-bindings v0.157.0
           │           └── skia-safe v0.157.0
           │               └── i-slint-renderer-skia v1.19.1 (*)
-          └── zbus v5.19.0 (*)
+          └── zbus v5.19.3 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'log'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:255:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:259:1
     │
-255 │ ╭ log 0.3.9 registry+https://github.com/rust-lang/crates.io-index
-256 │ │ log 0.4.35 registry+https://github.com/rust-lang/crates.io-index
+259 │ ╭ log 0.3.9 registry+https://github.com/rust-lang/crates.io-index
+260 │ │ log 0.4.35 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ log v0.3.9
       └── hpack-patched v0.3.0
-          └── snm-daemon v1.0.2
+          └── snm-daemon v2.0.4
     ├ log v0.4.35
-      ├── android-activity v0.6.1
+      ├── android-activity v0.6.2
       │   └── winit v0.30.13
       │       ├── accesskit_winit v0.34.3
       │       │   └── i-slint-backend-winit v1.19.1
       │       │       ├── i-slint-backend-selector v1.19.1
       │       │       │   └── slint v1.19.1
-      │       │       │       ├── snm-app v1.0.2
-      │       │       │       └── snm-app-ui v1.0.2
-      │       │       │           └── snm-app v1.0.2 (*)
+      │       │       │       ├── snm-app v2.0.4
+      │       │       │       └── snm-app-ui v2.0.4
+      │       │       │           └── snm-app v2.0.4 (*)
       │       │       └── slint v1.19.1 (*)
       │       ├── glutin-winit v0.5.0
       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │       └── i-slint-backend-winit v1.19.1 (*)
       ├── arboard v3.7.0
       │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── bindgen v0.73.2
       │   ├── (build) libproc v0.15.0
-      │   │   └── snm-fw v1.0.2
-      │   │       ├── snm-app v1.0.2 (*)
-      │   │       └── snm-daemon v1.0.2
+      │   │   └── snm-fw v2.0.4
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── snm-daemon v2.0.4
       │   ├── (build) netstat2 v0.11.2
-      │   │   ├── snm-app v1.0.2 (*)
-      │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   └── snm-fw v1.0.2 (*)
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   └── snm-fw v2.0.4 (*)
       │   └── (build) skia-bindings v0.157.0
       │       └── skia-safe v0.157.0
       │           └── i-slint-renderer-skia v1.19.1
@@ -1708,39 +1712,39 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
       │   └── chrono v0.4.46
       │       └── i-slint-core v1.19.1 (*)
       ├── jni v0.22.5
-      │   ├── android-activity v0.6.1 (*)
+      │   ├── android-activity v0.6.2 (*)
       │   ├── hickory-net v0.26.4
-      │   │   └── snm-dns v1.0.2
-      │   │       └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-dns v2.0.4
+      │   │       └── snm-daemon v2.0.4 (*)
       │   ├── hickory-proto v0.26.4
       │   │   ├── hickory-net v0.26.4 (*)
-      │   │   └── snm-dns v1.0.2 (*)
+      │   │   └── snm-dns v2.0.4 (*)
       │   ├── rustls-platform-verifier v0.7.1
-      │   │   └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-daemon v2.0.4 (*)
       │   └── webbrowser v1.2.8
       │       ├── i-slint-backend-winit v1.19.1 (*)
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── log v0.3.9
       │   └── hpack-patched v0.3.0
-      │       └── snm-daemon v1.0.2 (*)
+      │       └── snm-daemon v2.0.4 (*)
       ├── mac-notification-sys v0.6.16
-      │   └── notify-rust v4.19.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── notify-rust v4.19.1
+      │       └── snm-app v2.0.4 (*)
       ├── mio v1.2.6
-      │   ├── mdns-sd v0.23.0
-      │   │   └── snm-app v1.0.2 (*)
-      │   └── tokio v1.54.2
+      │   ├── mdns-sd v0.23.1
+      │   │   └── snm-app v2.0.4 (*)
+      │   └── tokio v1.55.0
       │       ├── h2 v0.4.21
       │       │   └── hickory-net v0.26.4 (*)
       │       ├── hickory-net v0.26.4 (*)
-      │       ├── snm-dns v1.0.2 (*)
+      │       ├── snm-dns v2.0.4 (*)
       │       ├── tokio-rustls v0.26.6
       │       │   └── hickory-net v0.26.4 (*)
       │       ├── tokio-util v0.7.20
       │       │   └── h2 v0.4.21 (*)
       │       └── wasm-bindgen-futures v0.4.80
       │           ├── rfd v0.18.0
-      │           │   └── snm-app v1.0.2 (*)
+      │           │   └── snm-app v2.0.4 (*)
       │           └── winit v0.30.13 (*)
       ├── naga v30.0.2
       │   ├── wgpu-core v30.0.2 (*)
@@ -1749,26 +1753,26 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
       │       ├── wgpu-core v30.0.2 (*)
       │       └── wgpu-hal v30.0.2 (*)
       ├── ndk v0.9.0
-      │   ├── android-activity v0.6.1 (*)
+      │   ├── android-activity v0.6.2 (*)
       │   ├── softbuffer v0.4.8
       │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │   └── i-slint-renderer-skia v1.19.1 (*)
       │   └── winit v0.30.13 (*)
       ├── netlink-sys v0.9.0
       │   ├── netstat2 v0.11.2 (*)
-      │   └── snm-daemon v1.0.2 (*)
-      ├── notify-rust v4.19.0 (*)
+      │   └── snm-daemon v2.0.4 (*)
+      ├── notify-rust v4.19.1 (*)
       ├── resvg v0.49.0 (*)
       ├── rfd v0.18.0 (*)
       ├── rustls v0.23.49
       │   ├── hickory-net v0.26.4 (*)
       │   ├── rustls-platform-verifier v0.7.1 (*)
-      │   ├── snm-app v1.0.2 (*)
-      │   ├── snm-daemon v1.0.2 (*)
-      │   ├── snm-dns v1.0.2 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-daemon v2.0.4 (*)
+      │   ├── snm-dns v2.0.4 (*)
       │   ├── tokio-rustls v0.26.6 (*)
       │   └── ureq v3.6.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── rustls-platform-verifier v0.7.1 (*)
       ├── sctk-adwaita v0.10.1 (*)
       ├── simplecss v0.2.2
@@ -1793,7 +1797,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
       │   ├── tiny-xlib v0.2.5
       │   │   └── softbuffer v0.4.8 (*)
       │   ├── winit v0.30.13 (*)
-      │   └── zbus v5.19.0
+      │   └── zbus v5.19.3
       │       ├── accesskit_unix v0.24.2
       │       │   └── accesskit_winit v0.34.3 (*)
       │       ├── atspi-common v0.13.0
@@ -1807,9 +1811,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
       │       ├── i-slint-backend-winit v1.19.1 (*)
       │       └── ksni v0.3.9
       │           ├── i-slint-core v1.19.1 (*)
-      │           ├── snm-app v1.0.2 (*)
+      │           ├── snm-app v2.0.4 (*)
       │           └── tray-icon v0.28.0
-      │               └── snm-app v1.0.2 (*)
+      │               └── snm-app v2.0.4 (*)
       ├── ureq v3.6.0 (*)
       ├── ureq-proto v0.7.2
       │   └── ureq v3.6.0 (*)
@@ -1878,10 +1882,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'log'
           └── winit v0.30.13 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:269:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:273:1
     │
-269 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
-270 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
+273 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
+274 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ miniz_oxide v0.8.9
@@ -1891,11 +1895,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
           │   │   ├── i-slint-backend-winit v1.19.1
           │   │   │   ├── i-slint-backend-selector v1.19.1
           │   │   │   │   └── slint v1.19.1
-          │   │   │   │       ├── snm-app v1.0.2
-          │   │   │   │       └── snm-app-ui v1.0.2
-          │   │   │   │           └── snm-app v1.0.2 (*)
+          │   │   │   │       ├── snm-app v2.0.4
+          │   │   │   │       └── snm-app-ui v2.0.4
+          │   │   │   │           └── snm-app v2.0.4 (*)
           │   │   │   └── slint v1.19.1 (*)
-          │   │   └── snm-app v1.0.2 (*)
+          │   │   └── snm-app v2.0.4 (*)
           │   ├── i-slint-core v1.19.1
           │   │   ├── i-slint-backend-selector v1.19.1 (*)
           │   │   ├── i-slint-backend-winit v1.19.1 (*)
@@ -1910,12 +1914,12 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
           │   │   │   └── slint v1.19.1 (*)
           │   │   └── slint v1.19.1 (*)
           │   └── systemicons v0.9.13
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           ├── muda v0.21.2
           │   └── i-slint-backend-winit v1.19.1 (*)
           ├── muda v0.22.3
           │   └── tray-icon v0.28.0
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           ├── tiny-skia v0.12.0
           │   └── resvg v0.49.0
           │       ├── i-slint-common v1.19.1
@@ -1939,11 +1943,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
           │   │   │   ├── i-slint-backend-winit v1.19.1
           │   │   │   │   ├── i-slint-backend-selector v1.19.1
           │   │   │   │   │   └── slint v1.19.1
-          │   │   │   │   │       ├── snm-app v1.0.2
-          │   │   │   │   │       └── snm-app-ui v1.0.2
-          │   │   │   │   │           └── snm-app v1.0.2 (*)
+          │   │   │   │   │       ├── snm-app v2.0.4
+          │   │   │   │   │       └── snm-app-ui v2.0.4
+          │   │   │   │   │           └── snm-app v2.0.4 (*)
           │   │   │   │   └── slint v1.19.1 (*)
-          │   │   │   └── snm-app v1.0.2 (*)
+          │   │   │   └── snm-app v2.0.4 (*)
           │   │   ├── i-slint-core v1.19.1
           │   │   │   ├── i-slint-backend-selector v1.19.1 (*)
           │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
@@ -1958,12 +1962,12 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
           │   │   │   │   └── slint v1.19.1 (*)
           │   │   │   └── slint v1.19.1 (*)
           │   │   └── systemicons v0.9.13
-          │   │       └── snm-app v1.0.2 (*)
+          │   │       └── snm-app v2.0.4 (*)
           │   ├── muda v0.21.2
           │   │   └── i-slint-backend-winit v1.19.1 (*)
           │   ├── muda v0.22.3
           │   │   └── tray-icon v0.28.0
-          │   │       └── snm-app v1.0.2 (*)
+          │   │       └── snm-app v2.0.4 (*)
           │   ├── tiny-skia v0.12.0
           │   │   └── resvg v0.49.0
           │   │       ├── i-slint-common v1.19.1
@@ -1982,40 +1986,40 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
           ├── (build) skia-bindings v0.157.0
           │   └── skia-safe v0.157.0
           │       └── i-slint-renderer-skia v1.19.1 (*)
-          ├── snm-app v1.0.2 (*)
+          ├── snm-app v2.0.4 (*)
           ├── tiff v0.11.3
           │   └── image v0.25.10 (*)
           ├── ureq v3.6.0
-          │   └── snm-app v1.0.2 (*)
+          │   └── snm-app v2.0.4 (*)
           ├── usvg v0.49.0
           │   └── resvg v0.49.0 (*)
-          └── zip v9.9.0
-              └── snm-app v1.0.2 (*)
+          └── zip v9.10.1
+              └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'muda'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:273:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:277:1
     │
-273 │ ╭ muda 0.21.2 registry+https://github.com/rust-lang/crates.io-index
-274 │ │ muda 0.22.3 registry+https://github.com/rust-lang/crates.io-index
+277 │ ╭ muda 0.21.2 registry+https://github.com/rust-lang/crates.io-index
+278 │ │ muda 0.22.3 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ muda v0.21.2
       └── i-slint-backend-winit v1.19.1
           ├── i-slint-backend-selector v1.19.1
           │   └── slint v1.19.1
-          │       ├── snm-app v1.0.2
-          │       └── snm-app-ui v1.0.2
-          │           └── snm-app v1.0.2 (*)
+          │       ├── snm-app v2.0.4
+          │       └── snm-app-ui v2.0.4
+          │           └── snm-app v2.0.4 (*)
           └── slint v1.19.1 (*)
     ├ muda v0.22.3
       └── tray-icon v0.28.0
-          └── snm-app v1.0.2
+          └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:296:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:302:1
     │
-296 │ ╭ objc2 0.5.3 registry+https://github.com/rust-lang/crates.io-index
-297 │ │ objc2 0.6.5 registry+https://github.com/rust-lang/crates.io-index
+302 │ ╭ objc2 0.5.3 registry+https://github.com/rust-lang/crates.io-index
+303 │ │ objc2 0.6.5 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ objc2 v0.5.3
@@ -2024,9 +2028,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       ├── accesskit_macos v0.27.3
       │   └── accesskit_winit v0.34.3 (*)
@@ -2055,11 +2059,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   └── slint v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── block2 v0.6.2
       │   ├── dispatch2 v0.3.1
       │   │   ├── glutin v0.32.3
@@ -2069,11 +2073,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │   │   │   └── i-slint-renderer-skia v1.19.1
       │   │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   │   └── rfd v0.18.0
-      │   │       └── snm-app v1.0.2 (*)
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── i-slint-backend-winit v1.19.1 (*)
       │   ├── muda v0.22.3
       │   │   └── tray-icon v0.28.0
-      │   │       └── snm-app v1.0.2 (*)
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── objc2-app-kit v0.3.2
       │   │   ├── arboard v3.7.0 (*)
       │   │   ├── glutin v0.32.3 (*)
@@ -2098,7 +2102,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │   │   ├── tray-icon v0.28.0 (*)
       │   │   └── webbrowser v1.2.8
       │   │       ├── i-slint-backend-winit v1.19.1 (*)
-      │   │       └── snm-app v1.0.2 (*)
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── objc2-foundation v0.3.2
       │   │   ├── arboard v3.7.0 (*)
       │   │   ├── fontique v0.12.0
@@ -2122,8 +2126,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │   │   ├── i-slint-core v1.19.1 (*)
       │   │   ├── i-slint-renderer-skia v1.19.1 (*)
       │   │   ├── mac-notification-sys v0.6.16
-      │   │   │   └── notify-rust v4.19.0
-      │   │   │       └── snm-app v1.0.2 (*)
+      │   │   │   └── notify-rust v4.19.1
+      │   │   │       └── snm-app v2.0.4 (*)
       │   │   ├── muda v0.21.2 (*)
       │   │   ├── muda v0.22.3 (*)
       │   │   ├── objc2-app-kit v0.3.2 (*)
@@ -2199,10 +2203,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       │   ├── objc2-foundation v0.3.2 (*)
       │   ├── objc2-io-kit v0.3.2
       │   │   └── sysinfo v0.40.5
-      │   │       ├── snm-app v1.0.2 (*)
-      │   │       └── snm-fw v1.0.2
-      │   │           ├── snm-app v1.0.2 (*)
-      │   │           └── snm-daemon v1.0.2
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── snm-fw v2.0.4
+      │   │           ├── snm-app v2.0.4 (*)
+      │   │           └── snm-daemon v2.0.4
       │   ├── objc2-quartz-core v0.3.2 (*)
       │   ├── objc2-ui-kit v0.3.2 (*)
       │   ├── raw-window-metal v1.1.0 (*)
@@ -2225,10 +2229,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:298:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:304:1
     │
-298 │ ╭ objc2-app-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
-299 │ │ objc2-app-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+304 │ ╭ objc2-app-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+305 │ │ objc2-app-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ objc2-app-kit v0.2.2
@@ -2237,9 +2241,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       └── winit v0.30.13
           ├── accesskit_winit v0.34.3 (*)
@@ -2251,11 +2255,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   └── slint v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── glutin v0.32.3
       │   ├── glutin-winit v0.5.0
       │   │   └── i-slint-backend-winit v1.19.1 (*)
@@ -2280,19 +2284,19 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-app-kit'
       │   └── i-slint-backend-winit v1.19.1 (*)
       ├── muda v0.22.3
       │   └── tray-icon v0.28.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── rfd v0.18.0
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── tray-icon v0.28.0 (*)
       └── webbrowser v1.2.8
           ├── i-slint-backend-winit v1.19.1 (*)
-          └── snm-app v1.0.2 (*)
+          └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:304:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:310:1
     │
-304 │ ╭ objc2-foundation 0.2.2 registry+https://github.com/rust-lang/crates.io-index
-305 │ │ objc2-foundation 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+310 │ ╭ objc2-foundation 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+311 │ │ objc2-foundation 0.3.2 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ objc2-foundation v0.2.2
@@ -2301,9 +2305,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       ├── accesskit_macos v0.27.3
       │   └── accesskit_winit v0.34.3 (*)
@@ -2323,11 +2327,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   └── slint v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── fontique v0.12.0
       │   ├── i-slint-common v1.19.1
       │   │   ├── (build) i-slint-backend-selector v1.19.1 (*)
@@ -2365,13 +2369,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       ├── i-slint-core v1.19.1 (*)
       ├── i-slint-renderer-skia v1.19.1 (*)
       ├── mac-notification-sys v0.6.16
-      │   └── notify-rust v4.19.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── notify-rust v4.19.1
+      │       └── snm-app v2.0.4 (*)
       ├── muda v0.21.2
       │   └── i-slint-backend-winit v1.19.1 (*)
       ├── muda v0.22.3
       │   └── tray-icon v0.28.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── objc2-app-kit v0.3.2
       │   ├── arboard v3.7.0 (*)
       │   ├── glutin v0.32.3 (*)
@@ -2381,11 +2385,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       │   ├── muda v0.21.2 (*)
       │   ├── muda v0.22.3 (*)
       │   ├── rfd v0.18.0
-      │   │   └── snm-app v1.0.2 (*)
+      │   │   └── snm-app v2.0.4 (*)
       │   ├── tray-icon v0.28.0 (*)
       │   └── webbrowser v1.2.8
       │       ├── i-slint-backend-winit v1.19.1 (*)
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── objc2-metal v0.3.2
       │   ├── i-slint-renderer-skia v1.19.1 (*)
       │   ├── objc2-quartz-core v0.3.2
@@ -2425,10 +2429,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-foundation'
       └── wgpu-hal v30.0.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'objc2-ui-kit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:309:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:315:1
     │
-309 │ ╭ objc2-ui-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
-310 │ │ objc2-ui-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+315 │ ╭ objc2-ui-kit 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+316 │ │ objc2-ui-kit 0.3.2 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ objc2-ui-kit v0.2.2
@@ -2437,9 +2441,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-ui-kit'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       └── winit v0.30.13
           ├── accesskit_winit v0.34.3 (*)
@@ -2450,19 +2454,19 @@ warning[duplicate]: found 2 duplicate entries for crate 'objc2-ui-kit'
       ├── i-slint-backend-winit v1.19.1
       │   ├── i-slint-backend-selector v1.19.1
       │   │   └── slint v1.19.1
-      │   │       ├── snm-app v1.0.2
-      │   │       └── snm-app-ui v1.0.2
-      │   │           └── snm-app v1.0.2 (*)
+      │   │       ├── snm-app v2.0.4
+      │   │       └── snm-app-ui v2.0.4
+      │   │           └── snm-app v2.0.4 (*)
       │   └── slint v1.19.1 (*)
       └── muda v0.22.3
           └── tray-icon v0.28.0
-              └── snm-app v1.0.2 (*)
+              └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:371:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:378:1
     │
-371 │ ╭ read-fonts 0.41.0 registry+https://github.com/rust-lang/crates.io-index
-372 │ │ read-fonts 0.47.0 registry+https://github.com/rust-lang/crates.io-index
+378 │ ╭ read-fonts 0.41.0 registry+https://github.com/rust-lang/crates.io-index
+379 │ │ read-fonts 0.47.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ read-fonts v0.41.0
@@ -2470,9 +2474,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
       │   ├── i-slint-common v1.19.1
       │   │   ├── (build) i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   ├── i-slint-backend-winit v1.19.1
       │   │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │   │   │   └── slint v1.19.1 (*)
@@ -2522,9 +2526,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
               │   └── i-slint-renderer-femtovg v1.19.1
               │       ├── i-slint-backend-selector v1.19.1
               │       │   └── slint v1.19.1
-              │       │       ├── snm-app v1.0.2
-              │       │       └── snm-app-ui v1.0.2
-              │       │           └── snm-app v1.0.2 (*)
+              │       │       ├── snm-app v2.0.4
+              │       │       └── snm-app-ui v2.0.4
+              │       │           └── snm-app v2.0.4 (*)
               │       ├── i-slint-backend-winit v1.19.1
               │       │   ├── i-slint-backend-selector v1.19.1 (*)
               │       │   └── slint v1.19.1 (*)
@@ -2542,11 +2546,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'read-fonts'
               └── i-slint-renderer-software v1.19.1 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:375:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:382:1
     │
-375 │ ╭ redox_syscall 0.4.1 registry+https://github.com/rust-lang/crates.io-index
-376 │ │ redox_syscall 0.5.18 registry+https://github.com/rust-lang/crates.io-index
-377 │ │ redox_syscall 0.9.5 registry+https://github.com/rust-lang/crates.io-index
+382 │ ╭ redox_syscall 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+383 │ │ redox_syscall 0.5.18 registry+https://github.com/rust-lang/crates.io-index
+384 │ │ redox_syscall 0.9.5 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ redox_syscall v0.4.1
@@ -2555,9 +2559,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
           │   └── i-slint-backend-winit v1.19.1
           │       ├── i-slint-backend-selector v1.19.1
           │       │   └── slint v1.19.1
-          │       │       ├── snm-app v1.0.2
-          │       │       └── snm-app-ui v1.0.2
-          │       │           └── snm-app v1.0.2 (*)
+          │       │       ├── snm-app v2.0.4
+          │       │       └── snm-app-ui v2.0.4
+          │       │           └── snm-app v2.0.4 (*)
           │       └── slint v1.19.1 (*)
           ├── glutin-winit v0.5.0
           │   └── i-slint-backend-winit v1.19.1 (*)
@@ -2569,11 +2573,11 @@ warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
       │       │   ├── i-slint-backend-winit v1.19.1
       │       │   │   ├── i-slint-backend-selector v1.19.1
       │       │   │   │   └── slint v1.19.1
-      │       │   │   │       ├── snm-app v1.0.2
-      │       │   │   │       └── snm-app-ui v1.0.2
-      │       │   │   │           └── snm-app v1.0.2 (*)
+      │       │   │   │       ├── snm-app v2.0.4
+      │       │   │   │       └── snm-app-ui v2.0.4
+      │       │   │   │           └── snm-app v2.0.4 (*)
       │       │   │   └── slint v1.19.1 (*)
-      │       │   └── snm-app v1.0.2 (*)
+      │       │   └── snm-app v2.0.4 (*)
       │       ├── wgpu-core v30.0.2
       │       │   └── wgpu v30.0.2
       │       │       ├── i-slint-core v1.19.1
@@ -2609,9 +2613,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
           │       │   └── i-slint-backend-winit v1.19.1
           │       │       ├── i-slint-backend-selector v1.19.1
           │       │       │   └── slint v1.19.1
-          │       │       │       ├── snm-app v1.0.2
-          │       │       │       └── snm-app-ui v1.0.2
-          │       │       │           └── snm-app v1.0.2 (*)
+          │       │       │       ├── snm-app v2.0.4
+          │       │       │       └── snm-app-ui v2.0.4
+          │       │       │           └── snm-app v2.0.4 (*)
           │       │       └── slint v1.19.1 (*)
           │       ├── glutin-winit v0.5.0
           │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -2619,13 +2623,13 @@ warning[duplicate]: found 3 duplicate entries for crate 'redox_syscall'
           └── redox_users v0.5.3
               └── dirs-sys v0.5.0
                   └── dirs v7.0.0
-                      └── snm-app v1.0.2 (*)
+                      └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:391:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:398:1
     │
-391 │ ╭ rustc-hash 1.1.0 registry+https://github.com/rust-lang/crates.io-index
-392 │ │ rustc-hash 2.1.5 registry+https://github.com/rust-lang/crates.io-index
+398 │ ╭ rustc-hash 1.1.0 registry+https://github.com/rust-lang/crates.io-index
+399 │ │ rustc-hash 2.1.5 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ rustc-hash v1.1.0
@@ -2635,9 +2639,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
       │   │       ├── i-slint-core v1.19.1
       │   │       │   ├── i-slint-backend-selector v1.19.1
       │   │       │   │   └── slint v1.19.1
-      │   │       │   │       ├── snm-app v1.0.2
-      │   │       │   │       └── snm-app-ui v1.0.2
-      │   │       │   │           └── snm-app v1.0.2 (*)
+      │   │       │   │       ├── snm-app v2.0.4
+      │   │       │   │       └── snm-app-ui v2.0.4
+      │   │       │   │           └── snm-app v2.0.4 (*)
       │   │       │   ├── i-slint-backend-winit v1.19.1
       │   │       │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │   │       │   │   └── slint v1.19.1 (*)
@@ -2680,29 +2684,29 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustc-hash'
     ├ rustc-hash v2.1.5
       └── bindgen v0.73.2
           ├── (build) libproc v0.15.0
-          │   └── snm-fw v1.0.2
-          │       ├── snm-app v1.0.2
-          │       └── snm-daemon v1.0.2
+          │   └── snm-fw v2.0.4
+          │       ├── snm-app v2.0.4
+          │       └── snm-daemon v2.0.4
           ├── (build) netstat2 v0.11.2
-          │   ├── snm-app v1.0.2 (*)
-          │   ├── snm-daemon v1.0.2 (*)
-          │   └── snm-fw v1.0.2 (*)
+          │   ├── snm-app v2.0.4 (*)
+          │   ├── snm-daemon v2.0.4 (*)
+          │   └── snm-fw v2.0.4 (*)
           └── (build) skia-bindings v0.157.0
               └── skia-safe v0.157.0
                   └── i-slint-renderer-skia v1.19.1
                       └── i-slint-backend-winit v1.19.1
                           ├── i-slint-backend-selector v1.19.1
                           │   └── slint v1.19.1
-                          │       ├── snm-app v1.0.2 (*)
-                          │       └── snm-app-ui v1.0.2
-                          │           └── snm-app v1.0.2 (*)
+                          │       ├── snm-app v2.0.4 (*)
+                          │       └── snm-app-ui v2.0.4
+                          │           └── snm-app v2.0.4 (*)
                           └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'rustix'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:394:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:402:1
     │
-394 │ ╭ rustix 0.38.44 registry+https://github.com/rust-lang/crates.io-index
-395 │ │ rustix 1.1.6 registry+https://github.com/rust-lang/crates.io-index
+402 │ ╭ rustix 0.38.44 registry+https://github.com/rust-lang/crates.io-index
+403 │ │ rustix 1.1.7 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ rustix v0.38.44
@@ -2715,9 +2719,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       │   │       │       │   └── i-slint-backend-winit v1.19.1
       │   │       │       │       ├── i-slint-backend-selector v1.19.1
       │   │       │       │       │   └── slint v1.19.1
-      │   │       │       │       │       ├── snm-app v1.0.2
-      │   │       │       │       │       └── snm-app-ui v1.0.2
-      │   │       │       │       │           └── snm-app v1.0.2 (*)
+      │   │       │       │       │       ├── snm-app v2.0.4
+      │   │       │       │       │       └── snm-app-ui v2.0.4
+      │   │       │       │       │           └── snm-app v2.0.4 (*)
       │   │       │       │       └── slint v1.19.1 (*)
       │   │       │       ├── glutin-winit v0.5.0
       │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -2728,18 +2732,18 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       ├── calloop-wayland-source v0.3.0 (*)
       ├── smithay-client-toolkit v0.19.2 (*)
       └── winit v0.30.13 (*)
-    ├ rustix v1.1.6
-      ├── async-io v2.6.0
+    ├ rustix v1.1.7
+      ├── async-io v2.7.0
       │   ├── async-process v2.6.0
-      │   │   └── zbus v5.19.0
+      │   │   └── zbus v5.19.3
       │   │       ├── accesskit_unix v0.24.2
       │   │       │   └── accesskit_winit v0.34.3
       │   │       │       └── i-slint-backend-winit v1.19.1
       │   │       │           ├── i-slint-backend-selector v1.19.1
       │   │       │           │   └── slint v1.19.1
-      │   │       │           │       ├── snm-app v1.0.2
-      │   │       │           │       └── snm-app-ui v1.0.2
-      │   │       │           │           └── snm-app v1.0.2 (*)
+      │   │       │           │       ├── snm-app v2.0.4
+      │   │       │           │       └── snm-app-ui v2.0.4
+      │   │       │           │           └── snm-app v2.0.4 (*)
       │   │       │           └── slint v1.19.1 (*)
       │   │       ├── atspi-common v0.13.0
       │   │       │   ├── accesskit_atspi_common v0.21.2
@@ -2764,13 +2768,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │           │   │   └── slint v1.19.1 (*)
       │   │           │   └── slint v1.19.1 (*)
-      │   │           ├── snm-app v1.0.2 (*)
+      │   │           ├── snm-app v2.0.4 (*)
       │   │           └── tray-icon v0.28.0
-      │   │               └── snm-app v1.0.2 (*)
+      │   │               └── snm-app v2.0.4 (*)
       │   ├── async-signal v0.2.15
       │   │   └── async-process v2.6.0 (*)
       │   ├── ksni v0.3.9 (*)
-      │   └── zbus v5.19.0 (*)
+      │   └── zbus v5.19.3 (*)
       ├── async-process v2.6.0 (*)
       ├── async-signal v0.2.15 (*)
       ├── calloop v0.14.5
@@ -2784,7 +2788,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       │   ├── x11rb v0.13.2
       │   │   ├── arboard v3.7.0
       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │   │   └── snm-app v1.0.2 (*)
+      │   │   │   └── snm-app v2.0.4 (*)
       │   │   ├── softbuffer v0.4.8
       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │   │   └── i-slint-renderer-skia v1.19.1 (*)
@@ -2794,11 +2798,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       │   │       │   └── i-slint-backend-winit v1.19.1 (*)
       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   └── x11rb v0.14.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── nfq v0.2.6
-      │   └── snm-daemon v1.0.2
+      │   └── snm-daemon v2.0.4
       ├── polling v3.12.0
-      │   ├── async-io v2.6.0 (*)
+      │   ├── async-io v2.7.0 (*)
       │   ├── calloop v0.13.0
       │   │   ├── calloop-wayland-source v0.3.0
       │   │   │   └── smithay-client-toolkit v0.19.2
@@ -2812,31 +2816,32 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       ├── softbuffer v0.4.8 (*)
       ├── tempfile v3.27.0
       │   ├── proptest v1.12.0
-      │   │   ├── (dev) snm-core v1.0.2
-      │   │   │   ├── snm-app v1.0.2 (*)
-      │   │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   │   ├── snm-dns v1.0.2
-      │   │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   │   ├── snm-fw v1.0.2
-      │   │   │   │   ├── snm-app v1.0.2 (*)
-      │   │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   │   └── snm-ipc v1.0.2
-      │   │   │       ├── snm-app v1.0.2 (*)
-      │   │   │       └── snm-daemon v1.0.2 (*)
-      │   │   └── (dev) snm-daemon v1.0.2 (*)
+      │   │   ├── (dev) snm-core v2.0.4
+      │   │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   │   ├── snm-dns v2.0.4
+      │   │   │   │   └── snm-daemon v2.0.4 (*)
+      │   │   │   ├── snm-fw v2.0.4
+      │   │   │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   │   └── snm-daemon v2.0.4 (*)
+      │   │   │   └── snm-ipc v2.0.4
+      │   │   │       ├── snm-app v2.0.4 (*)
+      │   │   │       └── snm-daemon v2.0.4 (*)
+      │   │   └── (dev) snm-daemon v2.0.4 (*)
       │   ├── rusty-fork v0.3.1
       │   │   └── proptest v1.12.0 (*)
-      │   ├── snm-fw v1.0.2 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-fw v2.0.4 (*)
       │   └── uds_windows v1.2.1
-      │       ├── zbus v5.19.0 (*)
-      │       └── zbus v6.7.0
-      │           └── notify-rust v4.19.0
-      │               └── snm-app v1.0.2 (*)
+      │       ├── zbus v5.19.3 (*)
+      │       └── zbus v6.12.0
+      │           └── notify-rust v4.19.1
+      │               └── snm-app v2.0.4 (*)
       ├── wayland-backend v0.3.17
       │   ├── calloop-wayland-source v0.3.0 (*)
       │   ├── calloop-wayland-source v0.4.2 (*)
       │   ├── rfd v0.18.0
-      │   │   └── snm-app v1.0.2 (*)
+      │   │   └── snm-app v2.0.4 (*)
       │   ├── smithay-client-toolkit v0.19.2 (*)
       │   ├── smithay-client-toolkit v0.20.0 (*)
       │   ├── smithay-clipboard v0.7.3 (*)
@@ -2888,22 +2893,22 @@ warning[duplicate]: found 2 duplicate entries for crate 'rustix'
       │       └── (build) skia-bindings v0.157.0
       │           └── skia-safe v0.157.0
       │               └── i-slint-renderer-skia v1.19.1 (*)
-      └── zbus v5.19.0 (*)
+      └── zbus v5.19.3 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'skrifa'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:430:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:438:1
     │
-430 │ ╭ skrifa 0.44.0 registry+https://github.com/rust-lang/crates.io-index
-431 │ │ skrifa 0.50.0 registry+https://github.com/rust-lang/crates.io-index
+438 │ ╭ skrifa 0.44.0 registry+https://github.com/rust-lang/crates.io-index
+439 │ │ skrifa 0.50.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ skrifa v0.44.0
       ├── i-slint-common v1.19.1
       │   ├── (build) i-slint-backend-selector v1.19.1
       │   │   └── slint v1.19.1
-      │   │       ├── snm-app v1.0.2
-      │   │       └── snm-app-ui v1.0.2
-      │   │           └── snm-app v1.0.2 (*)
+      │   │       ├── snm-app v2.0.4
+      │   │       └── snm-app-ui v2.0.4
+      │   │           └── snm-app v2.0.4 (*)
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │   │   └── slint v1.19.1 (*)
@@ -2942,9 +2947,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'skrifa'
           │   └── i-slint-renderer-femtovg v1.19.1
           │       ├── i-slint-backend-selector v1.19.1
           │       │   └── slint v1.19.1
-          │       │       ├── snm-app v1.0.2
-          │       │       └── snm-app-ui v1.0.2
-          │       │           └── snm-app v1.0.2 (*)
+          │       │       ├── snm-app v2.0.4
+          │       │       └── snm-app-ui v2.0.4
+          │       │           └── snm-app v2.0.4 (*)
           │       ├── i-slint-backend-winit v1.19.1
           │       │   ├── i-slint-backend-selector v1.19.1 (*)
           │       │   └── slint v1.19.1 (*)
@@ -2962,10 +2967,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'skrifa'
           └── i-slint-renderer-software v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'smithay-client-toolkit'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:437:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:445:1
     │
-437 │ ╭ smithay-client-toolkit 0.19.2 registry+https://github.com/rust-lang/crates.io-index
-438 │ │ smithay-client-toolkit 0.20.0 registry+https://github.com/rust-lang/crates.io-index
+445 │ ╭ smithay-client-toolkit 0.19.2 registry+https://github.com/rust-lang/crates.io-index
+446 │ │ smithay-client-toolkit 0.20.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ smithay-client-toolkit v0.19.2
@@ -2975,9 +2980,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'smithay-client-toolkit'
       │       │   └── i-slint-backend-winit v1.19.1
       │       │       ├── i-slint-backend-selector v1.19.1
       │       │       │   └── slint v1.19.1
-      │       │       │       ├── snm-app v1.0.2
-      │       │       │       └── snm-app-ui v1.0.2
-      │       │       │           └── snm-app v1.0.2 (*)
+      │       │       │       ├── snm-app v2.0.4
+      │       │       │       └── snm-app-ui v2.0.4
+      │       │       │           └── snm-app v2.0.4 (*)
       │       │       └── slint v1.19.1 (*)
       │       ├── glutin-winit v0.5.0
       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -2988,16 +2993,16 @@ warning[duplicate]: found 2 duplicate entries for crate 'smithay-client-toolkit'
           └── i-slint-backend-winit v1.19.1
               ├── i-slint-backend-selector v1.19.1
               │   └── slint v1.19.1
-              │       ├── snm-app v1.0.2
-              │       └── snm-app-ui v1.0.2
-              │           └── snm-app v1.0.2 (*)
+              │       ├── snm-app v2.0.4
+              │       └── snm-app-ui v2.0.4
+              │           └── snm-app v2.0.4 (*)
               └── slint v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'smol_str'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:440:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:448:1
     │
-440 │ ╭ smol_str 0.2.2 registry+https://github.com/rust-lang/crates.io-index
-441 │ │ smol_str 0.3.7 registry+https://github.com/rust-lang/crates.io-index
+448 │ ╭ smol_str 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+449 │ │ smol_str 0.3.7 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ smol_str v0.2.2
@@ -3006,9 +3011,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'smol_str'
           │   └── i-slint-backend-winit v1.19.1
           │       ├── i-slint-backend-selector v1.19.1
           │       │   └── slint v1.19.1
-          │       │       ├── snm-app v1.0.2
-          │       │       └── snm-app-ui v1.0.2
-          │       │           └── snm-app v1.0.2 (*)
+          │       │       ├── snm-app v2.0.4
+          │       │       └── snm-app-ui v2.0.4
+          │       │           └── snm-app v2.0.4 (*)
           │       └── slint v1.19.1 (*)
           ├── glutin-winit v0.5.0
           │   └── i-slint-backend-winit v1.19.1 (*)
@@ -3017,29 +3022,52 @@ warning[duplicate]: found 2 duplicate entries for crate 'smol_str'
       └── i-slint-compiler v1.19.1
           └── slint-macros v1.19.1
               └── slint v1.19.1
-                  ├── snm-app v1.0.2
-                  └── snm-app-ui v1.0.2
-                      └── snm-app v1.0.2 (*)
+                  ├── snm-app v2.0.4
+                  └── snm-app-ui v2.0.4
+                      └── snm-app v2.0.4 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'syn'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:464:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:472:1
     │
-464 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
-465 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+472 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+473 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ syn v2.0.119
+      ├── asn1-rs-derive v0.6.0
+      │   └── asn1-rs v0.7.2
+      │       ├── der-parser v10.0.0
+      │       │   └── x509-parser v0.18.1
+      │       │       └── (dev) snm-daemon v2.0.4
+      │       ├── oid-registry v0.8.1
+      │       │   └── x509-parser v0.18.1 (*)
+      │       └── x509-parser v0.18.1 (*)
+      ├── asn1-rs-impl v0.2.0
+      │   └── asn1-rs v0.7.2 (*)
+      ├── bindgen v0.73.2
+      │   ├── (build) libproc v0.15.0
+      │   │   └── snm-fw v2.0.4
+      │   │       ├── snm-app v2.0.4
+      │   │       └── snm-daemon v2.0.4 (*)
+      │   ├── (build) netstat2 v0.11.2
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   └── snm-fw v2.0.4 (*)
+      │   └── (build) skia-bindings v0.157.0
+      │       └── skia-safe v0.157.0
+      │           └── i-slint-renderer-skia v1.19.1
+      │               └── i-slint-backend-winit v1.19.1
+      │                   ├── i-slint-backend-selector v1.19.1
+      │                   │   └── slint v1.19.1
+      │                   │       ├── snm-app v2.0.4 (*)
+      │                   │       └── snm-app-ui v2.0.4
+      │                   │           └── snm-app v2.0.4 (*)
+      │                   └── slint v1.19.1 (*)
       ├── derive_more-impl v2.1.1
       │   └── derive_more v2.1.1
       │       ├── i-slint-common v1.19.1
-      │       │   ├── (build) i-slint-backend-selector v1.19.1
-      │       │   │   └── slint v1.19.1
-      │       │   │       ├── snm-app v1.0.2
-      │       │   │       └── snm-app-ui v1.0.2
-      │       │   │           └── snm-app v1.0.2 (*)
-      │       │   ├── i-slint-backend-winit v1.19.1
-      │       │   │   ├── i-slint-backend-selector v1.19.1 (*)
-      │       │   │   └── slint v1.19.1 (*)
+      │       │   ├── (build) i-slint-backend-selector v1.19.1 (*)
+      │       │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   ├── i-slint-compiler v1.19.1
       │       │   │   └── slint-macros v1.19.1
       │       │   │       └── slint v1.19.1 (*)
@@ -3050,8 +3078,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   │   │   └── slint v1.19.1 (*)
-      │       │   │   ├── i-slint-renderer-skia v1.19.1
-      │       │   │   │   └── i-slint-backend-winit v1.19.1 (*)
+      │       │   │   ├── i-slint-renderer-skia v1.19.1 (*)
       │       │   │   ├── i-slint-renderer-software v1.19.1
       │       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   │   │   └── slint v1.19.1 (*)
@@ -3074,31 +3101,31 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   └── accesskit_unix v0.24.2 (*)
       │       │   └── atspi-proxies v0.13.0
       │       │       └── atspi v0.29.0 (*)
-      │       ├── zbus v5.19.0
+      │       ├── zbus v5.19.3
       │       │   ├── accesskit_unix v0.24.2 (*)
       │       │   ├── atspi-common v0.13.0 (*)
       │       │   ├── atspi-proxies v0.13.0 (*)
       │       │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   └── ksni v0.3.9
       │       │       ├── i-slint-core v1.19.1 (*)
-      │       │       ├── snm-app v1.0.2 (*)
+      │       │       ├── snm-app v2.0.4 (*)
       │       │       └── tray-icon v0.28.0
-      │       │           └── snm-app v1.0.2 (*)
-      │       └── zvariant v5.15.1
+      │       │           └── snm-app v2.0.4 (*)
+      │       └── zvariant v5.15.2
       │           ├── accesskit_atspi_common v0.21.2 (*)
       │           ├── atspi-common v0.13.0 (*)
-      │           ├── zbus v5.19.0 (*)
+      │           ├── zbus v5.19.3 (*)
       │           ├── zbus-lockstep v0.5.2
       │           │   ├── atspi-common v0.13.0 (*)
       │           │   └── zbus-lockstep-macros v0.5.2
       │           │       └── atspi-common v0.13.0 (*)
       │           ├── zbus-lockstep-macros v0.5.2 (*)
-      │           ├── zbus_macros v5.19.0
-      │           │   └── zbus v5.19.0 (*)
+      │           ├── zbus_macros v5.19.3
+      │           │   └── zbus v5.19.3 (*)
       │           ├── zbus_names v4.3.5
       │           │   ├── atspi-common v0.13.0 (*)
-      │           │   ├── zbus v5.19.0 (*)
-      │           │   ├── zbus_macros v5.19.0 (*)
+      │           │   ├── zbus v5.19.3 (*)
+      │           │   ├── zbus_macros v5.19.3 (*)
       │           │   └── zbus_xml v5.2.1
       │           │       ├── zbus-lockstep v0.5.2 (*)
       │           │       └── zbus-lockstep-macros v0.5.2 (*)
@@ -3106,46 +3133,50 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       ├── jni-sys-macros v0.4.1
       │   └── jni-sys v0.4.1
       │       ├── jni v0.22.5
-      │       │   ├── android-activity v0.6.1
+      │       │   ├── android-activity v0.6.2
       │       │   │   └── winit v0.30.13
       │       │   │       ├── accesskit_winit v0.34.3 (*)
       │       │   │       ├── glutin-winit v0.5.0
       │       │   │       │   └── i-slint-backend-winit v1.19.1 (*)
       │       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │       │   ├── hickory-net v0.26.4
-      │       │   │   └── snm-dns v1.0.2
-      │       │   │       └── snm-daemon v1.0.2
+      │       │   │   └── snm-dns v2.0.4
+      │       │   │       └── snm-daemon v2.0.4 (*)
       │       │   ├── hickory-proto v0.26.4
       │       │   │   ├── hickory-net v0.26.4 (*)
-      │       │   │   └── snm-dns v1.0.2 (*)
+      │       │   │   └── snm-dns v2.0.4 (*)
       │       │   ├── rustls-platform-verifier v0.7.1
-      │       │   │   └── snm-daemon v1.0.2 (*)
+      │       │   │   └── snm-daemon v2.0.4 (*)
       │       │   └── webbrowser v1.2.8
       │       │       ├── i-slint-backend-winit v1.19.1 (*)
-      │       │       └── snm-app v1.0.2 (*)
+      │       │       └── snm-app v2.0.4 (*)
       │       └── jni-sys v0.3.1
       │           ├── ndk v0.9.0
-      │           │   ├── android-activity v0.6.1 (*)
+      │           │   ├── android-activity v0.6.2 (*)
       │           │   ├── softbuffer v0.4.8
       │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │           │   │   └── i-slint-renderer-skia v1.19.1 (*)
       │           │   └── winit v0.30.13 (*)
       │           └── ndk-sys v0.6.0+11769913
-      │               ├── android-activity v0.6.1 (*)
+      │               ├── android-activity v0.6.2 (*)
       │               └── ndk v0.9.0 (*)
       ├── num_enum_derive v0.7.6
       │   └── num_enum v0.7.6
-      │       ├── android-activity v0.6.1 (*)
+      │       ├── android-activity v0.6.2 (*)
       │       ├── i-slint-compiler v1.19.1 (*)
       │       └── ndk v0.9.0 (*)
       ├── phf_macros v0.14.0
       │   └── phf v0.14.0
       │       └── accesskit_atspi_common v0.21.2 (*)
+      ├── prettyplease v0.2.37
+      │   └── bindgen v0.73.2 (*)
       ├── strum_macros v0.28.0
       │   └── strum v0.28.0
       │       ├── i-slint-backend-winit v1.19.1 (*)
       │       ├── i-slint-compiler v1.19.1 (*)
       │       └── i-slint-core v1.19.1 (*)
+      ├── synstructure v0.13.2
+      │   └── asn1-rs-derive v0.6.0 (*)
       ├── thiserror-impl v1.0.69
       │   └── thiserror v1.0.69
       │       ├── calloop v0.13.0
@@ -3162,7 +3193,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │   └── windows-core v0.101.0
       │       ├── windows v0.101.0
       │       │   └── systemicons v0.9.13
-      │       │       └── snm-app v1.0.2 (*)
+      │       │       └── snm-app v2.0.4 (*)
       │       ├── windows-collections v0.101.0
       │       │   └── windows v0.101.0 (*)
       │       ├── windows-future v0.101.0
@@ -3207,16 +3238,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   ├── i-slint-core v1.19.1 (*)
       │       │   ├── i-slint-renderer-skia v1.19.1 (*)
-      │       │   ├── skia-safe v0.157.0
-      │       │   │   └── i-slint-renderer-skia v1.19.1 (*)
+      │       │   ├── skia-safe v0.157.0 (*)
       │       │   ├── sysinfo v0.40.5
-      │       │   │   ├── snm-app v1.0.2 (*)
-      │       │   │   └── snm-fw v1.0.2
-      │       │   │       ├── snm-app v1.0.2 (*)
-      │       │   │       └── snm-daemon v1.0.2 (*)
+      │       │   │   ├── snm-app v2.0.4 (*)
+      │       │   │   └── snm-fw v2.0.4 (*)
       │       │   ├── tauri-winrt-notification v0.8.1
-      │       │   │   └── notify-rust v4.19.0
-      │       │   │       └── snm-app v1.0.2 (*)
+      │       │   │   └── notify-rust v4.19.1
+      │       │   │       └── snm-app v2.0.4 (*)
       │       │   └── wgpu-hal v30.0.2 (*)
       │       ├── windows-collections v0.3.2
       │       │   └── windows v0.62.2 (*)
@@ -3244,58 +3272,55 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │       └── image v0.25.10
       │       │           ├── arboard v3.7.0
       │       │           │   ├── i-slint-backend-winit v1.19.1 (*)
-      │       │           │   └── snm-app v1.0.2 (*)
+      │       │           │   └── snm-app v2.0.4 (*)
       │       │           ├── i-slint-core v1.19.1 (*)
       │       │           └── systemicons v0.9.13 (*)
       │       ├── netlink-packet-sock-diag v0.5.0
-      │       │   ├── netstat2 v0.11.2
-      │       │   │   ├── snm-app v1.0.2 (*)
-      │       │   │   ├── snm-daemon v1.0.2 (*)
-      │       │   │   └── snm-fw v1.0.2 (*)
-      │       │   └── snm-daemon v1.0.2 (*)
+      │       │   ├── netstat2 v0.11.2 (*)
+      │       │   └── snm-daemon v2.0.4 (*)
       │       └── nfq v0.2.6
-      │           └── snm-daemon v1.0.2 (*)
+      │           └── snm-daemon v2.0.4 (*)
       └── zeroize_derive v1.5.0
           └── zeroize v1.9.2
               ├── rustls v0.23.49
               │   ├── hickory-net v0.26.4 (*)
               │   ├── rustls-platform-verifier v0.7.1 (*)
-              │   ├── snm-app v1.0.2 (*)
-              │   ├── snm-daemon v1.0.2 (*)
-              │   ├── snm-dns v1.0.2 (*)
+              │   ├── snm-app v2.0.4 (*)
+              │   ├── snm-daemon v2.0.4 (*)
+              │   ├── snm-dns v2.0.4 (*)
               │   ├── tokio-rustls v0.26.6
               │   │   └── hickory-net v0.26.4 (*)
               │   └── ureq v3.6.0
-              │       └── snm-app v1.0.2 (*)
+              │       └── snm-app v2.0.4 (*)
               ├── rustls-pki-types v1.16.0
               │   ├── rcgen v0.14.12
-              │   │   └── snm-daemon v1.0.2 (*)
+              │   │   └── snm-daemon v2.0.4 (*)
               │   ├── rustls v0.23.49 (*)
               │   ├── rustls-native-certs v0.8.5
               │   │   └── rustls-platform-verifier v0.7.1 (*)
               │   ├── rustls-webpki v0.103.17
               │   │   ├── rustls v0.23.49 (*)
               │   │   └── rustls-platform-verifier v0.7.1 (*)
-              │   ├── snm-dns v1.0.2 (*)
+              │   ├── snm-dns v2.0.4 (*)
               │   ├── ureq v3.6.0 (*)
               │   ├── webpki-root-certs v1.0.12
               │   │   └── rustls-platform-verifier v0.7.1 (*)
               │   └── webpki-roots v1.0.12
-              │       ├── snm-dns v1.0.2 (*)
+              │       ├── snm-dns v2.0.4 (*)
               │       └── ureq v3.6.0 (*)
-              └── zip v9.9.0
-                  └── snm-app v1.0.2 (*)
+              └── zip v9.10.1
+                  └── snm-app v2.0.4 (*)
     ├ syn v3.0.10
       ├── async-recursion v1.2.0
-      │   └── zbus v5.19.0
+      │   └── zbus v5.19.3
       │       ├── accesskit_unix v0.24.2
       │       │   └── accesskit_winit v0.34.3
       │       │       └── i-slint-backend-winit v1.19.1
       │       │           ├── i-slint-backend-selector v1.19.1
       │       │           │   └── slint v1.19.1
-      │       │           │       ├── snm-app v1.0.2
-      │       │           │       └── snm-app-ui v1.0.2
-      │       │           │           └── snm-app v1.0.2 (*)
+      │       │           │       ├── snm-app v2.0.4
+      │       │           │       └── snm-app-ui v2.0.4
+      │       │           │           └── snm-app v2.0.4 (*)
       │       │           └── slint v1.19.1 (*)
       │       ├── atspi-common v0.13.0
       │       │   ├── accesskit_atspi_common v0.21.2
@@ -3320,29 +3345,17 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │           │   │   └── slint v1.19.1 (*)
       │           │   └── slint v1.19.1 (*)
-      │           ├── snm-app v1.0.2 (*)
+      │           ├── snm-app v2.0.4 (*)
       │           └── tray-icon v0.28.0
-      │               └── snm-app v1.0.2 (*)
+      │               └── snm-app v2.0.4 (*)
       ├── async-trait v0.1.92
       │   ├── hickory-net v0.26.4
-      │   │   └── snm-dns v1.0.2
-      │   │       └── snm-daemon v1.0.2
-      │   ├── zbus v5.19.0 (*)
-      │   └── zbus v6.7.0
-      │       └── notify-rust v4.19.0
-      │           └── snm-app v1.0.2 (*)
-      ├── bindgen v0.73.2
-      │   ├── (build) libproc v0.15.0
-      │   │   └── snm-fw v1.0.2
-      │   │       ├── snm-app v1.0.2 (*)
-      │   │       └── snm-daemon v1.0.2 (*)
-      │   ├── (build) netstat2 v0.11.2
-      │   │   ├── snm-app v1.0.2 (*)
-      │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   └── snm-fw v1.0.2 (*)
-      │   └── (build) skia-bindings v0.157.0
-      │       └── skia-safe v0.157.0
-      │           └── i-slint-renderer-skia v1.19.1 (*)
+      │   │   └── snm-dns v2.0.4
+      │   │       └── snm-daemon v2.0.4
+      │   ├── zbus v5.19.3 (*)
+      │   └── zbus v6.12.0
+      │       └── notify-rust v4.19.1
+      │           └── snm-app v2.0.4 (*)
       ├── bytemuck_derive v1.12.1
       │   └── bytemuck v1.25.2
       │       ├── femtovg v0.28.0
@@ -3395,10 +3408,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── image v0.25.10
       │       │   ├── arboard v3.7.0
       │       │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │       │   │   └── snm-app v1.0.2 (*)
+      │       │   │   └── snm-app v2.0.4 (*)
       │       │   ├── i-slint-core v1.19.1 (*)
       │       │   └── systemicons v0.9.13
-      │       │       └── snm-app v1.0.2 (*)
+      │       │       └── snm-app v2.0.4 (*)
       │       ├── parlance v0.1.2
       │       │   ├── fontique v0.12.0 (*)
       │       │   ├── parley v0.12.0 (*)
@@ -3464,6 +3477,14 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │           ├── i-slint-renderer-skia v1.19.1 (*)
       │           └── slint v1.19.1 (*)
       ├── displaydoc v0.2.7
+      │   ├── asn1-rs v0.7.2
+      │   │   ├── der-parser v10.0.0
+      │   │   │   └── x509-parser v0.18.1
+      │   │   │       └── (dev) snm-daemon v2.0.4 (*)
+      │   │   ├── oid-registry v0.8.1
+      │   │   │   └── x509-parser v0.18.1 (*)
+      │   │   └── x509-parser v0.18.1 (*)
+      │   ├── der-parser v10.0.0 (*)
       │   ├── fixed_decimal v0.7.3
       │   │   └── icu_decimal v2.4.0
       │   │       └── i-slint-common v1.19.1 (*)
@@ -3476,23 +3497,25 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │   │   │   │       ├── hickory-net v0.26.4 (*)
       │   │   │   │       ├── hickory-proto v0.26.4
       │   │   │   │       │   ├── hickory-net v0.26.4 (*)
-      │   │   │   │       │   └── snm-dns v1.0.2 (*)
-      │   │   │   │       ├── snm-app v1.0.2 (*)
-      │   │   │   │       ├── snm-core v1.0.2
-      │   │   │   │       │   ├── snm-app v1.0.2 (*)
-      │   │   │   │       │   ├── snm-daemon v1.0.2 (*)
-      │   │   │   │       │   ├── snm-dns v1.0.2 (*)
-      │   │   │   │       │   ├── snm-fw v1.0.2 (*)
-      │   │   │   │       │   └── snm-ipc v1.0.2
-      │   │   │   │       │       ├── snm-app v1.0.2 (*)
-      │   │   │   │       │       └── snm-daemon v1.0.2 (*)
+      │   │   │   │       │   └── snm-dns v2.0.4 (*)
+      │   │   │   │       ├── snm-app v2.0.4 (*)
+      │   │   │   │       ├── snm-core v2.0.4
+      │   │   │   │       │   ├── snm-app v2.0.4 (*)
+      │   │   │   │       │   ├── snm-daemon v2.0.4 (*)
+      │   │   │   │       │   ├── snm-dns v2.0.4 (*)
+      │   │   │   │       │   ├── snm-fw v2.0.4
+      │   │   │   │       │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   │       │   │   └── snm-daemon v2.0.4 (*)
+      │   │   │   │       │   └── snm-ipc v2.0.4
+      │   │   │   │       │       ├── snm-app v2.0.4 (*)
+      │   │   │   │       │       └── snm-daemon v2.0.4 (*)
       │   │   │   │       └── url v2.5.9
       │   │   │   │           ├── hickory-net v0.26.4 (*)
       │   │   │   │           ├── hickory-proto v0.26.4 (*)
       │   │   │   │           ├── i-slint-compiler v1.19.1 (*)
       │   │   │   │           └── webbrowser v1.2.8
       │   │   │   │               ├── i-slint-backend-winit v1.19.1 (*)
-      │   │   │   │               └── snm-app v1.0.2 (*)
+      │   │   │   │               └── snm-app v2.0.4 (*)
       │   │   │   └── parley_engine v0.12.0 (*)
       │   │   ├── icu_properties v2.4.0
       │   │   │   ├── i-slint-compiler v1.19.1 (*)
@@ -3533,7 +3556,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── core-graphics v0.23.2
       │       │   └── winit v0.30.13 (*)
       │       └── core-graphics v0.25.0
-      │           └── snm-app v1.0.2 (*)
+      │           └── snm-app v2.0.4 (*)
       ├── futures-macro v0.3.34
       │   └── futures-util v0.3.34
       │       ├── accesskit_unix v0.24.2 (*)
@@ -3549,37 +3572,39 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   ├── ahash v0.8.17
       │       │   │   │   └── winit v0.30.13 (*)
       │       │   │   ├── jobserver v0.1.36
-      │       │   │   │   └── cc v1.14.0
-      │       │   │   │       ├── (build) android-activity v0.6.1
+      │       │   │   │   └── cc v1.15.0
+      │       │   │   │       ├── (build) android-activity v0.6.2
       │       │   │   │       │   └── winit v0.30.13 (*)
       │       │   │   │       ├── embed-resource v3.0.12
-      │       │   │   │       │   └── (build) snm-app v1.0.2 (*)
+      │       │   │   │       │   └── (build) snm-app v2.0.4 (*)
       │       │   │   │       ├── (build) iana-time-zone-haiku v0.1.2
       │       │   │   │       │   └── iana-time-zone v0.1.65
       │       │   │   │       │       └── chrono v0.4.46 (*)
       │       │   │   │       ├── (build) libsqlite3-sys v0.41.0
       │       │   │   │       │   └── rusqlite v0.44.0
-      │       │   │   │       │       └── snm-app v1.0.2 (*)
+      │       │   │   │       │       └── snm-app v2.0.4 (*)
       │       │   │   │       ├── (build) mac-notification-sys v0.6.16
-      │       │   │   │       │   └── notify-rust v4.19.0 (*)
+      │       │   │   │       │   └── notify-rust v4.19.1 (*)
       │       │   │   │       ├── (build) ring v0.17.14
       │       │   │   │       │   ├── rcgen v0.14.12
-      │       │   │   │       │   │   └── snm-daemon v1.0.2 (*)
+      │       │   │   │       │   │   └── snm-daemon v2.0.4 (*)
       │       │   │   │       │   ├── rustls v0.23.49
       │       │   │   │       │   │   ├── hickory-net v0.26.4 (*)
       │       │   │   │       │   │   ├── rustls-platform-verifier v0.7.1
-      │       │   │   │       │   │   │   └── snm-daemon v1.0.2 (*)
-      │       │   │   │       │   │   ├── snm-app v1.0.2 (*)
-      │       │   │   │       │   │   ├── snm-daemon v1.0.2 (*)
-      │       │   │   │       │   │   ├── snm-dns v1.0.2 (*)
+      │       │   │   │       │   │   │   └── snm-daemon v2.0.4 (*)
+      │       │   │   │       │   │   ├── snm-app v2.0.4 (*)
+      │       │   │   │       │   │   ├── snm-daemon v2.0.4 (*)
+      │       │   │   │       │   │   ├── snm-dns v2.0.4 (*)
       │       │   │   │       │   │   ├── tokio-rustls v0.26.6
       │       │   │   │       │   │   │   └── hickory-net v0.26.4 (*)
       │       │   │   │       │   │   └── ureq v3.6.0
-      │       │   │   │       │   │       └── snm-app v1.0.2 (*)
+      │       │   │   │       │   │       └── snm-app v2.0.4 (*)
       │       │   │   │       │   └── rustls-webpki v0.103.17
       │       │   │   │       │       ├── rustls v0.23.49 (*)
       │       │   │   │       │       └── rustls-platform-verifier v0.7.1 (*)
-      │       │   │   │       ├── (build) skia-bindings v0.157.0 (*)
+      │       │   │   │       ├── (build) skia-bindings v0.157.0
+      │       │   │   │       │   └── skia-safe v0.157.0
+      │       │   │   │       │       └── i-slint-renderer-skia v1.19.1 (*)
       │       │   │   │       ├── (build) sqlite-wasm-rs v0.7.1
       │       │   │   │       │   └── libsqlite3-sys v0.41.0 (*)
       │       │   │   │       ├── (build) vswhom-sys v0.1.3
@@ -3595,7 +3620,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   │           │       └── smithay-clipboard v0.7.3
       │       │   │   │           │           └── i-slint-backend-winit v1.19.1 (*)
       │       │   │   │           ├── rfd v0.18.0
-      │       │   │   │           │   └── snm-app v1.0.2 (*)
+      │       │   │   │           │   └── snm-app v2.0.4 (*)
       │       │   │   │           ├── smithay-client-toolkit v0.19.2 (*)
       │       │   │   │           ├── smithay-client-toolkit v0.20.0 (*)
       │       │   │   │           ├── smithay-clipboard v0.7.3 (*)
@@ -3642,17 +3667,19 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   │   ├── hickory-net v0.26.4 (*)
       │       │   │   │   ├── hickory-proto v0.26.4 (*)
       │       │   │   │   └── proptest v1.12.0
-      │       │   │   │       ├── (dev) snm-core v1.0.2 (*)
-      │       │   │   │       └── (dev) snm-daemon v1.0.2 (*)
+      │       │   │   │       ├── (dev) snm-core v2.0.4 (*)
+      │       │   │   │       └── (dev) snm-daemon v2.0.4 (*)
+      │       │   │   ├── snm-app v2.0.4 (*)
       │       │   │   ├── tempfile v3.27.0
       │       │   │   │   ├── proptest v1.12.0 (*)
       │       │   │   │   ├── rusty-fork v0.3.1
       │       │   │   │   │   └── proptest v1.12.0 (*)
-      │       │   │   │   ├── snm-fw v1.0.2 (*)
+      │       │   │   │   ├── snm-app v2.0.4 (*)
+      │       │   │   │   ├── snm-fw v2.0.4 (*)
       │       │   │   │   └── uds_windows v1.2.1
-      │       │   │   │       ├── zbus v5.19.0 (*)
-      │       │   │   │       └── zbus v6.7.0 (*)
-      │       │   │   ├── uuid v1.29.3
+      │       │   │   │       ├── zbus v5.19.3 (*)
+      │       │   │   │       └── zbus v6.12.0 (*)
+      │       │   │   ├── uuid v1.30.0
       │       │   │   │   ├── accesskit v0.25.2
       │       │   │   │   │   ├── accesskit_atspi_common v0.21.2 (*)
       │       │   │   │   │   ├── accesskit_consumer v0.39.3
@@ -3671,10 +3698,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │       │   │   │   │   └── i-slint-core v1.19.1 (*)
       │       │   │   │   ├── mac-notification-sys v0.6.16 (*)
-      │       │   │   │   ├── zbus v5.19.0 (*)
-      │       │   │   │   └── zbus v6.7.0 (*)
-      │       │   │   └── zip v9.9.0
-      │       │   │       └── snm-app v1.0.2 (*)
+      │       │   │   │   ├── zbus v5.19.3 (*)
+      │       │   │   │   └── zbus v6.12.0 (*)
+      │       │   │   └── zip v9.10.1
+      │       │   │       └── snm-app v2.0.4 (*)
       │       │   ├── glow v0.18.0
       │       │   │   ├── femtovg v0.28.0 (*)
       │       │   │   ├── i-slint-renderer-femtovg v1.19.1 (*)
@@ -3704,7 +3731,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   │   └── winit v0.30.13 (*)
       │       │   └── winit v0.30.13 (*)
       │       ├── ksni v0.3.9 (*)
-      │       └── snm-dns v1.0.2 (*)
+      │       └── snm-dns v2.0.4 (*)
       ├── i-slint-compiler v1.19.1 (*)
       ├── i-slint-core-macros v1.19.1
       │   ├── i-slint-backend-selector v1.19.1 (*)
@@ -3715,7 +3742,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │   └── slint v1.19.1 (*)
       ├── jni-macros v0.22.5
       │   └── jni v0.22.5
-      │       ├── android-activity v0.6.1 (*)
+      │       ├── android-activity v0.6.2 (*)
       │       ├── hickory-net v0.26.4 (*)
       │       ├── hickory-proto v0.26.4 (*)
       │       ├── rustls-platform-verifier v0.7.1 (*)
@@ -3724,8 +3751,6 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │   └── pin-project v1.2.0
       │       ├── i-slint-core v1.19.1 (*)
       │       └── winit v0.30.13 (*)
-      ├── prettyplease v0.3.0
-      │   └── bindgen v0.73.2 (*)
       ├── serde_derive v1.0.230
       │   └── serde v1.0.230
       │       ├── accesskit_atspi_common v0.21.2 (*)
@@ -3734,22 +3759,22 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── atspi-proxies v0.13.0 (*)
       │       ├── enumflags2 v0.7.12
       │       │   ├── atspi-common v0.13.0 (*)
-      │       │   ├── zbus v5.19.0 (*)
-      │       │   └── zvariant v5.15.1
+      │       │   ├── zbus v5.19.3 (*)
+      │       │   └── zvariant v5.15.2
       │       │       ├── accesskit_atspi_common v0.21.2 (*)
       │       │       ├── atspi-common v0.13.0 (*)
-      │       │       ├── zbus v5.19.0 (*)
+      │       │       ├── zbus v5.19.3 (*)
       │       │       ├── zbus-lockstep v0.5.2
       │       │       │   ├── atspi-common v0.13.0 (*)
       │       │       │   └── zbus-lockstep-macros v0.5.2
       │       │       │       └── atspi-common v0.13.0 (*)
       │       │       ├── zbus-lockstep-macros v0.5.2 (*)
-      │       │       ├── zbus_macros v5.19.0
-      │       │       │   └── zbus v5.19.0 (*)
+      │       │       ├── zbus_macros v5.19.3
+      │       │       │   └── zbus v5.19.3 (*)
       │       │       ├── zbus_names v4.3.5
       │       │       │   ├── atspi-common v0.13.0 (*)
-      │       │       │   ├── zbus v5.19.0 (*)
-      │       │       │   ├── zbus_macros v5.19.0 (*)
+      │       │       │   ├── zbus v5.19.3 (*)
+      │       │       │   ├── zbus_macros v5.19.3 (*)
       │       │       │   └── zbus_xml v5.2.1
       │       │       │       ├── zbus-lockstep v0.5.2 (*)
       │       │       │       └── zbus-lockstep-macros v0.5.2 (*)
@@ -3758,39 +3783,39 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── ipnet v2.12.3
       │       │   ├── hickory-net v0.26.4 (*)
       │       │   ├── hickory-proto v0.26.4 (*)
-      │       │   ├── snm-app v1.0.2 (*)
-      │       │   ├── snm-core v1.0.2 (*)
-      │       │   ├── snm-daemon v1.0.2 (*)
-      │       │   └── snm-fw v1.0.2 (*)
+      │       │   ├── snm-app v2.0.4 (*)
+      │       │   ├── snm-core v2.0.4 (*)
+      │       │   ├── snm-daemon v2.0.4 (*)
+      │       │   └── snm-fw v2.0.4 (*)
       │       ├── ksni v0.3.9 (*)
-      │       ├── maxminddb v0.34.0
-      │       │   └── snm-app v1.0.2 (*)
-      │       ├── notify-rust v4.19.0 (*)
-      │       ├── snm-app v1.0.2 (*)
-      │       ├── snm-core v1.0.2 (*)
-      │       ├── snm-daemon v1.0.2 (*)
-      │       ├── snm-dns v1.0.2 (*)
-      │       ├── snm-ipc v1.0.2 (*)
-      │       ├── zbus v5.19.0 (*)
-      │       ├── zbus v6.7.0 (*)
+      │       ├── maxminddb v0.34.1
+      │       │   └── snm-app v2.0.4 (*)
+      │       ├── notify-rust v4.19.1 (*)
+      │       ├── snm-app v2.0.4 (*)
+      │       ├── snm-core v2.0.4 (*)
+      │       ├── snm-daemon v2.0.4 (*)
+      │       ├── snm-dns v2.0.4 (*)
+      │       ├── snm-ipc v2.0.4 (*)
+      │       ├── zbus v5.19.3 (*)
+      │       ├── zbus v6.12.0 (*)
       │       ├── zbus_names v4.3.5 (*)
-      │       ├── zbus_utils v6.2.0
-      │       │   ├── zbus v6.7.0 (*)
-      │       │   └── zbus_macros v6.7.0
-      │       │       └── zbus v6.7.0 (*)
+      │       ├── zbus_utils v6.3.0
+      │       │   ├── zbus v6.12.0 (*)
+      │       │   └── zbus_macros v6.12.0
+      │       │       └── zbus v6.12.0 (*)
       │       ├── zbus_xml v5.2.1 (*)
       │       ├── zcheapstr v1.4.0
-      │       │   ├── zbus v6.7.0 (*)
-      │       │   └── zvariant v5.15.1 (*)
-      │       ├── zvariant v5.15.1 (*)
-      │       └── zvariant_utils v4.2.0
-      │           ├── zbus_macros v5.19.0 (*)
-      │           ├── zvariant v5.15.1 (*)
+      │       │   ├── zbus v6.12.0 (*)
+      │       │   └── zvariant v5.15.2 (*)
+      │       ├── zvariant v5.15.2 (*)
+      │       └── zvariant_utils v4.2.1
+      │           ├── zbus_macros v5.19.3 (*)
+      │           ├── zvariant v5.15.2 (*)
       │           └── zvariant_derive v5.15.1
-      │               └── zvariant v5.15.1 (*)
+      │               └── zvariant v5.15.2 (*)
       ├── serde_repr v0.1.21
-      │   ├── zbus v5.19.0 (*)
-      │   └── zbus v6.7.0 (*)
+      │   ├── zbus v5.19.3 (*)
+      │   └── zbus v6.12.0 (*)
       ├── synstructure v0.14.0
       │   ├── yoke-derive v0.8.4
       │   │   └── yoke v0.8.4
@@ -3820,9 +3845,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │           ├── yoke v0.8.4 (*)
       │           ├── zerotrie v0.2.5 (*)
       │           └── zerovec v0.11.9 (*)
-      ├── thiserror-impl v2.0.21
-      │   └── thiserror v2.0.21
-      │       ├── android-activity v0.6.1 (*)
+      ├── thiserror-impl v2.0.24
+      │   └── thiserror v2.0.24
+      │       ├── android-activity v0.6.2 (*)
+      │       ├── asn1-rs v0.7.2 (*)
       │       ├── gpu-allocator v0.28.0
       │       │   └── wgpu-hal v30.0.2 (*)
       │       ├── hickory-net v0.26.4 (*)
@@ -3831,7 +3857,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── lyon_extra v1.1.0
       │       │   ├── i-slint-compiler v1.19.1 (*)
       │       │   └── i-slint-core v1.19.1 (*)
-      │       ├── maxminddb v0.34.0 (*)
+      │       ├── maxminddb v0.34.1 (*)
       │       ├── muda v0.21.2
       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │       ├── muda v0.22.3
@@ -3845,25 +3871,29 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       │   ├── wgpu-core v30.0.2 (*)
       │       │   ├── wgpu-hal v30.0.2 (*)
       │       │   └── wgpu-types v30.0.2 (*)
-      │       ├── netstat2 v0.11.2 (*)
+      │       ├── netstat2 v0.11.2
+      │       │   ├── snm-app v2.0.4 (*)
+      │       │   ├── snm-daemon v2.0.4 (*)
+      │       │   └── snm-fw v2.0.4 (*)
       │       ├── redox_users v0.5.3
       │       │   └── dirs-sys v0.5.0
       │       │       └── dirs v7.0.0
-      │       │           └── snm-app v1.0.2 (*)
+      │       │           └── snm-app v2.0.4 (*)
       │       ├── rsqlite-vfs v0.2.0
       │       │   └── sqlite-wasm-rs v0.7.1 (*)
       │       ├── smithay-client-toolkit v0.20.0 (*)
       │       ├── tauri-winrt-notification v0.8.1
-      │       │   └── notify-rust v4.19.0 (*)
+      │       │   └── notify-rust v4.19.1 (*)
       │       ├── tray-icon v0.28.0 (*)
       │       ├── wgpu-core v30.0.2 (*)
-      │       └── wgpu-hal v30.0.2 (*)
+      │       ├── wgpu-hal v30.0.2 (*)
+      │       └── x509-parser v0.18.1 (*)
       ├── tokio-macros v2.7.2
-      │   └── tokio v1.54.2
+      │   └── tokio v1.55.0
       │       ├── h2 v0.4.21
       │       │   └── hickory-net v0.26.4 (*)
       │       ├── hickory-net v0.26.4 (*)
-      │       ├── snm-dns v1.0.2 (*)
+      │       ├── snm-dns v2.0.4 (*)
       │       ├── tokio-rustls v0.26.6 (*)
       │       ├── tokio-util v0.7.20
       │       │   └── h2 v0.4.21 (*)
@@ -3880,7 +3910,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │       ├── tiny-xlib v0.2.5
       │       │   └── softbuffer v0.4.8 (*)
       │       ├── winit v0.30.13 (*)
-      │       └── zbus v5.19.0 (*)
+      │       └── zbus v5.19.3 (*)
       ├── vtable-macro v0.5.1
       │   └── vtable v0.5.1 (*)
       ├── wasm-bindgen-macro-support v0.2.130
@@ -3903,20 +3933,20 @@ warning[duplicate]: found 2 duplicate entries for crate 'syn'
       │           ├── web-time v1.1.0 (*)
       │           └── winit v0.30.13 (*)
       ├── yoke-derive v0.8.4 (*)
-      ├── zbus_macros v5.19.0 (*)
-      ├── zbus_macros v6.7.0 (*)
-      ├── zbus_utils v6.2.0 (*)
+      ├── zbus_macros v5.19.3 (*)
+      ├── zbus_macros v6.12.0 (*)
+      ├── zbus_utils v6.3.0 (*)
       ├── zerofrom-derive v0.1.8 (*)
       ├── zerovec-derive v0.11.7
       │   └── zerovec v0.11.9 (*)
       ├── zvariant_derive v5.15.1 (*)
-      └── zvariant_utils v4.2.0 (*)
+      └── zvariant_utils v4.2.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:476:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:485:1
     │
-476 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
-477 │ │ thiserror 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+485 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+486 │ │ thiserror 2.0.24 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ thiserror v1.0.69
@@ -3929,9 +3959,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │   │       │       │   └── i-slint-backend-winit v1.19.1
       │   │       │       │       ├── i-slint-backend-selector v1.19.1
       │   │       │       │       │   └── slint v1.19.1
-      │   │       │       │       │       ├── snm-app v1.0.2
-      │   │       │       │       │       └── snm-app-ui v1.0.2
-      │   │       │       │       │           └── snm-app v1.0.2 (*)
+      │   │       │       │       │       ├── snm-app v2.0.4
+      │   │       │       │       │       └── snm-app-ui v2.0.4
+      │   │       │       │       │           └── snm-app v2.0.4 (*)
       │   │       │       │       └── slint v1.19.1 (*)
       │   │       │       ├── glutin-winit v0.5.0
       │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -3940,7 +3970,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │   ├── smithay-client-toolkit v0.19.2 (*)
       │   └── winit v0.30.13 (*)
       ├── ndk v0.9.0
-      │   ├── android-activity v0.6.1
+      │   ├── android-activity v0.6.2
       │   │   └── winit v0.30.13 (*)
       │   ├── softbuffer v0.4.8
       │   │   ├── i-slint-backend-winit v1.19.1 (*)
@@ -3948,20 +3978,27 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   └── winit v0.30.13 (*)
       └── smithay-client-toolkit v0.19.2 (*)
-    ├ thiserror v2.0.21
-      ├── android-activity v0.6.1
+    ├ thiserror v2.0.24
+      ├── android-activity v0.6.2
       │   └── winit v0.30.13
       │       ├── accesskit_winit v0.34.3
       │       │   └── i-slint-backend-winit v1.19.1
       │       │       ├── i-slint-backend-selector v1.19.1
       │       │       │   └── slint v1.19.1
-      │       │       │       ├── snm-app v1.0.2
-      │       │       │       └── snm-app-ui v1.0.2
-      │       │       │           └── snm-app v1.0.2 (*)
+      │       │       │       ├── snm-app v2.0.4
+      │       │       │       └── snm-app-ui v2.0.4
+      │       │       │           └── snm-app v2.0.4 (*)
       │       │       └── slint v1.19.1 (*)
       │       ├── glutin-winit v0.5.0
       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │       └── i-slint-backend-winit v1.19.1 (*)
+      ├── asn1-rs v0.7.2
+      │   ├── der-parser v10.0.0
+      │   │   └── x509-parser v0.18.1
+      │   │       └── (dev) snm-daemon v2.0.4
+      │   ├── oid-registry v0.8.1
+      │   │   └── x509-parser v0.18.1 (*)
+      │   └── x509-parser v0.18.1 (*)
       ├── gpu-allocator v0.28.0
       │   └── wgpu-hal v30.0.2
       │       ├── i-slint-renderer-skia v1.19.1
@@ -3987,32 +4024,32 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │       └── wgpu-core-deps-windows-linux-android v30.0.2
       │           └── wgpu-core v30.0.2 (*)
       ├── hickory-net v0.26.4
-      │   └── snm-dns v1.0.2
-      │       └── snm-daemon v1.0.2
+      │   └── snm-dns v2.0.4
+      │       └── snm-daemon v2.0.4 (*)
       ├── hickory-proto v0.26.4
       │   ├── hickory-net v0.26.4 (*)
-      │   └── snm-dns v1.0.2 (*)
+      │   └── snm-dns v2.0.4 (*)
       ├── jni v0.22.5
-      │   ├── android-activity v0.6.1 (*)
+      │   ├── android-activity v0.6.2 (*)
       │   ├── hickory-net v0.26.4 (*)
       │   ├── hickory-proto v0.26.4 (*)
       │   ├── rustls-platform-verifier v0.7.1
-      │   │   └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-daemon v2.0.4 (*)
       │   └── webbrowser v1.2.8
       │       ├── i-slint-backend-winit v1.19.1 (*)
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── lyon_extra v1.1.0
       │   ├── i-slint-compiler v1.19.1
       │   │   └── slint-macros v1.19.1
       │   │       └── slint v1.19.1 (*)
       │   └── i-slint-core v1.19.1 (*)
-      ├── maxminddb v0.34.0
-      │   └── snm-app v1.0.2 (*)
+      ├── maxminddb v0.34.1
+      │   └── snm-app v2.0.4 (*)
       ├── muda v0.21.2
       │   └── i-slint-backend-winit v1.19.1 (*)
       ├── muda v0.22.3
       │   └── tray-icon v0.28.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── naga v30.0.2
       │   ├── wgpu-core v30.0.2 (*)
       │   ├── wgpu-hal v30.0.2 (*)
@@ -4029,35 +4066,36 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │       ├── wgpu-hal v30.0.2 (*)
       │       └── wgpu-naga-bridge v30.0.2 (*)
       ├── netstat2 v0.11.2
-      │   ├── snm-app v1.0.2 (*)
-      │   ├── snm-daemon v1.0.2 (*)
-      │   └── snm-fw v1.0.2
-      │       ├── snm-app v1.0.2 (*)
-      │       └── snm-daemon v1.0.2 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-daemon v2.0.4 (*)
+      │   └── snm-fw v2.0.4
+      │       ├── snm-app v2.0.4 (*)
+      │       └── snm-daemon v2.0.4 (*)
       ├── redox_users v0.5.3
       │   └── dirs-sys v0.5.0
       │       └── dirs v7.0.0
-      │           └── snm-app v1.0.2 (*)
+      │           └── snm-app v2.0.4 (*)
       ├── rsqlite-vfs v0.2.0
       │   └── sqlite-wasm-rs v0.7.1
       │       └── libsqlite3-sys v0.41.0
       │           └── rusqlite v0.44.0
-      │               └── snm-app v1.0.2 (*)
+      │               └── snm-app v2.0.4 (*)
       ├── smithay-client-toolkit v0.20.0
       │   └── smithay-clipboard v0.7.3
       │       └── i-slint-backend-winit v1.19.1 (*)
       ├── tauri-winrt-notification v0.8.1
-      │   └── notify-rust v4.19.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── notify-rust v4.19.1
+      │       └── snm-app v2.0.4 (*)
       ├── tray-icon v0.28.0 (*)
       ├── wgpu-core v30.0.2 (*)
-      └── wgpu-hal v30.0.2 (*)
+      ├── wgpu-hal v30.0.2 (*)
+      └── x509-parser v0.18.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:478:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:487:1
     │
-478 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
-479 │ │ thiserror-impl 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+487 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+488 │ │ thiserror-impl 2.0.24 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ thiserror-impl v1.0.69
@@ -4071,9 +4109,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │   │       │       │   └── i-slint-backend-winit v1.19.1
           │   │       │       │       ├── i-slint-backend-selector v1.19.1
           │   │       │       │       │   └── slint v1.19.1
-          │   │       │       │       │       ├── snm-app v1.0.2
-          │   │       │       │       │       └── snm-app-ui v1.0.2
-          │   │       │       │       │           └── snm-app v1.0.2 (*)
+          │   │       │       │       │       ├── snm-app v2.0.4
+          │   │       │       │       │       └── snm-app-ui v2.0.4
+          │   │       │       │       │           └── snm-app v2.0.4 (*)
           │   │       │       │       └── slint v1.19.1 (*)
           │   │       │       ├── glutin-winit v0.5.0
           │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
@@ -4082,7 +4120,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │   ├── smithay-client-toolkit v0.19.2 (*)
           │   └── winit v0.30.13 (*)
           ├── ndk v0.9.0
-          │   ├── android-activity v0.6.1
+          │   ├── android-activity v0.6.2
           │   │   └── winit v0.30.13 (*)
           │   ├── softbuffer v0.4.8
           │   │   ├── i-slint-backend-winit v1.19.1 (*)
@@ -4090,21 +4128,28 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │   │       └── i-slint-backend-winit v1.19.1 (*)
           │   └── winit v0.30.13 (*)
           └── smithay-client-toolkit v0.19.2 (*)
-    ├ thiserror-impl v2.0.21
-      └── thiserror v2.0.21
-          ├── android-activity v0.6.1
+    ├ thiserror-impl v2.0.24
+      └── thiserror v2.0.24
+          ├── android-activity v0.6.2
           │   └── winit v0.30.13
           │       ├── accesskit_winit v0.34.3
           │       │   └── i-slint-backend-winit v1.19.1
           │       │       ├── i-slint-backend-selector v1.19.1
           │       │       │   └── slint v1.19.1
-          │       │       │       ├── snm-app v1.0.2
-          │       │       │       └── snm-app-ui v1.0.2
-          │       │       │           └── snm-app v1.0.2 (*)
+          │       │       │       ├── snm-app v2.0.4
+          │       │       │       └── snm-app-ui v2.0.4
+          │       │       │           └── snm-app v2.0.4 (*)
           │       │       └── slint v1.19.1 (*)
           │       ├── glutin-winit v0.5.0
           │       │   └── i-slint-backend-winit v1.19.1 (*)
           │       └── i-slint-backend-winit v1.19.1 (*)
+          ├── asn1-rs v0.7.2
+          │   ├── der-parser v10.0.0
+          │   │   └── x509-parser v0.18.1
+          │   │       └── (dev) snm-daemon v2.0.4
+          │   ├── oid-registry v0.8.1
+          │   │   └── x509-parser v0.18.1 (*)
+          │   └── x509-parser v0.18.1 (*)
           ├── gpu-allocator v0.28.0
           │   └── wgpu-hal v30.0.2
           │       ├── i-slint-renderer-skia v1.19.1
@@ -4130,32 +4175,32 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │       └── wgpu-core-deps-windows-linux-android v30.0.2
           │           └── wgpu-core v30.0.2 (*)
           ├── hickory-net v0.26.4
-          │   └── snm-dns v1.0.2
-          │       └── snm-daemon v1.0.2
+          │   └── snm-dns v2.0.4
+          │       └── snm-daemon v2.0.4 (*)
           ├── hickory-proto v0.26.4
           │   ├── hickory-net v0.26.4 (*)
-          │   └── snm-dns v1.0.2 (*)
+          │   └── snm-dns v2.0.4 (*)
           ├── jni v0.22.5
-          │   ├── android-activity v0.6.1 (*)
+          │   ├── android-activity v0.6.2 (*)
           │   ├── hickory-net v0.26.4 (*)
           │   ├── hickory-proto v0.26.4 (*)
           │   ├── rustls-platform-verifier v0.7.1
-          │   │   └── snm-daemon v1.0.2 (*)
+          │   │   └── snm-daemon v2.0.4 (*)
           │   └── webbrowser v1.2.8
           │       ├── i-slint-backend-winit v1.19.1 (*)
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           ├── lyon_extra v1.1.0
           │   ├── i-slint-compiler v1.19.1
           │   │   └── slint-macros v1.19.1
           │   │       └── slint v1.19.1 (*)
           │   └── i-slint-core v1.19.1 (*)
-          ├── maxminddb v0.34.0
-          │   └── snm-app v1.0.2 (*)
+          ├── maxminddb v0.34.1
+          │   └── snm-app v2.0.4 (*)
           ├── muda v0.21.2
           │   └── i-slint-backend-winit v1.19.1 (*)
           ├── muda v0.22.3
           │   └── tray-icon v0.28.0
-          │       └── snm-app v1.0.2 (*)
+          │       └── snm-app v2.0.4 (*)
           ├── naga v30.0.2
           │   ├── wgpu-core v30.0.2 (*)
           │   ├── wgpu-hal v30.0.2 (*)
@@ -4172,35 +4217,36 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │       ├── wgpu-hal v30.0.2 (*)
           │       └── wgpu-naga-bridge v30.0.2 (*)
           ├── netstat2 v0.11.2
-          │   ├── snm-app v1.0.2 (*)
-          │   ├── snm-daemon v1.0.2 (*)
-          │   └── snm-fw v1.0.2
-          │       ├── snm-app v1.0.2 (*)
-          │       └── snm-daemon v1.0.2 (*)
+          │   ├── snm-app v2.0.4 (*)
+          │   ├── snm-daemon v2.0.4 (*)
+          │   └── snm-fw v2.0.4
+          │       ├── snm-app v2.0.4 (*)
+          │       └── snm-daemon v2.0.4 (*)
           ├── redox_users v0.5.3
           │   └── dirs-sys v0.5.0
           │       └── dirs v7.0.0
-          │           └── snm-app v1.0.2 (*)
+          │           └── snm-app v2.0.4 (*)
           ├── rsqlite-vfs v0.2.0
           │   └── sqlite-wasm-rs v0.7.1
           │       └── libsqlite3-sys v0.41.0
           │           └── rusqlite v0.44.0
-          │               └── snm-app v1.0.2 (*)
+          │               └── snm-app v2.0.4 (*)
           ├── smithay-client-toolkit v0.20.0
           │   └── smithay-clipboard v0.7.3
           │       └── i-slint-backend-winit v1.19.1 (*)
           ├── tauri-winrt-notification v0.8.1
-          │   └── notify-rust v4.19.0
-          │       └── snm-app v1.0.2 (*)
+          │   └── notify-rust v4.19.1
+          │       └── snm-app v2.0.4 (*)
           ├── tray-icon v0.28.0 (*)
           ├── wgpu-core v30.0.2 (*)
-          └── wgpu-hal v30.0.2 (*)
+          ├── wgpu-hal v30.0.2 (*)
+          └── x509-parser v0.18.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:484:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:493:1
     │
-484 │ ╭ tiny-skia 0.11.4 registry+https://github.com/rust-lang/crates.io-index
-485 │ │ tiny-skia 0.12.0 registry+https://github.com/rust-lang/crates.io-index
+493 │ ╭ tiny-skia 0.11.4 registry+https://github.com/rust-lang/crates.io-index
+494 │ │ tiny-skia 0.12.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ tiny-skia v0.11.4
@@ -4210,9 +4256,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
               │   └── i-slint-backend-winit v1.19.1
               │       ├── i-slint-backend-selector v1.19.1
               │       │   └── slint v1.19.1
-              │       │       ├── snm-app v1.0.2
-              │       │       └── snm-app-ui v1.0.2
-              │       │           └── snm-app v1.0.2 (*)
+              │       │       ├── snm-app v2.0.4
+              │       │       └── snm-app-ui v2.0.4
+              │       │           └── snm-app v2.0.4 (*)
               │       └── slint v1.19.1 (*)
               ├── glutin-winit v0.5.0
               │   └── i-slint-backend-winit v1.19.1 (*)
@@ -4222,9 +4268,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
           ├── i-slint-common v1.19.1
           │   ├── (build) i-slint-backend-selector v1.19.1
           │   │   └── slint v1.19.1
-          │   │       ├── snm-app v1.0.2
-          │   │       └── snm-app-ui v1.0.2
-          │   │           └── snm-app v1.0.2 (*)
+          │   │       ├── snm-app v2.0.4
+          │   │       └── snm-app-ui v2.0.4
+          │   │           └── snm-app v2.0.4 (*)
           │   ├── i-slint-backend-winit v1.19.1
           │   │   ├── i-slint-backend-selector v1.19.1 (*)
           │   │   └── slint v1.19.1 (*)
@@ -4251,10 +4297,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia'
           └── i-slint-core v1.19.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:486:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:495:1
     │
-486 │ ╭ tiny-skia-path 0.11.4 registry+https://github.com/rust-lang/crates.io-index
-487 │ │ tiny-skia-path 0.12.0 registry+https://github.com/rust-lang/crates.io-index
+495 │ ╭ tiny-skia-path 0.11.4 registry+https://github.com/rust-lang/crates.io-index
+496 │ │ tiny-skia-path 0.12.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ tiny-skia-path v0.11.4
@@ -4265,9 +4311,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
                   │   └── i-slint-backend-winit v1.19.1
                   │       ├── i-slint-backend-selector v1.19.1
                   │       │   └── slint v1.19.1
-                  │       │       ├── snm-app v1.0.2
-                  │       │       └── snm-app-ui v1.0.2
-                  │       │           └── snm-app v1.0.2 (*)
+                  │       │       ├── snm-app v2.0.4
+                  │       │       └── snm-app-ui v2.0.4
+                  │       │           └── snm-app v2.0.4 (*)
                   │       └── slint v1.19.1 (*)
                   ├── glutin-winit v0.5.0
                   │   └── i-slint-backend-winit v1.19.1 (*)
@@ -4278,9 +4324,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
       │       ├── i-slint-common v1.19.1
       │       │   ├── (build) i-slint-backend-selector v1.19.1
       │       │   │   └── slint v1.19.1
-      │       │   │       ├── snm-app v1.0.2
-      │       │   │       └── snm-app-ui v1.0.2
-      │       │   │           └── snm-app v1.0.2 (*)
+      │       │   │       ├── snm-app v2.0.4
+      │       │   │       └── snm-app-ui v2.0.4
+      │       │   │           └── snm-app v2.0.4 (*)
       │       │   ├── i-slint-backend-winit v1.19.1
       │       │   │   ├── i-slint-backend-selector v1.19.1 (*)
       │       │   │   └── slint v1.19.1 (*)
@@ -4309,10 +4355,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'tiny-skia-path'
           └── resvg v0.49.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:569:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:578:1
     │
-569 │ ╭ windows 0.62.2 registry+https://github.com/rust-lang/crates.io-index
-570 │ │ windows 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+578 │ ╭ windows 0.62.2 registry+https://github.com/rust-lang/crates.io-index
+579 │ │ windows 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows v0.62.2
@@ -4321,9 +4367,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       ├── fontique v0.12.0
       │   ├── i-slint-common v1.19.1
@@ -4371,23 +4417,23 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows'
       ├── skia-safe v0.157.0
       │   └── i-slint-renderer-skia v1.19.1 (*)
       ├── sysinfo v0.40.5
-      │   ├── snm-app v1.0.2 (*)
-      │   └── snm-fw v1.0.2
-      │       ├── snm-app v1.0.2 (*)
-      │       └── snm-daemon v1.0.2
+      │   ├── snm-app v2.0.4 (*)
+      │   └── snm-fw v2.0.4
+      │       ├── snm-app v2.0.4 (*)
+      │       └── snm-daemon v2.0.4
       ├── tauri-winrt-notification v0.8.1
-      │   └── notify-rust v4.19.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── notify-rust v4.19.1
+      │       └── snm-app v2.0.4 (*)
       └── wgpu-hal v30.0.2 (*)
     ├ windows v0.101.0
       └── systemicons v0.9.13
-          └── snm-app v1.0.2
+          └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-collections'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:571:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:580:1
     │
-571 │ ╭ windows-collections 0.3.2 registry+https://github.com/rust-lang/crates.io-index
-572 │ │ windows-collections 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+580 │ ╭ windows-collections 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+581 │ │ windows-collections 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-collections v0.3.2
@@ -4397,9 +4443,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-collections'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -4447,24 +4493,24 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-collections'
           ├── skia-safe v0.157.0
           │   └── i-slint-renderer-skia v1.19.1 (*)
           ├── sysinfo v0.40.5
-          │   ├── snm-app v1.0.2 (*)
-          │   └── snm-fw v1.0.2
-          │       ├── snm-app v1.0.2 (*)
-          │       └── snm-daemon v1.0.2
+          │   ├── snm-app v2.0.4 (*)
+          │   └── snm-fw v2.0.4
+          │       ├── snm-app v2.0.4 (*)
+          │       └── snm-daemon v2.0.4
           ├── tauri-winrt-notification v0.8.1
-          │   └── notify-rust v4.19.0
-          │       └── snm-app v1.0.2 (*)
+          │   └── notify-rust v4.19.1
+          │       └── snm-app v2.0.4 (*)
           └── wgpu-hal v30.0.2 (*)
     ├ windows-collections v0.101.0
       └── windows v0.101.0
           └── systemicons v0.9.13
-              └── snm-app v1.0.2
+              └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:573:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:582:1
     │
-573 │ ╭ windows-core 0.62.2 registry+https://github.com/rust-lang/crates.io-index
-574 │ │ windows-core 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+582 │ ╭ windows-core 0.62.2 registry+https://github.com/rust-lang/crates.io-index
+583 │ │ windows-core 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-core v0.62.2
@@ -4473,9 +4519,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       ├── fontique v0.12.0
       │   ├── i-slint-common v1.19.1
@@ -4531,13 +4577,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
       │   ├── skia-safe v0.157.0
       │   │   └── i-slint-renderer-skia v1.19.1 (*)
       │   ├── sysinfo v0.40.5
-      │   │   ├── snm-app v1.0.2 (*)
-      │   │   └── snm-fw v1.0.2
-      │   │       ├── snm-app v1.0.2 (*)
-      │   │       └── snm-daemon v1.0.2
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   └── snm-fw v2.0.4
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── snm-daemon v2.0.4
       │   ├── tauri-winrt-notification v0.8.1
-      │   │   └── notify-rust v4.19.0
-      │   │       └── snm-app v1.0.2 (*)
+      │   │   └── notify-rust v4.19.1
+      │   │       └── snm-app v2.0.4 (*)
       │   └── wgpu-hal v30.0.2 (*)
       ├── windows-collections v0.3.2
       │   └── windows v0.62.2 (*)
@@ -4548,7 +4594,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
     ├ windows-core v0.101.0
       ├── windows v0.101.0
       │   └── systemicons v0.9.13
-      │       └── snm-app v1.0.2
+      │       └── snm-app v2.0.4
       ├── windows-collections v0.101.0
       │   └── windows v0.101.0 (*)
       ├── windows-future v0.101.0
@@ -4562,10 +4608,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-core'
           └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-future'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:575:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:584:1
     │
-575 │ ╭ windows-future 0.3.2 registry+https://github.com/rust-lang/crates.io-index
-576 │ │ windows-future 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+584 │ ╭ windows-future 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+585 │ │ windows-future 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-future v0.3.2
@@ -4575,9 +4621,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-future'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -4625,24 +4671,24 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-future'
           ├── skia-safe v0.157.0
           │   └── i-slint-renderer-skia v1.19.1 (*)
           ├── sysinfo v0.40.5
-          │   ├── snm-app v1.0.2 (*)
-          │   └── snm-fw v1.0.2
-          │       ├── snm-app v1.0.2 (*)
-          │       └── snm-daemon v1.0.2
+          │   ├── snm-app v2.0.4 (*)
+          │   └── snm-fw v2.0.4
+          │       ├── snm-app v2.0.4 (*)
+          │       └── snm-daemon v2.0.4
           ├── tauri-winrt-notification v0.8.1
-          │   └── notify-rust v4.19.0
-          │       └── snm-app v1.0.2 (*)
+          │   └── notify-rust v4.19.1
+          │       └── snm-app v2.0.4 (*)
           └── wgpu-hal v30.0.2 (*)
     ├ windows-future v0.101.0
       └── windows v0.101.0
           └── systemicons v0.9.13
-              └── snm-app v1.0.2
+              └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:577:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:586:1
     │
-577 │ ╭ windows-implement 0.60.2 registry+https://github.com/rust-lang/crates.io-index
-578 │ │ windows-implement 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+586 │ ╭ windows-implement 0.60.2 registry+https://github.com/rust-lang/crates.io-index
+587 │ │ windows-implement 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-implement v0.60.2
@@ -4652,9 +4698,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -4710,13 +4756,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
           │   ├── skia-safe v0.157.0
           │   │   └── i-slint-renderer-skia v1.19.1 (*)
           │   ├── sysinfo v0.40.5
-          │   │   ├── snm-app v1.0.2 (*)
-          │   │   └── snm-fw v1.0.2
-          │   │       ├── snm-app v1.0.2 (*)
-          │   │       └── snm-daemon v1.0.2
+          │   │   ├── snm-app v2.0.4 (*)
+          │   │   └── snm-fw v2.0.4
+          │   │       ├── snm-app v2.0.4 (*)
+          │   │       └── snm-daemon v2.0.4
           │   ├── tauri-winrt-notification v0.8.1
-          │   │   └── notify-rust v4.19.0
-          │   │       └── snm-app v1.0.2 (*)
+          │   │   └── notify-rust v4.19.1
+          │   │       └── snm-app v2.0.4 (*)
           │   └── wgpu-hal v30.0.2 (*)
           ├── windows-collections v0.3.2
           │   └── windows v0.62.2 (*)
@@ -4728,7 +4774,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
       └── windows-core v0.101.0
           ├── windows v0.101.0
           │   └── systemicons v0.9.13
-          │       └── snm-app v1.0.2
+          │       └── snm-app v2.0.4
           ├── windows-collections v0.101.0
           │   └── windows v0.101.0 (*)
           ├── windows-future v0.101.0
@@ -4742,10 +4788,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-implement'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:579:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:588:1
     │
-579 │ ╭ windows-interface 0.59.3 registry+https://github.com/rust-lang/crates.io-index
-580 │ │ windows-interface 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+588 │ ╭ windows-interface 0.59.3 registry+https://github.com/rust-lang/crates.io-index
+589 │ │ windows-interface 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-interface v0.59.3
@@ -4755,9 +4801,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -4813,13 +4859,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
           │   ├── skia-safe v0.157.0
           │   │   └── i-slint-renderer-skia v1.19.1 (*)
           │   ├── sysinfo v0.40.5
-          │   │   ├── snm-app v1.0.2 (*)
-          │   │   └── snm-fw v1.0.2
-          │   │       ├── snm-app v1.0.2 (*)
-          │   │       └── snm-daemon v1.0.2
+          │   │   ├── snm-app v2.0.4 (*)
+          │   │   └── snm-fw v2.0.4
+          │   │       ├── snm-app v2.0.4 (*)
+          │   │       └── snm-daemon v2.0.4
           │   ├── tauri-winrt-notification v0.8.1
-          │   │   └── notify-rust v4.19.0
-          │   │       └── snm-app v1.0.2 (*)
+          │   │   └── notify-rust v4.19.1
+          │   │       └── snm-app v2.0.4 (*)
           │   └── wgpu-hal v30.0.2 (*)
           ├── windows-collections v0.3.2
           │   └── windows v0.62.2 (*)
@@ -4831,7 +4877,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
       └── windows-core v0.101.0
           ├── windows v0.101.0
           │   └── systemicons v0.9.13
-          │       └── snm-app v1.0.2
+          │       └── snm-app v2.0.4
           ├── windows-collections v0.101.0
           │   └── windows v0.101.0 (*)
           ├── windows-future v0.101.0
@@ -4845,11 +4891,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-interface'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:581:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:590:1
     │
-581 │ ╭ windows-link 0.2.1 registry+https://github.com/rust-lang/crates.io-index
-582 │ │ windows-link 0.100.0 registry+https://github.com/rust-lang/crates.io-index
-583 │ │ windows-link 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+590 │ ╭ windows-link 0.2.1 registry+https://github.com/rust-lang/crates.io-index
+591 │ │ windows-link 0.100.0 registry+https://github.com/rust-lang/crates.io-index
+592 │ │ windows-link 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-link v0.2.1
@@ -4857,9 +4903,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   └── i-slint-core v1.19.1
       │       ├── i-slint-backend-selector v1.19.1
       │       │   └── slint v1.19.1
-      │       │       ├── snm-app v1.0.2
-      │       │       └── snm-app-ui v1.0.2
-      │       │           └── snm-app v1.0.2 (*)
+      │       │       ├── snm-app v2.0.4
+      │       │       └── snm-app-ui v2.0.4
+      │       │           └── snm-app v2.0.4 (*)
       │       ├── i-slint-backend-winit v1.19.1
       │       │   ├── i-slint-backend-selector v1.19.1 (*)
       │       │   └── slint v1.19.1 (*)
@@ -4877,7 +4923,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   ├── x11rb v0.13.2
       │   │   ├── arboard v3.7.0
       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │   │   └── snm-app v1.0.2 (*)
+      │   │   │   └── snm-app v2.0.4 (*)
       │   │   ├── softbuffer v0.4.8
       │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
       │   │   │   └── i-slint-renderer-skia v1.19.1 (*)
@@ -4888,7 +4934,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   │       │   └── i-slint-backend-winit v1.19.1 (*)
       │   │       └── i-slint-backend-winit v1.19.1 (*)
       │   └── x11rb v0.14.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── libloading v0.8.9
       │   ├── ash v0.38.0+1.3.281
       │   │   ├── gpu-allocator v0.28.0
@@ -4907,13 +4953,13 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   ├── clang-sys v1.9.1
       │   │   └── bindgen v0.73.2
       │   │       ├── (build) libproc v0.15.0
-      │   │       │   └── snm-fw v1.0.2
-      │   │       │       ├── snm-app v1.0.2 (*)
-      │   │       │       └── snm-daemon v1.0.2
+      │   │       │   └── snm-fw v2.0.4
+      │   │       │       ├── snm-app v2.0.4 (*)
+      │   │       │       └── snm-daemon v2.0.4
       │   │       ├── (build) netstat2 v0.11.2
-      │   │       │   ├── snm-app v1.0.2 (*)
-      │   │       │   ├── snm-daemon v1.0.2 (*)
-      │   │       │   └── snm-fw v1.0.2 (*)
+      │   │       │   ├── snm-app v2.0.4 (*)
+      │   │       │   ├── snm-daemon v2.0.4 (*)
+      │   │       │   └── snm-fw v2.0.4 (*)
       │   │       └── (build) skia-bindings v0.157.0
       │   │           └── skia-safe v0.157.0
       │   │               └── i-slint-renderer-skia v1.19.1 (*)
@@ -4935,7 +4981,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   │   │       │       └── smithay-clipboard v0.7.3
       │   │   │       │           └── i-slint-backend-winit v1.19.1 (*)
       │   │   │       ├── rfd v0.18.0
-      │   │   │       │   └── snm-app v1.0.2 (*)
+      │   │   │       │   └── snm-app v2.0.4 (*)
       │   │   │       ├── smithay-client-toolkit v0.19.2 (*)
       │   │   │       ├── smithay-client-toolkit v0.20.0 (*)
       │   │   │       ├── smithay-clipboard v0.7.3 (*)
@@ -5003,7 +5049,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   ├── wgpu-hal v30.0.2 (*)
       │   └── x11rb v0.13.2 (*)
       ├── libloading v0.9.1
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── parking_lot_core v0.9.12
       │   └── parking_lot v0.12.5
       │       ├── arboard v3.7.0 (*)
@@ -5026,11 +5072,11 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   │   ├── i-slint-renderer-skia v1.19.1 (*)
       │   │   ├── skia-safe v0.157.0 (*)
       │   │   ├── sysinfo v0.40.5
-      │   │   │   ├── snm-app v1.0.2 (*)
-      │   │   │   └── snm-fw v1.0.2 (*)
+      │   │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   └── snm-fw v2.0.4 (*)
       │   │   ├── tauri-winrt-notification v0.8.1
-      │   │   │   └── notify-rust v4.19.0
-      │   │   │       └── snm-app v1.0.2 (*)
+      │   │   │   └── notify-rust v4.19.1
+      │   │   │       └── snm-app v2.0.4 (*)
       │   │   └── wgpu-hal v30.0.2 (*)
       │   ├── windows-collections v0.3.2
       │   │   └── windows v0.62.2 (*)
@@ -5045,105 +5091,25 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       ├── windows-strings v0.5.1
       │   └── windows-core v0.62.2 (*)
       ├── windows-sys v0.61.2
-      │   ├── arboard v3.7.0 (*)
-      │   ├── async-io v2.6.0
-      │   │   ├── async-process v2.6.0
-      │   │   │   └── zbus v5.19.0
-      │   │   │       ├── accesskit_unix v0.24.2
-      │   │   │       │   └── accesskit_winit v0.34.3 (*)
-      │   │   │       ├── atspi-common v0.13.0
-      │   │   │       │   ├── accesskit_atspi_common v0.21.2
-      │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
-      │   │   │       │   ├── atspi v0.29.0
-      │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
-      │   │   │       │   └── atspi-proxies v0.13.0
-      │   │   │       │       └── atspi v0.29.0 (*)
-      │   │   │       ├── atspi-proxies v0.13.0 (*)
-      │   │   │       ├── i-slint-backend-winit v1.19.1 (*)
-      │   │   │       └── ksni v0.3.9
-      │   │   │           ├── i-slint-core v1.19.1 (*)
-      │   │   │           ├── snm-app v1.0.2 (*)
-      │   │   │           └── tray-icon v0.28.0
-      │   │   │               └── snm-app v1.0.2 (*)
-      │   │   ├── async-signal v0.2.15
-      │   │   │   └── async-process v2.6.0 (*)
-      │   │   ├── ksni v0.3.9 (*)
-      │   │   └── zbus v5.19.0 (*)
       │   ├── dns-lookup v4.0.2
-      │   │   └── snm-app v1.0.2 (*)
-      │   ├── errno v0.3.15
-      │   │   ├── libproc v0.15.0 (*)
-      │   │   ├── rustix v0.38.44
-      │   │   │   ├── calloop v0.13.0
-      │   │   │   │   ├── calloop-wayland-source v0.3.0 (*)
-      │   │   │   │   ├── smithay-client-toolkit v0.19.2 (*)
-      │   │   │   │   └── winit v0.30.13 (*)
-      │   │   │   ├── calloop-wayland-source v0.3.0 (*)
-      │   │   │   ├── smithay-client-toolkit v0.19.2 (*)
-      │   │   │   └── winit v0.30.13 (*)
-      │   │   ├── rustix v1.1.6
-      │   │   │   ├── async-io v2.6.0 (*)
-      │   │   │   ├── async-process v2.6.0 (*)
-      │   │   │   ├── async-signal v0.2.15 (*)
-      │   │   │   ├── calloop v0.14.5
-      │   │   │   │   ├── calloop-wayland-source v0.4.2 (*)
-      │   │   │   │   └── smithay-client-toolkit v0.20.0 (*)
-      │   │   │   ├── calloop-wayland-source v0.4.2 (*)
-      │   │   │   ├── gethostname v1.1.0 (*)
-      │   │   │   ├── nfq v0.2.6
-      │   │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   │   ├── polling v3.12.0
-      │   │   │   │   ├── async-io v2.6.0 (*)
-      │   │   │   │   ├── calloop v0.13.0 (*)
-      │   │   │   │   └── calloop v0.14.5 (*)
-      │   │   │   ├── smithay-client-toolkit v0.20.0 (*)
-      │   │   │   ├── softbuffer v0.4.8 (*)
-      │   │   │   ├── tempfile v3.27.0
-      │   │   │   │   ├── proptest v1.12.0
-      │   │   │   │   │   ├── (dev) snm-core v1.0.2
-      │   │   │   │   │   │   ├── snm-app v1.0.2 (*)
-      │   │   │   │   │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   │   │   │   │   ├── snm-dns v1.0.2
-      │   │   │   │   │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   │   │   │   │   ├── snm-fw v1.0.2 (*)
-      │   │   │   │   │   │   └── snm-ipc v1.0.2
-      │   │   │   │   │   │       ├── snm-app v1.0.2 (*)
-      │   │   │   │   │   │       └── snm-daemon v1.0.2 (*)
-      │   │   │   │   │   └── (dev) snm-daemon v1.0.2 (*)
-      │   │   │   │   ├── rusty-fork v0.3.1
-      │   │   │   │   │   └── proptest v1.12.0 (*)
-      │   │   │   │   ├── snm-fw v1.0.2 (*)
-      │   │   │   │   └── uds_windows v1.2.1
-      │   │   │   │       ├── zbus v5.19.0 (*)
-      │   │   │   │       └── zbus v6.7.0
-      │   │   │   │           └── notify-rust v4.19.0 (*)
-      │   │   │   ├── wayland-backend v0.3.17 (*)
-      │   │   │   ├── wayland-client v0.31.15 (*)
-      │   │   │   ├── wayland-cursor v0.31.14 (*)
-      │   │   │   ├── x11rb v0.13.2 (*)
-      │   │   │   ├── x11rb v0.14.0 (*)
-      │   │   │   ├── xattr v1.7.0
-      │   │   │   │   └── tar v0.4.47
-      │   │   │   │       └── (build) skia-bindings v0.157.0 (*)
-      │   │   │   └── zbus v5.19.0 (*)
-      │   │   └── signal-hook-registry v1.4.9
-      │   │       ├── async-signal v0.2.15 (*)
-      │   │       └── signal-hook v0.4.6
-      │   │           └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-app v2.0.4 (*)
       │   ├── if-addrs v0.15.0
-      │   │   └── mdns-sd v0.23.0
-      │   │       └── snm-app v1.0.2 (*)
+      │   │   └── mdns-sd v0.23.1
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── interprocess v2.4.11
-      │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   └── snm-ipc v1.0.2 (*)
+      │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   └── snm-ipc v2.0.4
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── snm-daemon v2.0.4 (*)
       │   ├── mio v1.2.6
-      │   │   ├── mdns-sd v0.23.0 (*)
-      │   │   └── tokio v1.54.2
+      │   │   ├── mdns-sd v0.23.1 (*)
+      │   │   └── tokio v1.55.0
       │   │       ├── h2 v0.4.21
       │   │       │   └── hickory-net v0.26.4
-      │   │       │       └── snm-dns v1.0.2 (*)
+      │   │       │       └── snm-dns v2.0.4
+      │   │       │           └── snm-daemon v2.0.4 (*)
       │   │       ├── hickory-net v0.26.4 (*)
-      │   │       ├── snm-dns v1.0.2 (*)
+      │   │       ├── snm-dns v2.0.4 (*)
       │   │       ├── tokio-rustls v0.26.6
       │   │       │   └── hickory-net v0.26.4 (*)
       │   │       ├── tokio-util v0.7.20
@@ -5154,75 +5120,107 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   ├── muda v0.21.2
       │   │   └── i-slint-backend-winit v1.19.1 (*)
       │   ├── muda v0.22.3
-      │   │   └── tray-icon v0.28.0 (*)
+      │   │   └── tray-icon v0.28.0
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── rfd v0.18.0 (*)
-      │   ├── rustix v1.1.6 (*)
-      │   ├── rustls-platform-verifier v0.7.1
-      │   │   └── snm-daemon v1.0.2 (*)
       │   ├── socket-pktinfo v0.4.3
-      │   │   └── mdns-sd v0.23.0 (*)
+      │   │   └── mdns-sd v0.23.1 (*)
       │   ├── socket2 v0.6.7
       │   │   ├── dns-lookup v4.0.2 (*)
-      │   │   ├── mdns-sd v0.23.0 (*)
-      │   │   ├── snm-app v1.0.2 (*)
-      │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   ├── snm-dns v1.0.2 (*)
+      │   │   ├── mdns-sd v0.23.1 (*)
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   ├── snm-dns v2.0.4 (*)
       │   │   ├── socket-pktinfo v0.4.3 (*)
-      │   │   └── tokio v1.54.2 (*)
+      │   │   └── tokio v1.55.0 (*)
       │   ├── softbuffer v0.4.8 (*)
-      │   ├── tempfile v3.27.0 (*)
-      │   ├── tokio v1.54.2 (*)
       │   ├── tray-icon v0.28.0 (*)
-      │   ├── uds_windows v1.2.1 (*)
+      │   ├── uds_windows v1.2.1
+      │   │   ├── zbus v5.19.3
+      │   │   │   ├── accesskit_unix v0.24.2
+      │   │   │   │   └── accesskit_winit v0.34.3 (*)
+      │   │   │   ├── atspi-common v0.13.0
+      │   │   │   │   ├── accesskit_atspi_common v0.21.2
+      │   │   │   │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   │   ├── atspi v0.29.0
+      │   │   │   │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   │   └── atspi-proxies v0.13.0
+      │   │   │   │       └── atspi v0.29.0 (*)
+      │   │   │   ├── atspi-proxies v0.13.0 (*)
+      │   │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   └── ksni v0.3.9
+      │   │   │       ├── i-slint-core v1.19.1 (*)
+      │   │   │       ├── snm-app v2.0.4 (*)
+      │   │   │       └── tray-icon v0.28.0 (*)
+      │   │   └── zbus v6.12.0
+      │   │       └── notify-rust v4.19.1 (*)
       │   ├── windows-service v0.8.1
-      │   │   └── snm-daemon v1.0.2 (*)
+      │   │   └── snm-daemon v2.0.4 (*)
       │   ├── winreg v0.56.0
       │   │   └── embed-resource v3.0.12
-      │   │       └── (build) snm-app v1.0.2 (*)
-      │   ├── zbus v5.19.0 (*)
-      │   ├── zbus v6.7.0 (*)
-      │   ├── zip v9.9.0
-      │   │   └── snm-app v1.0.2 (*)
-      │   ├── zocket v0.2.1
-      │   │   ├── zbus v6.7.0 (*)
-      │   │   └── zruntime v0.2.5
-      │   │       └── zbus v6.7.0 (*)
-      │   └── zruntime v0.2.5 (*)
+      │   │       └── (build) snm-app v2.0.4 (*)
+      │   └── zbus v5.19.3 (*)
       ├── windows-threading v0.2.1
       │   └── windows-future v0.3.2 (*)
       └── windows-version v0.1.7
           └── tauri-winrt-notification v0.8.1 (*)
     ├ windows-link v0.100.0
       └── jni v0.22.5
-          ├── android-activity v0.6.1
+          ├── android-activity v0.6.2
           │   └── winit v0.30.13
           │       ├── accesskit_winit v0.34.3
           │       │   └── i-slint-backend-winit v1.19.1
           │       │       ├── i-slint-backend-selector v1.19.1
           │       │       │   └── slint v1.19.1
-          │       │       │       ├── snm-app v1.0.2
-          │       │       │       └── snm-app-ui v1.0.2
-          │       │       │           └── snm-app v1.0.2 (*)
+          │       │       │       ├── snm-app v2.0.4
+          │       │       │       └── snm-app-ui v2.0.4
+          │       │       │           └── snm-app v2.0.4 (*)
           │       │       └── slint v1.19.1 (*)
           │       ├── glutin-winit v0.5.0
           │       │   └── i-slint-backend-winit v1.19.1 (*)
           │       └── i-slint-backend-winit v1.19.1 (*)
           ├── hickory-net v0.26.4
-          │   └── snm-dns v1.0.2
-          │       └── snm-daemon v1.0.2
+          │   └── snm-dns v2.0.4
+          │       └── snm-daemon v2.0.4
           ├── hickory-proto v0.26.4
           │   ├── hickory-net v0.26.4 (*)
-          │   └── snm-dns v1.0.2 (*)
+          │   └── snm-dns v2.0.4 (*)
           ├── rustls-platform-verifier v0.7.1
-          │   └── snm-daemon v1.0.2 (*)
+          │   └── snm-daemon v2.0.4 (*)
           └── webbrowser v1.2.8
               ├── i-slint-backend-winit v1.19.1 (*)
-              └── snm-app v1.0.2 (*)
+              └── snm-app v2.0.4 (*)
     ├ windows-link v0.101.0
+      ├── tokio v1.55.0
+      │   ├── h2 v0.4.21
+      │   │   └── hickory-net v0.26.4
+      │   │       └── snm-dns v2.0.4
+      │   │           └── snm-daemon v2.0.4
+      │   ├── hickory-net v0.26.4 (*)
+      │   ├── snm-dns v2.0.4 (*)
+      │   ├── tokio-rustls v0.26.6
+      │   │   └── hickory-net v0.26.4 (*)
+      │   ├── tokio-util v0.7.20
+      │   │   └── h2 v0.4.21 (*)
+      │   └── wasm-bindgen-futures v0.4.80
+      │       ├── rfd v0.18.0
+      │       │   └── snm-app v2.0.4
+      │       └── winit v0.30.13
+      │           ├── accesskit_winit v0.34.3
+      │           │   └── i-slint-backend-winit v1.19.1
+      │           │       ├── i-slint-backend-selector v1.19.1
+      │           │       │   └── slint v1.19.1
+      │           │       │       ├── snm-app v2.0.4 (*)
+      │           │       │       └── snm-app-ui v2.0.4
+      │           │       │           └── snm-app v2.0.4 (*)
+      │           │       └── slint v1.19.1 (*)
+      │           ├── glutin-winit v0.5.0
+      │           │   └── i-slint-backend-winit v1.19.1 (*)
+      │           └── i-slint-backend-winit v1.19.1 (*)
       ├── windows-core v0.101.0
       │   ├── windows v0.101.0
       │   │   └── systemicons v0.9.13
-      │   │       └── snm-app v1.0.2
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── windows-collections v0.101.0
       │   │   └── windows v0.101.0 (*)
       │   ├── windows-future v0.101.0
@@ -5240,62 +5238,52 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       ├── windows-strings v0.101.0
       │   └── windows-core v0.101.0 (*)
       ├── windows-sys v0.101.0
-      │   ├── async-signal v0.2.15
-      │   │   └── async-process v2.6.0
-      │   │       └── zbus v5.19.0
-      │   │           ├── accesskit_unix v0.24.2
-      │   │           │   └── accesskit_winit v0.34.3
-      │   │           │       └── i-slint-backend-winit v1.19.1
-      │   │           │           ├── i-slint-backend-selector v1.19.1
-      │   │           │           │   └── slint v1.19.1
-      │   │           │           │       ├── snm-app v1.0.2 (*)
-      │   │           │           │       └── snm-app-ui v1.0.2
-      │   │           │           │           └── snm-app v1.0.2 (*)
-      │   │           │           └── slint v1.19.1 (*)
-      │   │           ├── atspi-common v0.13.0
-      │   │           │   ├── accesskit_atspi_common v0.21.2
-      │   │           │   │   └── accesskit_unix v0.24.2 (*)
-      │   │           │   ├── atspi v0.29.0
-      │   │           │   │   └── accesskit_unix v0.24.2 (*)
-      │   │           │   └── atspi-proxies v0.13.0
-      │   │           │       └── atspi v0.29.0 (*)
-      │   │           ├── atspi-proxies v0.13.0 (*)
-      │   │           ├── i-slint-backend-winit v1.19.1 (*)
-      │   │           └── ksni v0.3.9
-      │   │               ├── i-slint-core v1.19.1
-      │   │               │   ├── i-slint-backend-selector v1.19.1 (*)
-      │   │               │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │               │   ├── i-slint-renderer-femtovg v1.19.1
-      │   │               │   │   ├── i-slint-backend-selector v1.19.1 (*)
-      │   │               │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │               │   │   └── slint v1.19.1 (*)
-      │   │               │   ├── i-slint-renderer-skia v1.19.1
-      │   │               │   │   └── i-slint-backend-winit v1.19.1 (*)
-      │   │               │   ├── i-slint-renderer-software v1.19.1
-      │   │               │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │               │   │   └── slint v1.19.1 (*)
-      │   │               │   └── slint v1.19.1 (*)
-      │   │               ├── snm-app v1.0.2 (*)
-      │   │               └── tray-icon v0.28.0
-      │   │                   └── snm-app v1.0.2 (*)
+      │   ├── async-io v2.7.0
+      │   │   ├── async-process v2.6.0
+      │   │   │   └── zbus v5.19.3
+      │   │   │       ├── accesskit_unix v0.24.2
+      │   │   │       │   └── accesskit_winit v0.34.3 (*)
+      │   │   │       ├── atspi-common v0.13.0
+      │   │   │       │   ├── accesskit_atspi_common v0.21.2
+      │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │       │   ├── atspi v0.29.0
+      │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │       │   └── atspi-proxies v0.13.0
+      │   │   │       │       └── atspi v0.29.0 (*)
+      │   │   │       ├── atspi-proxies v0.13.0 (*)
+      │   │   │       ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │       └── ksni v0.3.9
+      │   │   │           ├── i-slint-core v1.19.1
+      │   │   │           │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │   │           │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │           │   ├── i-slint-renderer-femtovg v1.19.1
+      │   │   │           │   │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │           │   │   └── slint v1.19.1 (*)
+      │   │   │           │   ├── i-slint-renderer-skia v1.19.1
+      │   │   │           │   │   └── i-slint-backend-winit v1.19.1 (*)
+      │   │   │           │   ├── i-slint-renderer-software v1.19.1
+      │   │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │           │   │   └── slint v1.19.1 (*)
+      │   │   │           │   └── slint v1.19.1 (*)
+      │   │   │           ├── snm-app v2.0.4 (*)
+      │   │   │           └── tray-icon v0.28.0
+      │   │   │               └── snm-app v2.0.4 (*)
+      │   │   ├── async-signal v0.2.15
+      │   │   │   └── async-process v2.6.0 (*)
+      │   │   ├── ksni v0.3.9 (*)
+      │   │   └── zbus v5.19.3 (*)
+      │   ├── async-signal v0.2.15 (*)
       │   ├── dirs-sys v0.5.0
       │   │   └── dirs v7.0.0
-      │   │       └── snm-app v1.0.2 (*)
+      │   │       └── snm-app v2.0.4 (*)
       │   ├── polling v3.12.0
-      │   │   ├── async-io v2.6.0
-      │   │   │   ├── async-process v2.6.0 (*)
-      │   │   │   ├── async-signal v0.2.15 (*)
-      │   │   │   ├── ksni v0.3.9 (*)
-      │   │   │   └── zbus v5.19.0 (*)
+      │   │   ├── async-io v2.7.0 (*)
       │   │   ├── calloop v0.13.0
       │   │   │   ├── calloop-wayland-source v0.3.0
       │   │   │   │   └── smithay-client-toolkit v0.19.2
       │   │   │   │       ├── sctk-adwaita v0.10.1
-      │   │   │   │       │   └── winit v0.30.13
-      │   │   │   │       │       ├── accesskit_winit v0.34.3 (*)
-      │   │   │   │       │       ├── glutin-winit v0.5.0
-      │   │   │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
-      │   │   │   │       │       └── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │       │   └── winit v0.30.13 (*)
       │   │   │   │       └── winit v0.30.13 (*)
       │   │   │   ├── smithay-client-toolkit v0.19.2 (*)
       │   │   │   └── winit v0.30.13 (*)
@@ -5305,19 +5293,29 @@ warning[duplicate]: found 3 duplicate entries for crate 'windows-link'
       │   │       │       └── smithay-clipboard v0.7.3
       │   │       │           └── i-slint-backend-winit v1.19.1 (*)
       │   │       └── smithay-client-toolkit v0.20.0 (*)
-      │   ├── snm-app v1.0.2 (*)
-      │   ├── snm-daemon v1.0.2
-      │   └── snm-fw v1.0.2
-      │       ├── snm-app v1.0.2 (*)
-      │       └── snm-daemon v1.0.2 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-daemon v2.0.4 (*)
+      │   ├── snm-fw v2.0.4
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   └── snm-daemon v2.0.4 (*)
+      │   ├── zbus v6.12.0
+      │   │   └── notify-rust v4.19.1
+      │   │       └── snm-app v2.0.4 (*)
+      │   ├── zip v9.10.1
+      │   │   └── snm-app v2.0.4 (*)
+      │   ├── zocket v0.3.0
+      │   │   ├── zbus v6.12.0 (*)
+      │   │   └── zruntime v0.3.1
+      │   │       └── zbus v6.12.0 (*)
+      │   └── zruntime v0.3.1 (*)
       └── windows-threading v0.101.0
           └── windows-future v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-numerics'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:584:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:593:1
     │
-584 │ ╭ windows-numerics 0.3.1 registry+https://github.com/rust-lang/crates.io-index
-585 │ │ windows-numerics 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+593 │ ╭ windows-numerics 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+594 │ │ windows-numerics 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-numerics v0.3.1
@@ -5327,9 +5325,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-numerics'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -5377,24 +5375,24 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-numerics'
           ├── skia-safe v0.157.0
           │   └── i-slint-renderer-skia v1.19.1 (*)
           ├── sysinfo v0.40.5
-          │   ├── snm-app v1.0.2 (*)
-          │   └── snm-fw v1.0.2
-          │       ├── snm-app v1.0.2 (*)
-          │       └── snm-daemon v1.0.2
+          │   ├── snm-app v2.0.4 (*)
+          │   └── snm-fw v2.0.4
+          │       ├── snm-app v2.0.4 (*)
+          │       └── snm-daemon v2.0.4
           ├── tauri-winrt-notification v0.8.1
-          │   └── notify-rust v4.19.0
-          │       └── snm-app v1.0.2 (*)
+          │   └── notify-rust v4.19.1
+          │       └── snm-app v2.0.4 (*)
           └── wgpu-hal v30.0.2 (*)
     ├ windows-numerics v0.101.0
       └── windows v0.101.0
           └── systemicons v0.9.13
-              └── snm-app v1.0.2
+              └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:587:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:596:1
     │
-587 │ ╭ windows-result 0.4.1 registry+https://github.com/rust-lang/crates.io-index
-588 │ │ windows-result 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+596 │ ╭ windows-result 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+597 │ │ windows-result 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-result v0.4.1
@@ -5404,9 +5402,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -5462,13 +5460,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
           │   ├── skia-safe v0.157.0
           │   │   └── i-slint-renderer-skia v1.19.1 (*)
           │   ├── sysinfo v0.40.5
-          │   │   ├── snm-app v1.0.2 (*)
-          │   │   └── snm-fw v1.0.2
-          │   │       ├── snm-app v1.0.2 (*)
-          │   │       └── snm-daemon v1.0.2
+          │   │   ├── snm-app v2.0.4 (*)
+          │   │   └── snm-fw v2.0.4
+          │   │       ├── snm-app v2.0.4 (*)
+          │   │       └── snm-daemon v2.0.4
           │   ├── tauri-winrt-notification v0.8.1
-          │   │   └── notify-rust v4.19.0
-          │   │       └── snm-app v1.0.2 (*)
+          │   │   └── notify-rust v4.19.1
+          │   │       └── snm-app v2.0.4 (*)
           │   └── wgpu-hal v30.0.2 (*)
           ├── windows-collections v0.3.2
           │   └── windows v0.62.2 (*)
@@ -5480,7 +5478,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
       └── windows-core v0.101.0
           ├── windows v0.101.0
           │   └── systemicons v0.9.13
-          │       └── snm-app v1.0.2
+          │       └── snm-app v2.0.4
           ├── windows-collections v0.101.0
           │   └── windows v0.101.0 (*)
           ├── windows-future v0.101.0
@@ -5494,10 +5492,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-result'
               └── windows-reference v0.101.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:590:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:599:1
     │
-590 │ ╭ windows-strings 0.5.1 registry+https://github.com/rust-lang/crates.io-index
-591 │ │ windows-strings 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+599 │ ╭ windows-strings 0.5.1 registry+https://github.com/rust-lang/crates.io-index
+600 │ │ windows-strings 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-strings v0.5.1
@@ -5507,9 +5505,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── fontique v0.12.0
           │   ├── i-slint-common v1.19.1
@@ -5565,13 +5563,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
           │   ├── skia-safe v0.157.0
           │   │   └── i-slint-renderer-skia v1.19.1 (*)
           │   ├── sysinfo v0.40.5
-          │   │   ├── snm-app v1.0.2 (*)
-          │   │   └── snm-fw v1.0.2
-          │   │       ├── snm-app v1.0.2 (*)
-          │   │       └── snm-daemon v1.0.2
+          │   │   ├── snm-app v2.0.4 (*)
+          │   │   └── snm-fw v2.0.4
+          │   │       ├── snm-app v2.0.4 (*)
+          │   │       └── snm-daemon v2.0.4
           │   ├── tauri-winrt-notification v0.8.1
-          │   │   └── notify-rust v4.19.0
-          │   │       └── snm-app v1.0.2 (*)
+          │   │   └── notify-rust v4.19.1
+          │   │       └── snm-app v2.0.4 (*)
           │   └── wgpu-hal v30.0.2 (*)
           ├── windows-collections v0.3.2
           │   └── windows v0.62.2 (*)
@@ -5583,7 +5581,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
       └── windows-core v0.101.0
           ├── windows v0.101.0
           │   └── systemicons v0.9.13
-          │       └── snm-app v1.0.2
+          │       └── snm-app v2.0.4
           ├── windows-collections v0.101.0
           │   └── windows v0.101.0 (*)
           ├── windows-future v0.101.0
@@ -5596,138 +5594,37 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-strings'
               ├── windows v0.101.0 (*)
               └── windows-reference v0.101.0 (*)
 
-warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:592:1
+warning[duplicate]: found 3 duplicate entries for crate 'windows-sys'
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:601:1
     │
-592 │ ╭ windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index
-593 │ │ windows-sys 0.59.0 registry+https://github.com/rust-lang/crates.io-index
-594 │ │ windows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index
-595 │ │ windows-sys 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+601 │ ╭ windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index
+602 │ │ windows-sys 0.61.2 registry+https://github.com/rust-lang/crates.io-index
+603 │ │ windows-sys 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-sys v0.52.0
-      ├── glutin v0.32.3
-      │   ├── glutin-winit v0.5.0
-      │   │   └── i-slint-backend-winit v1.19.1
-      │   │       ├── i-slint-backend-selector v1.19.1
-      │   │       │   └── slint v1.19.1
-      │   │       │       ├── snm-app v1.0.2
-      │   │       │       └── snm-app-ui v1.0.2
-      │   │       │           └── snm-app v1.0.2 (*)
-      │   │       └── slint v1.19.1 (*)
-      │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   └── i-slint-renderer-skia v1.19.1
-      │       └── i-slint-backend-winit v1.19.1 (*)
-      ├── glutin_egl_sys v0.7.1
-      │   └── glutin v0.32.3 (*)
-      ├── ring v0.17.14
-      │   ├── rcgen v0.14.12
-      │   │   └── snm-daemon v1.0.2
-      │   ├── rustls v0.23.49
-      │   │   ├── hickory-net v0.26.4
-      │   │   │   └── snm-dns v1.0.2
-      │   │   │       └── snm-daemon v1.0.2 (*)
-      │   │   ├── rustls-platform-verifier v0.7.1
-      │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   ├── snm-app v1.0.2 (*)
-      │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   ├── snm-dns v1.0.2 (*)
-      │   │   ├── tokio-rustls v0.26.6
-      │   │   │   └── hickory-net v0.26.4 (*)
-      │   │   └── ureq v3.6.0
-      │   │       └── snm-app v1.0.2 (*)
-      │   └── rustls-webpki v0.103.17
-      │       ├── rustls v0.23.49 (*)
-      │       └── rustls-platform-verifier v0.7.1 (*)
-      └── winit v0.30.13
-          ├── accesskit_winit v0.34.3
-          │   └── i-slint-backend-winit v1.19.1 (*)
-          ├── glutin-winit v0.5.0 (*)
-          └── i-slint-backend-winit v1.19.1 (*)
-    ├ windows-sys v0.59.0
-      └── rustix v0.38.44
-          ├── calloop v0.13.0
-          │   ├── calloop-wayland-source v0.3.0
-          │   │   └── smithay-client-toolkit v0.19.2
-          │   │       ├── sctk-adwaita v0.10.1
-          │   │       │   └── winit v0.30.13
-          │   │       │       ├── accesskit_winit v0.34.3
-          │   │       │       │   └── i-slint-backend-winit v1.19.1
-          │   │       │       │       ├── i-slint-backend-selector v1.19.1
-          │   │       │       │       │   └── slint v1.19.1
-          │   │       │       │       │       ├── snm-app v1.0.2
-          │   │       │       │       │       └── snm-app-ui v1.0.2
-          │   │       │       │       │           └── snm-app v1.0.2 (*)
-          │   │       │       │       └── slint v1.19.1 (*)
-          │   │       │       ├── glutin-winit v0.5.0
-          │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
-          │   │       │       └── i-slint-backend-winit v1.19.1 (*)
-          │   │       └── winit v0.30.13 (*)
-          │   ├── smithay-client-toolkit v0.19.2 (*)
-          │   └── winit v0.30.13 (*)
-          ├── calloop-wayland-source v0.3.0 (*)
-          ├── smithay-client-toolkit v0.19.2 (*)
-          └── winit v0.30.13 (*)
-    ├ windows-sys v0.61.2
       ├── arboard v3.7.0
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   └── slint v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
-      ├── async-io v2.6.0
-      │   ├── async-process v2.6.0
-      │   │   └── zbus v5.19.0
-      │   │       ├── accesskit_unix v0.24.2
-      │   │       │   └── accesskit_winit v0.34.3
-      │   │       │       └── i-slint-backend-winit v1.19.1 (*)
-      │   │       ├── atspi-common v0.13.0
-      │   │       │   ├── accesskit_atspi_common v0.21.2
-      │   │       │   │   └── accesskit_unix v0.24.2 (*)
-      │   │       │   ├── atspi v0.29.0
-      │   │       │   │   └── accesskit_unix v0.24.2 (*)
-      │   │       │   └── atspi-proxies v0.13.0
-      │   │       │       └── atspi v0.29.0 (*)
-      │   │       ├── atspi-proxies v0.13.0 (*)
-      │   │       ├── i-slint-backend-winit v1.19.1 (*)
-      │   │       └── ksni v0.3.9
-      │   │           ├── i-slint-core v1.19.1
-      │   │           │   ├── i-slint-backend-selector v1.19.1 (*)
-      │   │           │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │           │   ├── i-slint-renderer-femtovg v1.19.1
-      │   │           │   │   ├── i-slint-backend-selector v1.19.1 (*)
-      │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │           │   │   └── slint v1.19.1 (*)
-      │   │           │   ├── i-slint-renderer-skia v1.19.1
-      │   │           │   │   └── i-slint-backend-winit v1.19.1 (*)
-      │   │           │   ├── i-slint-renderer-software v1.19.1
-      │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │   │           │   │   └── slint v1.19.1 (*)
-      │   │           │   └── slint v1.19.1 (*)
-      │   │           ├── snm-app v1.0.2 (*)
-      │   │           └── tray-icon v0.28.0
-      │   │               └── snm-app v1.0.2 (*)
-      │   ├── async-signal v0.2.15
-      │   │   └── async-process v2.6.0 (*)
-      │   ├── ksni v0.3.9 (*)
-      │   └── zbus v5.19.0 (*)
-      ├── dns-lookup v4.0.2
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── errno v0.3.15
       │   ├── libproc v0.15.0
-      │   │   └── snm-fw v1.0.2
-      │   │       ├── snm-app v1.0.2 (*)
-      │   │       └── snm-daemon v1.0.2
+      │   │   └── snm-fw v2.0.4
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── snm-daemon v2.0.4
       │   ├── rustix v0.38.44
       │   │   ├── calloop v0.13.0
       │   │   │   ├── calloop-wayland-source v0.3.0
       │   │   │   │   └── smithay-client-toolkit v0.19.2
       │   │   │   │       ├── sctk-adwaita v0.10.1
       │   │   │   │       │   └── winit v0.30.13
-      │   │   │   │       │       ├── accesskit_winit v0.34.3 (*)
+      │   │   │   │       │       ├── accesskit_winit v0.34.3
+      │   │   │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │   │   │   │       │       ├── glutin-winit v0.5.0
       │   │   │   │       │       │   └── i-slint-backend-winit v1.19.1 (*)
       │   │   │   │       │       └── i-slint-backend-winit v1.19.1 (*)
@@ -5737,8 +5634,42 @@ warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
       │   │   ├── calloop-wayland-source v0.3.0 (*)
       │   │   ├── smithay-client-toolkit v0.19.2 (*)
       │   │   └── winit v0.30.13 (*)
-      │   ├── rustix v1.1.6
-      │   │   ├── async-io v2.6.0 (*)
+      │   ├── rustix v1.1.7
+      │   │   ├── async-io v2.7.0
+      │   │   │   ├── async-process v2.6.0
+      │   │   │   │   └── zbus v5.19.3
+      │   │   │   │       ├── accesskit_unix v0.24.2
+      │   │   │   │       │   └── accesskit_winit v0.34.3 (*)
+      │   │   │   │       ├── atspi-common v0.13.0
+      │   │   │   │       │   ├── accesskit_atspi_common v0.21.2
+      │   │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   │       │   ├── atspi v0.29.0
+      │   │   │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   │       │   └── atspi-proxies v0.13.0
+      │   │   │   │       │       └── atspi v0.29.0 (*)
+      │   │   │   │       ├── atspi-proxies v0.13.0 (*)
+      │   │   │   │       ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │       └── ksni v0.3.9
+      │   │   │   │           ├── i-slint-core v1.19.1
+      │   │   │   │           │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │   │   │           │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │           │   ├── i-slint-renderer-femtovg v1.19.1
+      │   │   │   │           │   │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │   │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │           │   │   └── slint v1.19.1 (*)
+      │   │   │   │           │   ├── i-slint-renderer-skia v1.19.1
+      │   │   │   │           │   │   └── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │           │   ├── i-slint-renderer-software v1.19.1
+      │   │   │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   │   │           │   │   └── slint v1.19.1 (*)
+      │   │   │   │           │   └── slint v1.19.1 (*)
+      │   │   │   │           ├── snm-app v2.0.4 (*)
+      │   │   │   │           └── tray-icon v0.28.0
+      │   │   │   │               └── snm-app v2.0.4 (*)
+      │   │   │   ├── async-signal v0.2.15
+      │   │   │   │   └── async-process v2.6.0 (*)
+      │   │   │   ├── ksni v0.3.9 (*)
+      │   │   │   └── zbus v5.19.3 (*)
       │   │   ├── async-process v2.6.0 (*)
       │   │   ├── async-signal v0.2.15 (*)
       │   │   ├── calloop v0.14.5
@@ -5756,40 +5687,41 @@ warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
       │   │   │   │   │   └── i-slint-renderer-skia v1.19.1 (*)
       │   │   │   │   └── winit v0.30.13 (*)
       │   │   │   └── x11rb v0.14.0
-      │   │   │       └── snm-app v1.0.2 (*)
+      │   │   │       └── snm-app v2.0.4 (*)
       │   │   ├── nfq v0.2.6
-      │   │   │   └── snm-daemon v1.0.2 (*)
+      │   │   │   └── snm-daemon v2.0.4 (*)
       │   │   ├── polling v3.12.0
-      │   │   │   ├── async-io v2.6.0 (*)
+      │   │   │   ├── async-io v2.7.0 (*)
       │   │   │   ├── calloop v0.13.0 (*)
       │   │   │   └── calloop v0.14.5 (*)
       │   │   ├── smithay-client-toolkit v0.20.0 (*)
       │   │   ├── softbuffer v0.4.8 (*)
       │   │   ├── tempfile v3.27.0
       │   │   │   ├── proptest v1.12.0
-      │   │   │   │   ├── (dev) snm-core v1.0.2
-      │   │   │   │   │   ├── snm-app v1.0.2 (*)
-      │   │   │   │   │   ├── snm-daemon v1.0.2 (*)
-      │   │   │   │   │   ├── snm-dns v1.0.2
-      │   │   │   │   │   │   └── snm-daemon v1.0.2 (*)
-      │   │   │   │   │   ├── snm-fw v1.0.2 (*)
-      │   │   │   │   │   └── snm-ipc v1.0.2
-      │   │   │   │   │       ├── snm-app v1.0.2 (*)
-      │   │   │   │   │       └── snm-daemon v1.0.2 (*)
-      │   │   │   │   └── (dev) snm-daemon v1.0.2 (*)
+      │   │   │   │   ├── (dev) snm-core v2.0.4
+      │   │   │   │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   │   │   │   ├── snm-dns v2.0.4
+      │   │   │   │   │   │   └── snm-daemon v2.0.4 (*)
+      │   │   │   │   │   ├── snm-fw v2.0.4 (*)
+      │   │   │   │   │   └── snm-ipc v2.0.4
+      │   │   │   │   │       ├── snm-app v2.0.4 (*)
+      │   │   │   │   │       └── snm-daemon v2.0.4 (*)
+      │   │   │   │   └── (dev) snm-daemon v2.0.4 (*)
       │   │   │   ├── rusty-fork v0.3.1
       │   │   │   │   └── proptest v1.12.0 (*)
-      │   │   │   ├── snm-fw v1.0.2 (*)
+      │   │   │   ├── snm-app v2.0.4 (*)
+      │   │   │   ├── snm-fw v2.0.4 (*)
       │   │   │   └── uds_windows v1.2.1
-      │   │   │       ├── zbus v5.19.0 (*)
-      │   │   │       └── zbus v6.7.0
-      │   │   │           └── notify-rust v4.19.0
-      │   │   │               └── snm-app v1.0.2 (*)
+      │   │   │       ├── zbus v5.19.3 (*)
+      │   │   │       └── zbus v6.12.0
+      │   │   │           └── notify-rust v4.19.1
+      │   │   │               └── snm-app v2.0.4 (*)
       │   │   ├── wayland-backend v0.3.17
       │   │   │   ├── calloop-wayland-source v0.3.0 (*)
       │   │   │   ├── calloop-wayland-source v0.4.2 (*)
       │   │   │   ├── rfd v0.18.0
-      │   │   │   │   └── snm-app v1.0.2 (*)
+      │   │   │   │   └── snm-app v2.0.4 (*)
       │   │   │   ├── smithay-client-toolkit v0.19.2 (*)
       │   │   │   ├── smithay-client-toolkit v0.20.0 (*)
       │   │   │   ├── smithay-clipboard v0.7.3 (*)
@@ -5841,117 +5773,186 @@ warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
       │   │   │       └── (build) skia-bindings v0.157.0
       │   │   │           └── skia-safe v0.157.0
       │   │   │               └── i-slint-renderer-skia v1.19.1 (*)
-      │   │   └── zbus v5.19.0 (*)
+      │   │   └── zbus v5.19.3 (*)
       │   └── signal-hook-registry v1.4.9
       │       ├── async-signal v0.2.15 (*)
       │       └── signal-hook v0.4.6
-      │           └── snm-daemon v1.0.2 (*)
+      │           └── snm-daemon v2.0.4 (*)
+      ├── glutin v0.32.3
+      │   ├── glutin-winit v0.5.0 (*)
+      │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   └── i-slint-renderer-skia v1.19.1 (*)
+      ├── glutin_egl_sys v0.7.1
+      │   └── glutin v0.32.3 (*)
+      ├── ring v0.17.14
+      │   ├── rcgen v0.14.12
+      │   │   └── snm-daemon v2.0.4 (*)
+      │   ├── rustls v0.23.49
+      │   │   ├── hickory-net v0.26.4
+      │   │   │   └── snm-dns v2.0.4 (*)
+      │   │   ├── rustls-platform-verifier v0.7.1
+      │   │   │   └── snm-daemon v2.0.4 (*)
+      │   │   ├── snm-app v2.0.4 (*)
+      │   │   ├── snm-daemon v2.0.4 (*)
+      │   │   ├── snm-dns v2.0.4 (*)
+      │   │   ├── tokio-rustls v0.26.6
+      │   │   │   └── hickory-net v0.26.4 (*)
+      │   │   └── ureq v3.6.0
+      │   │       └── snm-app v2.0.4 (*)
+      │   └── rustls-webpki v0.103.17
+      │       ├── rustls v0.23.49 (*)
+      │       └── rustls-platform-verifier v0.7.1 (*)
+      ├── rustix v0.38.44 (*)
+      ├── rustix v1.1.7 (*)
+      ├── rustls-platform-verifier v0.7.1 (*)
+      ├── tempfile v3.27.0 (*)
+      └── winit v0.30.13 (*)
+    ├ windows-sys v0.61.2
+      ├── dns-lookup v4.0.2
+      │   └── snm-app v2.0.4
       ├── if-addrs v0.15.0
-      │   └── mdns-sd v0.23.0
-      │       └── snm-app v1.0.2 (*)
+      │   └── mdns-sd v0.23.1
+      │       └── snm-app v2.0.4 (*)
       ├── interprocess v2.4.11
-      │   ├── snm-daemon v1.0.2 (*)
-      │   └── snm-ipc v1.0.2 (*)
+      │   ├── snm-daemon v2.0.4
+      │   └── snm-ipc v2.0.4
+      │       ├── snm-app v2.0.4 (*)
+      │       └── snm-daemon v2.0.4 (*)
       ├── mio v1.2.6
-      │   ├── mdns-sd v0.23.0 (*)
-      │   └── tokio v1.54.2
+      │   ├── mdns-sd v0.23.1 (*)
+      │   └── tokio v1.55.0
       │       ├── h2 v0.4.21
       │       │   └── hickory-net v0.26.4
-      │       │       └── snm-dns v1.0.2 (*)
+      │       │       └── snm-dns v2.0.4
+      │       │           └── snm-daemon v2.0.4 (*)
       │       ├── hickory-net v0.26.4 (*)
-      │       ├── snm-dns v1.0.2 (*)
+      │       ├── snm-dns v2.0.4 (*)
       │       ├── tokio-rustls v0.26.6
       │       │   └── hickory-net v0.26.4 (*)
       │       ├── tokio-util v0.7.20
       │       │   └── h2 v0.4.21 (*)
       │       └── wasm-bindgen-futures v0.4.80
-      │           ├── rfd v0.18.0 (*)
-      │           └── winit v0.30.13 (*)
+      │           ├── rfd v0.18.0
+      │           │   └── snm-app v2.0.4 (*)
+      │           └── winit v0.30.13
+      │               ├── accesskit_winit v0.34.3
+      │               │   └── i-slint-backend-winit v1.19.1
+      │               │       ├── i-slint-backend-selector v1.19.1
+      │               │       │   └── slint v1.19.1
+      │               │       │       ├── snm-app v2.0.4 (*)
+      │               │       │       └── snm-app-ui v2.0.4
+      │               │       │           └── snm-app v2.0.4 (*)
+      │               │       └── slint v1.19.1 (*)
+      │               ├── glutin-winit v0.5.0
+      │               │   └── i-slint-backend-winit v1.19.1 (*)
+      │               └── i-slint-backend-winit v1.19.1 (*)
       ├── muda v0.21.2
       │   └── i-slint-backend-winit v1.19.1 (*)
       ├── muda v0.22.3
-      │   └── tray-icon v0.28.0 (*)
+      │   └── tray-icon v0.28.0
+      │       └── snm-app v2.0.4 (*)
       ├── rfd v0.18.0 (*)
-      ├── rustix v1.1.6 (*)
-      ├── rustls-platform-verifier v0.7.1
-      │   └── snm-daemon v1.0.2 (*)
       ├── socket-pktinfo v0.4.3
-      │   └── mdns-sd v0.23.0 (*)
+      │   └── mdns-sd v0.23.1 (*)
       ├── socket2 v0.6.7
       │   ├── dns-lookup v4.0.2 (*)
-      │   ├── mdns-sd v0.23.0 (*)
-      │   ├── snm-app v1.0.2 (*)
-      │   ├── snm-daemon v1.0.2 (*)
-      │   ├── snm-dns v1.0.2 (*)
+      │   ├── mdns-sd v0.23.1 (*)
+      │   ├── snm-app v2.0.4 (*)
+      │   ├── snm-daemon v2.0.4 (*)
+      │   ├── snm-dns v2.0.4 (*)
       │   ├── socket-pktinfo v0.4.3 (*)
-      │   └── tokio v1.54.2 (*)
-      ├── softbuffer v0.4.8 (*)
-      ├── tempfile v3.27.0 (*)
-      ├── tokio v1.54.2 (*)
+      │   └── tokio v1.55.0 (*)
+      ├── softbuffer v0.4.8
+      │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   └── i-slint-renderer-skia v1.19.1
+      │       └── i-slint-backend-winit v1.19.1 (*)
       ├── tray-icon v0.28.0 (*)
-      ├── uds_windows v1.2.1 (*)
+      ├── uds_windows v1.2.1
+      │   ├── zbus v5.19.3
+      │   │   ├── accesskit_unix v0.24.2
+      │   │   │   └── accesskit_winit v0.34.3 (*)
+      │   │   ├── atspi-common v0.13.0
+      │   │   │   ├── accesskit_atspi_common v0.21.2
+      │   │   │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   ├── atspi v0.29.0
+      │   │   │   │   └── accesskit_unix v0.24.2 (*)
+      │   │   │   └── atspi-proxies v0.13.0
+      │   │   │       └── atspi v0.29.0 (*)
+      │   │   ├── atspi-proxies v0.13.0 (*)
+      │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │   └── ksni v0.3.9
+      │   │       ├── i-slint-core v1.19.1
+      │   │       │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │       │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │       │   ├── i-slint-renderer-femtovg v1.19.1
+      │   │       │   │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │       │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │       │   │   └── slint v1.19.1 (*)
+      │   │       │   ├── i-slint-renderer-skia v1.19.1 (*)
+      │   │       │   ├── i-slint-renderer-software v1.19.1
+      │   │       │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │       │   │   └── slint v1.19.1 (*)
+      │   │       │   └── slint v1.19.1 (*)
+      │   │       ├── snm-app v2.0.4 (*)
+      │   │       └── tray-icon v0.28.0 (*)
+      │   └── zbus v6.12.0
+      │       └── notify-rust v4.19.1
+      │           └── snm-app v2.0.4 (*)
       ├── windows-service v0.8.1
-      │   └── snm-daemon v1.0.2 (*)
+      │   └── snm-daemon v2.0.4 (*)
       ├── winreg v0.56.0
       │   └── embed-resource v3.0.12
-      │       └── (build) snm-app v1.0.2 (*)
-      ├── zbus v5.19.0 (*)
-      ├── zbus v6.7.0 (*)
-      ├── zip v9.9.0
-      │   └── snm-app v1.0.2 (*)
-      ├── zocket v0.2.1
-      │   ├── zbus v6.7.0 (*)
-      │   └── zruntime v0.2.5
-      │       └── zbus v6.7.0 (*)
-      └── zruntime v0.2.5 (*)
+      │       └── (build) snm-app v2.0.4 (*)
+      └── zbus v5.19.3 (*)
     ├ windows-sys v0.101.0
-      ├── async-signal v0.2.15
-      │   └── async-process v2.6.0
-      │       └── zbus v5.19.0
-      │           ├── accesskit_unix v0.24.2
-      │           │   └── accesskit_winit v0.34.3
-      │           │       └── i-slint-backend-winit v1.19.1
-      │           │           ├── i-slint-backend-selector v1.19.1
-      │           │           │   └── slint v1.19.1
-      │           │           │       ├── snm-app v1.0.2
-      │           │           │       └── snm-app-ui v1.0.2
-      │           │           │           └── snm-app v1.0.2 (*)
-      │           │           └── slint v1.19.1 (*)
-      │           ├── atspi-common v0.13.0
-      │           │   ├── accesskit_atspi_common v0.21.2
-      │           │   │   └── accesskit_unix v0.24.2 (*)
-      │           │   ├── atspi v0.29.0
-      │           │   │   └── accesskit_unix v0.24.2 (*)
-      │           │   └── atspi-proxies v0.13.0
-      │           │       └── atspi v0.29.0 (*)
-      │           ├── atspi-proxies v0.13.0 (*)
-      │           ├── i-slint-backend-winit v1.19.1 (*)
-      │           └── ksni v0.3.9
-      │               ├── i-slint-core v1.19.1
-      │               │   ├── i-slint-backend-selector v1.19.1 (*)
-      │               │   ├── i-slint-backend-winit v1.19.1 (*)
-      │               │   ├── i-slint-renderer-femtovg v1.19.1
-      │               │   │   ├── i-slint-backend-selector v1.19.1 (*)
-      │               │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │               │   │   └── slint v1.19.1 (*)
-      │               │   ├── i-slint-renderer-skia v1.19.1
-      │               │   │   └── i-slint-backend-winit v1.19.1 (*)
-      │               │   ├── i-slint-renderer-software v1.19.1
-      │               │   │   ├── i-slint-backend-winit v1.19.1 (*)
-      │               │   │   └── slint v1.19.1 (*)
-      │               │   └── slint v1.19.1 (*)
-      │               ├── snm-app v1.0.2 (*)
-      │               └── tray-icon v0.28.0
-      │                   └── snm-app v1.0.2 (*)
+      ├── async-io v2.7.0
+      │   ├── async-process v2.6.0
+      │   │   └── zbus v5.19.3
+      │   │       ├── accesskit_unix v0.24.2
+      │   │       │   └── accesskit_winit v0.34.3
+      │   │       │       └── i-slint-backend-winit v1.19.1
+      │   │       │           ├── i-slint-backend-selector v1.19.1
+      │   │       │           │   └── slint v1.19.1
+      │   │       │           │       ├── snm-app v2.0.4
+      │   │       │           │       └── snm-app-ui v2.0.4
+      │   │       │           │           └── snm-app v2.0.4 (*)
+      │   │       │           └── slint v1.19.1 (*)
+      │   │       ├── atspi-common v0.13.0
+      │   │       │   ├── accesskit_atspi_common v0.21.2
+      │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │       │   ├── atspi v0.29.0
+      │   │       │   │   └── accesskit_unix v0.24.2 (*)
+      │   │       │   └── atspi-proxies v0.13.0
+      │   │       │       └── atspi v0.29.0 (*)
+      │   │       ├── atspi-proxies v0.13.0 (*)
+      │   │       ├── i-slint-backend-winit v1.19.1 (*)
+      │   │       └── ksni v0.3.9
+      │   │           ├── i-slint-core v1.19.1
+      │   │           │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │           │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │           │   ├── i-slint-renderer-femtovg v1.19.1
+      │   │           │   │   ├── i-slint-backend-selector v1.19.1 (*)
+      │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │           │   │   └── slint v1.19.1 (*)
+      │   │           │   ├── i-slint-renderer-skia v1.19.1
+      │   │           │   │   └── i-slint-backend-winit v1.19.1 (*)
+      │   │           │   ├── i-slint-renderer-software v1.19.1
+      │   │           │   │   ├── i-slint-backend-winit v1.19.1 (*)
+      │   │           │   │   └── slint v1.19.1 (*)
+      │   │           │   └── slint v1.19.1 (*)
+      │   │           ├── snm-app v2.0.4 (*)
+      │   │           └── tray-icon v0.28.0
+      │   │               └── snm-app v2.0.4 (*)
+      │   ├── async-signal v0.2.15
+      │   │   └── async-process v2.6.0 (*)
+      │   ├── ksni v0.3.9 (*)
+      │   └── zbus v5.19.3 (*)
+      ├── async-signal v0.2.15 (*)
       ├── dirs-sys v0.5.0
       │   └── dirs v7.0.0
-      │       └── snm-app v1.0.2 (*)
+      │       └── snm-app v2.0.4 (*)
       ├── polling v3.12.0
-      │   ├── async-io v2.6.0
-      │   │   ├── async-process v2.6.0 (*)
-      │   │   ├── async-signal v0.2.15 (*)
-      │   │   ├── ksni v0.3.9 (*)
-      │   │   └── zbus v5.19.0 (*)
+      │   ├── async-io v2.7.0 (*)
       │   ├── calloop v0.13.0
       │   │   ├── calloop-wayland-source v0.3.0
       │   │   │   └── smithay-client-toolkit v0.19.2
@@ -5970,17 +5971,27 @@ warning[duplicate]: found 4 duplicate entries for crate 'windows-sys'
       │       │       └── smithay-clipboard v0.7.3
       │       │           └── i-slint-backend-winit v1.19.1 (*)
       │       └── smithay-client-toolkit v0.20.0 (*)
-      ├── snm-app v1.0.2 (*)
-      ├── snm-daemon v1.0.2
-      └── snm-fw v1.0.2
-          ├── snm-app v1.0.2 (*)
-          └── snm-daemon v1.0.2 (*)
+      ├── snm-app v2.0.4 (*)
+      ├── snm-daemon v2.0.4
+      ├── snm-fw v2.0.4
+      │   ├── snm-app v2.0.4 (*)
+      │   └── snm-daemon v2.0.4 (*)
+      ├── zbus v6.12.0
+      │   └── notify-rust v4.19.1
+      │       └── snm-app v2.0.4 (*)
+      ├── zip v9.10.1
+      │   └── snm-app v2.0.4 (*)
+      ├── zocket v0.3.0
+      │   ├── zbus v6.12.0 (*)
+      │   └── zruntime v0.3.1
+      │       └── zbus v6.12.0 (*)
+      └── zruntime v0.3.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'windows-threading'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:597:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:605:1
     │
-597 │ ╭ windows-threading 0.2.1 registry+https://github.com/rust-lang/crates.io-index
-598 │ │ windows-threading 0.101.0 registry+https://github.com/rust-lang/crates.io-index
+605 │ ╭ windows-threading 0.2.1 registry+https://github.com/rust-lang/crates.io-index
+606 │ │ windows-threading 0.101.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ windows-threading v0.2.1
@@ -5991,9 +6002,9 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-threading'
               │       └── i-slint-backend-winit v1.19.1
               │           ├── i-slint-backend-selector v1.19.1
               │           │   └── slint v1.19.1
-              │           │       ├── snm-app v1.0.2
-              │           │       └── snm-app-ui v1.0.2
-              │           │           └── snm-app v1.0.2 (*)
+              │           │       ├── snm-app v2.0.4
+              │           │       └── snm-app-ui v2.0.4
+              │           │           └── snm-app v2.0.4 (*)
               │           └── slint v1.19.1 (*)
               ├── fontique v0.12.0
               │   ├── i-slint-common v1.19.1
@@ -6041,25 +6052,25 @@ warning[duplicate]: found 2 duplicate entries for crate 'windows-threading'
               ├── skia-safe v0.157.0
               │   └── i-slint-renderer-skia v1.19.1 (*)
               ├── sysinfo v0.40.5
-              │   ├── snm-app v1.0.2 (*)
-              │   └── snm-fw v1.0.2
-              │       ├── snm-app v1.0.2 (*)
-              │       └── snm-daemon v1.0.2
+              │   ├── snm-app v2.0.4 (*)
+              │   └── snm-fw v2.0.4
+              │       ├── snm-app v2.0.4 (*)
+              │       └── snm-daemon v2.0.4
               ├── tauri-winrt-notification v0.8.1
-              │   └── notify-rust v4.19.0
-              │       └── snm-app v1.0.2 (*)
+              │   └── notify-rust v4.19.1
+              │       └── snm-app v2.0.4 (*)
               └── wgpu-hal v30.0.2 (*)
     ├ windows-threading v0.101.0
       └── windows-future v0.101.0
           └── windows v0.101.0
               └── systemicons v0.9.13
-                  └── snm-app v1.0.2
+                  └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'x11rb'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:615:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:623:1
     │
-615 │ ╭ x11rb 0.13.2 registry+https://github.com/rust-lang/crates.io-index
-616 │ │ x11rb 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+623 │ ╭ x11rb 0.13.2 registry+https://github.com/rust-lang/crates.io-index
+624 │ │ x11rb 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ x11rb v0.13.2
@@ -6067,11 +6078,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb'
       │   ├── i-slint-backend-winit v1.19.1
       │   │   ├── i-slint-backend-selector v1.19.1
       │   │   │   └── slint v1.19.1
-      │   │   │       ├── snm-app v1.0.2
-      │   │   │       └── snm-app-ui v1.0.2
-      │   │   │           └── snm-app v1.0.2 (*)
+      │   │   │       ├── snm-app v2.0.4
+      │   │   │       └── snm-app-ui v2.0.4
+      │   │   │           └── snm-app v2.0.4 (*)
       │   │   └── slint v1.19.1 (*)
-      │   └── snm-app v1.0.2 (*)
+      │   └── snm-app v2.0.4 (*)
       ├── softbuffer v0.4.8
       │   ├── i-slint-backend-winit v1.19.1 (*)
       │   └── i-slint-renderer-skia v1.19.1
@@ -6083,13 +6094,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb'
           │   └── i-slint-backend-winit v1.19.1 (*)
           └── i-slint-backend-winit v1.19.1 (*)
     ├ x11rb v0.14.0
-      └── snm-app v1.0.2
+      └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'x11rb-protocol'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:617:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:625:1
     │
-617 │ ╭ x11rb-protocol 0.13.2 registry+https://github.com/rust-lang/crates.io-index
-618 │ │ x11rb-protocol 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+625 │ ╭ x11rb-protocol 0.13.2 registry+https://github.com/rust-lang/crates.io-index
+626 │ │ x11rb-protocol 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
     │
     ├ x11rb-protocol v0.13.2
@@ -6098,11 +6109,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb-protocol'
           │   ├── i-slint-backend-winit v1.19.1
           │   │   ├── i-slint-backend-selector v1.19.1
           │   │   │   └── slint v1.19.1
-          │   │   │       ├── snm-app v1.0.2
-          │   │   │       └── snm-app-ui v1.0.2
-          │   │   │           └── snm-app v1.0.2 (*)
+          │   │   │       ├── snm-app v2.0.4
+          │   │   │       └── snm-app-ui v2.0.4
+          │   │   │           └── snm-app v2.0.4 (*)
           │   │   └── slint v1.19.1 (*)
-          │   └── snm-app v1.0.2 (*)
+          │   └── snm-app v2.0.4 (*)
           ├── softbuffer v0.4.8
           │   ├── i-slint-backend-winit v1.19.1 (*)
           │   └── i-slint-renderer-skia v1.19.1
@@ -6115,24 +6126,24 @@ warning[duplicate]: found 2 duplicate entries for crate 'x11rb-protocol'
               └── i-slint-backend-winit v1.19.1 (*)
     ├ x11rb-protocol v0.14.0
       └── x11rb v0.14.0
-          └── snm-app v1.0.2
+          └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'zbus'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:630:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:639:1
     │
-630 │ ╭ zbus 5.19.0 registry+https://github.com/rust-lang/crates.io-index
-631 │ │ zbus 6.7.0 registry+https://github.com/rust-lang/crates.io-index
-    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+639 │ ╭ zbus 5.19.3 registry+https://github.com/rust-lang/crates.io-index
+640 │ │ zbus 6.12.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
     │
-    ├ zbus v5.19.0
+    ├ zbus v5.19.3
       ├── accesskit_unix v0.24.2
       │   └── accesskit_winit v0.34.3
       │       └── i-slint-backend-winit v1.19.1
       │           ├── i-slint-backend-selector v1.19.1
       │           │   └── slint v1.19.1
-      │           │       ├── snm-app v1.0.2
-      │           │       └── snm-app-ui v1.0.2
-      │           │           └── snm-app v1.0.2 (*)
+      │           │       ├── snm-app v2.0.4
+      │           │       └── snm-app-ui v2.0.4
+      │           │           └── snm-app v2.0.4 (*)
       │           └── slint v1.19.1 (*)
       ├── atspi-common v0.13.0
       │   ├── accesskit_atspi_common v0.21.2
@@ -6157,30 +6168,30 @@ warning[duplicate]: found 2 duplicate entries for crate 'zbus'
           │   │   ├── i-slint-backend-winit v1.19.1 (*)
           │   │   └── slint v1.19.1 (*)
           │   └── slint v1.19.1 (*)
-          ├── snm-app v1.0.2 (*)
+          ├── snm-app v2.0.4 (*)
           └── tray-icon v0.28.0
-              └── snm-app v1.0.2 (*)
-    ├ zbus v6.7.0
-      └── notify-rust v4.19.0
-          └── snm-app v1.0.2
+              └── snm-app v2.0.4 (*)
+    ├ zbus v6.12.0
+      └── notify-rust v4.19.1
+          └── snm-app v2.0.4
 
 warning[duplicate]: found 2 duplicate entries for crate 'zbus_macros'
-    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:634:1
+    ┌─ /home/szefi/Documents/Github/SpaceNetMon/Cargo.lock:643:1
     │
-634 │ ╭ zbus_macros 5.19.0 registry+https://github.com/rust-lang/crates.io-index
-635 │ │ zbus_macros 6.7.0 registry+https://github.com/rust-lang/crates.io-index
-    │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+643 │ ╭ zbus_macros 5.19.3 registry+https://github.com/rust-lang/crates.io-index
+644 │ │ zbus_macros 6.12.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
     │
-    ├ zbus_macros v5.19.0
-      └── zbus v5.19.0
+    ├ zbus_macros v5.19.3
+      └── zbus v5.19.3
           ├── accesskit_unix v0.24.2
           │   └── accesskit_winit v0.34.3
           │       └── i-slint-backend-winit v1.19.1
           │           ├── i-slint-backend-selector v1.19.1
           │           │   └── slint v1.19.1
-          │           │       ├── snm-app v1.0.2
-          │           │       └── snm-app-ui v1.0.2
-          │           │           └── snm-app v1.0.2 (*)
+          │           │       ├── snm-app v2.0.4
+          │           │       └── snm-app-ui v2.0.4
+          │           │           └── snm-app v2.0.4 (*)
           │           └── slint v1.19.1 (*)
           ├── atspi-common v0.13.0
           │   ├── accesskit_atspi_common v0.21.2
@@ -6205,13 +6216,13 @@ warning[duplicate]: found 2 duplicate entries for crate 'zbus_macros'
               │   │   ├── i-slint-backend-winit v1.19.1 (*)
               │   │   └── slint v1.19.1 (*)
               │   └── slint v1.19.1 (*)
-              ├── snm-app v1.0.2 (*)
+              ├── snm-app v2.0.4 (*)
               └── tray-icon v0.28.0
-                  └── snm-app v1.0.2 (*)
-    ├ zbus_macros v6.7.0
-      └── zbus v6.7.0
-          └── notify-rust v4.19.0
-              └── snm-app v1.0.2
+                  └── snm-app v2.0.4 (*)
+    ├ zbus_macros v6.12.0
+      └── zbus v6.12.0
+          └── notify-rust v4.19.1
+              └── snm-app v2.0.4
 
 advisories ok, bans ok, licenses ok, sources ok
 rc=0

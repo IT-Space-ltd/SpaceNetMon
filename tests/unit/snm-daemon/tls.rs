@@ -543,13 +543,15 @@ fn application_scope_paths_and_hashes_are_canonicalized_in_place() {
 #[cfg(target_os = "linux")]
 #[test]
 fn forwarded_device_notes_read_only_neighbor_tables_and_explain_pin_limits() {
-    let mut config = TlsInspectionConfig::default();
-    config.forwarded_devices = vec![
-        "192.0.2.10".into(),
-        "192.0.2.11 | if=snm-missing0".into(),
-        "192.0.2.12 | mac=02:11:22:33:44:55".into(),
-        "2001:db8::12 | mac=02:11:22:33:44:55".into(),
-    ];
+    let config = TlsInspectionConfig {
+        forwarded_devices: vec![
+            "192.0.2.10".into(),
+            "192.0.2.11 | if=snm-missing0".into(),
+            "192.0.2.12 | mac=02:11:22:33:44:55".into(),
+            "2001:db8::12 | mac=02:11:22:33:44:55".into(),
+        ],
+        ..Default::default()
+    };
     let manager = empty_manager(config);
     let notes = manager.forwarded_device_notes();
     assert!(

@@ -293,6 +293,8 @@ fn look_alike_index_is_conservative_against_full_service_scans() {
         .collect::<Vec<_>>();
     let index = DnsLookAlikeServiceIndex::new(owned);
     assert_eq!(index.len(), services.len());
+    assert!(!index.is_empty());
+    assert!(DnsLookAlikeServiceIndex::new(Vec::<String>::new()).is_empty());
     for candidate in [
         "microsft.com",
         "www.microsft.com",

@@ -1384,9 +1384,11 @@ fn configuration_mutations_validate_persist_and_report_without_kernel_enforcemen
     manager
         .set_forwarding_config(FirewallForwardingConfig::default(), actor.clone())
         .unwrap();
-    let mut threat = snm_core::ThreatFirewallConfig::default();
-    threat.revision = 7;
-    threat.domains = vec!["threat.example".into()];
+    let threat = snm_core::ThreatFirewallConfig {
+        revision: 7,
+        domains: vec!["threat.example".into()],
+        ..Default::default()
+    };
     manager.set_threat_firewall(threat, actor.clone()).unwrap();
     manager
         .set_dns_bypass(snm_core::DnsBypassConfig::default(), actor.clone())
@@ -1687,12 +1689,14 @@ fn dns_answer_snapshots_reapply_only_hostname_backed_enabled_firewalls() {
 }
 #[test]
 fn validation_rejects_control_bytes_and_nonhex_identity_pins() {
-    let mut config = FirewallConfigState::default();
-    config.rules = vec![FirewallRule {
-        id: "bad-program".into(),
-        program: Some("/usr/bin/bad\npath".into()),
+    let mut config = FirewallConfigState {
+        rules: vec![FirewallRule {
+            id: "bad-program".into(),
+            program: Some("/usr/bin/bad\npath".into()),
+            ..Default::default()
+        }],
         ..Default::default()
-    }];
+    };
     assert!(
         FirewallManager::validate(&config)
             .unwrap_err()

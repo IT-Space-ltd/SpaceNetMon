@@ -200,7 +200,7 @@ fn evidence_projection_uses_forwarded_rule_blocked_prompt_and_threat_rows() {
     let mut evidence = collect_device_evidence(
         std::slice::from_ref(&test_device),
         Some(&status),
-        &[prompt],
+        std::slice::from_ref(&prompt),
         &BTreeMap::new(),
     );
     let row = evidence
@@ -210,6 +210,39 @@ fn evidence_projection_uses_forwarded_rule_blocked_prompt_and_threat_rows() {
     assert!(!row.managed);
     assert!(row.threat_hit);
     assert!(row.blocked_or_prompt);
+
+    let canonical = canonical_ip_list(&["192.0.2.8".to_string(), "not-an-ip".to_string()]);
+    let addresses = BTreeSet::from(["192.0.2.8".to_string()]);
+    assert_eq!(canonical, addresses);
+    assert!(prompt_references_addresses(&prompt, &addresses));
+    let address = "192.0.2.8".parse::<IpAddr>().expect("test IP parses");
+    assert!(cidr_or_single_ip_contains("192.0.2.0/24", address));
+    assert!(cidr_or_single_ip_contains("192.0.2.8", address));
+    assert!(!cidr_or_single_ip_contains("192.0.2.9", address));
+    for (kind, value) in [
+        ("ip", "192.0.2.8"),
+        ("cidr", "192.0.2.0/24"),
+        ("ipport", "192.0.2.8:443"),
+    ] {
+        assert!(threat_indicator_hit_matches(
+            &ThreatIndicatorHit {
+                kind: kind.to_string(),
+                value: value.to_string(),
+                count: 1,
+                last_unix_ms: 1,
+            },
+            &addresses
+        ));
+    }
+    assert!(!threat_indicator_hit_matches(
+        &ThreatIndicatorHit {
+            kind: "cidr".to_string(),
+            value: "192.0.2.0/24".to_string(),
+            count: 0,
+            last_unix_ms: 1,
+        },
+        &addresses
+    ));
 
     status.forwarding.device_rules = vec![ForwardedDeviceRule {
         device_ref: test_device.id.clone(),

@@ -127,6 +127,14 @@ fn duplicate_startup_state_starts_a_new_conservative_observation_epoch() {
 fn existing_rule_id_text_is_not_dropped_by_subject_validation() {
     assert!(valid_subject("temporary rule é,+"));
     assert!(!valid_subject(&"x".repeat(129)));
+    assert!(now_unix_ms() > 0);
+    match invalid_column(3, "bad-state") {
+        rusqlite::Error::InvalidColumnType(column, value, _) => {
+            assert_eq!(column, 3);
+            assert_eq!(value, "bad-state");
+        }
+        other => panic!("unexpected status-history column error: {other}"),
+    }
 }
 
 #[test]

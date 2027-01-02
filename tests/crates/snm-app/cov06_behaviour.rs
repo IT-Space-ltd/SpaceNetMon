@@ -223,22 +223,22 @@ fn watching_a_destination_does_not_change_its_safety_decision() {
 }
 
 fn firewall_status_with_old_unused_rule(include_rule: bool) -> snm_core::FirewallDaemonStatus {
-    let rules = include_rule
-        .then(|| {
-            vec![snm_core::FirewallRule {
-                id: "old-unused".into(),
-                enabled: true,
-                action: snm_core::RuleAction::Allow,
-                direction: snm_core::RuleDirection::Outbound,
-                lifetime: snm_core::RuleLifetime::Permanent,
-                created_unix_ms: 1,
-                hit_count: 0,
-                lifetime_hit_baseline: 0,
-                last_hit_unix_ms: 0,
-                ..Default::default()
-            }]
-        })
-        .unwrap_or_default();
+    let rules = if include_rule {
+        vec![snm_core::FirewallRule {
+            id: "old-unused".into(),
+            enabled: true,
+            action: snm_core::RuleAction::Allow,
+            direction: snm_core::RuleDirection::Outbound,
+            lifetime: snm_core::RuleLifetime::Permanent,
+            created_unix_ms: 1,
+            hit_count: 0,
+            lifetime_hit_baseline: 0,
+            last_hit_unix_ms: 0,
+            ..Default::default()
+        }]
+    } else {
+        Vec::new()
+    };
     snm_core::FirewallDaemonStatus {
         enabled: true,
         active: true,

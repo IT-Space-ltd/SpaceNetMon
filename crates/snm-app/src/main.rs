@@ -199,9 +199,7 @@ impl AppFileDialog {
     }
 
     fn pick_file(self) -> Option<std::path::PathBuf> {
-        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
-            return None;
-        }
+        std::env::var_os("SPACENETMON_COV05_HEADLESS")?;
         if self.title.as_deref() == Some("Choose application executable") {
             return Some(std::path::PathBuf::from("/bin/sh"));
         }
@@ -238,9 +236,7 @@ impl AppFileDialog {
     }
 
     fn save_file(self) -> Option<std::path::PathBuf> {
-        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
-            return None;
-        }
+        std::env::var_os("SPACENETMON_COV05_HEADLESS")?;
         let sequence = APP_FILE_DIALOG_COUNTER.fetch_add(1, Ordering::SeqCst);
         let file_name = self
             .file_name
@@ -249,9 +245,7 @@ impl AppFileDialog {
     }
 
     fn pick_folder(self) -> Option<std::path::PathBuf> {
-        if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_none() {
-            return None;
-        }
+        std::env::var_os("SPACENETMON_COV05_HEADLESS")?;
         let sequence = APP_FILE_DIALOG_COUNTER.fetch_add(1, Ordering::SeqCst);
         let path = app_file_dialog_test_directory().join(format!("folder-{sequence}"));
         let _ = std::fs::create_dir_all(&path);
@@ -9804,18 +9798,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         &tray_menu,
         &firewall_prompt_window,
         &state,
-        &cov05_snapshot_event_tx,
-        &cov05_security_event_tx,
-        &cov05_adblock_event_tx,
-        &cov05_firewall_event_tx,
-        &cov05_geo_event_tx,
-        &cov05_scorecard_event_tx,
-        &cov05_assistant_event_tx,
-        &cov05_catalog_event_tx,
-        &cov05_blacklist_snapshot_event_tx,
-        &cov05_network_graph_layout_event_tx,
-        &cov05_identity_result_event_tx,
-        &cov05_metadata_result_event_tx,
+        cov05_tests::Cov05WorkerChannels {
+            snapshot_event_tx: cov05_snapshot_event_tx,
+            security_event_tx: cov05_security_event_tx,
+            adblock_event_tx: cov05_adblock_event_tx,
+            firewall_event_tx: cov05_firewall_event_tx,
+            geo_event_tx: cov05_geo_event_tx,
+            scorecard_event_tx: cov05_scorecard_event_tx,
+            assistant_event_tx: cov05_assistant_event_tx,
+            catalog_event_tx: cov05_catalog_event_tx,
+            blacklist_snapshot_event_tx: cov05_blacklist_snapshot_event_tx,
+            network_graph_layout_event_tx: cov05_network_graph_layout_event_tx,
+            identity_result_event_tx: cov05_identity_result_event_tx,
+            metadata_result_event_tx: cov05_metadata_result_event_tx,
+        },
     );
     // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
     // use it as a reason to keep the event loop alive while every window is hidden.

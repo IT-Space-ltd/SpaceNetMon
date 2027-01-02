@@ -400,9 +400,11 @@ fn remember_decision_stores_exact_scoped_ttl_and_safe_unidentified_fallbacks() {
         Some(std::process::id()),
     );
     let prompt = test_prompt("prompt-test", &flow, &identity);
-    let mut decision = FirewallPromptDecision::default();
-    decision.allow = true;
-    decision.duration = PromptDuration::Once;
+    let mut decision = FirewallPromptDecision {
+        allow: true,
+        duration: PromptDuration::Once,
+        ..Default::default()
+    };
     shared.remember_decision(&flow, &prompt, &decision);
     assert_eq!(shared.cached_decision(&flow), Some(true));
 

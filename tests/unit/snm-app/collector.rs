@@ -26,6 +26,10 @@ fn interface_selection_supports_all_none_and_multiple() {
 
 #[test]
 fn system_service_inference_splits_named_services() {
+    assert!(super::is_shell_process("BaSh"));
+    assert!(!super::is_shell_process("python"));
+    assert!(super::is_app_manager("svchost.exe"));
+    assert!(!super::is_app_manager("firefox"));
     assert_eq!(
         super::inferred_system_service_name("system", "ssh", true),
         "ssh (system service)"

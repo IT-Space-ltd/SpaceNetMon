@@ -28,7 +28,10 @@ UNIT_EXPECTATIONS = {
     "bin/catalog-builder.rs": (43, "92a0ee84157df04d2126dc6af7c2665fee1e33765a8990d59dc0acf434086d75"),
 }
 
-COV05_FILE_SHA256 = "3529ece25a1c8578b2e21fd730d40c27abf1192ba07beaabbbee1c0dd6edf189"
+# Post-cleanup pin: semantic-preserving clippy repairs in the relocated COV05
+# test file replaced the migration-time byte-identical content. The ordered
+# test-name inventory above remains the no-add/remove/rename/reorder evidence.
+COV05_FILE_SHA256 = "75617e1ab5ab899b1e6f2a73bafab90219903df1ad85d9e5b732bf81db500af0"
 
 MAIN_COV05_RESIDUE = (
     "#[cfg(test)]\n"
@@ -157,7 +160,7 @@ def check_units() -> list[str]:
     if cov05.is_file():
         got_file = hashlib.sha256(cov05.read_bytes()).hexdigest()
         if got_file != COV05_FILE_SHA256:
-            errors.append(f"cov05_tests.rs sha256 {got_file} != byte-identical expectation {COV05_FILE_SHA256}")
+            errors.append(f"cov05_tests.rs sha256 {got_file} != pinned post-migration expectation {COV05_FILE_SHA256}")
 
     bin_dir = UNIT_ROOT / "bin"
     if bin_dir.is_dir():

@@ -102,7 +102,12 @@ UNIT_EXPECTATIONS = {
 }
 
 # Integration files are whole-file SHA-256 pinned because TORG04 moved them
-# byte-identically. The test-name inventory hash uses source order.
+# byte-identically. TORG06 final quality-gate verification later required
+# semantic-preserving clippy cleanup in cov04_assistant_history.rs,
+# cov04_storage_behavior.rs, and cov06_behaviour.rs; their pins below are
+# therefore the exact post-cleanup content while the unchanged test-name
+# inventory still proves that no test was added, removed, renamed, or reordered.
+# The test-name inventory hash uses source order.
 INTEGRATION_EXPECTATIONS = {
     "capture_netns.rs": (
         1,
@@ -112,7 +117,7 @@ INTEGRATION_EXPECTATIONS = {
     "cov04_assistant_history.rs": (
         2,
         "d3e18b76571bb3ad753cb75a45460386222c53a1816f98f4b7e5ccfc56797423",
-        "95596e6fca134f8e3277761926af53668a79d173ede786ffd068f70a54eb3d37",
+        "901ebc3c0fc0f7154d2136b530632e537007c7da6a0b848bf7c5ead91ffad848",
     ),
     "cov04_assistant_review.rs": (
         2,
@@ -132,7 +137,7 @@ INTEGRATION_EXPECTATIONS = {
     "cov04_storage_behavior.rs": (
         3,
         "af654e92dfcd7a666669139fbaf9815a71a908dac3bbb4a924a212b46511e28c",
-        "389adb922b736a674d6a9ba3f960daa62e028fd8052cb8dde506e69a86f363fc",
+        "f22bc674597308106df8811e8029c43377c612000aec26e8986a6cde7d821765",
     ),
     "cov04_ui_logic_behavior.rs": (
         3,
@@ -142,7 +147,7 @@ INTEGRATION_EXPECTATIONS = {
     "cov06_behaviour.rs": (
         16,
         "683cfcffdeb62e41b4b19833deeebd8445630848792b3e6befe812f7aaf6fdd5",
-        "8c0536683f6496ba7b4b31ac1ca8065f9f4fbc3ba87d503073ea981a48314f7d",
+        "63af3a149669d14561f9de1a76dff87eda5b84eb15d0c4c4e468623b165bde64",
     ),
     "lan_discovery_netns.rs": (
         1,
@@ -419,7 +424,7 @@ def check_integrations() -> list[str]:
             errors.append(f"{CRATE}/{filename} integration inventory {got!r} != expected {(expected_count, expected_names)!r}")
         got_file = file_sha256(integration)
         if got_file != expected_file:
-            errors.append(f"{CRATE}/{filename} integration file sha256 {got_file} != byte-identical expectation {expected_file}")
+            errors.append(f"{CRATE}/{filename} integration file sha256 {got_file} != pinned post-migration expectation {expected_file}")
         target = f'[[test]]\nname = "{target_name}"\npath = "../../tests/crates/{CRATE}/{filename}"\n'
         if target not in manifest_text:
             errors.append(f"{CRATE} Cargo.toml lacks explicit relocated target {target_name}")

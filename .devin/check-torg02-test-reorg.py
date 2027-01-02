@@ -34,8 +34,12 @@ UNIT_EXPECTATIONS = {
 }
 
 # Integration files are whole-file SHA-256 pinned because TORG02 moved them
-# byte-identically. The test-name inventory hash uses the same ordering rule as
-# the unit files above.
+# byte-identically. TORG06 final quality-gate verification later required one
+# semantic-preserving clippy cleanup in domain_behavior.rs; its pin below is
+# therefore the exact post-cleanup content while the unchanged test-name
+# inventory still proves that no test was added, removed, renamed, or reordered.
+# The test-name inventory hash uses the same ordering rule as the unit files
+# above.
 INTEGRATION_EXPECTATIONS = {
     ("snm-core", "cache_behavior.rs"): (
         1,
@@ -45,7 +49,7 @@ INTEGRATION_EXPECTATIONS = {
     ("snm-core", "domain_behavior.rs"): (
         8,
         "e029bd293d1e276f59d3df4f50a742fc6e56745e37f21a4caba2401fa851c7e9",
-        "0c0bd4ae84a12ccc7834c08c33c484d5b56ea1c0ba1018fa44c5fa033ad57122",
+        "e91d1270a010eb614ea6f7d70d74be3e7917e4618afba1d50a96a1f664d91b8b",
     ),
     ("snm-core", "filter_mapped_index.rs"): (
         3,
@@ -149,7 +153,7 @@ def check_integrations() -> list[str]:
             errors.append(f"{crate}/{filename} integration inventory {got!r} != expected {(expected_count, expected_names)!r}")
         got_file = file_sha256(integration)
         if got_file != expected_file:
-            errors.append(f"{crate}/{filename} integration file sha256 {got_file} != byte-identical expectation {expected_file}")
+            errors.append(f"{crate}/{filename} integration file sha256 {got_file} != pinned post-migration expectation {expected_file}")
         manifest_text = manifest.read_text(encoding="utf-8") if manifest.is_file() else ""
         target = f'[[test]]\nname = "{target_name}"\npath = "../../tests/crates/{crate}/{filename}"\n'
         if target not in manifest_text:

@@ -186,6 +186,7 @@ fn embedded_playbooks_load_exactly_once() {
     let set = embedded_playbooks().expect("embedded playbooks lint clean");
     assert_eq!(set.len(), EMBEDDED_PLAYBOOK_COUNT);
     assert_eq!(set.len(), 179);
+    assert!(!set.is_empty());
     let ids: Vec<&str> = set.iter().map(|card| card.id.as_str()).collect();
     assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
     for id in &EMBEDDED_PLAYBOOK_IDS[..ORIGINAL_PLAYBOOK_COUNT] {
@@ -466,6 +467,11 @@ fn lint_rejects_undeclared_and_unused_variables() {
             .iter()
             .any(|message| message.contains("unused variable extra"))
     );
+
+    let error = load_playbook_cards_json("not json").expect_err("invalid JSON fails");
+    let rendered = error.to_string();
+    assert!(rendered.contains("playbook validation failed with 1 issue(s)"));
+    assert!(rendered.contains("document: invalid playbook JSON:"));
 }
 
 #[test]

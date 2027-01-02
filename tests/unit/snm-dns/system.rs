@@ -161,7 +161,7 @@ fn process_runner_captures_success_failure_and_missing_program_errors() {
     assert_eq!(run(program, &success_args).unwrap(), "");
     let failure = run(program, &failure_args).unwrap_err();
     assert!(failure.contains("failed"), "{failure}");
-    let missing = run("snm-cov02-missing-test-binary", &[]).unwrap_err();
+    let missing = run("snm-cov02-missing-test-binary\0", &[]).unwrap_err();
     assert!(missing.contains("cannot execute"), "{missing}");
 }
 

@@ -53,8 +53,31 @@ fn long_subject_ids_use_a_deterministic_hashed_component() {
 
 #[test]
 fn canonical_stable_keys_validate_shape_and_printable_ascii() {
+    assert_eq!(
+        Subject::domain("example.test")
+            .expect("valid domain subject")
+            .kind,
+        SubjectKind::Domain
+    );
+    assert_eq!(
+        Subject::list("list-1").expect("valid list subject").kind,
+        SubjectKind::List
+    );
+    assert_eq!(
+        Subject::service("service-1")
+            .expect("valid service subject")
+            .kind,
+        SubjectKind::Service
+    );
+    assert_eq!(
+        Subject::system("system")
+            .expect("valid system subject")
+            .kind,
+        SubjectKind::System
+    );
     let subject = Subject::app("example-app").expect("valid subject");
     let kind = FindingKind::new("PB-T05").expect("valid finding kind");
+    assert_eq!(kind.to_string(), "PB-T05");
     let key = StableKey::derive(&kind, &subject);
     assert!(StableKey::from_canonical(key.as_str()).is_ok());
     assert!(StableKey::from_canonical("missing-separators").is_err());

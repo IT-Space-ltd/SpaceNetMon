@@ -351,7 +351,7 @@ fn builtin_groups_service_seeds_and_rule_ordering_match_the_documented_contract(
     assert!(
         linux_updates
             .iter()
-            .any(|seed| seed.domain == "*.security.ubuntu.com" && seed.ports == &[80, 443])
+            .any(|seed| seed.domain == "*.security.ubuntu.com" && seed.ports == [80, 443])
     );
     assert!(builtin_service_rule_seeds("plan9").is_empty());
     let catalog_entries = builtin_group_catalog_entries("linux", "System updates");

@@ -40,6 +40,11 @@ fn tray_icon_is_compact_chart_with_visible_series() {
 
 #[test]
 fn smoothing_preserves_series_shape() {
+    let default_sample = TrafficSample::default();
+    assert_eq!(default_sample.rx, 0.0);
+    assert_eq!(default_sample.tx, 0.0);
+    assert!(default_sample.at <= Instant::now());
+
     let smoothed = smoothed_values(&[0.0, 10.0, 0.0]);
     assert_eq!(smoothed.len(), 3);
     assert!(smoothed[1] < 10.0);

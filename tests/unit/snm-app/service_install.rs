@@ -202,6 +202,14 @@ fn service_operation_cli_arguments_are_exact_and_distinct() {
         DaemonServiceOperation::Install.cli_arg(),
         DaemonServiceOperation::Uninstall.cli_arg()
     );
+    assert_eq!(
+        service_command_failure(DaemonServiceOperation::Install, ""),
+        "service installation was not completed; the elevated command returned no detail"
+    );
+    assert_eq!(
+        service_command_failure(DaemonServiceOperation::Uninstall, "  denied  "),
+        "service uninstallation was not completed: denied"
+    );
 }
 
 #[test]

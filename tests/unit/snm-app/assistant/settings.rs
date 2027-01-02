@@ -51,6 +51,9 @@ fn sensitivity_defaults_normal_persists_and_invalid_fails_to_normal() {
 
 #[test]
 fn sensitivity_index_round_trips() {
+    assert_eq!(AssistantSensitivity::Low.label(), "Low");
+    assert_eq!(AssistantSensitivity::Normal.label(), "Normal");
+    assert_eq!(AssistantSensitivity::High.label(), "High");
     assert_eq!(AssistantSensitivity::Low.index(), 0);
     assert_eq!(AssistantSensitivity::Normal.index(), 1);
     assert_eq!(AssistantSensitivity::High.index(), 2);
@@ -106,6 +109,30 @@ fn playbook_id_group_mapping_covers_every_group() {
     for (id, group) in cases {
         assert_eq!(AssistantFindingGroup::for_playbook_id(id), Some(group));
     }
+    for (group, index, label) in [
+        (AssistantFindingGroup::Rules, 0, "Rules"),
+        (AssistantFindingGroup::Threats, 1, "Threats"),
+        (AssistantFindingGroup::Dns, 2, "DNS"),
+        (AssistantFindingGroup::Network, 3, "Network"),
+        (AssistantFindingGroup::Tls, 4, "TLS"),
+        (AssistantFindingGroup::Catalog, 5, "Catalog"),
+        (AssistantFindingGroup::Protocol, 6, "Protocol"),
+        (AssistantFindingGroup::Baseline, 7, "Baseline"),
+        (AssistantFindingGroup::Purpose, 8, "Purpose"),
+        (AssistantFindingGroup::Hygiene, 9, "Hygiene"),
+    ] {
+        assert_eq!(group.index(), index);
+        assert_eq!(AssistantFindingGroup::from_index(index), group);
+        assert_eq!(group.label(), label);
+    }
+    assert_eq!(
+        AssistantFindingGroup::from_index(-1),
+        AssistantFindingGroup::Rules
+    );
+    assert_eq!(
+        AssistantFindingGroup::from_index(99),
+        AssistantFindingGroup::Rules
+    );
     assert_eq!(AssistantFindingGroup::for_playbook_id("PB-X01"), None);
     assert_eq!(AssistantFindingGroup::for_playbook_id("other"), None);
 }

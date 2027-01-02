@@ -432,6 +432,41 @@ if [ "$ID" = "TORG05" ]; then
     run_step cargo test -p snm-app --no-default-features --bin catalog-builder -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "TORG06" ]; then
+    # TORG06 is the final test-organization enforcement row. The ordinary
+    # change-dependent release/test steps above are normally skipped because
+    # this row changes automation/documentation only, so the complete workspace
+    # test run and release build are intentionally unconditional here. The
+    # workspace test output is captured separately and compared with the exact
+    # pre-series aggregate rather than merely requiring exit status zero.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py ./.devin/check-torg02-test-reorg.py ./.devin/check-torg03-test-reorg.py ./.devin/check-torg04-test-reorg.py ./.devin/check-torg05-test-reorg.py ./.devin/check-torg06-test-organization.py ./.devin/coverage-final.py || exit 1
+    run_step python3 ./.devin/coverage-final.py --self-test || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --self-test || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg02-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg03-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg04-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg05-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --static || exit 1
+    run_step bash -o pipefail -c 'cargo test --workspace --no-fail-fast 2>&1 | tee .devin/verification/TORG06-workspace-test.log' || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --workspace-test-log .devin/verification/TORG06-workspace-test.log || exit 1
+    run_step cargo build --release || exit 1
+
+    # The canonical component gate already ends with the complete seven-scope
+    # instrumented coverage measurement, so this single invocation satisfies
+    # both the quality-gate requirement and the coverage rerun without running
+    # the heavyweight measurement twice. The post-checks make the PASS report
+    # and post-TORG wording explicit in this row's log.
+    run_step ./.devin/quality-gate.sh || exit 1
+    run_step python3 ./.devin/coverage-final.py --check || exit 1
+    run_step test -f .devin/COVERAGE.md || exit 1
+    run_step grep -q 'result: PASS' .devin/COVERAGE.md || exit 1
+    run_step test -f docs/coverage-final-report.md || exit 1
+    run_step grep -qF 'Gate status: **PASS**' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'tests/crates/snm-daemon/cov06_firewall_prompt_behaviour.rs' docs/coverage-final-report.md || exit 1
+    run_step grep -q 'test functions live outside measured production source files' docs/coverage-final-report.md || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi

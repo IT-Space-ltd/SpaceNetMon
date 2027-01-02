@@ -93,6 +93,9 @@ fn file_age_uses_the_strict_older_than_boundary() {
 
 #[test]
 fn file_age_handles_missing_future_and_extreme_timestamps() {
+    assert!(FileAgeAssessment::Missing.missing_or_too_old());
+    assert!(FileAgeAssessment::OlderThanThreshold { age_ms: 1 }.missing_or_too_old());
+    assert!(!FileAgeAssessment::Current { age_ms: 1 }.missing_or_too_old());
     assert_eq!(
         assess_file_age(FileAgeInput {
             file_timestamp_ms: None,
@@ -145,6 +148,9 @@ fn version_build_age_uses_the_inclusive_threshold_boundary() {
 
 #[test]
 fn version_build_age_handles_missing_and_future_inputs() {
+    assert!(VersionBuildAgeAssessment::ReachesThreshold { age_ms: 1 }.reaches_threshold());
+    assert!(!VersionBuildAgeAssessment::Current { age_ms: 1 }.reaches_threshold());
+    assert!(!VersionBuildAgeAssessment::Missing.reaches_threshold());
     assert_eq!(
         assess_version_build_age(VersionBuildAgeInput {
             build_timestamp_ms: None,

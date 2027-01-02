@@ -4,6 +4,12 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 #[test]
 fn mac_normalization_and_stable_id() {
+    let default_mdns = MdnsEvidence::default();
+    assert_eq!(default_mdns.ip, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    assert!(default_mdns.name.is_empty());
+    assert!(default_mdns.services.is_empty());
+    assert_eq!(default_mdns.last_seen, 0);
+
     let mac = "AA-BB-CC-00-11-22";
     assert_eq!(normalize_mac(mac), "aa:bb:cc:00:11:22");
     assert!(mac_is_usable(mac));

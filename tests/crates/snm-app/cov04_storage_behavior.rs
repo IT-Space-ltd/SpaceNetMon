@@ -124,11 +124,15 @@ fn db_public_storage_round_trips_and_maintenance_paths() {
     assert_eq!(db.favorites().len(), 1);
 
     let initial_revision = db.blacklist_revision();
-    let entries = (0..501)
+    let entries = (0..501_usize)
         .map(|index| {
             (
-                if index % 3 == 0 { "ip" } else { "domain" },
-                if index % 3 == 0 {
+                if index.is_multiple_of(3) {
+                    "ip"
+                } else {
+                    "domain"
+                },
+                if index.is_multiple_of(3) {
                     format!("192.0.2.{}", index % 250 + 1)
                 } else {
                     format!("bad{index}.example")
@@ -206,7 +210,7 @@ fn db_public_storage_round_trips_and_maintenance_paths() {
     assert!(hourly_summary.1 > 0.0 && hourly_summary.2 > 0.0);
 
     let conn = connection("4242|TCP|51000|192.0.2.44|443");
-    db.record_connection_activity(&[conn.clone()], now_ts, 86_400);
+    db.record_connection_activity(std::slice::from_ref(&conn), now_ts, 86_400);
     assert_eq!(db.connection_activity_since(now_ts - 1).len(), 1);
     let app_groups = db.connection_activity_app_groups();
     assert_eq!(app_groups.len(), 1);

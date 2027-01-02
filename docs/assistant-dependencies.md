@@ -10,9 +10,9 @@ The closure is intentionally shared with the rest of the local desktop applicati
 
 | Input | SHA-256 |
 |---|---|
-| `Cargo.lock` | `f1533026fe8bf007ffbb5f96863408a21508439d3d900adfb21103750f390622` |
+| `Cargo.lock` | `ddde22ceb3342c15d94ccb619dc2b9debd768d3670e5271dc3ab5947777f892c` |
 | workspace `Cargo.toml` | `e3e6d0b5e821b754a6381bb8eeb83d44a528f583cf442dc4b343ebff43ca5d97` |
-| `crates/snm-app/Cargo.toml` | `1ffe8a7014aa6a8614308f0c60a996b21b69225d3ba56512e1cd1f7334ff11d9` |
+| `crates/snm-app/Cargo.toml` | `f2a1d5a68473f20b3186b3b142dc74a3bfd80017c66d87dab70944bce25862ef` |
 
 ## Target closure summary
 
@@ -469,11 +469,11 @@ Target columns use L = Linux x86_64, W = Windows x86_64, mac-x64 = macOS Intel, 
 | `smithay-clipboard` | `0.7.3` | `MIT` | permissive | crates.io | L, F |
 | `smol_str` | `0.2.2` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `smol_str` | `0.3.7` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
-| `snm-app` | `2.0.3` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-app-ui` | `2.0.3` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-core` | `2.0.3` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-fw` | `2.0.3` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
-| `snm-ipc` | `2.0.3` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-app` | `2.0.4` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-app-ui` | `2.0.4` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-core` | `2.0.4` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-fw` | `2.0.4` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
+| `snm-ipc` | `2.0.4` | `MIT` | permissive | workspace path | L, W, mac-x64, mac-arm, F |
 | `socket-pktinfo` | `0.4.3` | `MIT` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `socket2` | `0.6.7` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `softbuffer` | `0.4.8` | `MIT OR Apache-2.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
@@ -618,14 +618,14 @@ Target columns use L = Linux x86_64, W = Windows x86_64, mac-x64 = macOS Intel, 
 | `yeslogic-fontconfig-sys` | `6.0.2` | `MIT` | permissive | crates.io | L, F |
 | `yoke` | `0.8.4` | `Unicode-3.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `yoke-derive` | `0.8.4` | `Unicode-3.0` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
-| `zbus` | `5.19.2` | `MIT` | permissive | crates.io | L, F |
-| `zbus` | `6.10.0` | `MIT` | permissive | crates.io | L, F |
+| `zbus` | `5.19.3` | `MIT` | permissive | crates.io | L, F |
+| `zbus` | `6.12.0` | `MIT` | permissive | crates.io | L, F |
 | `zbus-lockstep` | `0.5.2` | `MIT` | permissive | crates.io | L, F |
 | `zbus-lockstep-macros` | `0.5.2` | `MIT` | permissive | crates.io | L, F |
-| `zbus_macros` | `5.19.2` | `MIT` | permissive | crates.io | L, F |
-| `zbus_macros` | `6.10.0` | `MIT` | permissive | crates.io | L, F |
+| `zbus_macros` | `5.19.3` | `MIT` | permissive | crates.io | L, F |
+| `zbus_macros` | `6.12.0` | `MIT` | permissive | crates.io | L, F |
 | `zbus_names` | `4.3.5` | `MIT` | permissive | crates.io | L, F |
-| `zbus_utils` | `6.2.1` | `MIT` | permissive | crates.io | L, F |
+| `zbus_utils` | `6.3.0` | `MIT` | permissive | crates.io | L, F |
 | `zbus_xml` | `5.2.1` | `MIT` | permissive | crates.io | L, F |
 | `zcheapstr` | `1.4.0` | `MIT` | permissive | crates.io | L, F |
 | `zeno` | `0.3.3` | `Apache-2.0 OR MIT` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
@@ -641,8 +641,8 @@ Target columns use L = Linux x86_64, W = Windows x86_64, mac-x64 = macOS Intel, 
 | `zip` | `9.10.1` | `MIT` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `zlib-rs` | `0.6.10` | `Zlib` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `zmij` | `1.0.23` | `MIT` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
-| `zocket` | `0.2.1` | `MIT` | permissive | crates.io | L, F |
-| `zruntime` | `0.3.0` | `MIT` | permissive | crates.io | L, F |
+| `zocket` | `0.3.0` | `MIT` | permissive | crates.io | L, F |
+| `zruntime` | `0.3.1` | `MIT` | permissive | crates.io | L, F |
 | `zune-core` | `0.5.6` | `MIT OR Apache-2.0 OR Zlib` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `zune-jpeg` | `0.5.19` | `MIT OR Apache-2.0 OR Zlib` | permissive | crates.io | L, W, mac-x64, mac-arm, F |
 | `zvariant` | `5.15.2` | `MIT` | permissive | crates.io | L, F |

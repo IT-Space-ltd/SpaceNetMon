@@ -91,6 +91,14 @@ fn include_paths_redacts_only_the_home_prefix() {
         lines[2]
     );
     assert!(lines[1].contains("2023-11-14 22:13:20 UTC"));
+
+    let unredacted = render_catalog_report_tsv(&report, true, None);
+    assert!(unredacted.contains("/home/alice/bin/alpha"));
+    assert_eq!(
+        redact_home_prefix(r"C:\Users\Alice\bin\alpha", r"c:\users\alice"),
+        r"~\bin\alpha"
+    );
+    assert_eq!(format_report_timestamp(i64::MAX), i64::MAX.to_string());
 }
 
 #[test]

@@ -19,6 +19,17 @@ fn embedded_glossary_matches_owner_approved_table() {
     assert_eq!(actual, APPROVED_GLOSSARY_SHA256);
     let glossary = embedded_glossary().expect("embedded glossary validates");
     assert_eq!(glossary.len(), EMBEDDED_GLOSSARY_TERM_COUNT);
+    assert!(!glossary.is_empty());
+    assert_eq!(glossary.iter().count(), EMBEDDED_GLOSSARY_TERM_COUNT);
+    let entries = glossary.entries_for_ids(&["dns".to_string(), "not-a-term".to_string()]);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, "dns");
+    assert_eq!(
+        format_glossary_entries_plain(&entries, 1),
+        format!("{} — {}", entries[0].term, entries[0].definition)
+    );
+    assert_eq!(glossary_link_id("glossary:tls"), Some("tls"));
+    assert_eq!(glossary_link_id("tls"), None);
     for required in REQUIRED_TERM_IDS {
         assert!(glossary.get(required).is_some(), "missing {required}");
     }
@@ -57,6 +68,11 @@ fn embedded_glossary_matches_owner_approved_table() {
 
 #[test]
 fn validation_rejects_long_duplicate_and_judgmental_definitions() {
+    let error = load_glossary_json("not json").expect_err("invalid JSON fails");
+    let rendered = error.to_string();
+    assert!(rendered.contains("glossary validation failed with 1 issue(s)"));
+    assert!(rendered.contains("invalid glossary JSON:"));
+
     let long = modified_embedded_document(|document| {
         document["terms"][0]["definition"] = json!(vec!["word"; 26].join(" ") + ".");
     });

@@ -54,7 +54,7 @@ fn connection_history_observation_flush_and_snapshot_round_trip() {
     };
     network_history::observe_connections(
         &mut ingestor,
-        &[conn.clone()],
+        std::slice::from_ref(&conn),
         true,
         |_key| Some(100),
         country_lookup,
@@ -73,7 +73,7 @@ fn connection_history_observation_flush_and_snapshot_round_trip() {
 
     network_history::observe_connections(
         &mut ingestor,
-        &[conn.clone()],
+        std::slice::from_ref(&conn),
         true,
         |_key| Some(100),
         |_ip, key| key.assign_uppercase_limited("de"),

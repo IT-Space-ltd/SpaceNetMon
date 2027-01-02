@@ -17,7 +17,9 @@ use std::time::Duration;
 
 static INSTALL_PLATFORM: Once = Once::new();
 static HEADLESS_QUIT: AtomicBool = AtomicBool::new(false);
-static HEADLESS_EVENTS: LazyLock<Mutex<Vec<Box<dyn FnOnce() + Send>>>> =
+type HeadlessEvent = Box<dyn FnOnce() + Send>;
+
+static HEADLESS_EVENTS: LazyLock<Mutex<Vec<HeadlessEvent>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 static HEADLESS_CLIPBOARD: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(String::new()));
 static COV05_WATCHDOG_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1305,22 +1307,40 @@ fn drain_cov05_ui(app: &AppWindow) {
     }
 }
 
+pub(crate) struct Cov05WorkerChannels {
+    pub(crate) snapshot_event_tx: Sender<Snapshot>,
+    pub(crate) security_event_tx: Sender<(String, Result<String, String>)>,
+    pub(crate) adblock_event_tx: Sender<AdblockUiMessage>,
+    pub(crate) firewall_event_tx: Sender<FirewallUiMessage>,
+    pub(crate) geo_event_tx: Sender<Result<String, String>>,
+    pub(crate) scorecard_event_tx: Sender<scorecard::ScorecardRunResult>,
+    pub(crate) assistant_event_tx: Sender<assistant::ui_glue::AssistantReviewResult>,
+    pub(crate) catalog_event_tx: Sender<catalog::Catalog>,
+    pub(crate) blacklist_snapshot_event_tx: Sender<BlacklistSnapshot>,
+    pub(crate) network_graph_layout_event_tx: Sender<network::graph::GraphLayoutResult>,
+    pub(crate) identity_result_event_tx: Sender<IdentityResolutionResult>,
+    pub(crate) metadata_result_event_tx: Sender<app_metadata::MetadataReadResult>,
+}
+
 fn queue_cov05_worker_messages(
     app: &AppWindow,
-    snapshot_event_tx: &Sender<Snapshot>,
-    security_event_tx: &Sender<(String, Result<String, String>)>,
-    adblock_event_tx: &Sender<AdblockUiMessage>,
-    firewall_event_tx: &Sender<FirewallUiMessage>,
-    geo_event_tx: &Sender<Result<String, String>>,
-    scorecard_event_tx: &Sender<scorecard::ScorecardRunResult>,
-    assistant_event_tx: &Sender<assistant::ui_glue::AssistantReviewResult>,
-    catalog_event_tx: &Sender<catalog::Catalog>,
-    blacklist_snapshot_event_tx: &Sender<BlacklistSnapshot>,
-    network_graph_layout_event_tx: &Sender<network::graph::GraphLayoutResult>,
-    identity_result_event_tx: &Sender<IdentityResolutionResult>,
-    metadata_result_event_tx: &Sender<app_metadata::MetadataReadResult>,
+    channels: &Cov05WorkerChannels,
     scorecard_run_id: u64,
 ) {
+    let Cov05WorkerChannels {
+        snapshot_event_tx,
+        security_event_tx,
+        adblock_event_tx,
+        firewall_event_tx,
+        geo_event_tx,
+        scorecard_event_tx,
+        assistant_event_tx,
+        catalog_event_tx,
+        blacklist_snapshot_event_tx,
+        network_graph_layout_event_tx,
+        identity_result_event_tx,
+        metadata_result_event_tx,
+    } = channels;
     tray::TRAY_PANEL_OPEN.store(true, Ordering::Relaxed);
     send_cov05_message(app, catalog_event_tx, catalog::Catalog::load());
     send_cov05_message(app, blacklist_snapshot_event_tx, cov05_blacklist_snapshot());
@@ -2838,7 +2858,7 @@ fn exercise_cov05_state_helpers(app: &AppWindow, state: &Rc<RefCell<AppState>>) 
         details_panel::append_network_rows(
             &state_ref,
             &mut detail_rows,
-            &[enriched_match.clone()],
+            std::slice::from_ref(&enriched_match),
             "www.firefox.com",
             &["firefox.com".into(), "cdn.firefox.com".into()],
             443,
@@ -3317,14 +3337,13 @@ fn exercise_cov05_state_helpers(app: &AppWindow, state: &Rc<RefCell<AppState>>) 
         );
         let _ = details_panel::lookup_connection_capture_bytes(&state, &conn.key);
         let _ = details_panel::lookup_connection_capture_metadata(&state, &conn.key);
-        assert!(details_panel::cached_domain_lookup(&mut *state, "COV05.EXAMPLE").is_none());
-        assert!(details_panel::cached_domain_lookup(&mut *state, "COV05.EXAMPLE").is_none());
+        assert!(details_panel::cached_domain_lookup(&mut state, "COV05.EXAMPLE").is_none());
+        assert!(details_panel::cached_domain_lookup(&mut state, "COV05.EXAMPLE").is_none());
         let mut catalog_icon_conn = conn.clone();
         catalog_icon_conn.app = "firefox".into();
         catalog_icon_conn.exe = "/usr/bin/firefox".into();
         catalog_icon_conn.remote_host = "firefox.com".into();
-        let category_icon =
-            details_panel::connection_category_icon(&mut *state, &catalog_icon_conn);
+        let category_icon = details_panel::connection_category_icon(&mut state, &catalog_icon_conn);
         assert!(category_icon.size().width > 0);
         assert!(
             details_panel::identity_cache_key(false, 4242, "/usr/bin/cov05-browser")
@@ -3505,16 +3524,19 @@ fn exercise_cov05_state_helpers(app: &AppWindow, state: &Rc<RefCell<AppState>>) 
         ));
         state.group_index = 0;
         assert_eq!(
-            details_panel::group_label(&state, "fallback", &[conn.clone()]),
+            details_panel::group_label(&state, "fallback", std::slice::from_ref(&conn)),
             conn.app
         );
         assert_eq!(
             details_panel::group_label(&state, "fallback", &[]),
             "fallback"
         );
-        assert_eq!(details_panel::count_app_names(&[conn.clone()], "cov05"), 1);
+        assert_eq!(
+            details_panel::count_app_names(std::slice::from_ref(&conn), "cov05"),
+            1
+        );
         let _ = details_panel::connection_last_seen(&state, &conn);
-        let _ = details_panel::group_last_seen(&state, &[conn.clone()]);
+        let _ = details_panel::group_last_seen(&state, std::slice::from_ref(&conn));
     }
     assert_eq!(
         firewall_catalog::selected_detail_connection(app, &state_rc).is_some(),
@@ -3626,7 +3648,7 @@ fn exercise_cov05_state_helpers(app: &AppWindow, state: &Rc<RefCell<AppState>>) 
     assert_eq!(network_graph_view::compact_connection_count(1), "1 conn");
     assert_eq!(network_graph_view::compact_connection_count(7), "7 conn");
     assert!(
-        network_graph_view::network_graph_cluster_values(&[device.clone()])
+        network_graph_view::network_graph_cluster_values(std::slice::from_ref(&device))
             .iter()
             .any(|cluster| cluster == "LAN")
     );
@@ -4511,10 +4533,10 @@ fn exercise_cov05_assistant_deep_actions(
         let prefill = assistant::adjust::FirewallRulePrefill {
             destination: Some(format!("{}.cov05.example", index + 1)),
             port: Some(format!("{}", 440 + index)),
-            protocol: (index % 2 == 0).then(|| action.to_string()),
-            direction: (index % 3 == 0).then(|| action.to_string()),
+            protocol: index.is_multiple_of(2).then(|| action.to_string()),
+            direction: index.is_multiple_of(3).then(|| action.to_string()),
             action: (index % 2 == 1).then(|| action.to_string()),
-            app: Some(if index % 2 == 0 {
+            app: Some(if index.is_multiple_of(2) {
                 "/usr/bin/firefox".into()
             } else {
                 "firefox contextual name".into()
@@ -4741,18 +4763,7 @@ pub(crate) fn exercise_main_ui_before_event_loop(
     tray_menu: &TrayMenu,
     firewall_prompt_window: &FirewallPromptWindow,
     state: &Rc<RefCell<AppState>>,
-    snapshot_event_tx: &Sender<Snapshot>,
-    security_event_tx: &Sender<(String, Result<String, String>)>,
-    adblock_event_tx: &Sender<AdblockUiMessage>,
-    firewall_event_tx: &Sender<FirewallUiMessage>,
-    geo_event_tx: &Sender<Result<String, String>>,
-    scorecard_event_tx: &Sender<scorecard::ScorecardRunResult>,
-    assistant_event_tx: &Sender<assistant::ui_glue::AssistantReviewResult>,
-    catalog_event_tx: &Sender<catalog::Catalog>,
-    blacklist_snapshot_event_tx: &Sender<BlacklistSnapshot>,
-    network_graph_layout_event_tx: &Sender<network::graph::GraphLayoutResult>,
-    identity_result_event_tx: &Sender<IdentityResolutionResult>,
-    metadata_result_event_tx: &Sender<app_metadata::MetadataReadResult>,
+    channels: Cov05WorkerChannels,
 ) {
     // Drain startup workers' host-dependent initial messages before enqueueing
     // the deterministic fixture batch. This keeps the bounded event channels
@@ -4781,22 +4792,7 @@ pub(crate) fn exercise_main_ui_before_event_loop(
         state_mut.scorecard_run_counter
     };
     mark_cov05_stage("queueing deterministic worker fixtures");
-    queue_cov05_worker_messages(
-        app,
-        snapshot_event_tx,
-        security_event_tx,
-        adblock_event_tx,
-        firewall_event_tx,
-        geo_event_tx,
-        scorecard_event_tx,
-        assistant_event_tx,
-        catalog_event_tx,
-        blacklist_snapshot_event_tx,
-        network_graph_layout_event_tx,
-        identity_result_event_tx,
-        metadata_result_event_tx,
-        scorecard_run_id,
-    );
+    queue_cov05_worker_messages(app, &channels, scorecard_run_id);
     drain_cov05_ui(app);
 
     mark_cov05_stage("checking initial fixture models");

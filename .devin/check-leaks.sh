@@ -44,7 +44,7 @@ for pkg in "${packages[@]}"; do
         echo "- result: $([ "$step_rc" -eq 0 ] && echo PASS || echo FAIL)"
         echo
         echo '```text'
-        tail -100 "$log"
+        tail -100 "$log" | sed 's/[[:space:]]*$//'
         echo '```'
         echo
     } >>"$REPORT"
@@ -56,6 +56,7 @@ done
     echo '- Fixed (SpaceNetMon-owned): `snm-dns` test `resolver::tests::answer_observer_fires_only_when_the_snapshot_changes` registered an observer `Arc` that strongly captured its own `FilterRuntime` while the runtime owns the observer slot — an Arc cycle that definitely leaked the whole runtime (~250 KB: observer Arc, DNS answer cache, compiled indexes, stats). The observer now reaches the answer cache through `Arc::downgrade`, mirroring the daemon (`crates/snm-daemon/src/server.rs` already uses a `Weak` on its state). `FilterRuntime::set_answer_observer` documents the no-strong-capture contract.'
     echo '- Test-harness/dependency retention, non-fatal: the common small residual pattern is 48 bytes "possibly lost" plus roughly 548-572 bytes "still reachable". The 48-byte possibly-lost allocation is the main thread `ArcInner<thread::Inner>` allocated lazily inside libtest `mpmc::Context` TLS init (interior-pointer classification); the still-reachable baseline includes the `std::sys::pal::unix::stack_overflow::thread_info` BTreeMap node and main-thread name registered during `lang_start`. Those common components are Rust std/libtest owned, outside the definite/indirect fail kinds, and require no suppressions; `.devin/valgrind.supp` stays empty. Individual package sections are authoritative for exact counts: package-specific or larger possible/still-reachable retention, currently visible in snm-dns, is unattributed interior-pointer/reachable retention rather than proven SpaceNetMon-owned leakage because detailed stacks are requested only for definite/indirect failure kinds. Do not describe such retention as third-party noise without ownership evidence.'
     echo '- Timing hardening: snm-dns loopback forwarding tests use generous client/upstream timeouts (5-10 s) because Memcheck serializes all guest threads onto one emulated CPU; the gate also runs each test binary single-threaded. These are test-harness tolerances only.'
+    echo '- Memcheck process-spawn hardening: the snm-dns process-runner test exercises the synchronous spawn-error branch with an interior-NUL program name rather than relying on missing-executable posix_spawn behavior. Valgrind bug 481679 makes posix_spawn report success for a missing executable and then surface only the child exit status, which is an instrumentation artifact rather than a SpaceNetMon behavior change; the test still asserts the production cannot-execute error mapping in native and instrumented runs.'
     echo '- Coverage: `--lib` unit tests for snm-core, snm-ipc, snm-dns, and snm-fw under Memcheck full leak check. `snm-daemon` and the `snm-app` GUI binary stay excluded — pulling in the privileged-daemon/GUI stacks under Memcheck would not fit the 4 GiB cap; any expansion must remain sequential and capped.'
 } >>"$REPORT"
 
