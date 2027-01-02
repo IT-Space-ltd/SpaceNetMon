@@ -10,6 +10,7 @@ struct TestDaemon {
     child: Child,
     namespace: String,
     state_dir: std::path::PathBuf,
+    ipc_dir: std::path::PathBuf,
 }
 
 impl TestDaemon {
@@ -37,6 +38,7 @@ impl TestDaemon {
             child,
             namespace: unique,
             state_dir,
+            ipc_dir,
         };
         this.wait_for_ipc();
         this
@@ -79,6 +81,7 @@ impl Drop for TestDaemon {
         }
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.state_dir);
+        let _ = std::fs::remove_dir_all(&self.ipc_dir);
     }
 }
 
@@ -5698,4 +5701,88 @@ fn netns_lan_dns_zones_and_forwarded_device_detection() {
         panic!("unexpected disable-all response: {report:?}");
     };
     assert!(report.firewall_removed, "report: {report:?}");
+}
+
+#[test]
+fn cli_usage_and_json_hello_match_daemon_ipc_namespace() {
+    let daemon = TestDaemon::start();
+    let usage = Command::new(env!("CARGO_BIN_EXE_spacenetmond"))
+        .output()
+        .expect("run daemon CLI without arguments");
+    assert_eq!(usage.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&usage.stderr);
+    assert!(stderr.contains("Usage:"), "{stderr}");
+    assert!(stderr.contains("spacenetmond run"), "{stderr}");
+
+    let hello = Command::new(env!("CARGO_BIN_EXE_spacenetmond"))
+        .arg("hello")
+        .env("SNM_IPC_NAMESPACE", &daemon.namespace)
+        .env("SNM_IPC_DIR", &daemon.ipc_dir)
+        .output()
+        .expect("run daemon CLI hello");
+    assert!(
+        hello.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&hello.stdout),
+        String::from_utf8_lossy(&hello.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&hello.stdout);
+    assert!(stdout.contains("hello_ok"), "{stdout}");
+    assert!(stdout.contains("protocol_version"), "{stdout}");
+}
+
+#[test]
+fn firewall_policy_and_mode_ipc_validation_errors_are_explicit() {
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+
+    let invalid_policy = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallInputPolicy {
+            policy: "invalid-policy".into(),
+        },
+    )
+    .expect("invalid input-policy response");
+    let IpcResult::Error { code, message } = invalid_policy else {
+        panic!("invalid input policy must fail explicitly: {invalid_policy:?}");
+    };
+    assert_eq!(code, "firewall_failed");
+    assert!(message.contains("unsupported input policy"), "{message}");
+
+    let valid_policy = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallInputPolicy {
+            policy: "drop".into(),
+        },
+    )
+    .expect("valid input-policy response");
+    let IpcResult::FirewallStatus(status) = valid_policy else {
+        panic!("valid input policy must return firewall status: {valid_policy:?}");
+    };
+    assert_eq!(status.input_policy, "drop");
+
+    let invalid_mode = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallMode {
+            mode: "invalid-mode".into(),
+        },
+    )
+    .expect("invalid mode response");
+    let IpcResult::Error { code, message } = invalid_mode else {
+        panic!("invalid firewall mode must fail explicitly: {invalid_mode:?}");
+    };
+    assert_eq!(code, "firewall_failed");
+    assert!(message.contains("unsupported firewall mode"), "{message}");
+
+    let valid_mode = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallMode {
+            mode: "silent_allow".into(),
+        },
+    )
+    .expect("valid mode response");
+    let IpcResult::FirewallStatus(status) = valid_mode else {
+        panic!("valid firewall mode must return firewall status: {valid_mode:?}");
+    };
+    assert_eq!(status.mode, "silent_allow");
 }

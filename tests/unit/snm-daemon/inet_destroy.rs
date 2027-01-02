@@ -68,3 +68,24 @@ fn inet_diag_query_for_absent_exact_flow_is_explicitly_nondestructive() {
         }
     }
 }
+
+#[test]
+fn inet_diag_ack_error_distinguishes_ack_nack_and_non_error_payloads() {
+    let ack = NetlinkMessage::<SockDiagMessage>::new(
+        NetlinkHeader::default(),
+        NetlinkPayload::Error(netlink_packet_core::ErrorMessage::default()),
+    );
+    assert_eq!(ack_error(&ack), Some(None));
+
+    let mut nack_error = netlink_packet_core::ErrorMessage::default();
+    nack_error.code = std::num::NonZeroI32::new(-1);
+    let nack = NetlinkMessage::<SockDiagMessage>::new(
+        NetlinkHeader::default(),
+        NetlinkPayload::Error(nack_error),
+    );
+    assert_eq!(ack_error(&nack), Some(Some(-1)));
+
+    let noop =
+        NetlinkMessage::<SockDiagMessage>::new(NetlinkHeader::default(), NetlinkPayload::Noop);
+    assert_eq!(ack_error(&noop), None);
+}

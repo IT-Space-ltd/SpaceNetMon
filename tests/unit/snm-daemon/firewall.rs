@@ -1750,3 +1750,323 @@ fn hit_metadata_persistence_waits_for_the_throttle_interval() {
     manager.persist_hit_metadata_if_due(true);
     assert_eq!(manager.kernel_counter_persisted_at, before);
 }
+
+struct DefaultOnlyExecutor;
+
+impl FirewallExecutor for DefaultOnlyExecutor {
+    fn apply(
+        &mut self,
+        _config: &FirewallConfigState,
+        _dns_answers: &snm_core::DnsAnswerSnapshot,
+        _local_dns_ready: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn executor_default_capability_fallbacks_are_explicit_and_inert() {
+    let executor = DefaultOnlyExecutor;
+    assert!(executor.backend_warnings().is_empty());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(executor.kernel_rule_counters().unwrap().is_empty());
+    #[cfg(target_os = "linux")]
+    {
+        let status = executor
+            .forwarding_traffic(&FirewallForwardingConfig::default())
+            .unwrap();
+        assert!(!status.available);
+        assert!(status.detail.contains("not implemented by this executor"));
+    }
+}
+
+#[test]
+fn corrupt_blocked_history_falls_back_to_empty_instead_of_failing_manager_load() {
+    let (_guard, dir) = crate::state::test_support::isolated_state_dir("firewall-corrupt-history");
+    state::write_setting(BLOCKED_HISTORY_KEY, "not json").unwrap();
+    assert!(load_blocked_history().is_empty());
+    let manager = fake_manager();
+    assert!(manager.status().blocked.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_device_zone_interfaces_are_resolved_and_missing_zones_are_empty() {
+    let zone = snm_core::ForwardingZone {
+        id: "trusted".into(),
+        name: "Trusted LAN".into(),
+        enabled: true,
+        interfaces: vec!["lan0".into(), "lan1".into()],
+        note: String::new(),
+    };
+    let mut rule = test_forwarded_device_rule("zone");
+    rule.interface = None;
+    rule.zone_id = Some("trusted".into());
+    let interfaces = forwarded_device_rule_interfaces(&rule, std::slice::from_ref(&zone));
+    assert!(interfaces.contains("lan0"));
+    assert!(interfaces.contains("lan1"));
+    rule.zone_id = Some("missing".into());
+    assert!(forwarded_device_rule_interfaces(&rule, std::slice::from_ref(&zone)).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn boot_id_change_evicts_until_reboot_host_and_device_rules_on_load() {
+    let (_guard, dir) =
+        crate::state::test_support::isolated_state_dir("firewall-until-reboot-load");
+    let mut config = FirewallConfigState::default();
+    config.boot_id = "not-the-current-test-boot".into();
+    config.builtin_rules_seed_version = u32::MAX;
+    config.rules = vec![
+        FirewallRule {
+            id: "reboot-host".into(),
+            lifetime: snm_core::RuleLifetime::UntilReboot,
+            ..Default::default()
+        },
+        FirewallRule {
+            id: "permanent-host".into(),
+            ..Default::default()
+        },
+    ];
+    let mut reboot_device = test_forwarded_device_rule("reboot-device");
+    reboot_device.expiry = snm_core::ForwardedDeviceRuleExpiry::UntilReboot;
+    let permanent_device = test_forwarded_device_rule("permanent-device");
+    config.forwarding.device_rules = vec![reboot_device, permanent_device];
+    let persisted = PersistedFirewallConfig {
+        config,
+        kernel_counter_samples: Default::default(),
+        lifetime_process_seen: Default::default(),
+    };
+    state::write_setting(CONFIG_KEY, &serde_json::to_string(&persisted).unwrap()).unwrap();
+
+    let manager = fake_manager();
+    assert_eq!(manager.config.rules.len(), 1);
+    assert_eq!(manager.config.rules[0].id, "permanent-host");
+    assert_eq!(manager.config.forwarding.device_rules.len(), 1);
+    assert_eq!(
+        manager.config.forwarding.device_rules[0].id,
+        "permanent-device"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+struct CountingExecutor {
+    kernel_counter_calls: Arc<Mutex<usize>>,
+}
+
+impl FirewallExecutor for CountingExecutor {
+    fn apply(
+        &mut self,
+        _config: &FirewallConfigState,
+        _dns_answers: &snm_core::DnsAnswerSnapshot,
+        _local_dns_ready: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
+        *self.kernel_counter_calls.lock().unwrap() += 1;
+        Ok(std::collections::HashMap::new())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kernel_counter_harvest_respects_the_configured_scan_interval() {
+    let (_guard, dir) = crate::state::test_support::isolated_state_dir("firewall-counter-throttle");
+    let calls = Arc::new(Mutex::new(0usize));
+    let mut manager = FirewallManager::load_with_executor_and_engine_support(
+        Box::new(CountingExecutor {
+            kernel_counter_calls: Arc::clone(&calls),
+        }),
+        false,
+    );
+    manager.active = true;
+    manager.config.enabled = true;
+    manager.config.rules = vec![FirewallRule {
+        id: "countered".into(),
+        enabled: true,
+        ..Default::default()
+    }];
+    manager.kernel_counter_scanned_at = Some(Instant::now());
+    manager.harvest_kernel_counters(false);
+    assert_eq!(*calls.lock().unwrap(), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_device_sync_throttles_and_neighbour_mismatch_is_warning_without_mutation() {
+    let (_guard, dir) =
+        crate::state::test_support::isolated_state_dir("firewall-device-sync-throttle");
+    let mut manager = fake_manager();
+    manager.active = true;
+    manager.config.enabled = true;
+    manager.config.forwarding.enabled = true;
+    let mut rule = test_forwarded_device_rule("synced");
+    rule.interface = Some("snm-missing-test0".into());
+    rule.zone_id = None;
+    if let Ok(neighbours) = read_linux_neighbour_table()
+        && let Some(entry) = neighbours.first()
+    {
+        rule.device_mac = Some(entry.mac.clone());
+    }
+    manager.config.forwarding.device_rules = vec![rule.clone()];
+
+    manager.forwarded_device_sets_scanned_at = Some(Instant::now());
+    let scanned_at = manager.forwarded_device_sets_scanned_at;
+    manager.sync_forwarded_device_address_sets(false);
+    assert_eq!(manager.forwarded_device_sets_scanned_at, scanned_at);
+
+    manager.forwarded_device_sets_scanned_at = None;
+    let v4 = snm_fw::linux::forwarded_device_address_set_name(&rule.id, false);
+    let v6 = snm_fw::linux::forwarded_device_address_set_name(&rule.id, true);
+    manager
+        .forwarded_device_set_elements
+        .insert(v4, std::collections::BTreeSet::<std::net::IpAddr>::new());
+    manager
+        .forwarded_device_set_elements
+        .insert(v6, std::collections::BTreeSet::<std::net::IpAddr>::new());
+    manager.sync_forwarded_device_address_sets(false);
+    assert!(manager.forwarded_device_set_error.is_none());
+    if read_linux_neighbour_table()
+        .ok()
+        .and_then(|neighbours| neighbours.first().cloned())
+        .is_some_and(|entry| entry.mac == rule.device_mac.clone().unwrap_or_default())
+    {
+        assert!(
+            manager
+                .forwarded_device_interface_warnings
+                .iter()
+                .any(|warning| warning.contains("seen on another interface")),
+            "missing cross-interface warning: {:?}",
+            manager.forwarded_device_interface_warnings
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn persistence_prunes_until_app_process_state_to_live_rule_ids() {
+    let (_guard, dir) = crate::state::test_support::isolated_state_dir("firewall-persist-prune");
+    let mut manager = fake_manager();
+    manager.config.rules = vec![FirewallRule {
+        id: "live".into(),
+        enabled: true,
+        lifetime: snm_core::RuleLifetime::UntilAppExits,
+        ..Default::default()
+    }];
+    manager.lifetime_process_seen = HashSet::from(["live".to_string(), "stale".to_string()]);
+    manager.persist().unwrap();
+    let stored = state::read_setting(CONFIG_KEY).unwrap().unwrap();
+    let persisted: PersistedFirewallConfig = serde_json::from_str(&stored).unwrap();
+    assert_eq!(
+        persisted.lifetime_process_seen,
+        HashSet::from(["live".to_string()])
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn safe_apply_replacement_preserves_the_original_pending_rollback_target() {
+    let (_guard, dir) = crate::state::test_support::isolated_state_dir("firewall-pending-target");
+    let mut manager = fake_manager();
+    manager.config.enabled = true;
+    manager.active = true;
+    let original = FirewallConfigState {
+        input_policy: FirewallInputPolicy::AllowAll,
+        ..Default::default()
+    };
+    manager.pending = Some(PendingApply {
+        previous: original.clone(),
+        rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+    });
+    let next = FirewallConfigState {
+        input_policy: FirewallInputPolicy::Drop,
+        ..Default::default()
+    };
+    manager
+        .replace_config(next, state::local_cli_actor(), "test_replace")
+        .unwrap();
+    assert_eq!(
+        manager.pending.as_ref().unwrap().previous.input_policy,
+        original.input_policy
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn enabling_with_existing_pending_change_preserves_the_original_rollback_target() {
+    let (_guard, dir) = crate::state::test_support::isolated_state_dir("firewall-enable-target");
+    let mut manager = fake_manager();
+    manager.config.input_policy = FirewallInputPolicy::Drop;
+    let original = FirewallConfigState {
+        input_policy: FirewallInputPolicy::AllowAll,
+        ..Default::default()
+    };
+    manager.pending = Some(PendingApply {
+        previous: original.clone(),
+        rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+    });
+    manager.set_enabled(true, state::local_cli_actor()).unwrap();
+    assert_eq!(
+        manager.pending.as_ref().unwrap().previous.input_policy,
+        original.input_policy
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn manual_rollback_reports_forwarded_device_rule_changes_with_safe_apply_context() {
+    let (_guard, dir) =
+        crate::state::test_support::isolated_state_dir("firewall-rollback-device-event");
+    let mut manager = fake_manager();
+    manager.config.forwarding.device_rules = vec![test_forwarded_device_rule("rollbacked")];
+    manager.pending = Some(PendingApply {
+        previous: FirewallConfigState::default(),
+        rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+    });
+    manager.rollback_apply(state::local_cli_actor()).unwrap();
+    let events = manager.status().forwarded_device_rule_events;
+    assert!(
+        events
+            .iter()
+            .any(|event| event.starts_with("Safe-apply rollback:")
+                && event.contains("was deleted")),
+        "{events:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn until_app_exits_tracking_prunes_state_for_removed_rules_before_scanning() {
+    let mut manager = fake_manager();
+    manager.config.rules = vec![FirewallRule {
+        id: "live-until".into(),
+        enabled: true,
+        lifetime: snm_core::RuleLifetime::UntilAppExits,
+        ..Default::default()
+    }];
+    manager.lifetime_process_seen =
+        HashSet::from(["live-until".to_string(), "removed-until".to_string()]);
+    manager.lifetime_process_running =
+        HashSet::from(["live-until".to_string(), "removed-until".to_string()]);
+    manager.update_until_app_exits_process_state();
+    assert!(
+        manager.lifetime_process_seen.contains("live-until")
+            || manager.lifetime_process_seen.is_empty()
+    );
+    assert!(!manager.lifetime_process_seen.contains("removed-until"));
+    assert!(!manager.lifetime_process_running.contains("removed-until"));
+}

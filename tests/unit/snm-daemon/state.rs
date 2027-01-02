@@ -165,3 +165,70 @@ fn unix_identity_helpers_report_real_user_and_filter_installer_uids() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn daemon_state_load_falls_back_to_defaults_when_policy_database_is_unreadable() {
+    let (_guard, dir) = isolated_state_dir("daemon-state-load-corrupt");
+    std::fs::create_dir_all(config_path()).unwrap();
+    let state = DaemonState::load();
+    assert_eq!(
+        state.config.schema_version,
+        DaemonConfig::default().schema_version
+    );
+    assert!(!state.config.protection_enabled);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn state_dir_without_xdg_or_home_uses_explicit_current_directory_fallback() {
+    let _lock = test_support::STATE_ENV_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous_state = std::env::var_os("SNM_DAEMON_STATE_DIR");
+    let previous_xdg = std::env::var_os("XDG_STATE_HOME");
+    let previous_home = std::env::var_os("HOME");
+    unsafe {
+        std::env::remove_var("SNM_DAEMON_STATE_DIR");
+        std::env::remove_var("XDG_STATE_HOME");
+        std::env::remove_var("HOME");
+    }
+    let resolved = state_dir();
+    if let Some(value) = previous_state {
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", value) };
+    }
+    if let Some(value) = previous_xdg {
+        unsafe { std::env::set_var("XDG_STATE_HOME", value) };
+    }
+    if let Some(value) = previous_home {
+        unsafe { std::env::set_var("HOME", value) };
+    }
+    if is_root() {
+        assert_eq!(resolved, PathBuf::from("/var/lib/spacenetmon"));
+    } else {
+        assert_eq!(resolved, PathBuf::from(".").join("spacenetmon"));
+    }
+}
+
+#[test]
+fn adblock_rows_without_metadata_receive_explicit_empty_json_metadata() {
+    let (_guard, dir) = isolated_state_dir("adblock-metadata-fallback");
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let db = Database::create(config_path()).unwrap();
+        let write = db.begin_write().unwrap();
+        {
+            let mut lists = write.open_table(ADBLOCK_LISTS).unwrap();
+            lists.insert(9, "orphan.example\n").unwrap();
+            let mut meta = write.open_table(ADBLOCK_LIST_META).unwrap();
+            meta.insert(8, r#"{"name":"unrelated"}"#).unwrap();
+        }
+        write.commit().unwrap();
+    }
+    let rows = adblock_lists().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, 9);
+    assert_eq!(rows[0].1, "{}");
+    assert_eq!(rows[0].2, "orphan.example\n");
+    let _ = std::fs::remove_dir_all(dir);
+}

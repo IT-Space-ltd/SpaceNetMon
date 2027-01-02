@@ -382,6 +382,20 @@ fn classify_datagram_accepts_valid_initial_and_rejects_malformed_shapes() {
         DatagramClass::Initial
     ));
     assert!(state.pending.contains_key(&flow));
+    state.pending.get_mut(&flow).expect("pending flow").dcid = vec![9, 9, 9, 9];
+    assert!(matches!(
+        classify_datagram(&packet, &mut state, &queue, &stats, flow, &suite()),
+        DatagramClass::Initial
+    ));
+    assert_eq!(
+        state
+            .pending
+            .get(&flow)
+            .expect("recreated pending flow")
+            .dcid,
+        vec![1, 2, 3, 4],
+        "a changed connection-attempt DCID must replace stale pending state"
+    );
     assert!(matches!(
         classify_datagram(&[0x40], &mut state, &queue, &stats, flow, &suite()),
         DatagramClass::Foreign

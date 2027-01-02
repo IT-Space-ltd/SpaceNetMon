@@ -315,3 +315,123 @@ fn disabled_recovery_and_lan_status_are_explicit_noops() {
     assert!(!manager.resolver_config.lan_dns.enabled);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn replacing_an_existing_list_without_category_preserves_the_previous_category() {
+    let (_guard, dir) = state::test_support::isolated_state_dir("adblock-category-preserved");
+    let mut manager = disabled_test_manager();
+    manager
+        .replace_list(replacement(4, "one.example\n"), state::local_cli_actor())
+        .unwrap();
+    manager.lists[0].category = "Operator category".into();
+    state::update_adblock_list_metadata(4, &serde_json::to_string(&manager.lists[0]).unwrap())
+        .unwrap();
+    manager
+        .replace_list(
+            replacement(4, "one.example\ntwo.example\n"),
+            state::local_cli_actor(),
+        )
+        .unwrap();
+    assert_eq!(manager.status().lists[0].category, "Operator category");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn dns_query_packet(id: u16, domain: &str) -> Vec<u8> {
+    let mut packet = Vec::new();
+    packet.extend_from_slice(&id.to_be_bytes());
+    packet.extend_from_slice(&0x0100u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    for label in domain.trim_end_matches('.').split('.') {
+        packet.push(label.len() as u8);
+        packet.extend_from_slice(label.as_bytes());
+    }
+    packet.push(0);
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet.extend_from_slice(&1u16.to_be_bytes());
+    packet
+}
+
+#[cfg(unix)]
+#[test]
+fn lan_dns_exact_listener_status_maintenance_and_query_attribution_are_explicit() {
+    let Some((interface, address)) = state::test_support::first_private_ipv4_interface() else {
+        return;
+    };
+    let Some(port) = state::test_support::unused_tcp_udp_port() else {
+        return;
+    };
+    if std::net::UdpSocket::bind((address, port)).is_err()
+        || std::net::TcpListener::bind((address, port)).is_err()
+    {
+        return;
+    }
+    let (_guard, dir) = state::test_support::isolated_state_dir("adblock-lan-dns-runtime");
+    let mut manager = disabled_test_manager();
+    manager.replace_threat_domains(&["lan-threat.example".to_string()]);
+    manager.resolver_config.listen_port = port;
+    manager.resolver_config.lan_dns = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: interface.clone(),
+        listen_address: address.to_string(),
+        allowed_subnets: vec![format!("{address}/32")],
+    };
+    manager.start_resolver();
+    assert!(
+        manager.resolver.is_some(),
+        "test resolver did not start: {:?}",
+        manager.last_error
+    );
+
+    manager.maintain_lan_dns();
+    assert_eq!(manager.lan_interface_valid, Some(true));
+    let lan = manager.lan_dns_status();
+    let desired = format!("{address}:{port}");
+    assert!(
+        lan.bound_addresses.iter().any(|bound| bound == &desired),
+        "expected exact LAN binding {desired}: {:?}",
+        lan.bound_addresses
+    );
+    assert!(lan.active, "LAN DNS status was not active: {}", lan.detail);
+    assert!(lan.detail.contains("bound only to exact UDP/TCP endpoint"));
+
+    let socket = std::net::UdpSocket::bind((address, 0)).unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    socket
+        .send_to(
+            &dns_query_packet(0x42, "lan-threat.example"),
+            (address, port),
+        )
+        .unwrap();
+    let mut response = [0u8; 512];
+    let _ = socket.recv(&mut response);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let status = manager.status();
+        if let Some(entry) = status
+            .recent_queries
+            .iter()
+            .find(|entry| entry.name == "lan-threat.example")
+        {
+            assert_eq!(entry.result, "blocked");
+            assert!(
+                entry.client_addr.is_some(),
+                "query client address missing: {entry:?}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "blocked LAN query was not logged"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    manager.shutdown();
+    assert!(manager.resolver.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

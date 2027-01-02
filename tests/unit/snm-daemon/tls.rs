@@ -618,3 +618,177 @@ fn ca_temporary_file_open_failure_is_explicit_and_nondestructive() {
     );
     let _ = fs::remove_dir_all(&blocker);
 }
+
+#[cfg(unix)]
+#[test]
+fn lan_proxy_runtime_status_is_surfaced_from_a_running_exact_binding() {
+    if crate::state::is_root() {
+        // start_proxy performs best-effort global nftables cleanup; never mutate a real root firewall in a unit test.
+        return;
+    }
+    let Some((interface, address)) = crate::state::test_support::first_private_ipv4_interface()
+    else {
+        return;
+    };
+    let Some(port) = crate::state::test_support::unused_tcp_udp_port() else {
+        return;
+    };
+    if std::net::TcpListener::bind((address, port)).is_err() {
+        return;
+    }
+    let mut config = TlsInspectionConfig {
+        enabled: true,
+        proxy_port: 0,
+        ..Default::default()
+    };
+    config.lan_proxy = snm_core::TlsLanProxyConfig {
+        enabled: true,
+        port,
+        bindings: vec![snm_core::TlsLanProxyBinding {
+            interface: interface.clone(),
+            address: address.to_string(),
+        }],
+        allowed_sources: vec![format!("{address}/32")],
+        block_udp443_fallback: false,
+        exposure_acknowledged: true,
+    };
+    let mut manager = empty_manager(config.clone());
+    let control = crate::tls_proxy::start_listener(
+        config,
+        Arc::clone(&manager.stats),
+        None,
+        manager.filter_runtime.clone(),
+    )
+    .unwrap_or_else(|error| panic!("loopback/LAN test proxy did not start: {error}"));
+    manager.proxy = Some(control);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let expected = format!("{interface} {address}:{port}");
+    loop {
+        let status = manager.status();
+        assert!(status.proxy_running);
+        if status
+            .lan_proxy_endpoints
+            .iter()
+            .any(|endpoint| endpoint == &expected)
+        {
+            assert!(
+                status.lan_proxy_status.contains("active")
+                    || status.lan_proxy_status.contains("running")
+                    || !status.lan_proxy_status.is_empty(),
+                "empty LAN proxy detail"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "LAN endpoint {expected} did not appear: {:?} / {}",
+            status.lan_proxy_endpoints,
+            status.lan_proxy_status
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let proxy = manager.proxy.take().expect("running test proxy");
+    proxy.stop();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fail_closed_transparent_startup_reports_ipv6_loopback_unavailability_before_redirect() {
+    if crate::state::is_root() {
+        // start_proxy performs best-effort global nftables cleanup; never mutate a real root firewall in a unit test.
+        return;
+    }
+    let mut occupied = None;
+    for _ in 0..16 {
+        let Some(port) = crate::state::test_support::unused_tcp_udp_port() else {
+            break;
+        };
+        if let Ok(listener) = std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)) {
+            occupied = Some((listener, port));
+            break;
+        }
+    }
+    let Some((_ipv6_blocker, port)) = occupied else {
+        return;
+    };
+    let config = TlsInspectionConfig {
+        enabled: true,
+        fail_closed: true,
+        proxy_port: port,
+        transparent_enabled: true,
+        ..Default::default()
+    };
+    let mut manager = empty_manager(config);
+    let error = manager.start_proxy().unwrap_err();
+    assert!(error.contains("IPv6 loopback proxy listener"), "{error}");
+    assert!(manager.proxy.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn transparent_proxy_port_overlap_is_rejected_before_redirect_installation() {
+    if crate::state::is_root() {
+        // start_proxy performs best-effort global nftables cleanup; never mutate a real root firewall in a unit test.
+        return;
+    }
+    let Some(port) = crate::state::test_support::unused_tcp_udp_port() else {
+        return;
+    };
+    let mut config = TlsInspectionConfig {
+        enabled: true,
+        fail_closed: true,
+        proxy_port: port,
+        transparent_enabled: true,
+        ..Default::default()
+    };
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "all-ports".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: Vec::new(),
+        ..Default::default()
+    });
+    let mut manager = empty_manager(config);
+    let error = manager.start_proxy().unwrap_err();
+    assert!(
+        error.contains("overlaps transparently redirected scope ports"),
+        "{error}"
+    );
+    assert!(manager.proxy.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn malformed_forwarded_device_input_fails_before_kernel_redirect_mutation() {
+    if crate::state::is_root() {
+        // start_proxy performs best-effort global nftables cleanup; never mutate a real root firewall in a unit test.
+        return;
+    }
+    let config = TlsInspectionConfig {
+        enabled: true,
+        fail_closed: false,
+        proxy_port: 0,
+        transparent_enabled: true,
+        forwarded_devices: vec!["not a forwarded device entry".into()],
+        ..Default::default()
+    };
+    let mut manager = empty_manager(config);
+    manager
+        .start_proxy()
+        .unwrap_or_else(|error| panic!("fail-open explicit proxy should continue: {error}"));
+    assert!(manager.proxy.is_some());
+    assert!(
+        manager.last_error.contains("transparent TLS redirection")
+            || manager
+                .last_error
+                .contains("forwarded-device TLS inspection"),
+        "{}",
+        manager.last_error
+    );
+    assert!(!manager.redirect_active);
+    let proxy = manager.proxy.take().expect("running fail-open proxy");
+    proxy.stop();
+}

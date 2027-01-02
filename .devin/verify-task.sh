@@ -367,6 +367,19 @@ if [ "$ID" = "COV08" ]; then
     run_step python3 ./.devin/check-cov08-coverage.py || exit 1
 fi
 
+if [ "$ID" = "COV09" ]; then
+    # COV09 implementation agents are forbidden from running the instrumented
+    # measurement themselves. Refresh only the daemon report here after the
+    # agent exits, then let the row gate record exact numbers in
+    # docs/coverage-decisions.md and enforce the 90% function-coverage target.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV09"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/check-cov09-coverage.py ./.devin/check-torg06-test-organization.py || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --static || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure-only snm-daemon || exit 1
+    run_step python3 ./.devin/check-cov09-coverage.py || exit 1
+fi
+
 if [ "$ID" = "TORG01" ]; then
     # TORG01 is the test-organization pilot. The ordinary workspace test and
     # release validation above intentionally remains in force because Cargo and

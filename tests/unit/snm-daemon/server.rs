@@ -127,3 +127,30 @@ fn shutdown_default_and_unix_admin_lookup_are_explicit() {
         assert!(!unix_user_is_admin(u32::MAX));
     }
 }
+
+#[test]
+fn poisoned_maintenance_wake_state_recovers_and_still_makes_progress() {
+    let wake = MaintenanceWake::default();
+    let inner = Arc::clone(&wake.inner);
+    let poisoned = thread::spawn(move || {
+        let _guard = inner.state.lock().unwrap();
+        panic!("intentional maintenance-state test poison");
+    })
+    .join();
+    assert!(poisoned.is_err());
+
+    let before = wake.generation();
+    wake.dns_changed();
+    assert_eq!(wake.generation(), before.wrapping_add(1));
+
+    let shutdown = Shutdown::new();
+    assert_eq!(
+        wait_for_maintenance(
+            &wake,
+            wake.generation(),
+            Instant::now() + Duration::from_millis(1),
+            &shutdown,
+        ),
+        MaintenanceWait::Timer
+    );
+}

@@ -73,3 +73,24 @@ fn queue_descriptor_wait_is_ready_timeout_shutdown_or_explicitly_unavailable() {
     let result = wait_for_queue(&queue, shutdown.wait_fd(), None);
     assert_eq!(result.ok(), Some(DescriptorWait::Shutdown));
 }
+
+#[test]
+fn poisoned_queue_lock_is_reported_as_a_broken_pipe() {
+    let Ok(queue) = Queue::open() else {
+        return;
+    };
+    let queue = Arc::new(Mutex::new(queue));
+    let poisoned_queue = Arc::clone(&queue);
+    let poisoned = std::thread::spawn(move || {
+        let _guard = poisoned_queue.lock().unwrap();
+        panic!("intentional NFQUEUE lock test poison");
+    })
+    .join();
+    assert!(poisoned.is_err());
+
+    let shutdown = ShutdownPipe::new().expect("shutdown pipe");
+    let error = wait_for_queue(&queue, shutdown.wait_fd(), Some(Duration::from_millis(1)))
+        .expect_err("poisoned queue lock must fail explicitly");
+    assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    assert!(error.to_string().contains("NFQUEUE lock is poisoned"));
+}

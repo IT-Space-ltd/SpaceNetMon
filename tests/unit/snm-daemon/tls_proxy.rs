@@ -3196,3 +3196,136 @@ fn h2_headers_without_path_use_root_target() {
     assert_eq!(head.target, "/");
     assert_eq!(head.host, "example.com");
 }
+
+#[test]
+fn shutdown_signal_recovers_from_poisoned_state_instead_of_hanging() {
+    let signal = ShutdownSignal::new();
+    let inner = Arc::clone(&signal.inner);
+    let poisoned = thread::spawn(move || {
+        let _guard = inner.signaled.lock().unwrap();
+        panic!("intentional test poison");
+    })
+    .join();
+    assert!(poisoned.is_err());
+    assert!(!signal.wait_timeout(Duration::from_millis(1)));
+    signal.trigger();
+    assert!(signal.wait_timeout(Duration::from_millis(1)));
+}
+
+fn lan_binding(interface: &str, address: &str) -> snm_core::TlsLanProxyBinding {
+    snm_core::TlsLanProxyBinding {
+        interface: interface.into(),
+        address: address.into(),
+    }
+}
+
+#[test]
+fn lan_proxy_bind_failures_distinguish_missing_invalid_and_busy_exact_addresses() {
+    let empty = InterfaceInventory::new();
+    let missing =
+        bind_lan_proxy_listener(&lan_binding("missing0", "192.0.2.10"), 24443, &empty).unwrap_err();
+    assert!(missing.contains("not present"), "{missing}");
+
+    let mut inventory = InterfaceInventory::new();
+    inventory.insert(
+        "lo".to_string(),
+        InterfaceInventoryEntry {
+            addresses: HashSet::from([IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)]),
+            ipv6_scope_id: 0,
+        },
+    );
+    let invalid =
+        bind_lan_proxy_listener(&lan_binding("lo", "not-an-ip"), 24443, &inventory).unwrap_err();
+    assert!(invalid.contains("invalid"), "{invalid}");
+
+    let blocker = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = blocker.local_addr().unwrap().port();
+    let busy =
+        bind_lan_proxy_listener(&lan_binding("lo", "127.0.0.1"), port, &inventory).unwrap_err();
+    assert!(busy.contains("cannot bind"), "{busy}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_device_listeners_are_registered_as_transparent_only_accept_loops() {
+    if TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).is_err() {
+        return;
+    }
+    let config = TlsInspectionConfig {
+        enabled: true,
+        proxy_port: 0,
+        transparent_enabled: true,
+        forwarded_devices: vec!["192.0.2.10".into()],
+        ..Default::default()
+    };
+    let stats = Arc::new(TlsProxyStats::default());
+    let control = start_listener(config, stats, None, FilterRuntime::default())
+        .unwrap_or_else(|error| panic!("forwarded listener test proxy did not start: {error}"));
+    assert!(
+        control.forwarded_proxy_port.is_some(),
+        "forwarded transparent listener missing; bind error: {:?}",
+        control.forwarded_bind_error
+    );
+    assert!(control.forwarded_bind_error.is_none());
+    control.stop();
+}
+
+fn client_hello_without_sni() -> Vec<u8> {
+    let mut body = vec![0x03, 0x03];
+    body.extend_from_slice(&[7u8; 32]);
+    body.push(0);
+    body.extend_from_slice(&2u16.to_be_bytes());
+    body.extend_from_slice(&[0x13, 0x01]);
+    body.push(1);
+    body.push(0);
+    body.extend_from_slice(&0u16.to_be_bytes());
+    let mut handshake = vec![1u8];
+    let len = body.len();
+    handshake.extend_from_slice(&[
+        ((len >> 16) & 0xff) as u8,
+        ((len >> 8) & 0xff) as u8,
+        (len & 0xff) as u8,
+    ]);
+    handshake.extend_from_slice(&body);
+    let mut out = vec![0x16, 0x03, 0x01];
+    out.extend_from_slice(&(handshake.len() as u16).to_be_bytes());
+    out.extend_from_slice(&handshake);
+    out
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn transparent_client_without_sni_falls_back_to_original_destination_ip() {
+    let probe = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let closed_addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let pair = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let pair_addr = pair.local_addr().unwrap();
+    let mut client = TcpStream::connect(pair_addr).unwrap();
+    let (proxy_side, _) = pair.accept().unwrap();
+    let stats = Arc::new(TlsProxyStats::default());
+    let handler_stats = Arc::clone(&stats);
+    let handler = thread::spawn(move || {
+        handle_transparent_client(
+            proxy_side,
+            closed_addr,
+            TlsInspectionConfig::default(),
+            handler_stats,
+            None,
+            FilterRuntime::default(),
+        )
+    });
+    client.write_all(&client_hello_without_sni()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    handler.join().unwrap();
+    let flows = stats.recent_flow_entries();
+    let flow = flows
+        .iter()
+        .find(|flow| flow.remote == closed_addr.to_string())
+        .unwrap_or_else(|| panic!("missing no-SNI flow decision: {flows:?}"));
+    assert_eq!(flow.host, closed_addr.ip().to_string());
+    assert_eq!(flow.detail, "upstream dial failed");
+}
