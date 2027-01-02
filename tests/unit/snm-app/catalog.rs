@@ -2103,3 +2103,176 @@ impl Catalog {
         }
     }
 }
+
+#[test]
+fn catalog_collection_queries_expose_sources_domain_suffixes_and_entry_domains() {
+    let path = schema_test_path("collection-queries");
+    write_schema_three_test_catalog(&path, true);
+    let conn = Connection::open(&path).expect("open writable catalog fixture");
+    conn.execute(
+        "INSERT INTO identifier VALUES (1,'domain_suffix','example.com','','linux')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO identifier VALUES (1,'domain','www.example.com','','linux')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO identifier VALUES (1,'bundle_id','com.example.test','','macos')",
+        [],
+    )
+    .unwrap();
+    let protected_exe = match current_protected_path_platform() {
+        Some("linux") => Some(("linux", "/usr/bin/cov10-example")),
+        Some("macos") => Some(("macos", "/usr/libexec/cov10-example")),
+        Some("windows") => Some(("windows", "c:/windows/system32/cov10-example.exe")),
+        _ => None,
+    };
+    if let Some((platform, exe_path)) = protected_exe {
+        conn.execute(
+            "INSERT INTO identifier VALUES (1,'exe_path',?1,'',?2)",
+            rusqlite::params![exe_path, platform],
+        )
+        .unwrap();
+    }
+    let checksum = catalog_content_checksum(&conn).expect("fixture checksum");
+    conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+        .unwrap();
+    drop(conn);
+
+    let conn = open_valid_catalog(&path).expect("collection fixture opens");
+    let catalog = Catalog {
+        conn: Some(conn),
+        ccbysa_conn: None,
+        status: "ready".into(),
+    };
+    let sources = catalog.sources();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].0, "SRC-TEST");
+    assert_eq!(sources[0].4, 1);
+    assert_eq!(catalog.dns_behavior_domain_suffixes(), vec!["example.com"]);
+    assert_eq!(
+        catalog.domains_for_entry("test"),
+        vec!["example.com".to_string(), "www.example.com".to_string()]
+    );
+    let services = catalog.service_entries_with_domains();
+    assert_eq!(services.len(), 1);
+    assert!(
+        services[0]
+            .domains
+            .contains(&("example.com".to_string(), true))
+    );
+    assert!(
+        services[0]
+            .domains
+            .contains(&("www.example.com".to_string(), false))
+    );
+    assert_eq!(
+        catalog
+            .lookup_bundle_id_name_only("COM.EXAMPLE.TEST")
+            .expect("case-normalized bundle lookup")
+            .name,
+        "test"
+    );
+    if let Some((_, exe_path)) = protected_exe {
+        assert!(catalog.lookup_exe_path(exe_path).is_some());
+    }
+    drop(catalog);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn process_identity_helper_paths_normalize_versions_packages_and_suffixes() {
+    let identity = crate::identify::ItemIdentity {
+        service_identifiers: vec![("bundle_id".into(), "com.example.App".into())],
+        ..Default::default()
+    };
+    assert_eq!(
+        identity_catalog_bundle_id(&identity).as_deref(),
+        Some("com.example.App")
+    );
+    let fallback = crate::identify::ItemIdentity {
+        exe_path: "/Applications/Example.app/Contents/MacOS/Example".into(),
+        ..Default::default()
+    };
+    let _ = identity_catalog_bundle_id(&fallback);
+
+    assert_eq!(
+        cross_platform_file_name("C:\\Tools\\Example.EXE"),
+        "Example.EXE"
+    );
+    assert_eq!(cross_platform_file_name("/usr/bin/example"), "example");
+    assert_eq!(cross_platform_file_stem("archive.tar.gz"), "archive.tar");
+    assert_eq!(cross_platform_file_stem(".hidden"), ".hidden");
+    assert_eq!(
+        strip_trailing_version_suffix("example-v1.2.3").as_deref(),
+        Some("example")
+    );
+    assert_eq!(
+        strip_trailing_version_suffix("example_2").as_deref(),
+        Some("example")
+    );
+    assert!(version_suffix_matches("-v1.2.3"));
+    assert!(!version_suffix_matches("beta"));
+
+    let mut aliases = Vec::new();
+    push_package_alias_candidate(&mut aliases, " Com.Example.App ");
+    push_package_alias_candidate(&mut aliases, "com.example.app");
+    push_package_alias_candidate(&mut aliases, "bin");
+    push_package_alias_candidate(&mut aliases, "bad\nname");
+    assert_eq!(aliases, vec!["com.example.app"]);
+    assert!(
+        linux_package_alias_candidates("/var/lib/flatpak/app/org.example.App/current/bin/tool")
+            .contains(&"org.example.app".to_string())
+    );
+}
+
+#[test]
+fn port_metadata_protocol_and_purpose_labels_cover_curated_special_cases() {
+    for (protocols, purpose, expected) in [
+        ("tcp", "dns", "port 53 (TCP, DNS)"),
+        ("udp", "iot", "port 999 (UDP, IoT)"),
+        ("tcp+udp", "vpn", "port 1194 (TCP+UDP, VPN)"),
+        (
+            "sctp",
+            "cloud-api",
+            "port 443 (unknown transport, cloud api)",
+        ),
+    ] {
+        let port = if purpose == "dns" {
+            53
+        } else if purpose == "iot" {
+            999
+        } else if purpose == "vpn" {
+            1194
+        } else {
+            443
+        };
+        let metadata = CatalogPortMetadata {
+            port,
+            protocols: protocols.into(),
+            purpose: purpose.into(),
+            cleartext: true,
+            usually_internal: true,
+            note: "note".into(),
+            source_type: "test".into(),
+            source_ref: "test".into(),
+        };
+        assert!(metadata.evidence_display().starts_with(expected));
+    }
+    let tcp_udp = CatalogPortMetadata {
+        port: 443,
+        protocols: "tcp+udp".into(),
+        purpose: "web".into(),
+        cleartext: false,
+        usually_internal: false,
+        note: "note".into(),
+        source_type: "test".into(),
+        source_ref: "test".into(),
+    };
+    assert!(tcp_udp.supports_protocol("tcp"));
+    assert!(tcp_udp.supports_protocol("udp"));
+    assert!(!tcp_udp.supports_protocol("sctp"));
+}

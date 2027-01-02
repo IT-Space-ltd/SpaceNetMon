@@ -115,3 +115,7 @@ pub fn legacy_lan_devices(entries: &[NeighborEntry]) -> Vec<crate::models::LanDe
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/snm-app/network.rs"]
+mod tests;

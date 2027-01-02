@@ -75,3 +75,13 @@ fn proc_net_ipv6_route_fixture_default_gateway_only() {
     assert_eq!(gateways[0].interface, "enp3s0");
     assert_eq!(gateways[0].metric, 100);
 }
+
+#[test]
+fn proc_hex_helpers_accept_uppercase_prefix_and_hex_metrics() {
+    assert_eq!(parse_proc_hex_u32("0X2"), Some(2));
+    let text = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n\
+                    enp3s0\t00000000\t0101A8C0\t0003\t0\t0\tA\t00000000\t0\t0\t0\n";
+    let gateways = parse_proc_net_route(text);
+    assert_eq!(gateways.len(), 1);
+    assert_eq!(gateways[0].metric, 10);
+}

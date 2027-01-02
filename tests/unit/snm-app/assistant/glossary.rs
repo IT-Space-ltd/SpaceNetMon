@@ -167,3 +167,29 @@ fn template_rendering_preserves_plain_text_and_protects_fact_values() {
         rendered.markdown
     );
 }
+
+#[test]
+fn equal_length_match_keys_sort_alphabetically_for_deterministic_decoration() {
+    let tied = modified_embedded_document(|document| {
+        document["terms"][0]["aliases"]
+            .as_array_mut()
+            .expect("first term aliases")
+            .extend([json!("aaa"), json!("bbb"), json!("ccc")]);
+    });
+    let glossary = load_glossary_json(&tied).expect("equal-length aliases validate");
+    let keys = glossary
+        .match_keys
+        .iter()
+        .map(|entry| entry.key.as_str())
+        .collect::<Vec<_>>();
+    let positions = ["aaa", "bbb", "ccc"]
+        .into_iter()
+        .map(|key| {
+            keys.iter()
+                .position(|candidate| *candidate == key)
+                .expect(key)
+        })
+        .collect::<Vec<_>>();
+    assert!(positions[0] < positions[1]);
+    assert!(positions[1] < positions[2]);
+}

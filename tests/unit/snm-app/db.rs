@@ -323,3 +323,68 @@ impl Db {
         })
     }
 }
+
+#[test]
+fn deferred_blacklist_import_inserts_rows_without_bumping_revision() {
+    let db = Db::open_in_memory().expect("in-memory database opens");
+    let before = db.blacklist_revision();
+    let inserted = db.add_blacklist_entries_deferred_revision(
+        &[("domain", "deferred.example"), ("ip", "192.0.2.10")],
+        "test-feed",
+    );
+    assert_eq!(inserted, 2);
+    assert_eq!(db.blacklist_revision(), before);
+    let entries = db.blacklists_after_id(0, 10);
+    assert_eq!(entries.len(), 2);
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.value == "deferred.example")
+    );
+
+    let immediate = db.add_blacklist_entries(&[("domain", "immediate.example")], "test-feed");
+    assert_eq!(immediate, 1);
+    assert!(db.blacklist_revision() > before);
+}
+
+#[test]
+fn history_export_import_round_trips_traffic_and_connection_rows() {
+    let source = Db::open_in_memory().expect("source database opens");
+    let now_ts = now();
+    source.record_traffic_sample(now_ts, 100.0, 40.0, 30 * 24 * 60 * 60);
+    let conn = crate::models::Connection {
+        key: "export-conn".into(),
+        app: "browser".into(),
+        exe: "/usr/bin/browser".into(),
+        pid: 123,
+        proto: "tcp".into(),
+        local_ip: "192.0.2.2".into(),
+        local_port: 44000,
+        remote_ip: "198.51.100.20".into(),
+        remote_port: 443,
+        remote_host: "export.example".into(),
+        state: "ESTABLISHED".into(),
+        is_local: false,
+        service: "https".into(),
+        service_category: "web".into(),
+    };
+    source.record_connection_activity(&[conn], now_ts, 30 * 24 * 60 * 60);
+    let exported = source.export_history(30 * 24 * 60 * 60);
+    assert!(exported.contains("export-conn"));
+
+    let target = Db::open_in_memory().expect("target database opens");
+    let message = target
+        .import_history(&exported)
+        .expect("history import succeeds");
+    assert_eq!(
+        message,
+        "Imported 1 traffic samples and 1 connection records"
+    );
+    assert_eq!(target.traffic_samples_since(0).len(), 1);
+    let activity = target.connection_activity_since(0);
+    assert_eq!(activity.len(), 1);
+    assert_eq!(activity[0].conn.key, "export-conn");
+    assert_eq!(activity[0].conn.remote_host, "export.example");
+    assert!(target.import_history("not json").is_err());
+    assert!(target.import_history("{\"version\":2}").is_err());
+}

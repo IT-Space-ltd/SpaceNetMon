@@ -1614,3 +1614,24 @@ fn status_history_facts_use_owner_visible_keys_and_bounded_lists() {
         "startup grace is exposed as a boolean fact"
     );
 }
+
+#[test]
+fn fact_key_display_unix_millis_conversion_and_empty_input_are_explicit() {
+    let key = FactKey::new("daemon_running").expect("valid fact key");
+    assert_eq!(key.to_string(), "daemon_running");
+    let converted: UnixMillis = 42_i64.into();
+    assert_eq!(converted, UnixMillis(42));
+    assert!(FactCollectorInput::default().is_empty());
+    let input = FactCollectorInput {
+        scorecard_items: Some(&[]),
+        ..Default::default()
+    };
+    assert!(!input.is_empty());
+}
+
+#[test]
+fn unix_time_format_falls_back_to_raw_milliseconds_when_out_of_range() {
+    assert_eq!(format_unix_ms_minutes(i64::MAX), i64::MAX.to_string());
+    let valid = format_unix_ms_minutes(0);
+    assert!(valid.contains("1970-01-01"), "{valid}");
+}

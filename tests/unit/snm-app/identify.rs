@@ -572,3 +572,101 @@ fn macos_bundle_identifier_is_read_from_xml_info_plist() {
 fn windows_system_process_outside_expected_location(name: &str, path: &str) -> bool {
     system_process_outside_expected_location(ExpectedLocationPlatform::Windows, name, path)
 }
+
+#[test]
+fn identity_keys_identifier_text_and_base_derivation_are_stable() {
+    let mut identity = base_identity(42, "Example App", "/opt/Example/bin/ExampleTool.EXE");
+    assert_eq!(identity.exe_name, "exampletool.exe");
+    assert_eq!(
+        identity.strongest_key(),
+        "exe_path:/opt/Example/bin/ExampleTool.EXE"
+    );
+    push_service_identifier(&mut identity, "systemd_unit", "example.service".into());
+    push_service_identifier(&mut identity, "systemd_unit", "example.service".into());
+    push_service_identifier(&mut identity, "systemd_unit", String::new());
+    assert_eq!(identity.service_identifiers.len(), 1);
+    assert_eq!(identity.strongest_key(), "systemd_unit:example.service");
+    identity.publisher = "Example Publisher".into();
+    identity.package = "example-package".into();
+    let text = identity.identifiers_text();
+    assert!(text.contains("pid=42"));
+    assert!(text.contains("exe_name=exampletool.exe"));
+    assert!(text.contains("systemd_unit=example.service"));
+    assert!(text.contains("publisher=Example Publisher"));
+    assert!(text.contains("package=example-package"));
+
+    let empty = ItemIdentity {
+        app_name: "Fallback".into(),
+        exe_name: "tool".into(),
+        ..Default::default()
+    };
+    assert_eq!(empty.strongest_key(), "exe_name:tool");
+    let app_only = ItemIdentity {
+        app_name: "Fallback".into(),
+        ..Default::default()
+    };
+    assert_eq!(app_only.strongest_key(), "app:Fallback");
+}
+
+#[test]
+fn bundle_plist_domain_template_and_desktop_parsers_cover_explicit_shapes() {
+    assert_eq!(
+        outermost_app_bundle(
+            "/Applications/Outer.app/Contents/Helpers/Inner.app/Contents/MacOS/tool"
+        )
+        .as_deref(),
+        Some("/Applications/Outer.app")
+    );
+    assert_eq!(outermost_app_bundle(""), None);
+    let plist = r#"<plist><dict><key>CFBundleIdentifier</key><string>com.example.Tool&amp;Co</string></dict></plist>"#;
+    assert_eq!(
+        plist_string_value(plist, "CFBundleIdentifier").as_deref(),
+        Some("com.example.Tool&Co")
+    );
+    assert_eq!(plist_string_value("<key>x</key>", "missing"), None);
+    assert_eq!(normalize_domain("ExAmPLe.COM."), "example.com");
+    assert_eq!(systemd_template("@.service"), None);
+    assert_eq!(systemd_template("unit@instance"), None);
+
+    #[cfg(target_os = "linux")]
+    {
+        let desktop = "[Desktop Entry]\nName=Example\nExec=\"/opt/example/bin/example\" %U\n[Other]\nName=Wrong\n";
+        assert_eq!(desktop_value(desktop, "Name"), "Example");
+        assert_eq!(desktop_value(desktop, "Missing"), "");
+        assert_eq!(
+            desktop_executable_name("\"/opt/example/bin/example\" %U"),
+            "example"
+        );
+        assert_eq!(
+            desktop_executable_name("env FOO=bar /opt/example/bin/example %U"),
+            "example"
+        );
+    }
+}
+
+#[test]
+fn expected_location_helpers_and_empty_system_properties_are_exact() {
+    assert!(expected_location_prefix_matches(
+        "/usr/sbin/",
+        "/usr/sbin/sshd"
+    ));
+    assert!(!expected_location_prefix_matches(
+        "/usr/sbin",
+        "/usr/sbin/sshd"
+    ));
+    assert!(expected_location_prefix_matches("/usr/sbin", "/usr/sbin"));
+    assert!(!expected_location_rules(ExpectedLocationPlatform::Linux).is_empty());
+    assert!(!expected_location_rules(ExpectedLocationPlatform::MacOs).is_empty());
+    assert!(!expected_location_rules(ExpectedLocationPlatform::FreeBsd).is_empty());
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        current_expected_location_platform(),
+        Some(ExpectedLocationPlatform::Linux)
+    );
+    assert!(!system_process_outside_expected_location(
+        ExpectedLocationPlatform::Linux,
+        "definitely-not-a-system-rule",
+        "/tmp/binary"
+    ));
+    assert!(systemd_unit_property("", "Description").is_empty());
+}

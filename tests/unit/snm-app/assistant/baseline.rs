@@ -551,3 +551,51 @@ fn pending_state_has_explicit_bounds() {
     assert!(ingestor.pending.hours.len() <= MAX_PENDING_HOURS);
     assert!(ingestor.file_scans.len() <= MAX_FILE_SCAN_CACHE_ENTRIES);
 }
+
+#[test]
+fn ingestor_default_and_exit_flush_paths_use_the_same_empty_state_contract() {
+    let db = Db::open_in_memory().expect("in-memory database opens");
+    let mut ingestor = AssistantBaselineIngestor::default();
+    assert!(ingestor.pending.empty());
+    flush_on_exit(&mut ingestor, &db);
+    assert!(ingestor.pending.empty());
+}
+
+#[test]
+fn flush_if_due_flushes_after_the_configured_interval() {
+    let db = Db::open_in_memory().expect("in-memory database opens");
+    let mut ingestor = AssistantBaselineIngestor::new();
+    let conn = connection("flush-due", "example.com", "203.0.113.10", 443);
+    ingest_one(&db, &mut ingestor, std::slice::from_ref(&conn), TS, None);
+    ingestor.last_flush = std::time::Instant::now()
+        .checked_sub(FLUSH_INTERVAL + Duration::from_millis(1))
+        .expect("test instant can move before the flush interval");
+    flush_if_due(&mut ingestor, &db);
+    assert!(ingestor.pending.empty());
+    assert!(
+        baseline_app(&db, "example-app")
+            .expect("baseline app query succeeds")
+            .is_some()
+    );
+}
+
+#[test]
+fn file_scan_cache_eviction_breaks_equal_time_ties_by_stable_key() {
+    let db = Db::open_in_memory().expect("in-memory database opens");
+    let mut ingestor = AssistantBaselineIngestor::new();
+    let scanned_at = std::time::Instant::now();
+    for index in 0..MAX_FILE_SCAN_CACHE_ENTRIES {
+        ingestor.file_scans.insert(
+            format!("/usr/bin/old-{index:04}"),
+            FileScanCacheEntry {
+                scanned_at,
+                scan: PendingFileScan::default(),
+            },
+        );
+    }
+    let conn = connection("new-scan", "example.com", "203.0.113.10", 443);
+    ingest_one(&db, &mut ingestor, std::slice::from_ref(&conn), TS, None);
+    assert_eq!(ingestor.file_scans.len(), MAX_FILE_SCAN_CACHE_ENTRIES);
+    assert!(!ingestor.file_scans.contains_key("/usr/bin/old-0000"));
+    assert!(ingestor.file_scans.contains_key("/usr/bin/example-app"));
+}

@@ -501,3 +501,125 @@ fn pf09_collector_hidden_backoff_preserves_visible_and_longer_intervals() {
     assert_eq!(super::collector_interval_ms(2_000, true), 10_000);
     assert_eq!(super::collector_interval_ms(30_000, true), 30_000);
 }
+
+#[test]
+fn dns_memory_rules_config_parsers_and_local_reverse_guards_are_explicit() {
+    assert!(super::dns_entry_fresh("example.com", 1_000, 1_000 + 60));
+    assert!(!super::dns_entry_fresh(
+        "example.com",
+        1_000,
+        1_000 + 24 * 60 * 60
+    ));
+    assert!(super::dns_entry_fresh("", 1_000, 1_000 + 60));
+    assert!(!super::dns_entry_fresh("", 1_000, 1_000 + 10 * 60));
+    assert!(super::now_unix() > 0);
+    assert!(
+        super::reverse_lookup_validated(&std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+            .is_none()
+    );
+    assert!(
+        super::reverse_lookup_validated(&std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .is_none()
+    );
+    assert!(
+        super::reverse_lookup_validated(&std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+            224, 0, 0, 1
+        )))
+        .is_none()
+    );
+
+    let db = crate::db::Db::open_in_memory().expect("in-memory db");
+    db.set_setting(
+        "process_alias_rules",
+        "devin*=Devin, bad-rule\nother.exe=Other",
+    );
+    db.set_setting("runtime_processes", "worker-runtime, node.exe");
+    db.set_setting("helper_processes", "crash-handler.exe");
+    let config = super::ProcessNormalizationConfig::load(&db);
+    assert_eq!(
+        config.aliases,
+        vec![
+            ("devin*".to_string(), "Devin".to_string()),
+            ("other".to_string(), "Other".to_string())
+        ]
+    );
+    assert!(config.runtime_processes.contains("worker-runtime"));
+    assert!(config.runtime_processes.contains("node"));
+    assert!(config.helper_processes.contains("crash-handler"));
+}
+
+#[test]
+fn process_classifier_and_runtime_script_helpers_cover_configured_shapes() {
+    assert!(super::is_runtime_process("python3.12"));
+    assert!(super::is_runtime_process("node"));
+    assert!(!super::is_runtime_process("firefox"));
+    assert!(super::is_helper_process("chrome_crashpad"));
+    assert!(!super::is_helper_process("firefox"));
+    let config = super::ProcessNormalizationConfig {
+        runtime_processes: ["custom-runtime".into()].into_iter().collect(),
+        helper_processes: ["custom-helper".into()].into_iter().collect(),
+        ..Default::default()
+    };
+    assert!(super::is_helper_process_configured(
+        "custom-helper",
+        &config
+    ));
+    assert!(super::is_helper_process_configured(
+        "git-remote-https",
+        &config
+    ));
+
+    let module_cmd = vec![
+        "python3".to_string(),
+        "-m".to_string(),
+        "package.module".to_string(),
+    ];
+    assert_eq!(
+        super::runtime_script_path(&module_cmd).as_deref(),
+        Some("module")
+    );
+    assert_eq!(
+        super::runtime_script_name(&module_cmd).as_deref(),
+        Some("module")
+    );
+    let script_cmd = vec![
+        "node".to_string(),
+        "--eval".to_string(),
+        "ignored".to_string(),
+        "/opt/job.js".to_string(),
+    ];
+    assert_eq!(
+        super::runtime_script_path(&script_cmd).as_deref(),
+        Some("/opt/job.js")
+    );
+    assert_eq!(
+        super::runtime_script_path_configured(
+            &["custom-runtime".to_string(), "job".to_string()],
+            &config
+        )
+        .as_deref(),
+        Some("job")
+    );
+    assert!(super::runtime_script_path_configured(&["python3".to_string()], &config).is_none());
+    assert_eq!(
+        super::macos_bundle_name("/Applications/Firefox.app/Contents/MacOS/firefox").as_deref(),
+        Some("Firefox")
+    );
+    assert_eq!(super::macos_bundle_name("/usr/bin/firefox"), None);
+}
+
+#[test]
+fn network_formatting_and_private_address_classification_are_stable() {
+    assert_eq!(super::format_link_speed(2_500_000_000), "2.5 Gb/s");
+    assert_eq!(super::format_link_speed(150_000_000), "150 Mb/s");
+    assert_eq!(super::format_link_speed(12_345), "12 kb/s");
+    assert_eq!(super::fmt_rate(999.0), "999 B/s");
+    assert_eq!(super::fmt_rate(1024.0), "1.0 KB/s");
+    assert_eq!(super::fmt_rate(150.0 * 1024.0), "150 KB/s");
+    assert_eq!(super::fmt_rate(1024.0_f64.powi(4)), "1.0 TB/s");
+    assert!(super::is_private_or_local("192.168.1.5".parse().unwrap()));
+    assert!(super::is_private_or_local("169.254.1.5".parse().unwrap()));
+    assert!(super::is_private_or_local("fd00::5".parse().unwrap()));
+    assert!(!super::is_private_or_local("8.8.8.8".parse().unwrap()));
+    assert!(!super::is_private_or_local("2001:db8::5".parse().unwrap()));
+}

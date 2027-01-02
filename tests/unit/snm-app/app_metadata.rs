@@ -472,3 +472,46 @@ fn linux_metadata_worker_cache_misses_measure_below_twenty_milliseconds_per_app(
         "metadata worker cache-miss p95 was {p95:?}"
     );
 }
+
+#[test]
+fn metadata_origin_names_and_process_wide_negative_cache_are_explicit() {
+    assert_eq!(AppMetadataOrigin::MacosPlist.as_str(), "macos_plist");
+    assert_eq!(
+        AppMetadataOrigin::WindowsVersionInfo.as_str(),
+        "windows_version_info"
+    );
+    assert_eq!(AppMetadataOrigin::LinuxDesktop.as_str(), "linux_desktop");
+
+    let missing = std::env::temp_dir().join(format!(
+        "spacenetmon-metadata-missing-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::write(&missing, b"probe without metadata").expect("write metadata probe");
+    let path = missing.to_string_lossy().into_owned();
+    assert!(read_app_metadata_cached(&path).is_none());
+    assert_eq!(cached_metadata_for_path(&path), Some(None));
+    assert_eq!(cached_metadata_for_path("relative/path"), None);
+    let _ = std::fs::remove_file(&missing);
+}
+
+#[test]
+fn metadata_worker_receives_submitted_absolute_path_and_reports_read_result() {
+    let (sender, receiver) = crossbeam_channel::unbounded();
+    let submitter = start_metadata_worker(sender).expect("metadata worker starts");
+    let root = temp_root("worker-live");
+    std::fs::create_dir_all(&root).expect("create worker probe directory");
+    let file = root.join("worker-probe");
+    std::fs::write(&file, b"probe").expect("write worker probe");
+    let path = file.to_string_lossy().into_owned();
+    assert_eq!(submitter.submit(&path), MetadataSubmitOutcome::Queued);
+    let result = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("metadata worker result");
+    assert_eq!(result.path, path);
+    assert!(result.metadata.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

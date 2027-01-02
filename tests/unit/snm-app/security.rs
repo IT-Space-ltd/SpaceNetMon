@@ -206,3 +206,29 @@ impl BlacklistMatcher {
         matcher.finish()
     }
 }
+
+#[test]
+fn unduplicated_parser_preserves_repeat_rows_and_canonicalizes_numeric_keys() {
+    let mut parser = IndicatorParser::default();
+    let mut rows = Vec::new();
+    for line in "example.com\nexample.com\n".lines() {
+        parser.parse_line_unduplicated(line, &mut rows);
+    }
+    assert_eq!(
+        rows,
+        vec![
+            ("domain", "example.com".to_string()),
+            ("domain", "example.com".to_string()),
+        ]
+    );
+    assert_eq!(
+        threat_indicator_key("ip", " 192.0.2.8 "),
+        Some("192.0.2.8".to_string())
+    );
+}
+
+#[test]
+fn unicode_domain_lowercase_detection_uses_unicode_lowercase_rules() {
+    assert_eq!(normalize_domain_owned("straße".to_string()), "straße");
+    assert_eq!(normalize_domain_owned("STRASSE".to_string()), "strasse");
+}

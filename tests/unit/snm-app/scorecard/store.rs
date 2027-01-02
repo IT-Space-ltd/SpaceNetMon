@@ -1187,3 +1187,47 @@ fn clear_learned_data_deletes_decisions_and_model_state() {
     assert_eq!(db.get_setting(SETTING_MODEL_FINGERPRINT, ""), "");
     assert_eq!(db.get_setting(SETTING_MODEL_RESET_FINGERPRINT, ""), "");
 }
+
+#[test]
+fn mark_scope_labels_and_default_ingestor_are_explicit() {
+    assert_eq!(ScorecardMarkScope::App.label(), "app");
+    assert_eq!(ScorecardMarkScope::Destination.label(), "destination");
+    let ingestor = ScorecardIngestor::default();
+    assert!(ingestor.pending_empty());
+}
+
+#[test]
+fn active_connections_continue_after_flush_without_counting_a_new_start() {
+    let db = Db::open_in_memory().unwrap();
+    enable_learning(&db);
+    let mut ingestor = ScorecardIngestor::new();
+    let conn = connection("continue-after-flush", "example.com", "203.0.113.10", 443);
+    ingest_one(&db, &mut ingestor, std::slice::from_ref(&conn), TS, None);
+    flush(&mut ingestor, &db);
+    assert!(ingestor.pending_empty());
+    assert!(ingestor.connections.contains_key("continue-after-flush"));
+
+    ingest_one(
+        &db,
+        &mut ingestor,
+        std::slice::from_ref(&conn),
+        TS + 60,
+        None,
+    );
+    let pending = ingestor
+        .pending
+        .daily
+        .values()
+        .next()
+        .expect("continuing connection recreates its daily pending row");
+    assert_eq!(pending.conn_count, 0);
+    assert!(pending.country.is_empty());
+    assert_eq!(pending.first_ts, TS);
+    flush(&mut ingestor, &db);
+
+    let starts = load_start_series_for_items(
+        &db,
+        &std::collections::HashSet::from([("firefox".to_string(), "example.com".to_string())]),
+    );
+    assert_eq!(starts["firefox|example.com"].len(), 1);
+}

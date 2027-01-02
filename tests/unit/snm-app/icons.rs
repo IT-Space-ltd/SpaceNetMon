@@ -859,3 +859,75 @@ fn aliases_reverse_dns_names() {
 fn cache_key(app: &str, exe: &str) -> String {
     cache_key_with_service(app, exe, None)
 }
+
+#[test]
+fn bundled_category_and_embedded_svg_fallbacks_produce_images() {
+    let bundled = category_icon_by_id("glyph/browser");
+    assert!(non_empty_image(bundled).is_some());
+    let generated = category_icon_by_id("definitely-not-a-pack-icon");
+    assert!(non_empty_image(generated).is_some());
+
+    let tiny_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff0000"/></svg>"##;
+    let embedded = embedded_svg_icon(tiny_svg, "embedded-test-fallback");
+    assert!(non_empty_image(embedded).is_some());
+    let invalid = embedded_svg_icon(b"not an svg", "embedded-invalid-fallback");
+    assert!(non_empty_image(invalid).is_some());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_entry_matching_exec_parser_and_icon_lookup_are_directly_behavioral() {
+    let entry = DesktopEntry {
+        desktop_stem: "org.example.tool".into(),
+        exec_names: vec!["tool-bin".into()],
+        icon: Some("tool-icon".into()),
+        metadata: LinuxDesktopEntryMetadata::default(),
+    };
+    assert!(entry.matches_candidate("tool"));
+    assert!(entry.matches_candidate("tool-bin"));
+    assert!(!entry.matches_candidate("unrelated"));
+    assert_eq!(
+        entry.icon_for_candidate("tool").as_deref(),
+        Some("tool-icon")
+    );
+    assert_eq!(entry.icon_for_candidate("unrelated"), None);
+
+    assert_eq!(
+        split_exec_words(r#"env FOO="a b" /opt/tool/bin/tool --flag 'single quoted'"#),
+        vec![
+            "env".to_string(),
+            "FOO=a b".to_string(),
+            "/opt/tool/bin/tool".to_string(),
+            "--flag".to_string(),
+            "single quoted".to_string()
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bundled_icon_scan_scores_real_matches_and_ignores_unrelated_artwork() {
+    let root = linux_test_dir("bundled-scan");
+    let package = root.join("ExampleApp/static");
+    std::fs::create_dir_all(&package).expect("create package icon directory");
+    std::fs::write(package.join("exampleapp-icon.png"), b"png").expect("write candidate");
+    std::fs::write(package.join("welcome-php.png"), b"png").expect("write penalized unrelated");
+    std::fs::write(package.join("notes.txt"), b"text").expect("write non-icon");
+    let nested = package.join("nested/deeper");
+    std::fs::create_dir_all(&nested).expect("create nested directory");
+    std::fs::write(nested.join("exampleapp-logo.svg"), b"svg").expect("write svg candidate");
+
+    let mut best = None;
+    let mut budget = 32usize;
+    scan_bundled_icons(&root, "exampleapp", 0, &mut best, &mut budget);
+    let (score, path) = best.expect("matching bundled icon");
+    assert!(score > 0);
+    assert!(path.ends_with("exampleapp-icon.png") || path.ends_with("exampleapp-logo.svg"));
+    assert!(!path.ends_with("welcome-php.png"));
+
+    let mut no_budget = None;
+    let mut zero_budget = 0usize;
+    scan_bundled_icons(&root, "exampleapp", 0, &mut no_budget, &mut zero_budget);
+    assert!(no_budget.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -110,3 +110,6 @@ pub fn set_personal_list(allow: bool, content: String) -> Result<(), String> {
         content,
     })?)
 }
+#[cfg(test)]
+#[path = "../../../tests/unit/snm-app/adblock_client.rs"]
+mod tests;

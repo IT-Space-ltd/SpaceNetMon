@@ -173,3 +173,6 @@ pub fn export_tls_ca() -> Result<String, String> {
         other => Err(format!("unexpected daemon response: {other:?}")),
     }
 }
+#[cfg(test)]
+#[path = "../../../tests/unit/snm-app/firewall_client.rs"]
+mod tests;

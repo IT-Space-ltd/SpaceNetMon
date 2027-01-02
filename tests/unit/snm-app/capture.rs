@@ -1053,3 +1053,336 @@ fn metadata_still_extracted_for_single_segment_hello() {
         Some("single.example")
     );
 }
+
+#[test]
+fn tcp_reassembly_buffers_out_of_order_tail_then_drains_it_in_order() {
+    let mut direction = TcpDirectionReassembly::default();
+    direction.feed(100, true, b"");
+    direction.feed(105, false, b"tail");
+    assert_eq!(direction.buffered_bytes, 4);
+    assert!(direction.assembled.is_empty());
+    direction.feed(101, false, b"abcd");
+    assert_eq!(direction.assembled, b"abcdtail");
+    assert_eq!(direction.buffered_bytes, 0);
+    assert!(direction.buffered.is_empty());
+}
+
+#[test]
+fn tcp_reassembly_finishes_instead_of_growing_past_buffer_limits() {
+    let mut direction = TcpDirectionReassembly::default();
+    direction.feed(100, true, b"");
+    direction.feed(101, false, b"a");
+    let huge_gap_payload = vec![b'x'; TCP_STREAM_BUFFERED_BYTES + 1];
+    direction.feed(200, false, &huge_gap_payload);
+    assert!(direction.done);
+    assert!(direction.assembled.is_empty());
+    assert!(direction.buffered.is_empty());
+}
+
+#[test]
+fn parses_ethernet_ipv6_udp_packet_and_extension_header_shape() {
+    let udp_len = 8u16;
+    let mut packet = vec![0u8; 14 + 40 + 8];
+    packet[12..14].copy_from_slice(&0x86ddu16.to_be_bytes());
+    packet[14] = 0x60;
+    packet[18..20].copy_from_slice(&udp_len.to_be_bytes());
+    packet[20] = 17;
+    packet[22..38].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    packet[38..54].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    packet[54..56].copy_from_slice(&53000u16.to_be_bytes());
+    packet[56..58].copy_from_slice(&53u16.to_be_bytes());
+    packet[58..60].copy_from_slice(&udp_len.to_be_bytes());
+    let parsed = parse_packet(&packet, DLT_EN10MB).expect("IPv6 UDP packet parses");
+    assert_eq!(parsed.proto, 17);
+    assert_eq!(parsed.sport, 53000);
+    assert_eq!(parsed.dport, 53);
+    assert_eq!(parsed.payload_len, 0);
+    assert!(parsed.src.is_ipv6());
+
+    let mut extended = vec![0u8; 14 + 40 + 8 + 8];
+    extended[..60].copy_from_slice(&packet[..60]);
+    extended[18..20].copy_from_slice(&(16u16).to_be_bytes());
+    extended[20] = 0;
+    extended[54] = 17;
+    extended[55] = 0;
+    extended[62..64].copy_from_slice(&53000u16.to_be_bytes());
+    extended[64..66].copy_from_slice(&53u16.to_be_bytes());
+    let parsed = parse_packet(&extended, DLT_EN10MB).expect("IPv6 hop-by-hop shape parses");
+    assert_eq!(parsed.proto, 17);
+    assert_eq!(parsed.sport, 53000);
+}
+
+#[test]
+fn anomaly_queue_is_deduplicated_capped_and_drained_once() {
+    let state = new_shared_state();
+    {
+        let mut guard = lock_state(&state);
+        push_anomaly(&mut guard, "key-a".into(), "first anomaly".into());
+        push_anomaly(&mut guard, "key-a".into(), "duplicate ignored".into());
+        for index in 0..100 {
+            push_anomaly(
+                &mut guard,
+                format!("key-{index}"),
+                format!("anomaly {index}"),
+            );
+        }
+        assert!(guard.anomalies.len() <= 100);
+    }
+    let drained = drain_anomalies(&state);
+    assert!(!drained.is_empty());
+    assert!(
+        !drained.contains(&"first anomaly".to_string()),
+        "the 101st distinct anomaly evicts the oldest bounded entry"
+    );
+    assert!(!drained.contains(&"duplicate ignored".to_string()));
+    assert_eq!(drained.len(), 100);
+    assert!(drain_anomalies(&state).is_empty());
+}
+
+#[test]
+fn capture_metadata_and_passive_dns_names_update_matching_rows_only() {
+    let state = new_shared_state();
+    {
+        let mut guard = lock_state(&state);
+        guard.conn_metadata.insert(
+            "conn-tls".into(),
+            FlowMetadata {
+                http_host: "http.example".into(),
+                user_agent: String::new(),
+                tls_sni: "tls.example".into(),
+            },
+        );
+        guard.conn_metadata.insert(
+            "conn-http".into(),
+            FlowMetadata {
+                http_host: "http-only.example".into(),
+                user_agent: String::new(),
+                tls_sni: String::new(),
+            },
+        );
+        guard.passive_dns.insert(
+            IpAddr::from([198, 51, 100, 20]),
+            PassiveDnsEntry {
+                name: "passive.example".into(),
+                expires_at: now_unix() + 120,
+            },
+        );
+    }
+    let mut rows = HashMap::from([
+        (
+            "conn-tls".to_string(),
+            tcp_connection_row("conn-tls", 41000, "198.51.100.10", 443),
+        ),
+        (
+            "conn-http".to_string(),
+            tcp_connection_row("conn-http", 41001, "198.51.100.11", 80),
+        ),
+        (
+            "conn-dns".to_string(),
+            tcp_connection_row("conn-dns", 41002, "198.51.100.20", 443),
+        ),
+    ]);
+    apply_capture_hostnames(&mut rows, &state);
+    assert_eq!(rows["conn-tls"].remote_host, "tls.example");
+    assert_eq!(rows["conn-http"].remote_host, "http-only.example");
+    assert_eq!(rows["conn-dns"].remote_host, "");
+
+    rows.get_mut("conn-tls").expect("tls row").remote_host = String::new();
+    rows.get_mut("conn-http").expect("http row").remote_host = String::new();
+    apply_passive_dns_names(&mut rows, &state);
+    assert_eq!(rows["conn-dns"].remote_host, "passive.example");
+    assert_eq!(rows["conn-tls"].remote_host, "");
+}
+
+#[test]
+fn libpcap_loader_device_selection_platform_and_error_buffer_helpers_are_explicit() {
+    #[cfg(target_os = "linux")]
+    assert_eq!(host_capture_platform(), CaptureHostPlatform::Linux);
+    #[cfg(target_os = "macos")]
+    assert_eq!(host_capture_platform(), CaptureHostPlatform::Macos);
+    #[cfg(target_os = "windows")]
+    assert_eq!(host_capture_platform(), CaptureHostPlatform::Windows);
+
+    let raw = b" capture error \0".map(|byte| byte as c_char);
+    assert_eq!(errbuf_text(&raw), "capture error");
+
+    if let Ok(library) = PcapLibrary::load() {
+        assert!(!library.version().trim().is_empty());
+        let _devices = enumerate_devices(&library);
+        #[cfg(target_os = "linux")]
+        assert_eq!(select_devices(&library, "*"), vec!["any".to_string()]);
+        assert_eq!(
+            select_devices(&library, "definitely-no-such-capture-device-snm"),
+            vec!["definitely-no-such-capture-device-snm".to_string()]
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn empty_capture_handle_waits_use_bounded_fallback_shapes() {
+    let handles: Vec<PcapHandle<'_>> = Vec::new();
+    assert_eq!(
+        capture_wait_timeout(&handles, Duration::ZERO),
+        Duration::from_millis(1)
+    );
+    assert_eq!(
+        capture_wait_timeout(&handles, Duration::from_millis(20)),
+        Duration::from_millis(20)
+    );
+    assert_eq!(capture_wait_mode(&handles), "poll on capture descriptors");
+    wait_capture_handles(&handles, Duration::from_millis(1));
+}
+
+#[test]
+fn kernel_stats_empty_input_and_socket_map_duplicate_metadata_rules_are_explicit() {
+    let state = new_shared_state();
+    publish_kernel_stats(&state, &[]);
+
+    let mut first = tcp_connection_row("duplicate-key", 41010, "198.51.100.30", 443);
+    first.proto = "TCP".into();
+    let mut second = first.clone();
+    second.remote_port = 444;
+    {
+        let mut guard = lock_state(&state);
+        guard.conn_metadata.insert(
+            "duplicate-key".into(),
+            FlowMetadata {
+                http_host: "kept.example".into(),
+                ..Default::default()
+            },
+        );
+        guard.conn_metadata.insert(
+            "stale-key".into(),
+            FlowMetadata {
+                http_host: "stale.example".into(),
+                ..Default::default()
+            },
+        );
+    }
+    let rows = HashMap::from([
+        ("duplicate-key".to_string(), first),
+        ("outer-two".to_string(), second),
+    ]);
+    update_socket_map(&state, &rows);
+    let guard = lock_state(&state);
+    let local = guard
+        .sockets_local
+        .get(&(6, 41010))
+        .expect("local socket identity");
+    assert_eq!(local.len(), 1);
+    assert!(guard.conn_metadata.contains_key("duplicate-key"));
+    assert!(!guard.conn_metadata.contains_key("stale-key"));
+}
+
+#[test]
+fn activation_step_names_are_the_exact_libpcap_symbols() {
+    assert_eq!(
+        capture_activation_step_name(CaptureActivationStep::SetSnapshotLength(1)),
+        "pcap_set_snaplen"
+    );
+    assert_eq!(
+        capture_activation_step_name(CaptureActivationStep::SetPromiscuous(0)),
+        "pcap_set_promisc"
+    );
+    assert_eq!(
+        capture_activation_step_name(CaptureActivationStep::SetTimeoutMs(1)),
+        "pcap_set_timeout"
+    );
+    assert_eq!(
+        capture_activation_step_name(CaptureActivationStep::SetBufferSizeBytes(1)),
+        "pcap_set_buffer_size"
+    );
+    assert_eq!(
+        capture_activation_step_name(CaptureActivationStep::Activate),
+        "pcap_activate"
+    );
+}
+
+#[test]
+fn installed_libpcap_activation_api_loads_or_reports_missing_symbols_explicitly() {
+    if let Ok(library) = PcapLibrary::load() {
+        match ConfiguredCaptureApi::load(&library, "test-device") {
+            Ok(_api) => {}
+            Err(error) => {
+                assert!(error.contains("test-device"));
+                assert!(error.contains("activation APIs"));
+            }
+        }
+        let error = match PcapHandle::open(&library, "invalid\0device") {
+            Ok(_) => panic!("NUL-containing device names must be rejected before opening libpcap"),
+            Err(error) => error,
+        };
+        assert!(error.contains("invalid capture device name"));
+    }
+}
+
+#[test]
+fn helper_token_file_round_trips_and_missing_files_report_the_read_error() {
+    let (path, token) = create_helper_token_file().expect("token file");
+    assert_eq!(
+        read_helper_token_file(&path.to_string_lossy()).expect("token file reads"),
+        token
+    );
+    let missing = path.to_string_lossy().to_string() + ".missing";
+    let error = read_helper_token_file(&missing).expect_err("missing token file fails");
+    assert!(error.contains("could not read the token file"));
+}
+
+#[test]
+fn helper_frames_use_loopback_datalink_and_length_prefixes() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback listener");
+    let address = listener.local_addr().expect("listener address");
+    let mut writer = std::net::TcpStream::connect(address).expect("loopback writer");
+    let (mut reader, _) = listener.accept().expect("loopback reader");
+    write_helper_frame(&mut writer, 113, b"packet").expect("frame writes");
+    let mut header = [0u8; 8];
+    reader.read_exact(&mut header).expect("frame header reads");
+    assert_eq!(&header[..4], &113u32.to_le_bytes());
+    assert_eq!(&header[4..], &6u32.to_le_bytes());
+    let mut packet = [0u8; 6];
+    reader.read_exact(&mut packet).expect("frame payload reads");
+    assert_eq!(&packet, b"packet");
+}
+
+#[test]
+fn capture_maintenance_removes_only_expired_passive_dns_entries() {
+    let row = tcp_connection_row("c-maintenance", 12345, "1.1.1.1", 443);
+    let state = state_with_connections(vec![row]);
+    let now = now_unix();
+    {
+        let mut guard = lock_state(&state);
+        guard.passive_dns.insert(
+            IpAddr::from([1, 1, 1, 1]),
+            PassiveDnsEntry {
+                name: "expired.example".into(),
+                expires_at: now - 1,
+            },
+        );
+        guard.passive_dns.insert(
+            IpAddr::from([8, 8, 8, 8]),
+            PassiveDnsEntry {
+                name: "valid.example".into(),
+                expires_at: now + 300,
+            },
+        );
+    }
+    process_packets(
+        &state,
+        &[(
+            client_packet(12345, [1, 1, 1, 1], 443, 100, 0x18, b"x"),
+            DLT_EN10MB,
+        )],
+    );
+    let guard = lock_state(&state);
+    assert!(!guard.passive_dns.contains_key(&IpAddr::from([1, 1, 1, 1])));
+    assert!(guard.passive_dns.contains_key(&IpAddr::from([8, 8, 8, 8])));
+}
+
+#[test]
+fn unknown_datalink_sniffs_ip_nibbles_at_candidate_offsets() {
+    assert_eq!(network_offset(&[0x40], 999), Some(0));
+    let mut frame = vec![0u8; 14];
+    frame.push(0x60);
+    assert_eq!(network_offset(&frame, 999), Some(14));
+}

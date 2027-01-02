@@ -241,3 +241,40 @@ fn findings_keep_case_keys_and_open_panel_availability() {
         "Low · Assistant case outside the visible review cap"
     );
 }
+
+#[test]
+fn traffic_ties_and_service_entries_have_deterministic_text() {
+    let entries = sorted_traffic_entries(vec![("z-last".into(), 2, 10), ("a-first".into(), 2, 10)]);
+    assert_eq!(entries[0].text, "a-first · 2 connections");
+    assert_eq!(entries[1].text, "z-last · 2 connections");
+
+    let device = NetworkDevice {
+        open_ports: vec![80, 443],
+        mdns_services: vec!["_http._tcp.local".into(), "   ".into()],
+        ..NetworkDevice::default()
+    };
+    let input = DeviceSectionsInput {
+        port_names: std::collections::BTreeMap::from([(80, "http service".into())]),
+        ..DeviceSectionsInput::default()
+    };
+    let (open_ports, mdns_services) = service_entries(&device, &input);
+    assert_eq!(
+        open_ports
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["80/TCP · http service", "443/TCP"]
+    );
+    assert_eq!(
+        mdns_services
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["_http._tcp.local"]
+    );
+}
+
+#[test]
+fn invalid_unix_timestamps_fall_back_to_the_raw_value() {
+    assert_eq!(format_unix_time(i64::MAX), i64::MAX.to_string());
+}

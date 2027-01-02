@@ -329,3 +329,240 @@ fn scan_memory_shape_stays_inside_budget() {
         + SCAN_WORKER_THREADS * 16 * 1024;
     assert!(worst_case_estimate < SCAN_MEMORY_BUDGET_BYTES);
 }
+
+#[test]
+fn state_control_methods_update_generations_status_and_snapshots() {
+    let shared = Arc::new(LanDiscoveryState::new());
+    let manual = shared.manual_generation.load(Ordering::Relaxed);
+    let stop = shared.stop_generation.load(Ordering::Relaxed);
+    let settings = shared.settings_generation.load(Ordering::Relaxed);
+    shared.request_scan();
+    assert_eq!(shared.manual_generation.load(Ordering::Relaxed), manual + 1);
+    assert!(shared.settings_generation.load(Ordering::Relaxed) > settings);
+    shared.stop_scan();
+    assert_eq!(shared.stop_generation.load(Ordering::Relaxed), stop + 1);
+
+    shared.set_status(|status| {
+        status.running = true;
+        status.targets = 3;
+        status.text = "testing".into();
+    });
+    let status = shared.status();
+    assert!(status.running);
+    assert_eq!(status.targets, 3);
+    assert_eq!(status.text, "testing");
+
+    let ip = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50));
+    merge_shared_evidence(
+        &shared,
+        BTreeMap::from([(
+            ip,
+            ActiveEvidence {
+                ip,
+                interface: "eth0".into(),
+                tcp_reachable: true,
+                last_seen: 10,
+                ..Default::default()
+            },
+        )]),
+        &BTreeSet::new(),
+        false,
+    );
+    assert_eq!(shared.evidence().len(), 1);
+    assert!(shared.evidence()[0].tcp_reachable);
+    shared.clear_evidence();
+    assert!(shared.evidence().is_empty());
+}
+
+#[test]
+fn scan_tasks_are_ordered_bounded_and_skip_ipv6_icmp() {
+    let v4 = ScanTarget {
+        interface: "eth0".into(),
+        ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+        source_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+        scope_id: 0,
+    };
+    let v6 = ScanTarget {
+        interface: "eth0".into(),
+        ip: IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 20)),
+        source_ip: IpAddr::V6(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 10)),
+        scope_id: 7,
+    };
+    let plan = ScanPlan {
+        interfaces: vec![InterfaceScanPlan {
+            interface: "eth0".into(),
+            targets: vec![v4.clone(), v6.clone()],
+            notes: Vec::new(),
+            ssdp_bind: Some(Ipv4Addr::new(192, 168, 1, 10)),
+        }],
+        truncated_interfaces: 0,
+    };
+    let tasks = scan_tasks(&plan).collect::<Vec<_>>();
+    assert!(
+        matches!(tasks.first(), Some(ProbeTask::Ssdp { interface, bind }) if interface == "eth0" && *bind == Ipv4Addr::new(192, 168, 1, 10))
+    );
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|task| matches!(task, ProbeTask::Icmp { .. }))
+            .count(),
+        1,
+        "IPv4 targets receive ICMP probes but IPv6 targets deliberately do not"
+    );
+    assert_eq!(
+        tasks
+            .iter()
+            .filter(|task| matches!(task, ProbeTask::Tcp { .. }))
+            .count(),
+        TCP_SCAN_PORTS.len() * 2
+    );
+    let first_tcp_port = tasks
+        .iter()
+        .filter_map(|task| match task {
+            ProbeTask::Tcp { port, .. } => Some(*port),
+            _ => None,
+        })
+        .next();
+    assert_eq!(first_tcp_port, Some(TCP_SCAN_PORTS[0]));
+}
+
+#[test]
+fn tcp_probe_distinguishes_open_loopback_service_and_closed_port() {
+    let listener =
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("loopback listener");
+    let port = listener.local_addr().expect("listener address").port();
+    let target = ScanTarget {
+        interface: "lo".into(),
+        ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        source_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        scope_id: 0,
+    };
+    let open = tcp_probe(&target, port);
+    assert!(open.open);
+    assert!(open.reachable);
+    let output = execute_probe(ProbeTask::Tcp {
+        target: target.clone(),
+        port,
+    });
+    assert_eq!(output.evidence.len(), 1);
+    assert_eq!(output.evidence[0].open_ports, vec![port]);
+    assert!(output.evidence[0].tcp_reachable);
+    assert!(output.evidence[0].last_seen > 0);
+
+    drop(listener);
+    let closed = tcp_probe(&target, port);
+    assert!(!closed.open);
+    assert!(
+        closed.reachable,
+        "loopback connection refusal still proves the host is reachable"
+    );
+    assert!(matches!(
+        socket_addr(target.ip, port, 0),
+        SocketAddr::V4(addr) if addr.port() == port
+    ));
+}
+
+#[test]
+fn icmp_helpers_validate_checksums_and_both_reply_packet_shapes() {
+    let mut packet = [0u8; 20];
+    packet[0] = 8;
+    packet[4..6].copy_from_slice(&1234u16.to_be_bytes());
+    packet[8..].copy_from_slice(b"snm-lan-scan");
+    #[cfg(not(target_os = "windows"))]
+    {
+        let checksum = icmp_checksum(&packet);
+        packet[2..4].copy_from_slice(&checksum.to_be_bytes());
+        assert_eq!(
+            icmp_checksum(&packet),
+            0,
+            "valid ICMP checksums sum to zero"
+        );
+    }
+    assert!(icmp_packet_is_echo_reply(&[0, 0, 0, 0, 0, 0, 0, 0]));
+    let mut raw_shape = [1u8; 28];
+    raw_shape[20] = 0;
+    assert!(icmp_packet_is_echo_reply(&raw_shape));
+    raw_shape[20] = 8;
+    assert!(!icmp_packet_is_echo_reply(&raw_shape));
+    assert!(!icmp_packet_is_echo_reply(&[0, 0]));
+}
+
+#[test]
+fn scan_status_suffix_and_evidence_merge_preserve_bounded_facts() {
+    let plan = ScanPlan {
+        interfaces: vec![InterfaceScanPlan {
+            interface: "eth0".into(),
+            targets: Vec::new(),
+            notes: vec!["public address skipped".into()],
+            ssdp_bind: None,
+        }],
+        truncated_interfaces: 2,
+    };
+    let suffix = scan_rejection_suffix(&plan);
+    assert!(suffix.contains("public address skipped"));
+    assert!(suffix.contains("2 additional interface(s)"));
+
+    let ip = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 60));
+    let mut map = BTreeMap::new();
+    for ports in [vec![445, 80], vec![80, 22]] {
+        merge_evidence_entry(
+            &mut map,
+            ActiveEvidence {
+                ip,
+                interface: "eth0".into(),
+                open_ports: ports,
+                tcp_reachable: true,
+                ssdp_server: "server".into(),
+                last_seen: 20,
+                ..Default::default()
+            },
+        );
+    }
+    let merged = map.get(&ip).expect("merged evidence");
+    assert_eq!(merged.open_ports, vec![22, 80, 445]);
+    assert_eq!(merged.ssdp_server, "server");
+    assert_eq!(merged.last_seen, 20);
+    merge_evidence_entry(
+        &mut map,
+        ActiveEvidence {
+            ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            tcp_reachable: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        map.len(),
+        1,
+        "unspecified addresses are not device evidence"
+    );
+
+    let zero = ProbeBudget::new(1, 0);
+    assert_eq!(zero.in_flight(), 0);
+    let mut one = ProbeBudget::new(1, MAX_PROBES_PER_SECOND);
+    assert!(one.try_acquire());
+    assert_eq!(one.in_flight(), 1);
+    one.release();
+    assert_eq!(one.in_flight(), 0);
+}
+
+#[test]
+fn interface_index_and_socket_address_helpers_are_explicit() {
+    #[cfg(target_os = "linux")]
+    assert!(interface_index("lo") > 0);
+    #[cfg(target_os = "macos")]
+    assert!(interface_index("lo0") > 0);
+    assert_eq!(interface_index("definitely-no-such-interface-snm"), 0);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert!(sockaddr_ip(std::ptr::null()).is_none());
+        assert!(
+            ip_mask_prefix(
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(Ipv6Addr::LOCALHOST)
+            )
+            .is_none()
+        );
+    }
+    assert_eq!(bounded_text("  abcdefghij  ", 4), "abcd");
+    assert!(unix_now() > 0);
+}

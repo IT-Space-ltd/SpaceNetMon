@@ -253,3 +253,11 @@ fn evidence_output_order_and_deduplication_are_deterministic() {
     assert_eq!(first, second);
     assert!(first.text.starts_with("• Hit count: 0\n• Days: 31 days"));
 }
+
+#[test]
+fn unrepresentable_timestamps_fall_back_to_epoch_milliseconds_text() {
+    assert_eq!(
+        format_timestamp_unix_ms(i64::MAX),
+        format!("{} ms since the Unix epoch", i64::MAX)
+    );
+}

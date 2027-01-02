@@ -430,3 +430,46 @@ fn stored_scan_metadata_is_retained_when_no_current_scan_covers_device() {
     assert_eq!(device.ssdp_server, "printer server");
     assert_eq!(device.kind, DeviceKind::Printer);
 }
+
+#[test]
+fn display_name_falls_back_to_ipv6_before_the_stable_id() {
+    let device = NetworkDevice {
+        id: "ip:2001:db8::10".into(),
+        ipv6_addresses: vec!["2001:db8::10".into()],
+        ..NetworkDevice::default()
+    };
+    assert_eq!(device.display_name(), "2001:db8::10");
+}
+
+#[test]
+fn this_computer_uses_the_first_interface_when_no_gateway_or_physical_interface_matches() {
+    let interfaces = vec![NetworkInterfaceInfo {
+        name: "docker0".into(),
+        addresses: "172.17.0.1/16".into(),
+        mac: "02:42:00:00:00:01".into(),
+        ..NetworkInterfaceInfo::default()
+    }];
+    let device = this_computer(&interfaces, &[], 100);
+    assert_eq!(device.interface, "docker0");
+}
+
+#[test]
+fn gateway_ordering_uses_metric_address_interface_and_removes_exact_duplicates() {
+    let address = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
+    let gateway = |interface: &str| GatewayInfo {
+        address,
+        interface: interface.into(),
+        metric: 100,
+    };
+    let inventory = build_inventory(
+        &[],
+        &[gateway("eth1"), gateway("eth0"), gateway("eth0")],
+        &[],
+        &[],
+        &[],
+        100,
+    );
+    assert_eq!(inventory.gateways.len(), 2);
+    assert_eq!(inventory.gateways[0].interface, "eth0");
+    assert_eq!(inventory.gateways[1].interface, "eth1");
+}

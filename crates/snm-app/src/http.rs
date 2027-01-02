@@ -28,3 +28,7 @@ pub fn read_body_to_string(
         .read_to_string(&mut body)?;
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/snm-app/http.rs"]
+mod tests;

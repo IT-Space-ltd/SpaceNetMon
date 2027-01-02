@@ -257,3 +257,64 @@ fn macos_bundle_id_is_reported_when_bundle_metadata_exists() {
     assert_eq!(report.rows[0].macos_bundle_id, "com.example.cb04");
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn report_sorting_breaks_executable_and_timestamp_ties_deterministically() {
+    let report = build_catalog_report(
+        vec![
+            group("same", "/opt/z-last", 2, 200),
+            group("same", "/opt/a-first", 2, 200),
+            group("same", "/opt/a-first", 2, 100),
+        ],
+        "linux",
+        |_, _, _| false,
+    );
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .map(|row| (row.executable_path.as_str(), row.last_seen))
+            .collect::<Vec<_>>(),
+        vec![
+            ("/opt/a-first", 100),
+            ("/opt/a-first", 200),
+            ("/opt/z-last", 200)
+        ]
+    );
+}
+
+#[test]
+fn nonempty_database_report_uses_catalog_and_metadata_callbacks() {
+    let db = crate::db::Db::open_in_memory().expect("memory database");
+    let connection = |key: &str, exe: &str| Connection {
+        key: key.into(),
+        app: "alpha".into(),
+        exe: exe.into(),
+        pid: 10,
+        proto: "TCP".into(),
+        local_ip: "192.0.2.1".into(),
+        local_port: 40000,
+        remote_ip: "198.51.100.1".into(),
+        remote_port: 443,
+        remote_host: "example.test".into(),
+        state: "ESTABLISHED".into(),
+        is_local: false,
+        service: "https".into(),
+        service_category: "network".into(),
+    };
+    db.record_connection_activity(
+        &[
+            connection("report-one", "/usr/bin/definitely-missing-alpha"),
+            connection("report-two", "/usr/bin/definitely-missing-ALPHA"),
+        ],
+        100,
+        86_400,
+    );
+    let catalog = Catalog::empty_for_test();
+    let userdb = crate::userdb::UserDb::open_in_memory().expect("memory userdb");
+    let report = generate_catalog_report(&db, &catalog, &userdb);
+    assert_eq!(report.total_apps, 2);
+    assert_eq!(report.missing_apps(), 2);
+    assert_eq!(report.rows[0].app_name, "alpha");
+    assert!(report.rows.iter().all(|row| row.metadata_name.is_empty()));
+}

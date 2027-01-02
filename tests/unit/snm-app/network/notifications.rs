@@ -196,3 +196,52 @@ fn malformed_forwarded_address_is_rejected_explicitly() {
             .is_none()
     );
 }
+
+#[test]
+fn primary_address_falls_back_to_ipv6_then_the_stable_id() {
+    let ipv6_only = NetworkDevice {
+        id: "ip:2001:db8::44".into(),
+        ipv6_addresses: vec!["2001:db8::44".into()],
+        ..NetworkDevice::default()
+    };
+    assert_eq!(primary_address(&ipv6_only), "2001:db8::44");
+    let without_addresses = NetworkDevice {
+        id: "device-stable-id".into(),
+        ..NetworkDevice::default()
+    };
+    assert_eq!(primary_address(&without_addresses), "device-stable-id");
+}
+
+#[test]
+fn absorbed_identity_merges_evidence_and_all_observation_flags() {
+    let mut merged = TrackedNetworkIdentity {
+        key: "first".into(),
+        evidence: DeviceEvidence::default(),
+        inventory_seen: true,
+        forwarded_seen: false,
+        notification_sent: false,
+    };
+    let mut other_evidence = DeviceEvidence::default();
+    other_evidence.ids.insert("device-id".into());
+    other_evidence
+        .ips
+        .insert("192.0.2.44".parse::<IpAddr>().expect("fixture IP"));
+    let other = TrackedNetworkIdentity {
+        key: "second".into(),
+        evidence: other_evidence,
+        inventory_seen: false,
+        forwarded_seen: true,
+        notification_sent: true,
+    };
+    merged.absorb_identity(other);
+    assert!(merged.inventory_seen);
+    assert!(merged.forwarded_seen);
+    assert!(merged.notification_sent);
+    assert!(merged.evidence.ids.contains("device-id"));
+    assert!(
+        merged
+            .evidence
+            .ips
+            .contains(&"192.0.2.44".parse::<IpAddr>().expect("fixture IP"))
+    );
+}

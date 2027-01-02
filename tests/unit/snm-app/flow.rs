@@ -143,3 +143,93 @@ fn parses_ipfix_template_and_data() {
     assert_eq!(records[0].dst_ip, "1.1.1.1");
     assert_eq!(records[0].bytes, 4096);
 }
+
+#[test]
+fn flow_state_status_and_human_byte_format_are_exact() {
+    let state = new_shared_state();
+    assert_eq!(lock_state(&state).status, "Flow collector disabled");
+    set_status(&state, "custom status");
+    assert_eq!(lock_state(&state).status, "custom status");
+    assert_eq!(format_bytes(1023), "1023 B");
+    assert_eq!(format_bytes(1536), "1.5 KB");
+    assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
+}
+
+#[test]
+fn flow_datagram_dispatcher_rejects_short_and_unknown_versions() {
+    let exporter = IpAddr::from([192, 0, 2, 1]);
+    let mut cache = TemplateCache::default();
+    assert_eq!(
+        parse_flow_datagram(&[0], exporter, &mut cache).expect_err("short datagram"),
+        "datagram too short"
+    );
+    assert_eq!(
+        parse_flow_datagram(&[0, 7], exporter, &mut cache).expect_err("unknown version"),
+        "unsupported flow version 7"
+    );
+    assert!(
+        parse_flow_datagram(&[0, 5, 0, 0], exporter, &mut cache)
+            .expect_err("short netflow v5")
+            .contains("header too short")
+    );
+}
+
+#[test]
+fn template_decoder_uses_ipv6_addresses_when_ipv4_fields_are_absent() {
+    let fields = vec![
+        TemplateField {
+            field_type: 1,
+            length: 4,
+        },
+        TemplateField {
+            field_type: 2,
+            length: 4,
+        },
+        TemplateField {
+            field_type: 4,
+            length: 1,
+        },
+        TemplateField {
+            field_type: 7,
+            length: 2,
+        },
+        TemplateField {
+            field_type: 27,
+            length: 16,
+        },
+        TemplateField {
+            field_type: 11,
+            length: 2,
+        },
+        TemplateField {
+            field_type: 28,
+            length: 16,
+        },
+    ];
+    let mut data = Vec::new();
+    data.extend_from_slice(&4096u32.to_be_bytes());
+    data.extend_from_slice(&12u32.to_be_bytes());
+    data.push(6);
+    data.extend_from_slice(&52000u16.to_be_bytes());
+    data.extend_from_slice(
+        &"2001:db8::10"
+            .parse::<Ipv6Addr>()
+            .expect("fixture IPv6")
+            .octets(),
+    );
+    data.extend_from_slice(&443u16.to_be_bytes());
+    data.extend_from_slice(
+        &"2001:db8::53"
+            .parse::<Ipv6Addr>()
+            .expect("fixture IPv6")
+            .octets(),
+    );
+    let record =
+        decode_template_record(&data, &fields, 1_700_000_000, IpAddr::from([192, 0, 2, 1]))
+            .expect("IPv6 template record decodes");
+    assert_eq!(record.src_ip, "2001:db8::10");
+    assert_eq!(record.dst_ip, "2001:db8::53");
+    assert_eq!(record.src_port, 52000);
+    assert_eq!(record.dst_port, 443);
+    assert_eq!(record.bytes, 4096);
+}

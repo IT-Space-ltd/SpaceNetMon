@@ -5655,3 +5655,43 @@ fn deferred_inventory_contains_exactly_the_fact_blocked_cards() {
     assert_eq!(deferred.len(), 7);
     assert!(deferred.iter().all(|card| !card.missing_facts.is_empty()));
 }
+
+#[test]
+fn cidr_and_local_ip_classifiers_cover_ipv4_ipv6_and_mixed_family_boundaries() {
+    assert!(ipv4_in_cidr(
+        "192.168.1.20".parse().expect("IPv4 fixture"),
+        "192.168.1.0".parse().expect("IPv4 fixture"),
+        24
+    ));
+    assert!(!ipv4_in_cidr(
+        "192.168.2.20".parse().expect("IPv4 fixture"),
+        "192.168.1.0".parse().expect("IPv4 fixture"),
+        24
+    ));
+    assert!(ipv6_in_cidr(
+        "2001:db8::20".parse().expect("IPv6 fixture"),
+        "2001:db8::".parse().expect("IPv6 fixture"),
+        32
+    ));
+    assert!(!ipv6_in_cidr(
+        "2001:db9::20".parse().expect("IPv6 fixture"),
+        "2001:db8::".parse().expect("IPv6 fixture"),
+        32
+    ));
+
+    let ip: std::net::IpAddr = "192.168.1.20".parse().expect("IP fixture");
+    assert!(ip_in_cidr(ip, "192.168.1.0/24"));
+    assert!(!ip_in_cidr(ip, "2001:db8::/32"));
+    assert!(!ip_in_cidr(ip, "not-a-cidr"));
+    assert!(local_or_private_ip(ip));
+    let public: std::net::IpAddr = "192.0.2.20".parse().expect("IP fixture");
+    assert!(!local_or_private_ip(public));
+}
+
+#[test]
+fn app_display_falls_back_to_the_stable_key_when_no_display_exists() {
+    assert_eq!(
+        display_for_app(&BTreeMap::new(), "stable.app", ""),
+        "stable.app"
+    );
+}

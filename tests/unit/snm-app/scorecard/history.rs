@@ -196,3 +196,63 @@ fn trend_summary_band_since_handles_rising_falling_and_flat_series() {
     ];
     assert_eq!(trend_summary(&flat).unwrap().band_since_day, 1);
 }
+
+#[test]
+fn writer_clear_allows_same_day_rewrite_after_an_explicit_reset() {
+    let db = Db::open_in_memory().unwrap();
+    set_learning_enabled(&db, true);
+    let mut writer = ScorecardHistoryWriter::default();
+    assert_eq!(
+        writer
+            .write_run(&db, TS, [("app|host", 20, ScoreBand::Low)])
+            .unwrap()
+            .len(),
+        1
+    );
+    writer.clear();
+    assert_eq!(
+        writer
+            .write_run(&db, TS + 60, [("app|host", 70, ScoreBand::HighAttention)])
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(count(&db), 1);
+}
+
+#[test]
+fn upsert_history_point_replaces_same_day_and_bounds_the_series() {
+    let mut points = Vec::new();
+    for day in 0..35 {
+        upsert_history_point(
+            &mut points,
+            ScoreHistoryPoint {
+                day,
+                score: day as i32,
+                band: ScoreBand::Low,
+            },
+        );
+    }
+    assert_eq!(points.len(), SCORECARD_HISTORY_DAYS as usize);
+    assert_eq!(points.first().expect("bounded first point").day, 5);
+    upsert_history_point(
+        &mut points,
+        ScoreHistoryPoint {
+            day: 20,
+            score: 99,
+            band: ScoreBand::HighAttention,
+        },
+    );
+    let replaced = points
+        .iter()
+        .find(|point| point.day == 20)
+        .expect("same-day point exists");
+    assert_eq!(replaced.score, 99);
+    assert_eq!(replaced.band, ScoreBand::HighAttention);
+    assert_eq!(points.len(), SCORECARD_HISTORY_DAYS as usize);
+}
+
+#[test]
+fn unrepresentable_history_days_fall_back_to_a_stable_label() {
+    assert_eq!(history_day_label(i64::MAX), format!("day {}", i64::MAX));
+}

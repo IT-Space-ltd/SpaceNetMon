@@ -230,3 +230,89 @@ impl UserDb {
         Self::initialize(Connection::open_in_memory()?)
     }
 }
+
+#[test]
+fn reset_overrides_removes_every_field_and_bumps_revision() {
+    let db = UserDb::open_in_memory().expect("open user db");
+    db.set_override("exe:test", "summary", "custom summary");
+    db.set_override("exe:test", "category", "custom category");
+    assert_eq!(db.overrides("exe:test").len(), 2);
+    let before = db.catalog_revision();
+    db.reset_overrides("exe:test");
+    assert!(db.catalog_revision() > before);
+    assert!(db.overrides("exe:test").is_empty());
+}
+
+#[test]
+fn user_data_export_import_round_trips_notes_entries_identifiers_and_overrides() {
+    let source = UserDb::open_in_memory().expect("open source user db");
+    source.set_note("exe:test", "note text");
+    source.set_override("exe:test", "summary", "override summary");
+    let entry = UserEntry {
+        item_key: "exe:test".into(),
+        kind: "process".into(),
+        platform: "linux".into(),
+        name: "test".into(),
+        display_name: "Test".into(),
+        summary: "entry summary".into(),
+        ..Default::default()
+    };
+    source.upsert_entry(
+        &entry,
+        &[UserIdentifier {
+            item_key: "exe:test".into(),
+            id_type: "exe_name".into(),
+            value: "test".into(),
+            platform: "linux".into(),
+            ..Default::default()
+        }],
+    );
+    let exported = source.export_json();
+    assert!(exported.contains("override summary"));
+
+    let target = UserDb::open_in_memory().expect("open target user db");
+    assert_eq!(target.import_json(&exported).expect("import user data"), 3);
+    assert_eq!(target.note("exe:test"), "note text");
+    assert_eq!(
+        target
+            .overrides("exe:test")
+            .get("summary")
+            .map(String::as_str),
+        Some("override summary")
+    );
+    assert_eq!(
+        target
+            .lookup_identifier("exe_name", "test")
+            .map(|entry| entry.summary),
+        Some("entry summary".into())
+    );
+    assert!(target.import_json("not json").is_err());
+}
+
+#[test]
+fn bounded_string_lists_and_shared_device_addresses_are_exact() {
+    let values = (0..40)
+        .map(|index| format!("  value-{index}-{}", "x".repeat(300)))
+        .collect::<Vec<_>>();
+    let encoded = encode_string_list(&values, 32);
+    let decoded = decode_string_list(&encoded);
+    assert_eq!(decoded.len(), 32);
+    assert!(
+        decoded
+            .iter()
+            .all(|value| value.chars().count() <= MAX_NETWORK_DEVICE_STRING_CHARS)
+    );
+    assert!(decoded.iter().all(|value| !value.starts_with(' ')));
+    assert!(decode_string_list("not json").is_empty());
+
+    let mut left = network_device("left", "192.168.1.10", "", 1);
+    let mut right = network_device("right", "192.168.1.11", "", 1);
+    assert!(!network_devices_share_address(&left, &right));
+    right.ipv4_addresses.push("192.168.1.10".into());
+    assert!(network_devices_share_address(&left, &right));
+    left.ipv4_addresses.clear();
+    right.ipv4_addresses.clear();
+    left.ipv6_addresses.push("fd00::10".into());
+    right.ipv6_addresses.push("fd00::10".into());
+    assert!(network_devices_share_address(&left, &right));
+}

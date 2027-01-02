@@ -221,3 +221,15 @@ fn navigation_keys_are_stable_and_row_ordered() {
         ]
     );
 }
+
+#[test]
+fn checklist_state_array_preserves_row_order() {
+    let firewall = active_firewall_status();
+    let adblock = adblock_status();
+    let tls = active_tls_status();
+    let rows = evaluate_protection_checklist(Some(&firewall), Some(&adblock), Some(&tls));
+    assert_eq!(
+        protection_checklist_states(&rows),
+        [ProtectionChecklistState::On; PROTECTION_CHECKLIST_ROW_COUNT]
+    );
+}

@@ -412,3 +412,36 @@ fn preference_feature_vector_uses_documented_order_and_missing_zeroes() {
     assert_eq!(missing[13], 0.0, "missing port evidence is zero");
     assert_eq!(missing[15], 1.0);
 }
+
+#[test]
+fn unusualness_breakdown_breaks_equal_shares_by_original_component_order() {
+    let unusualness = Unusualness {
+        value: 80,
+        bonus: 20,
+        host_count: 0,
+        port_count: 0,
+        asn_count: None,
+        hour_count: 0.0,
+        total_conns: 10,
+        port: 443,
+        hour: 12,
+        components: vec![
+            UnusualnessComponent {
+                id: "first",
+                label: "First component",
+                surprise: 1.0,
+                share_percent: 30,
+            },
+            UnusualnessComponent {
+                id: "second",
+                label: "Second component",
+                surprise: 1.0,
+                share_percent: 30,
+            },
+        ],
+    };
+    assert_eq!(
+        unusualness.breakdown_text(),
+        "Mostly from: First component 30%, Second component 30%."
+    );
+}

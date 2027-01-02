@@ -302,3 +302,90 @@ fn hover_text_is_constructed_only_in_the_hover_callback() {
     assert!(tab_source.contains("callback node_hover_changed(string, bool)"));
     assert!(tab_source.contains("hover_card_text"));
 }
+
+#[test]
+fn hover_fallbacks_cover_ipv6_missing_addresses_and_unrepresentable_times() {
+    assert_eq!(format_hover_time(i64::MAX), "unknown");
+
+    let mut ipv6_only = device("mac:aa:bb:cc:dd:ee:ff");
+    ipv6_only.ipv4_addresses.clear();
+    ipv6_only.ipv6_addresses = vec!["2001:db8::8".into()];
+    let text = hover_text(&ipv6_only, &GraphInfoContext::default());
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("IP 2001:db8::8 ·"))
+    );
+
+    let mut no_address = device("mac:aa:bb:cc:dd:ee:ff");
+    no_address.ipv4_addresses.clear();
+    let text = hover_text(&no_address, &GraphInfoContext::default());
+    assert!(text.lines().any(|line| line.starts_with("IP unknown ·")));
+}
+
+#[test]
+fn forwarded_rule_identity_matches_mac_and_ip_snapshots() {
+    let test_device = device("mac:aa:bb:cc:dd:ee:ff");
+    let mac_rule = ForwardedDeviceRule {
+        device_ref: "unrelated".into(),
+        device_mac: Some("aa:bb:cc:dd:ee:ff".into()),
+        match_by: snm_core::ForwardedDeviceMatchBy::Mac,
+        ..ForwardedDeviceRule::default()
+    };
+    assert!(forwarded_rule_references_device(&mac_rule, &test_device));
+
+    let ip_rule = ForwardedDeviceRule {
+        device_ref: "unrelated".into(),
+        device_ips: vec!["192.0.2.8".into()],
+        match_by: snm_core::ForwardedDeviceMatchBy::Ip,
+        ..ForwardedDeviceRule::default()
+    };
+    assert!(forwarded_rule_references_device(&ip_rule, &test_device));
+}
+
+#[test]
+fn evidence_projection_uses_prompts_and_hit_rows_not_masked_by_blocked_events() {
+    let test_device = device("mac:aa:bb:cc:dd:ee:ff");
+    let prompt = FirewallPrompt {
+        id: "prompt-only".to_string(),
+        flow_key: "flow".to_string(),
+        process_name: "app".to_string(),
+        pid: None,
+        parent_name: None,
+        process_path: None,
+        process_sha256: None,
+        process_script_path: None,
+        process_script_sha256: None,
+        user: None,
+        destination: "192.0.2.8".to_string(),
+        destination_port: Some(443),
+        protocol: "tcp".to_string(),
+        interface: None,
+        created_unix_ms: 1,
+        expires_unix_ms: 2,
+        detail: String::new(),
+    };
+    let evidence = collect_device_evidence(
+        std::slice::from_ref(&test_device),
+        None,
+        std::slice::from_ref(&prompt),
+        &BTreeMap::new(),
+    );
+    assert!(evidence[&test_device.id].blocked_or_prompt);
+    assert!(!evidence[&test_device.id].threat_hit);
+
+    let mut status = FirewallDaemonStatus::default();
+    status.threat_indicator_hits = vec![ThreatIndicatorHit {
+        kind: "ip".to_string(),
+        value: "192.0.2.8".to_string(),
+        count: 1,
+        last_unix_ms: 1,
+    }];
+    let evidence = collect_device_evidence(
+        std::slice::from_ref(&test_device),
+        Some(&status),
+        &[],
+        &BTreeMap::new(),
+    );
+    assert!(evidence[&test_device.id].threat_hit);
+    assert!(!evidence[&test_device.id].blocked_or_prompt);
+}

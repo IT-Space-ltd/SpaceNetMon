@@ -218,3 +218,38 @@ fn untrusted_display_text_is_sanitized_and_bounded() {
     assert!(!destination.country.chars().any(char::is_control));
     assert!(destination.network_owner.len() <= MAX_DISPLAY_BYTES + 3);
 }
+
+#[test]
+fn expansion_tie_breakers_cover_row_application_and_destination_ordering_closures() {
+    let mut rows = Vec::new();
+    for app_index in 0..14 {
+        let app = format!("tieapp{app_index:02}");
+        rows.push(row(
+            "shared-connection-key",
+            &app,
+            "shared-item-key",
+            "shared-owner",
+            "z-country",
+            10,
+        ));
+        rows.push(row(
+            "shared-connection-key",
+            &app,
+            "shared-item-key",
+            "shared-owner",
+            "a-country",
+            10,
+        ));
+    }
+    let expansion = build_internet_expansion(&rows, &[], Some(&application_node_id("tieapp00")));
+    assert_eq!(expansion.applications.len(), MAX_EXPANDED_APPLICATIONS);
+    assert_eq!(expansion.hidden_applications, 2);
+    assert!(expansion.expanded_app_valid);
+    assert!(!expansion.destinations.is_empty());
+    assert!(
+        expansion
+            .destinations
+            .values()
+            .any(|destination| destination.country == "a-country")
+    );
+}

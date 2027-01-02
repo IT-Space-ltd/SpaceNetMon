@@ -289,3 +289,52 @@ fn retention_cap_is_applied_before_case_presentation() {
     let cases = review_cases(retained).expect("cases merge");
     assert!(presented_cases(&cases).len() <= MAX_PRESENTED_FINDINGS);
 }
+
+#[test]
+fn case_merge_error_display_is_user_explainable() {
+    assert_eq!(
+        CaseMergeError::SubjectMismatch.to_string(),
+        "cannot merge findings for different subjects"
+    );
+}
+
+#[test]
+fn findings_for_item_uses_the_highest_severity_across_same_subject_cases() {
+    let subject = "browser|bad.example";
+    let mut low = FindingCase::from_finding(finding(
+        "PB-C01",
+        SubjectKind::App,
+        subject,
+        Severity::Low,
+        100,
+    ));
+    low.add(finding(
+        "PB-C01",
+        SubjectKind::App,
+        subject,
+        Severity::Low,
+        80,
+    ))
+    .expect("duplicate finding merges");
+    low.add(finding(
+        "PB-C03",
+        SubjectKind::App,
+        subject,
+        Severity::Low,
+        90,
+    ))
+    .expect("distinct same-subject finding is retained");
+    assert_eq!(low.findings.len(), 2);
+    let high = FindingCase::from_finding(finding(
+        "PB-C02",
+        SubjectKind::App,
+        subject,
+        Severity::High,
+        50,
+    ));
+    let cases = vec![low, high];
+    let summary = findings_for_item(Some(&cases), true, subject).expect("matching item summary");
+    assert_eq!(summary.count, 3);
+    assert_eq!(summary.max_severity, Severity::High);
+    assert_eq!(summary.case_ids.len(), 2);
+}

@@ -77,3 +77,11 @@ fn linux_macos_qos_hook_is_a_noop() {
     assert_eq!(worker_after, main_before);
     assert_eq!(main_after, main_before);
 }
+
+#[test]
+fn change_signal_new_increments_and_reports_revision() {
+    let signal = ChangeSignal::new();
+    assert_eq!(signal.revision(), 0);
+    signal.notify();
+    assert_eq!(signal.revision(), 1);
+}

@@ -1331,3 +1331,127 @@ fn shared_blacklist_snapshot_is_reused_until_revision_changes() {
     let fourth = shared_blacklist_for_revision(&db, &shared);
     assert!(Arc::ptr_eq(&third, &fourth));
 }
+
+#[test]
+fn score_sorting_tie_breakers_are_deterministic_across_all_modes() {
+    let mut first = item("b-key", "SameApp", "same.example", 40);
+    let mut second = item("a-key", "sameapp", "SAME.EXAMPLE", 40);
+    first.first_seen = 10;
+    first.last_seen = 100;
+    second.first_seen = 10;
+    second.last_seen = 100;
+    for sort in [
+        ScoreSort::Score,
+        ScoreSort::Name,
+        ScoreSort::LastSeen,
+        ScoreSort::Newest,
+    ] {
+        let sorted = sorted_items(vec![first.clone(), second.clone()], sort);
+        assert_eq!(item_keys(&sorted), vec!["a-key", "b-key"]);
+    }
+}
+
+#[test]
+fn score_filter_comparator_tokens_use_exact_numeric_comparisons() {
+    assert!(parse_score_token(">=40", 40));
+    assert!(!parse_score_token(">=41", 40));
+    assert!(parse_score_token("<=40", 40));
+    assert!(!parse_score_token("<=39", 40));
+    assert!(parse_score_token(">39", 40));
+    assert!(!parse_score_token(">40", 40));
+    assert!(parse_score_token("<41", 40));
+    assert!(!parse_score_token("<40", 40));
+    assert!(parse_score_token("=40", 40));
+    assert!(parse_score_token("40", 40));
+    assert!(!parse_score_token("not-a-number", 40));
+}
+
+#[test]
+fn details_strip_not_checked_prefix_and_application_rows_break_equal_scores_by_key() {
+    let mut scored = item("b-key", "Firefox", "example.com", 50);
+    scored.result.not_checked = vec![
+        crate::scorecard::FactorHit {
+            id: "N1".into(),
+            points: 0,
+            text: "Not checked: exact evidence".into(),
+            link: None,
+            inactive: false,
+        },
+        crate::scorecard::FactorHit {
+            id: "N2".into(),
+            points: 0,
+            text: "already plain".into(),
+            link: None,
+            inactive: false,
+        },
+    ];
+    let rows = score_detail_rows(Some(&scored), false);
+    let not_checked = rows
+        .iter()
+        .find(|row| row.label == "Not checked")
+        .expect("not checked detail row");
+    assert_eq!(not_checked.value, "exact evidence\nalready plain");
+
+    let other = item("a-key", "Firefox", "other.example", 50);
+    let app_rows = app_score_rows(&[&scored, &other], true, 200);
+    assert!(
+        app_rows.iter().any(|row| row.label == "Application score"
+            && row.value.contains("2 scored destination rows"))
+    );
+}
+
+#[test]
+fn capture_bytes_reader_returns_only_attributed_connection_keys() {
+    let state = capture_state_with_minutes(&[]);
+    let mut present = feedback_test_connection(443, "example.com");
+    present.key = "conn-a".into();
+    let mut missing = present.clone();
+    missing.key = "conn-missing".into();
+    let bytes = capture_bytes_for(&state, &[present, missing]);
+    assert_eq!(bytes.get("conn-a"), Some(&(1, 1)));
+    assert!(!bytes.contains_key("conn-missing"));
+}
+
+#[test]
+fn run_scoring_end_to_end_scores_live_rows_with_empty_local_history() {
+    let db = crate::db::Db::open_in_memory().expect("in-memory scorecard db");
+    let state = capture_state_with_minutes(&[]);
+    let mut conn = feedback_test_connection(443, "example.com");
+    conn.key = "conn-a".into();
+    conn.app = "Firefox".into();
+    conn.exe = "/usr/bin/firefox".into();
+    conn.proto = "TCP".into();
+    conn.state = "ESTABLISHED".into();
+    conn.local_ip = "192.0.2.2".into();
+    conn.remote_ip = "198.51.100.10".into();
+    let request = ScorecardRunRequest {
+        run_id: 7,
+        cutoff_unix: 0,
+        now_unix: 100_020,
+        live_connections: vec![LiveScorecardConnection {
+            conn,
+            first_seen: 99_000,
+            last_seen: 100_000,
+            outbound_initiation_observed: true,
+        }],
+        blacklist: Arc::new(Mutex::new(None)),
+        geo: Arc::new(crate::geo::GeoResolver::empty()),
+        resort: false,
+        warmup_only: false,
+    };
+    let resources = WorkerResources {
+        catalog: Catalog::loading(),
+    };
+    let result = run_scoring(&db, &state, &resources, &request);
+    assert_eq!(result.run_id, 7);
+    assert_eq!(result.items.len(), 1);
+    let scored = &result.items[0];
+    assert_eq!(scored.app_name, "Firefox");
+    assert_eq!(scored.destination, "example.com");
+    assert!(scored.active_now);
+    assert!(scored.active_leaves_computer);
+    assert!(scored.active_outbound_initiation_observed);
+    assert_eq!(scored.history, Vec::new());
+    assert!(result.low_count + result.review_count + result.high_count == 1);
+    assert!(!result.learning_status.is_empty());
+}
