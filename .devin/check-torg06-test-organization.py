@@ -65,6 +65,7 @@ CFG_TEST_EXCEPTIONS = {
         ("fn", "app_file_dialog_test_directory", ""),
         ("fn", "app_file_dialog_slug", ""),
         ("fn", "cov05_offline_fixtures_enabled", ""),
+        ("fn", "cov05_offline_download_blocked", ""),
         ("statement", 'if std::env::var_os("SPACENETMON_COV05_HEADLESS").is_some() {', ""),
         ("statement", "let (", ""),
         ("statement", "cov05_tests::exercise_main_ui_before_event_loop(", ""),
@@ -209,6 +210,7 @@ NOT_TEST_PRODUCTION_ITEMS = {
         ("struct", "AppFileDialog", ""),
         ("impl", "AppFileDialog", ""),
         ("fn", "cov05_offline_fixtures_enabled", ""),
+        ("fn", "cov05_offline_download_blocked", ""),
     ],
     "crates/snm-daemon/src/firewall.rs": [
         ("const", "NEIGHBOUR_SCAN_INTERVAL", ""),

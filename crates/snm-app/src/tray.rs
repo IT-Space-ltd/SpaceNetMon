@@ -269,7 +269,7 @@ pub(crate) fn next_input_policy_for_capabilities(
 /// enabled and the proxy is running. It is intentionally a neutral
 /// inspection glyph: the badge says the feature is on, not that every
 /// connection is intercepted — scope still decides per flow.
-fn add_tls_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn add_tls_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     if width < 18 || height < 18 || rgba.len() != (width * height * 4) as usize {
         return rgba;
     }
@@ -305,7 +305,7 @@ fn add_tls_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     rgba
 }
 
-fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     if width < 12 || height < 12 || rgba.len() != (width * height * 4) as usize {
         return rgba;
     }
@@ -336,7 +336,7 @@ fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> 
     rgba
 }
 
-fn add_protection_overlay(
+pub(crate) fn add_protection_overlay(
     mut rgba: Vec<u8>,
     width: u32,
     height: u32,

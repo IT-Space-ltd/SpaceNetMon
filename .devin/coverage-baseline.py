@@ -40,6 +40,7 @@ class Measurement:
     selection: tuple[str, ...]
     features: tuple[str, ...] = ()
     extra_report_packages: tuple[str, ...] = ()
+    profile: str | None = None
 
     @property
     def json_path(self) -> Path:
@@ -72,6 +73,7 @@ MEASUREMENTS: tuple[Measurement, ...] = (
         ("--bin", "spacenetmon"),
         (),
         ("snm-app-ui",),
+        "coverage-app-binary",
     ),
 )
 
@@ -192,6 +194,7 @@ def measurement_command(measurement: Measurement) -> list[str]:
         *(arg for package in (measurement.package, *measurement.extra_report_packages) for arg in ("-p", package)),
         *measurement.selection,
         *measurement.features,
+        *(("--profile", measurement.profile) if measurement.profile is not None else ()),
         "--no-fail-fast",
         "--locked",
         "--json",
@@ -260,7 +263,7 @@ def measurement_env(target_dir: Path) -> dict[str, str]:
     return env
 
 
-def clean_workspace_measurement_artifacts(target_dir: Path) -> None:
+def clean_workspace_measurement_artifacts(target_dir: Path, profile: str | None = None) -> None:
     """Remove stale workspace-owned objects before a measurement invocation.
 
     cargo-llvm-cov discovers object files by scanning its target directory.  Its
@@ -270,15 +273,17 @@ def clean_workspace_measurement_artifacts(target_dir: Path) -> None:
     numbers.  Clean every workspace member in the exact custom target directory
     once per invocation instead: current-source duplicates are merged by LLVM,
     while stale pre-edit objects cannot masquerade as newly uncovered code.
-    Third-party build cache entries are intentionally retained. LLVM profile
-    files and doctest executables are measurement-local state rather than Cargo
-    package artifacts, so they are removed explicitly as well.
+    Third-party build cache entries are intentionally retained. A named
+    measurement profile needs its own clean invocation because Cargo's default
+    clean does not remove custom-profile artifacts. LLVM profile files and
+    doctest executables are measurement-local state rather than Cargo package
+    artifacts, so they are removed explicitly as well.
     """
 
     if not target_dir.exists():
         return
     relative_target = str(target_dir.relative_to(ROOT))
-    command = [
+    base_command = [
         "cargo",
         "clean",
         "--workspace",
@@ -286,10 +291,14 @@ def clean_workspace_measurement_artifacts(target_dir: Path) -> None:
         relative_target,
         "--locked",
     ]
-    print(f"==> {shell_join(command)}", flush=True)
-    result = subprocess.run(command, cwd=ROOT, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(f"workspace coverage-artifact cleanup failed for {relative_target}")
+    commands = [base_command]
+    if profile is not None:
+        commands.append([*base_command, "--profile", profile])
+    for command in commands:
+        print(f"==> {shell_join(command)}", flush=True)
+        result = subprocess.run(command, cwd=ROOT, check=False)
+        if result.returncode != 0:
+            raise RuntimeError(f"workspace coverage-artifact cleanup failed for {relative_target}")
 
     for pattern in ("*.profraw", "*.profdata", "*-profraw-list"):
         for path in target_dir.glob(pattern):
@@ -328,13 +337,14 @@ def measure(selected: set[str] | None = None) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
     )
-    cleaned_target_dirs: set[Path] = set()
+    cleaned_target_dirs: set[tuple[Path, str | None]] = set()
     for measurement in MEASUREMENTS:
         if selected is not None and measurement.key not in selected:
             continue
-        if measurement.target_dir not in cleaned_target_dirs:
-            clean_workspace_measurement_artifacts(measurement.target_dir)
-            cleaned_target_dirs.add(measurement.target_dir)
+        clean_key = (measurement.target_dir, measurement.profile)
+        if clean_key not in cleaned_target_dirs:
+            clean_workspace_measurement_artifacts(measurement.target_dir, measurement.profile)
+            cleaned_target_dirs.add(clean_key)
         measure_one(measurement)
 
 
@@ -550,7 +560,7 @@ def render_baseline(metadata: dict[str, str], allow_incomplete: bool) -> str:
         f"- Tool: `{metadata.get('cargo_llvm_cov', 'cargo-llvm-cov unknown')}` with `{metadata.get('rustc', 'rustc unknown')}`",
         f"- Host: `{metadata.get('host', 'unknown')}`",
         f"- Git HEAD at measurement: `{metadata.get('git_head', 'unknown')}` (the measured working tree may additionally contain uncommitted COV00 automation/docs before finalize)",
-        "- Profile data comes from the ordinary non-release test binaries with LLVM source-based instrumentation. Ignored tests are not run, matching `cargo test` defaults.",
+        "- Profile data comes from non-release test binaries with LLVM source-based instrumentation. Ignored tests are not run, matching `cargo test` defaults. Six scopes use the ordinary test/dev profiles; the `snm-app` binary measurement uses the dedicated `coverage-app-binary` profile, which keeps the product binary unoptimized but compiles only the generated `snm-app-ui` dependency with size optimization and finer codegen partitioning to reduce LLVM-instrumented rustc codegen memory pressure inside the 4 GiB external memory cap.",
         "- Function coverage means LLVM's count of source functions with a non-zero execution count divided by all instrumented source functions in the scoped files. It is not per-function line coverage.",
         "",
         "## Exact measurement commands",
@@ -561,7 +571,7 @@ def render_baseline(metadata: dict[str, str], allow_incomplete: bool) -> str:
         ".devin/run-capped.sh python3 .devin/coverage-baseline.py --measure --write-docs",
         "```",
         "",
-        "Before the first measurement in each custom target directory, the script fail-closed cleans all workspace-member artifacts in that exact directory and removes stale LLVM profile files. This is required because cargo-llvm-cov scans object files in the target directory; otherwise objects compiled from a pre-edit source layout can be merged as zero-count functions at obsolete line numbers. Third-party dependency build cache entries are retained.",
+        "Before the first measurement in each custom target directory/profile combination, the script fail-closed cleans all workspace-member artifacts in that exact directory and removes stale LLVM profile files. The `snm-app` binary measurement performs both the default clean and an explicit `coverage-app-binary` profile clean because Cargo does not remove custom-profile artifacts through the default clean. This is required because cargo-llvm-cov scans object files in the target directory; otherwise objects compiled from a pre-edit source layout or prior profile can be merged as zero-count functions at obsolete line numbers. Third-party dependency build cache entries are retained.",
         "",
         "The script then executes these cargo-llvm-cov commands strictly sequentially:",
         "",

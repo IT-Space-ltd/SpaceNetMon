@@ -125,7 +125,7 @@ pub(crate) fn download_security_feed_text(
     url: &str,
     timeout: std::time::Duration,
 ) -> Result<String, String> {
-    if cov05_offline_fixtures_enabled() {
+    if cov05_offline_download_blocked(url) {
         return Err("network download disabled in the headless offline fixture".into());
     }
     snm_app::http::agent(timeout)

@@ -84,6 +84,9 @@ fn native_menu_ids_map_to_shared_tray_commands() {
 
 #[test]
 fn scorecard_review_state_is_bounded_to_visibility_and_count() {
+    let _ = set_tray_scorecard_review_state(false, 0);
+    assert_eq!(tray_scorecard_review_state(), (false, 0));
+    assert!(!set_tray_scorecard_review_state(false, 0));
     assert!(set_tray_scorecard_review_state(true, 3));
     assert_eq!(tray_scorecard_review_state(), (true, 3));
     assert!(!set_tray_scorecard_review_state(true, 3));

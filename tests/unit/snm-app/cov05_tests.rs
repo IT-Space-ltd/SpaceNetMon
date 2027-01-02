@@ -242,6 +242,19 @@ fn cov05_snapshot() -> Snapshot {
     lan_peer.service_category = "network".into();
     snapshot.rows.insert(lan_peer.key.clone(), lan_peer);
 
+    let mut lan_active = conn.clone();
+    lan_active.key = "cov05-lan-active".into();
+    lan_active.app = "cov05-lan-app".into();
+    lan_active.exe = "/usr/bin/cov05-lan-app".into();
+    lan_active.proto = "TCP".into();
+    lan_active.remote_ip = "192.168.99.20".into();
+    lan_active.remote_port = 445;
+    lan_active.remote_host = "lanhost".into();
+    lan_active.is_local = true;
+    lan_active.service = "smb".into();
+    lan_active.service_category = "file sharing".into();
+    snapshot.rows.insert(lan_active.key.clone(), lan_active);
+
     let mut closing = conn.clone();
     closing.key = "cov05-closing".into();
     closing.app = String::new();
@@ -627,7 +640,13 @@ fn cov05_assistant_result() -> assistant::ui_glue::AssistantReviewResult {
                 cov05_adjust(
                     "adblock list settings",
                     "adblock_list_settings",
-                    &[("list_id", "1"), ("list_name", "COV05 list")],
+                    &[("list_id", "999"), ("list_name", "COV05 missing list")],
+                    &[],
+                ),
+                cov05_adjust(
+                    "adblock list settings by name",
+                    "adblock_list_settings",
+                    &[("list_name", "COV05 list")],
                     &[],
                 ),
                 cov05_adjust(
@@ -731,6 +750,40 @@ fn cov05_assistant_result() -> assistant::ui_glue::AssistantReviewResult {
             suggestions,
         ),
     ];
+    let findings = {
+        let mut findings = findings;
+        findings.push(cov05_assistant_finding(
+            8,
+            vec![
+                cov05_adjust(
+                    "unresolved forwarded device rule",
+                    "forwarded_device_rule_editor",
+                    &[
+                        ("device_id", "cov05-missing-device"),
+                        ("device_name", "Missing device"),
+                        ("address", "198.51.100.77"),
+                        ("mac", "02:00:00:00:00:77"),
+                        ("interface", "cov05if"),
+                    ],
+                    &[],
+                ),
+                cov05_adjust(
+                    "application DNS bypass settings",
+                    "dns_bypass_settings",
+                    &[("app", "cov05-browser")],
+                    &[],
+                ),
+                cov05_adjust(
+                    "unresolved network device details",
+                    "network_device_details",
+                    &[("device_id", "cov05-missing-device")],
+                    &[],
+                ),
+            ],
+            Vec::new(),
+        ));
+        findings
+    };
     let finding_count = findings.len();
     assistant::ui_glue::AssistantReviewResult {
         trigger: assistant::ui_glue::AssistantReviewTrigger::Manual,
@@ -1001,6 +1054,30 @@ fn cov05_tls_status() -> snm_core::TlsInspectionStatus {
             quic_mode: snm_core::TlsQuicMode::Block,
             scope: vec![
                 snm_core::TlsInspectionScopeEntry {
+                    id: "ui-domain-cov05".into(),
+                    enabled: true,
+                    kind: snm_core::TlsInspectionScopeKind::Domain,
+                    action: snm_core::TlsInspectionAction::Inspect,
+                    value: "ui.cov05.example".into(),
+                    application_script: None,
+                    application_script_sha256: None,
+                    application_sha256: None,
+                    ports: vec![snm_core::PortRange::single(443)],
+                    note: "coverage UI domain scope".into(),
+                },
+                snm_core::TlsInspectionScopeEntry {
+                    id: "ui-app-cov05".into(),
+                    enabled: true,
+                    kind: snm_core::TlsInspectionScopeKind::Application,
+                    action: snm_core::TlsInspectionAction::Inspect,
+                    value: "/usr/bin/cov05-browser".into(),
+                    application_script: Some("/opt/cov05/script.py".into()),
+                    application_script_sha256: None,
+                    application_sha256: None,
+                    ports: vec![snm_core::PortRange::single(443)],
+                    note: "coverage UI application scope".into(),
+                },
+                snm_core::TlsInspectionScopeEntry {
                     id: "cov05-domain".into(),
                     enabled: true,
                     kind: snm_core::TlsInspectionScopeKind::Domain,
@@ -1240,6 +1317,73 @@ fn cov05_adblock_status() -> snm_core::AdblockStatus {
         personal_block_content: "block.cov05.example".into(),
         last_error: None,
     }
+}
+
+static COV05_LOOPBACK_BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Deterministic in-process HTTP server on loopback. The offline fixture
+/// blocks external downloads but deliberately keeps loopback reachable so the
+/// production HTTP response/header/cache path runs against fixed content.
+fn start_cov05_loopback_http() -> &'static str {
+    COV05_LOOPBACK_BASE.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("COV05 loopback HTTP listener binds");
+        let port = listener
+            .local_addr()
+            .expect("COV05 loopback listener address")
+            .port();
+        std::thread::Builder::new()
+            .name("cov05-loopback-http".into())
+            .spawn(move || {
+                while let Ok((mut stream, _)) = listener.accept() {
+                    use std::io::{Read as _, Write as _};
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buffer = [0u8; 4096];
+                    let mut request = Vec::new();
+                    loop {
+                        match stream.read(&mut buffer) {
+                            Ok(0) | Err(_) => break,
+                            Ok(read) => {
+                                request.extend_from_slice(&buffer[..read]);
+                                let header_end = request.len() >= 4
+                                    && request[request.len() - 4..].last() == Some(&b'\n')
+                                    && String::from_utf8_lossy(&request).contains("\r\n\r\n");
+                                if header_end || request.len() > 16_384 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let request_text = String::from_utf8_lossy(&request);
+                    let path = request_text.split_whitespace().nth(1).unwrap_or("/");
+                    let (status, body) = if path.starts_with("/adblock") {
+                        (
+                            "200 OK",
+                            "||download-ads.cov05.example^\n0.0.0.0 download-tracker.cov05.example\n"
+                                .to_string(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            "download-indicator.cov05.example\n192.0.2.111\n".to_string(),
+                        )
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: text/plain\r\nETag: \"cov05-etag\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                }
+            })
+            .expect("COV05 loopback HTTP thread spawns");
+        format!("http://127.0.0.1:{port}")
+    })
+}
+
+fn cov05_loopback_url(path: &str) -> String {
+    format!("{}{}", start_cov05_loopback_http(), path)
 }
 
 fn send_cov05_message<T>(app: &AppWindow, sender: &Sender<T>, message: T) {
@@ -1902,6 +2046,8 @@ fn invoke_firewall_and_tls_callbacks(app: &AppWindow) {
     app.set_firewall_rule_edit_id(String::new().into());
     cov05_action(app, || app.invoke_firewall_catalog_service_selected(0));
     cov05_action(app, || app.invoke_firewall_catalog_service_selected(1));
+    cov05_action(app, || app.invoke_firewall_save_rule());
+    cov05_action(app, || app.invoke_firewall_clear_rule_form());
     cov05_action(app, || app.invoke_firewall_edit_rule("cov05-rule".into()));
     cov05_action(app, || {
         app.invoke_firewall_duplicate_rule("cov05-rule".into())
@@ -1928,6 +2074,12 @@ fn invoke_firewall_and_tls_callbacks(app: &AppWindow) {
     app.set_firewall_group_name_text("COV05 renamed group".into());
     cov05_action(app, || {
         app.invoke_firewall_rename_group("User rules".into())
+    });
+    cov05_action(app, || {
+        app.invoke_firewall_export_group("User rules".into())
+    });
+    cov05_action(app, || {
+        app.invoke_firewall_export_group("Extra rules".into())
     });
     cov05_action(app, || {
         app.invoke_firewall_delete_group("User rules".into())
@@ -1980,6 +2132,7 @@ fn invoke_firewall_and_tls_callbacks(app: &AppWindow) {
     cov05_action(app, || {
         app.invoke_firewall_edit_device_rule("cov05-device-rule".into())
     });
+    cov05_action(app, || app.invoke_firewall_save_device_rule());
     cov05_action(app, || {
         app.invoke_firewall_device_rule_toggled("cov05-device-rule".into(), false)
     });
@@ -2018,15 +2171,24 @@ fn invoke_firewall_and_tls_callbacks(app: &AppWindow) {
     });
     cov05_action(app, || app.invoke_firewall_lan_dns_apply());
 
+    // The host-dependent firewall refresh worker reports the daemon as
+    // unavailable and thereby clears the cached TLS status. Reapply the
+    // deterministic fixture immediately before the TLS callbacks so the
+    // production cache/UI paths see a populated configuration.
+    firewall_ui::apply_tls_status(app, &cov05_tls_status());
     app.set_tls_proxy_port_text("not-a-port".into());
     cov05_action(app, || app.invoke_tls_apply());
     app.set_tls_proxy_port_text("8443".into());
     app.set_tls_scope_text("cov05.example, *.sub.cov05.example".into());
+    app.set_tls_app_scope_text("/definitely/missing/cov05-tls-app".into());
+    cov05_action(app, || app.invoke_tls_apply());
     app.set_tls_app_scope_text("/bin/sh".into());
     app.set_tls_never_intercept_text("never.cov05.example".into());
     app.set_tls_forwarded_devices_text("192.0.2.0/24 | if=cov05if | mac=02:00:00:00:00:99".into());
     app.set_tls_lan_proxy_enabled(true);
     app.set_tls_lan_proxy_acknowledged(true);
+    app.set_tls_lan_proxy_port_text("not-a-port".into());
+    cov05_action(app, || app.invoke_tls_apply());
     app.set_tls_lan_proxy_port_text("8444".into());
     app.set_tls_lan_proxy_bindings_text("cov05if=192.168.99.2".into());
     app.set_tls_lan_proxy_sources_text("192.168.99.0/24".into());
@@ -2034,7 +2196,12 @@ fn invoke_firewall_and_tls_callbacks(app: &AppWindow) {
         SharedString::from("Select private interface/address…"),
         SharedString::from("cov05if=192.168.99.2"),
     ])));
+    // Copy/binding callbacks read the cached status before the deterministic
+    // daemon-offline answer to a successful apply replaces it.
+    firewall_ui::apply_tls_status(app, &cov05_tls_status());
+    cov05_action(app, || app.invoke_tls_copy_lan_endpoints());
     cov05_action(app, || app.invoke_tls_apply());
+    firewall_ui::apply_tls_status(app, &cov05_tls_status());
     cov05_action(app, || app.invoke_tls_copy_lan_endpoints());
     for index in [0, 1, 2] {
         cov05_action(app, || app.invoke_tls_lan_binding_selected(index));
@@ -2177,7 +2344,9 @@ fn invoke_scorecard_network_and_assistant_callbacks(app: &AppWindow) {
     cov05_action(app, || app.invoke_assistant_confirm_pending_mute());
     cov05_action(app, || app.invoke_assistant_cancel_pending_mute());
     cov05_action(app, || app.invoke_assistant_clear_learned());
+    cov05_action(app, || app.invoke_assistant_clear_learned());
     cov05_action(app, || app.invoke_assistant_restore_dismissed());
+    cov05_action(app, || app.invoke_assistant_reset_data());
     cov05_action(app, || app.invoke_assistant_reset_data());
     cov05_action(app, || app.invoke_assistant_close());
 }
@@ -2298,6 +2467,64 @@ fn invoke_tray_and_prompt_callbacks(
     tray_status::sync_tray_menu_state(tray_menu);
     tray_status::apply_tray_panel_protection(tray_panel, &mut state.borrow_mut());
     tray_status::refresh_tray_protection_state();
+
+    // Exercise the real tray-command forwarder thread with one command of each
+    // shape. The headless tray backends never emit these themselves, so the
+    // harness drives the production forwarding/marshal path directly.
+    let (tray_tx, tray_rx) = crossbeam_channel::bounded::<tray::TrayCommand>(32);
+    let tray_db = Arc::new(Db::open().expect("COV05 tray forwarder database opens"));
+    tray_popover::start_tray_command_forwarder(
+        tray_rx,
+        tray_panel.as_weak(),
+        tray_menu.as_weak(),
+        app.as_weak(),
+        tray_db,
+    );
+    let anchor = tray::TrayAnchor {
+        x: 24.0,
+        y: 24.0,
+        screen: Some((0.0, 0.0, 1280.0, 800.0)),
+    };
+    for command in [
+        tray::TrayCommand::TogglePanel {
+            activation_token: Some("cov05-token".into()),
+            position: Some(anchor),
+        },
+        tray::TrayCommand::ShowMenu { position: anchor },
+        tray::TrayCommand::HideMenu,
+        tray::TrayCommand::HidePanel,
+        tray::TrayCommand::TogglePanel {
+            activation_token: None,
+            position: None,
+        },
+        tray::TrayCommand::OpenMain,
+        tray::TrayCommand::OpenAdblockTab,
+        tray::TrayCommand::OpenFirewallTab,
+        tray::TrayCommand::OpenScorecardTab,
+        tray::TrayCommand::ToggleAdblock,
+        tray::TrayCommand::PauseAdblock,
+        tray::TrayCommand::UpdateLists,
+        tray::TrayCommand::ToggleFirewall,
+        tray::TrayCommand::CycleFirewallMode,
+        tray::TrayCommand::CycleInputPolicy,
+        tray::TrayCommand::ReviewPending,
+        tray::TrayCommand::ToggleEncryptedDns,
+        tray::TrayCommand::QuitStopProtection,
+    ] {
+        tray_tx
+            .send(command)
+            .expect("COV05 tray command forwarder accepts");
+    }
+    drain_cov05_ui(app);
+    // Keep the panel/menu state deterministic for later assertions regardless
+    // of which forwarded command ran last.
+    tray_tx
+        .send(tray::TrayCommand::HideMenu)
+        .expect("COV05 tray command forwarder accepts");
+    tray_tx
+        .send(tray::TrayCommand::HidePanel)
+        .expect("COV05 tray command forwarder accepts");
+    drain_cov05_ui(app);
 }
 
 fn cov05_catalog_match() -> CatalogMatch {
@@ -2337,6 +2564,156 @@ fn cov05_metadata() -> app_metadata::AppMetadata {
         category_hint: "network".into(),
         origin: app_metadata::AppMetadataOrigin::LinuxDesktop,
     }
+}
+
+fn exercise_cov05_main_window_closure_paths(app: &AppWindow, state: &Rc<RefCell<AppState>>) {
+    // Chart hover snaps to the nearest stored sample once the time domain has
+    // two distinct sample instants; the zoom range alone is not enough because
+    // the nearest-sample scan still iterates the history deque.
+    {
+        let mut state_mut = state.borrow_mut();
+        push_history(&mut state_mut.history, 2048.0, 1024.0);
+        push_history(&mut state_mut.history, 4096.0, 2048.0);
+        let start = std::time::Instant::now();
+        state_mut.zoom_range = Some((start, start));
+    }
+    cov05_action(app, || app.invoke_chart_hover(15.0));
+    cov05_action(app, || app.invoke_chart_hover(75.0));
+    {
+        let mut state_mut = state.borrow_mut();
+        state_mut.zoom_range = None;
+    }
+
+    // Expanded application groups expose child connection rows through the
+    // same clicked-index path as top-level app rows.
+    {
+        let mut state_mut = state.borrow_mut();
+        state_mut.visible_apps = vec![
+            "child::cov05-connection".into(),
+            "child::cov05-missing-connection".into(),
+        ];
+    }
+    cov05_action(app, || app.invoke_app_clicked(0));
+    cov05_action(app, || app.invoke_app_clicked(1));
+    cov05_action(app, || app.invoke_app_clicked(99));
+
+    // User detail descriptions parse the exact exe/domain identifier lines and
+    // fall back to the item key when no identifier line matches.
+    for identifiers in ["cov05-note=1\nexe_name=cov05-browser", "cov05-note=1"] {
+        app.set_details_item_key("domain:cov05.example".into());
+        app.set_details_custom_display_name("COV05 detail".into());
+        app.set_details_custom_summary("coverage summary".into());
+        app.set_details_custom_description("coverage description".into());
+        app.set_details_identifiers(identifiers.into());
+        cov05_action(app, || app.invoke_add_detail_description());
+    }
+    app.set_details_item_key(String::new().into());
+    app.set_details_custom_display_name(String::new().into());
+    app.set_details_custom_summary(String::new().into());
+    app.set_details_custom_description(String::new().into());
+    drain_cov05_ui(app);
+}
+
+fn exercise_cov05_geo_and_ingest_paths(app: &AppWindow, state: &Rc<RefCell<AppState>>) {
+    let mut state_mut = state.borrow_mut();
+    let base = cov05_connection();
+    let mut map_conns = Vec::new();
+    for (index, ip) in ["8.8.8.8", "1.1.1.1", "208.67.222.222"].iter().enumerate() {
+        let mut conn = base.clone();
+        conn.key = format!("cov05-geo-{index}");
+        conn.remote_ip = (*ip).to_string();
+        conn.remote_host = (*ip).to_string();
+        conn.is_local = false;
+        map_conns.push(conn);
+    }
+    let now = std::time::Instant::now();
+    for conn in &map_conns {
+        state_mut.rows.insert(conn.key.clone(), conn.clone());
+        state_mut.activity.insert(
+            conn.key.clone(),
+            ConnectionActivity {
+                first_seen: now,
+                last_seen: now,
+                conn: conn.clone(),
+            },
+        );
+    }
+    {
+        let mut capture = state_mut
+            .capture_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for conn in &map_conns {
+            capture.conn_bytes.insert(
+                conn.key.clone(),
+                crate::capture::ByteCounts { rx: 4096, tx: 2048 },
+            );
+            let mut minutes = std::collections::HashMap::new();
+            minutes.insert(
+                connections_view::now_unix().div_euclid(60) as u64,
+                crate::capture::ByteCounts { rx: 4096, tx: 2048 },
+            );
+            capture
+                .conn_minute_activity
+                .insert(conn.key.clone(), minutes);
+        }
+    }
+    // The zoom window uses the capture minute activity cache to keep recently
+    // active connections visible inside the selected time range.
+    state_mut.zoom_range = Some((now, now));
+    for conn in &map_conns {
+        let _ = connections_view::connection_active_in_zoom(&state_mut, conn);
+    }
+    state_mut.zoom_range = None;
+    let db = state_mut.db.clone();
+    state_mut.last_history_persist = std::time::Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .unwrap_or_else(std::time::Instant::now);
+    connections_view::persist_history_if_due(&mut state_mut, &db);
+
+    let refs = map_conns.iter().collect::<Vec<_>>();
+    let matcher = BlacklistMatcher::default();
+    connections_view::update_intelligence_map(app, &mut state_mut, &db, &refs, &matcher);
+    if let Some(first) = state_mut.map_points.first() {
+        state_mut.selected_map_country = Some(first.code.clone());
+    }
+    connections_view::update_intelligence_map(app, &mut state_mut, &db, &refs, &matcher);
+    state_mut.selected_map_country = None;
+    connections_view::update_intelligence_map(app, &mut state_mut, &db, &refs, &matcher);
+    assert!(
+        !state_mut.map_points.is_empty(),
+        "the staged GeoIP fixture databases enrich the well-known public fixture addresses"
+    );
+    // Country group details use the same enriched lookup chain as the map.
+    state_mut.filter.clear();
+    state_mut.group_index = 2;
+    let country_group = map_conns
+        .first()
+        .map(|conn| connections_view::connection_group(&state_mut, conn));
+    if let Some((key, label, kind)) = country_group {
+        details_panel::show_group_details(
+            app,
+            &state_mut,
+            &key,
+            &label,
+            kind,
+            slint::Image::default(),
+        );
+    }
+    state_mut.group_index = 0;
+    // Cloud application groups resolve their exact connection keys through the
+    // cloud-key path instead of scanning every row by application name.
+    state_mut.cloud_apps.insert(
+        "cov05-cloud".into(),
+        vec!["cov05-geo-0".into(), "cov05-missing".into()],
+    );
+    details_panel::show_app_details(app, &mut state_mut, "cov05-cloud", slint::Image::default());
+    state_mut.cloud_apps.clear();
+    for conn in &map_conns {
+        state_mut.rows.remove(&conn.key);
+    }
+    drop(state_mut);
+    drain_cov05_ui(app);
 }
 
 fn exercise_cov05_additional_production_paths(
@@ -2428,6 +2805,32 @@ fn exercise_cov05_additional_production_paths(
             .unwrap_or(false);
         assert_eq!(render_backend::drm_device_present(), expected_drm);
     }
+    // Render the real tray icon overlay painters for every protection state;
+    // the headless harness has no host tray, so these deterministic pixel
+    // compositions are exercised directly with a correctly sized buffer.
+    for protection in [
+        tray::TrayProtectionState::Unknown,
+        tray::TrayProtectionState::Normal,
+        tray::TrayProtectionState::Off,
+        tray::TrayProtectionState::Paused,
+        tray::TrayProtectionState::Error,
+    ] {
+        let rgba = vec![0_u8; 24 * 24 * 4];
+        let overlaid = tray::add_protection_overlay(rgba, 24, 24, protection);
+        assert_eq!(overlaid.len(), 24 * 24 * 4);
+    }
+    let rgba = vec![0_u8; 24 * 24 * 4];
+    assert_eq!(
+        tray::add_tls_overlay(rgba.clone(), 24, 24).len(),
+        rgba.len()
+    );
+    assert_eq!(
+        tray::add_attention_overlay(rgba.clone(), 24, 24).len(),
+        rgba.len()
+    );
+    assert!(tray::tray_menu_height(true) > tray::tray_menu_height(false));
+    assert!(tray::scorecard_review_label(3).contains('3'));
+
     let mut anchor = tray::TrayAnchor::new(24.0, 24.0);
     anchor.screen = Some((0.0, 0.0, 1280.0, 800.0));
     tray_popover::show_tray_panel(tray_panel, Some("cov05-activation-token"), Some(anchor));
@@ -2461,6 +2864,35 @@ fn exercise_cov05_additional_production_paths(
     let compressed = gzip.finish().expect("COV05 gzip fixture finishes");
     let decoded = security_feeds::decode_embedded_feed(&compressed).expect("gzip fixture decodes");
     assert!(decoded.contains("cov05-seed.example"));
+    assert!(security_feeds::decode_embedded_feed(b"not a gzip stream").is_err());
+    // The deterministic loopback listener exercises the production HTTP
+    // response/header/ETag-cache path without any external connectivity.
+    let loopback_body = feed_config::download_text_capped_with_cache(
+        &cov05_loopback_url("/adblock.txt"),
+        &db,
+        true,
+    )
+    .expect("loopback adblock download succeeds")
+    .expect("loopback adblock download returns fresh content");
+    assert!(loopback_body.contains("download-ads.cov05.example"));
+    let loopback_security = feed_config::download_text_capped_with_cache(
+        &cov05_loopback_url("/indicators.txt"),
+        &db,
+        true,
+    )
+    .expect("loopback indicator download succeeds");
+    assert!(loopback_security.is_some());
+    let (seeded_feeds, bundled_count) = security_feeds::seed_bundled_default_feeds(&db);
+    assert!(
+        !seeded_feeds.is_empty() && bundled_count > 0,
+        "the bundled permissive-license feeds seed the isolated database"
+    );
+    startup_workers::print_icon_report();
+    let _ = startup_workers::icon_preferences_from_db(&db);
+    let mut seed_status = cov05_adblock_status();
+    seed_status.lists.clear();
+    let _ = feed_config::seed_missing_bundled_adblock_lists(&seed_status);
+    assert!(feed_config::default_adblock_category(1) == "Ads & trackers");
     let (saw_indicators, inserted) =
         security_feeds::seed_embedded_blacklist_feed(&db, &compressed, "cov05-embedded-feed")
             .expect("embedded fixture seeds the isolated database");
@@ -4045,6 +4477,62 @@ fn exercise_cov05_firewall_catalog_helpers(app: &AppWindow, state: &Rc<RefCell<A
     let _ = firewall_catalog::observed_program_identity(std::process::id(), &live_conn.exe);
     let _ = firewall_catalog::observed_program_identity(0, &live_conn.exe);
 
+    // A real interpreter subprocess exercising script resolution/hashing in
+    // the observed-identity paths is the same shape a user script produces.
+    #[cfg(target_os = "linux")]
+    {
+        let script_path =
+            std::env::temp_dir().join(format!("cov05-interpreter-{}.py", std::process::id()));
+        std::fs::write(&script_path, "import time\ntime.sleep(60)\n")
+            .expect("COV05 interpreter script writes");
+        let canonical_script = std::fs::canonicalize(&script_path)
+            .expect("COV05 interpreter script canonicalizes")
+            .to_string_lossy()
+            .into_owned();
+        if let Ok(mut child) = std::process::Command::new("python3")
+            .arg(&canonical_script)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            std::thread::sleep(Duration::from_millis(50));
+            let mut interpreter_conn = live_conn.clone();
+            interpreter_conn.key = "cov05-interpreter-conn".into();
+            interpreter_conn.pid = child.id();
+            interpreter_conn.exe = canonical_script.clone();
+            let identity =
+                firewall_catalog::observed_program_identity(child.id(), &interpreter_conn.exe);
+            if let Some(identity) = identity {
+                assert_eq!(identity.script.as_deref(), Some(canonical_script.as_str()));
+                assert!(identity.script_sha256.is_some());
+            }
+            let ask_identity = firewall_ui::reliable_ask_offer_identity(&interpreter_conn);
+            if let Some(ask_identity) = ask_identity {
+                assert_eq!(
+                    ask_identity.script.as_deref(),
+                    Some(canonical_script.as_str())
+                );
+            }
+            let interpreter_creation = firewall_catalog::firewall_rule_from_connection_creation(
+                &interpreter_conn,
+                spec(
+                    true,
+                    Some("192.0.2.53".into()),
+                    false,
+                    snm_core::RuleLifetime::Permanent,
+                ),
+                &HashSet::new(),
+                43,
+            );
+            if let Ok(rule) = interpreter_creation {
+                assert!(rule.program.is_some());
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = std::fs::remove_file(&script_path);
+    }
+
     let mut rule = cov05_firewall_status().rules[0].clone();
     for (enabled, direction, host, protocol, ports) in [
         (false, snm_core::RuleDirection::Outbound, None, None, vec![]),
@@ -4398,6 +4886,51 @@ fn exercise_cov05_firewall_status_variants(app: &AppWindow, state: &Rc<RefCell<A
     app.set_firewall_group_delete_confirm(String::new().into());
     app.set_details_context_kind(String::new().into());
     app.set_details_item_key(String::new().into());
+    firewall_ui::apply_status(app, &shadowed, catalog, &threat_sources, icon_preferences);
+    // Editing the broad first device rule while the shadowed status is cached
+    // exercises the deterministic shadowing preview against the narrower later
+    // rule, and saving it back hits the existing-rule replacement branch.
+    app.invoke_firewall_edit_device_rule("cov05-broad-device-rule".into());
+    app.invoke_firewall_preview_device_rule();
+    app.invoke_firewall_save_device_rule();
+    app.invoke_firewall_clear_device_rule_form();
+    firewall_ui::apply_status(app, &base, catalog, &threat_sources, icon_preferences);
+    // With the populated base status cached, the forwarded blocked event drives
+    // the real device-rule prefill and allow-blocked rule construction paths.
+    app.invoke_firewall_make_device_rule_from_blocked("cov05-forwarded-blocked".into());
+    app.invoke_firewall_allow_blocked("cov05-forwarded-blocked".into());
+    // Editing an unchanged /bin/sh-pinned rule preserves the script pin fields
+    // through the edit-save round trip validation.
+    let mut pinned = base.clone();
+    pinned.rules[0].program = Some("/bin/sh".into());
+    firewall_ui::apply_status(app, &pinned, catalog, &threat_sources, icon_preferences);
+    app.invoke_firewall_edit_rule("cov05-rule".into());
+    app.invoke_firewall_save_rule();
+    app.invoke_firewall_clear_rule_form();
+    #[cfg(unix)]
+    {
+        // A canonical but unreadable executable exercises the SHA-256 pinning
+        // read-error validation branch without requiring any system path.
+        use std::os::unix::fs::PermissionsExt;
+        let pin_path =
+            std::env::temp_dir().join(format!("cov05-unreadable-pin-{}", std::process::id()));
+        std::fs::write(&pin_path, b"cov05-unreadable").expect("COV05 pin fixture writes");
+        std::fs::set_permissions(&pin_path, std::fs::Permissions::from_mode(0))
+            .expect("COV05 pin fixture permission change");
+        app.set_firewall_rule_edit_id(String::new().into());
+        app.set_firewall_rule_action_index(0);
+        app.set_firewall_rule_direction_index(0);
+        app.set_firewall_rule_protocol_index(1);
+        app.set_firewall_rule_destination("cov05.example".into());
+        app.set_firewall_rule_ports("443".into());
+        app.set_firewall_rule_program(pin_path.to_string_lossy().into_owned().into());
+        app.set_firewall_rule_program_pinned(true);
+        app.set_firewall_rule_lifetime_index(0);
+        app.invoke_firewall_save_rule();
+        app.invoke_firewall_clear_rule_form();
+        let _ = std::fs::set_permissions(&pin_path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::remove_file(&pin_path);
+    }
     firewall_ui::apply_status(app, &base, catalog, &threat_sources, icon_preferences);
 
     let mut tls = cov05_tls_status();
@@ -4492,13 +5025,35 @@ fn exercise_cov05_assistant_deep_actions(
         review_adblock.recent_queries[0].name = "firefox.com".into();
         review_adblock.recent_queries[0].client_process_name = Some("firefox".into());
         review_adblock.recent_queries[0].client_exe = Some("/usr/bin/firefox".into());
+        // Daemon-offline answers interleaved with earlier callbacks flip the
+        // availability flag off again; the review request must observe the
+        // populated deterministic status as available.
+        state.assistant_adblock_status_available = true;
+        state.assistant_firewall_status_available = true;
         adblock_ui::apply_adblock_status(app, &review_adblock, false, Some(&mut state));
         let review_request = assistant_panel::assistant_review_request(
             &state,
             assistant::ui_glue::AssistantReviewTrigger::Manual,
         );
-        assert!(review_request.catalog_port_metadata.is_some());
-        assert!(review_request.catalog_dns_metadata.is_some());
+        let port_metadata = review_request
+            .catalog_port_metadata
+            .as_ref()
+            .expect("catalog port metadata is available");
+        assert!(
+            !port_metadata.rows.is_empty(),
+            "the real catalog contributes at least one relevant port row"
+        );
+        let dns_metadata = review_request
+            .catalog_dns_metadata
+            .as_ref()
+            .expect("catalog DNS metadata is available");
+        assert!(
+            dns_metadata
+                .apps
+                .values()
+                .any(|app| app.catalog_matched && !app.expected_domain_suffixes.is_empty()),
+            "the real catalog resolves Firefox DNS metadata with expected domains"
+        );
         assert!(assistant_panel::send_assistant_review(
             &mut state,
             &tx,
@@ -4599,7 +5154,7 @@ fn exercise_cov05_assistant_deep_actions(
     }
 
     for row in 0..fixture.findings.len() {
-        for slot in 0..3 {
+        for slot in 0..4 {
             let mut state = state.borrow_mut();
             state.assistant_result = Some(fixture.clone());
             assistant_panel::handle_assistant_adjust_request(app, &mut state, row as i32, slot);
@@ -4609,6 +5164,8 @@ fn exercise_cov05_assistant_deep_actions(
     {
         let mut state = state.borrow_mut();
         let db = state.db.clone();
+        state.assistant_pending_mute_key = Some("cov05-browser".into());
+        state.assistant_pending_mute_display = None;
         assistant_panel::handle_assistant_pending_mute_confirm(app, &mut state, &db, &tx);
         assert!(!app.get_assistant_pending_mute_visible());
     }
@@ -4822,7 +5379,7 @@ pub(crate) fn exercise_main_ui_before_event_loop(
     );
     assert_eq!(app.get_adblock_blocked_text().as_str(), "5");
 
-    app.set_blacklist_url_text("https://example.invalid/cov05-indicators.txt".into());
+    app.set_blacklist_url_text(cov05_loopback_url("/indicators.txt").into());
     app.set_adblock_url_text("https://example.invalid/cov05-adblock.txt".into());
     mark_cov05_stage("connection overview and detail callbacks");
     invoke_connection_overview_and_detail_callbacks(app);
@@ -4838,6 +5395,10 @@ pub(crate) fn exercise_main_ui_before_event_loop(
     invoke_tray_and_prompt_callbacks(app, tray_panel, tray_menu, firewall_prompt_window, state);
     mark_cov05_stage("state and detail helper coverage");
     exercise_cov05_state_helpers(app, state);
+    mark_cov05_stage("main window closure coverage");
+    exercise_cov05_main_window_closure_paths(app, state);
+    mark_cov05_stage("geo intelligence and ingest coverage");
+    exercise_cov05_geo_and_ingest_paths(app, state);
     mark_cov05_stage("additional production paths");
     exercise_cov05_additional_production_paths(app, state, tray_panel);
     mark_cov05_stage("rendering variants");
@@ -4849,7 +5410,7 @@ pub(crate) fn exercise_main_ui_before_event_loop(
     mark_cov05_stage("waiting for one-shot and housekeeping timers");
     std::thread::sleep(Duration::from_millis(10_400));
     drain_cov05_ui(app);
-    app.set_blacklist_url_text("https://example.invalid/cov05-indicators.txt".into());
+    app.set_blacklist_url_text(cov05_loopback_url("/indicators.txt").into());
     app.set_adblock_url_text("https://example.invalid/cov05-adblock.txt".into());
     invoke_connection_overview_and_detail_callbacks(app);
     invoke_settings_security_and_adblock_callbacks(app);
@@ -4918,6 +5479,19 @@ fn cov05_headless_main_exercises_binary_ui_behavior() {
     let _slint_backend = EnvVarRestore::remove("SLINT_BACKEND");
     let _benchmark_timings = EnvVarRestore::set_text("SPACENETMON_BENCHMARK_TIMINGS", "1");
     let _phase_profile = EnvVarRestore::set_text("SPACENETMON_PHASE_PROFILE", "1");
+    // Stage the pinned GeoIP fixture databases into the isolated data directory
+    // so the real resolver produces deterministic country/ASN answers for
+    // well-known public fixture addresses without any download.
+    for database in ["dbip-country-lite.mmdb", "dbip-asn-lite.mmdb"] {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(".devin/verification/pf10-geo-input")
+            .join(database);
+        if source.is_file() {
+            std::fs::copy(&source, tempdir.path().join(database))
+                .expect("COV05 GeoIP fixture database copies into the isolated data dir");
+        }
+    }
     {
         let db = Db::open().expect("preseeded test database opens");
         db.set_setting("geo_auto_downloaded", "1");
@@ -4925,12 +5499,15 @@ fn cov05_headless_main_exercises_binary_ui_behavior() {
         db.set_setting("lan_discovery_enabled", "0");
         db.set_setting("filter", "cov05-browser");
         db.set_setting("refresh_index", "3");
+        db.set_setting("seen_countries", "[\"XX\"]");
+        db.set_setting("lan_discovery_interfaces", "cov05if\n\ncov05second");
         db.set_setting("seeded_default_feeds", "1");
         db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
         db.set_setting("security_update_index", "0");
         db.set_setting("adblock_update_index", "0");
         db.add_favorite("app", "cov05-browser", "coverage fixture");
         db.add_favorite("host", "cov05.example", "coverage fixture");
+        db.add_favorite("host", "aus5.mozilla.org", "coverage fixture");
         db.add_blacklist_entries(
             &[("domain", "seeded.cov05.example")],
             "https://example.invalid/cov05-indicators.txt",

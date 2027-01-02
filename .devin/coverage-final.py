@@ -290,7 +290,7 @@ def render_report(
         f"- Required threshold: at least {THRESHOLD_PERCENT}% of instrumented source functions executed at least once in every required crate/scope after the documented scope exclusions.",
         "- Canonical repeatable gate: `.devin/check-coverage.sh` (internally memory-capped through `.devin/run-capped.sh`).",
         "- Exact measurement implementation: `.devin/run-capped.sh python3 .devin/coverage-baseline.py --measure` followed by `.devin/run-capped.sh python3 .devin/coverage-final.py --write-report`.",
-        "- Measurement hygiene: before using a custom coverage target directory, the measurement wrapper fail-closed cleans all workspace-member artifacts in that exact directory and removes stale LLVM profile files. This prevents cargo-llvm-cov's object scan from merging pre-edit objects as zero-count functions at obsolete line numbers.",
+        "- Measurement hygiene: before using a custom coverage target directory/profile combination, the measurement wrapper fail-closed cleans all workspace-member artifacts in that exact directory and removes stale LLVM profile files. This prevents cargo-llvm-cov's object scan from merging pre-edit or prior-profile objects as zero-count functions at obsolete line numbers.",
         "- Cost boundary: this is deliberately heavyweight external-phase instrumentation. It performs seven sequential instrumented compile/test measurements, including the memory-heavy `snm-app` binary/generated-UI target; implementation, repair, and finalize agents must not run it inside their own agent scope.",
         "",
     ]

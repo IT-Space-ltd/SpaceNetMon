@@ -292,6 +292,23 @@ fn cov05_offline_fixtures_enabled() -> bool {
     false
 }
 
+/// The headless offline fixture disables outbound downloads so tests never
+/// touch the network. Loopback URLs stay reachable because the harness serves
+/// them from its own deterministic in-process listener; that exercises the
+/// real HTTP parsing/cache path without any external connectivity. Outside
+/// test builds no offline restriction exists at all.
+#[cfg(test)]
+fn cov05_offline_download_blocked(url: &str) -> bool {
+    cov05_offline_fixtures_enabled()
+        && !url.starts_with("http://127.0.0.1")
+        && !url.starts_with("http://localhost")
+}
+
+#[cfg(not(test))]
+fn cov05_offline_download_blocked(_url: &str) -> bool {
+    false
+}
+
 #[derive(Clone)]
 struct IdentityResolutionRequest {
     key: String,

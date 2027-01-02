@@ -42,7 +42,7 @@ pub(crate) fn download_text_capped_with_cache(
 ) -> Result<Option<String>, String> {
     use std::io::Read;
     const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
-    if cov05_offline_fixtures_enabled() {
+    if cov05_offline_download_blocked(url) {
         return Err("network download disabled in the headless offline fixture".into());
     }
     let mut request = snm_app::http::agent(Duration::from_secs(45)).get(url);

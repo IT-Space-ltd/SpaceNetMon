@@ -38,6 +38,17 @@ debug-assertions = false
 overflow-checks = false
 codegen-units = 256
 
+[profile.coverage-app-binary]
+inherits = "test"
+
+[profile.coverage-app-binary.package.snm-app-ui]
+opt-level = "z"
+debug = 0
+incremental = false
+debug-assertions = false
+overflow-checks = false
+codegen-units = 1024
+
 [profile.release.package.snm-core]
 opt-level = 3
 strip = true
