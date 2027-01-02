@@ -30,7 +30,7 @@ fi
 echo "daemon-netns: compiling snm-daemon ipc integration test binary"
 .devin/run-capped.sh cargo test -p snm-daemon --test ipc --no-run
 
-mapfile -t tests < <(sed -n 's/^fn \(netns_[A-Za-z0-9_]*\)().*/\1/p' crates/snm-daemon/tests/ipc.rs)
+mapfile -t tests < <(sed -n 's/^fn \(netns_[A-Za-z0-9_]*\)().*/\1/p' tests/crates/snm-daemon/ipc.rs)
 
 # Feature-off TLS checks earlier in QL06 can leave a second ipc-* binary that
 # is newer than the feature-enabled binary cargo just validated. Select by
@@ -63,7 +63,7 @@ if [ "$missing_binary_test" -ne 0 ]; then
     exit 1
 fi
 if [ "${#tests[@]}" -eq 0 ]; then
-    echo "daemon-netns: no netns_* tests found in crates/snm-daemon/tests/ipc.rs" >&2
+    echo "daemon-netns: no netns_* tests found in tests/crates/snm-daemon/ipc.rs" >&2
     exit 1
 fi
 

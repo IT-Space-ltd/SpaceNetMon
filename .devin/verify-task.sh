@@ -310,9 +310,9 @@ if [ "$ID" = "COV06" ]; then
         connection_details.feature; do
         run_step test -f "tests/features/$feature" || exit 1
     done
-    run_step test -f crates/snm-daemon/tests/cov06_firewall_prompt_behaviour.rs || exit 1
-    run_step test -f crates/snm-app/tests/cov06_behaviour.rs || exit 1
-    run_step test -f crates/snm-dns/tests/cov06_adblock_behaviour.rs || exit 1
+    run_step test -f tests/crates/snm-daemon/cov06_firewall_prompt_behaviour.rs || exit 1
+    run_step test -f tests/crates/snm-app/cov06_behaviour.rs || exit 1
+    run_step test -f tests/crates/snm-dns/cov06_adblock_behaviour.rs || exit 1
     run_step grep -q 'lightweight `.feature` files mapped to hand-written Rust integration tests' docs/coverage-decisions.md || exit 1
     if grep -n 'cucumber' Cargo.toml Cargo.lock crates/*/Cargo.toml >/dev/null 2>&1; then
         echo "COV06 dependency gate failed: cucumber must not become a crate dependency"
@@ -395,6 +395,23 @@ if [ "$ID" = "TORG03" ]; then
     run_step cargo test -p snm-daemon --tests -- --test-threads=1 || exit 1
     run_step cargo test -p snm-daemon --no-default-features --bin spacenetmond -- --test-threads=1 || exit 1
     run_step cargo test -p snm-daemon --no-default-features --test ipc tls_feature_off_status_is_explicit_and_enablement_is_rejected -- --exact --test-threads=1 || exit 1
+fi
+
+if [ "$ID" = "TORG04" ]; then
+    # TORG04 applies the same mechanical-layout rules to the Slint-independent
+    # snm-app library target. The ordinary workspace validation above remains
+    # in force; these checks pin all prior migrations plus the exact app
+    # inventory/layout, execute the library tests in the architecture-required
+    # feature-off configuration, and exercise the two isolated namespace
+    # harnesses whose integration-target paths moved.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py ./.devin/check-torg02-test-reorg.py ./.devin/check-torg03-test-reorg.py ./.devin/check-torg04-test-reorg.py || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg02-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg03-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg04-test-reorg.py --static || exit 1
+    run_step cargo test -p snm-app --lib --no-default-features -- --test-threads=1 || exit 1
+    run_step ./.devin/test-capture-netns.sh || exit 1
+    run_step ./.devin/test-lan-discovery-netns.sh || exit 1
 fi
 
 if [ "$ID" = "HF101" ]; then

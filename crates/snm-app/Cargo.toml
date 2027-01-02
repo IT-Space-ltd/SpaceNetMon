@@ -89,3 +89,39 @@ path = "src/bin/icon-pack-builder.rs"
 [[bin]]
 name = "oui-builder"
 path = "src/bin/oui-builder.rs"
+
+[[test]]
+name = "capture_netns"
+path = "../../tests/crates/snm-app/capture_netns.rs"
+
+[[test]]
+name = "cov04_assistant_history"
+path = "../../tests/crates/snm-app/cov04_assistant_history.rs"
+
+[[test]]
+name = "cov04_assistant_review"
+path = "../../tests/crates/snm-app/cov04_assistant_review.rs"
+
+[[test]]
+name = "cov04_runtime_behavior"
+path = "../../tests/crates/snm-app/cov04_runtime_behavior.rs"
+
+[[test]]
+name = "cov04_scorecard_projection"
+path = "../../tests/crates/snm-app/cov04_scorecard_projection.rs"
+
+[[test]]
+name = "cov04_storage_behavior"
+path = "../../tests/crates/snm-app/cov04_storage_behavior.rs"
+
+[[test]]
+name = "cov04_ui_logic_behavior"
+path = "../../tests/crates/snm-app/cov04_ui_logic_behavior.rs"
+
+[[test]]
+name = "cov06_behaviour"
+path = "../../tests/crates/snm-app/cov06_behaviour.rs"
+
+[[test]]
+name = "lan_discovery_netns"
+path = "../../tests/crates/snm-app/lan_discovery_netns.rs"

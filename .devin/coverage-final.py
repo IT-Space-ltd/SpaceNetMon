@@ -353,7 +353,7 @@ def render_report(
     lines.extend(
         [
             "",
-            "The plain-language feature files are mapped to hand-written Rust integration tests in `crates/snm-daemon/tests/cov06_firewall_prompt_behaviour.rs`, `crates/snm-app/tests/cov06_behaviour.rs`, and `crates/snm-dns/tests/cov06_adblock_behaviour.rs`. `tests/support/gherkin.rs` validates feature shape and exact scenario-name registration drift during the ordinary workspace test run.",
+            "The plain-language feature files are mapped to hand-written Rust integration tests in `tests/crates/snm-daemon/cov06_firewall_prompt_behaviour.rs`, `tests/crates/snm-app/cov06_behaviour.rs`, and `tests/crates/snm-dns/cov06_adblock_behaviour.rs`. `tests/support/gherkin.rs` validates feature shape and exact scenario-name registration drift during the ordinary workspace test run.",
             "",
             "## Remaining uncovered code",
             "",
