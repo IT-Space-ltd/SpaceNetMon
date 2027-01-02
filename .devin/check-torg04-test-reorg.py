@@ -151,15 +151,29 @@ INTEGRATION_EXPECTATIONS = {
     ),
 }
 
-# These are the exact unmigrated binary/utility-target test locations reserved
-# for TORG05. They are not library scope; every other non-residue source file
+# These are the exact binary/utility-target test locations outside TORG04
+# library scope. They are not library scope; every other non-residue source file
 # must remain free of test logic after TORG04.
-UNMIGRATED_BINARY_TEST_FILES = {
+BINARY_TEST_FILES_OUTSIDE_TORG04_SCOPE = {
     "main.rs",
     "cov05_tests.rs",
     "render_backend.rs",
     "firewall_ui.rs",
     "tray.rs",
+    "tray_x11.rs",
+    "bin/catalog-builder.rs",
+}
+
+# TORG05 later uses the same tests/unit/snm-app root for private binary-module
+# and utility-binary tests. TORG04 remains responsible only for library-scope
+# files; TORG05 has its own exact checker for these paths.
+TORG05_UNIT_FILES = {
+    "main.rs",
+    "cov05_tests.rs",
+    "render_backend.rs",
+    "firewall_ui.rs",
+    "tray.rs",
+    "tray/platform.rs",
     "tray_x11.rs",
     "bin/catalog-builder.rs",
 }
@@ -274,7 +288,7 @@ def check_units() -> list[str]:
             path.relative_to(unit_root).as_posix()
             for path in unit_root.rglob("*.rs")
             if path.is_file()
-        }
+        } - TORG05_UNIT_FILES
         allowed_files = expected_unit_files | {
             "assistant/status_history/test_support.rs",
             "assistant/glossary/test_support.rs",
@@ -352,6 +366,8 @@ def check_include_paths() -> list[str]:
     if not unit_root.is_dir():
         return [f"missing relocated unit-test root {unit_root.relative_to(ROOT)}"]
     for unit in sorted(unit_root.rglob("*.rs")):
+        if unit.relative_to(unit_root).as_posix() in TORG05_UNIT_FILES:
+            continue
         for include in include_re.findall(unit.read_text(encoding="utf-8")):
             total += 1
             target = unit.parent / include
@@ -367,6 +383,8 @@ def check_include_paths() -> list[str]:
         errors.append(f"literal include path inventory {total} != 74")
     pairs: list[tuple[str, str]] = []
     for unit in sorted(unit_root.rglob("*.rs")):
+        if unit.relative_to(unit_root).as_posix() in TORG05_UNIT_FILES:
+            continue
         for include in include_re.findall(unit.read_text(encoding="utf-8")):
             target = (unit.parent / include).resolve()
             if target.exists() and target.is_relative_to(ROOT):
@@ -422,7 +440,7 @@ def check_library_scope_boundary() -> list[str]:
     errors: list[str] = []
     for source in sorted(SRC_ROOT.rglob("*.rs")):
         source_rel = source.relative_to(SRC_ROOT).as_posix()
-        if source_rel in UNIT_EXPECTATIONS or source_rel in UNMIGRATED_BINARY_TEST_FILES:
+        if source_rel in UNIT_EXPECTATIONS or source_rel in BINARY_TEST_FILES_OUTSIDE_TORG04_SCOPE:
             continue
         text = source.read_text(encoding="utf-8")
         hits: list[str] = []

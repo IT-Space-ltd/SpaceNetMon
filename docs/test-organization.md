@@ -25,7 +25,8 @@ The unit-test module path is the Rust logical module path, not merely the filesy
 - tests for `src/collector.rs` use `tests/unit/<crate>/collector.rs`;
 - tests for `src/network/graph.rs` use `tests/unit/<crate>/network/graph.rs`;
 - tests for `src/network/mod.rs` use `tests/unit/<crate>/network.rs` because `mod` is not a Rust logical module-name segment;
-- tests for a nested inline module use additional logical segments, for example `tray::platform` would use `tests/unit/<crate>/tray/platform.rs`.
+- tests for a nested inline module use additional logical segments, for example `tray::platform` uses `tests/unit/<crate>/tray/platform.rs`;
+- binary-target crate-root tests use the binary source file name for disambiguation, for example the `spacenetmon` root uses `tests/unit/snm-app/main.rs` and the `src/bin/catalog-builder.rs` utility root uses `tests/unit/snm-app/bin/catalog-builder.rs`.
 
 ## Chosen unit-test pattern: minimal `#[path]` residue
 
@@ -143,7 +144,35 @@ Two shared helper groups needed the documented support-module adaptation because
 
 One exact `#[cfg(test)]` production-source exception remains in the TORG04 library scope: `service_install::text::keys` is inside the nested inline production module `service_install::text`. Rust `#[path]` resolution for a module declared inside that inline module traverses the nonexistent logical directory `src/service_install/text`, so an external support module cannot be referenced there without creating placeholder directories or restructuring production code. The function is a three-line test-only iterator over the private keyed-copy table and remains the smallest documented exception; the actual test module itself is external.
 
-As in earlier rows, moved test bodies were formatted by rustfmt after wrapper removal. Assertions, test names, source ordering, platform/target gates, and behavior were not edited. The 992-test count is the platform-independent source inventory, not the number compiled on every host or feature combination; platform-specific tests inside the library modules remain subject to their original `cfg` attributes. The count deliberately excludes `main.rs`, `cov05_tests.rs`, `render_backend.rs`, `firewall_ui.rs`, `tray.rs`, `tray_x11.rs`, and `bin/catalog-builder.rs`, whose binary/utility-target tests remain unmigrated for TORG05.
+As in earlier rows, moved test bodies were formatted by rustfmt after wrapper removal. Assertions, test names, source ordering, platform/target gates, and behavior were not edited. The 992-test count is the platform-independent source inventory, not the number compiled on every host or feature combination; platform-specific tests inside the library modules remain subject to their original `cfg` attributes. The count deliberately excludes `main.rs`, `cov05_tests.rs`, `render_backend.rs`, `firewall_ui.rs`, `tray.rs`, `tray_x11.rs`, and `bin/catalog-builder.rs`, whose binary/utility-target tests were outside the TORG04 library scope and are covered by TORG05 below.
+
+## TORG05 migration state
+
+TORG05 applies the layout to the private `snm-app` binary-module tree and the catalog utility binary. The complete pre-migration inventory was 140 binary/utility-target tests: `main.rs` (47), the COV05 headless harness module `cov05_tests.rs` (1), `render_backend.rs` (1 Linux-gated test), `firewall_ui.rs` (36), `tray.rs` (9 crate-module tests plus 1 nested Linux `tray::platform` test), `tray_x11.rs` (2), and `bin/catalog-builder.rs` (43). `playbook-lint`, `icon-pack-builder`, and `oui-builder` had no inline unit-test remainder. Crate integration tests were already part of the TORG04 migration and are not part of this count.
+
+In total TORG05 migrates 140 binary/utility-target tests while preserving the source-order test-name inventory:
+
+- `main.rs`, `render_backend.rs`, `firewall_ui.rs`, `tray_x11.rs`, and `bin/catalog-builder.rs` now keep only external-module declaration residues, with the deeper utility-binary root using one additional `../` segment;
+- the root `tray.rs` test module uses the ordinary `#[path]` residue at `tests/unit/snm-app/tray.rs`;
+- `cov05_tests.rs` moved byte-identically to `tests/unit/snm-app/cov05_tests.rs` and is still compiled as the same crate-root `cov05_tests` module through a minimal `#[path]` declaration. Its SHA-256 is `3529ece25a1c8578b2e21fd730d40c27abf1192ba07beaabbbee1c0dd6edf189` before and after the move;
+- the single literal `include_str!` in the relocated `main.rs` tests still names `../../../.devin/dt29-protection-checklist-golden.txt`; the relocated file is at the same three-directory depth below the repository root as the original `src/main.rs`, so the include target is unchanged and resolves to the same file.
+
+`tray::platform` is the first true nested-inline-module migration exception anticipated by the pilot rules. The Linux `platform` module is inline inside `tray.rs`, so a `#[path]` declaration nested in that module is resolved through the nonexistent logical directory `src/tray/platform` and cannot reach the root test tree without placeholder directories, symlink tricks, production restructuring, or visibility erosion. TORG05 therefore uses the exact documented nested `include!` exception:
+
+```rust
+#[cfg(test)]
+mod tests {
+    include!("../../../tests/unit/snm-app/tray/platform.rs");
+}
+```
+
+The include file contains only the former module body. This preserves exact module ancestry, privacy, and the compiled test name `tray::platform::tests::rgba_converts_to_network_argb`; it is not a general replacement for the `#[path]` residue pattern and TORG06 must whitelist only this exact documented residue.
+
+The COV05 headless harness leaves nine exact `#[cfg(test)]` integration points in `main.rs`: the alternate deterministic `AppFileDialog` struct/counter/implementation, its two small path/slug helpers, the offline-fixture gate, the headless paused-control hook, the headless event-sender tuple, and the pre-event-loop exercise call. The alternate type/implementation occupies the same crate-root namespace as the `cfg(not(test))` production file dialog, while the remaining hooks are embedded in startup/event-loop control flow. They are documented test-harness exceptions rather than inline test functions; moving them would require restructuring production control flow solely for the test layout. The much larger headless test driver itself is now external in `tests/unit/snm-app/cov05_tests.rs`.
+
+`tray.rs` also contains eighteen `#[cfg(any(test, not(target_os = "linux")))]` conditional native-menu production items. Those items are platform-independent production menu data/cycling logic deliberately compiled into Linux test builds so the Windows/macOS-native menu contract can be tested without running those platforms; they are not inline test bodies and remain product code under the same conditional-production rule recorded for TORG03.
+
+As in earlier rows, moved test bodies were formatted by rustfmt after wrapper removal. Assertions, test names, source ordering, platform/target gates, helper reachability, and behavior were not edited. No production logic, production API or visibility, dependency, schema, UI/help/status text, network access, or runtime/enforcement behavior changed.
 
 ## Coverage compatibility decision
 
@@ -151,7 +180,7 @@ Coverage measurement must remain crate-oriented rather than test-file-location-o
 
 For the `snm-ipc` pilot the pre-migration COV07 measurement was 15/17 functions (88.24%) in `crates/snm-ipc/src/lib.rs`; exactly two of those instrumented functions were the two inline test functions. External TORG01 verification measured the mechanically relocated production-source row as exactly 13/15 functions (86.67%), still above the 85% final-gate threshold. This is a measurement-accounting correction, not a loss of behavior coverage: the two covered/countable inline test functions left both the numerator and denominator while production functions remained attributed to `crates/snm-ipc/src/lib.rs`.
 
-TORG02 applies the same accounting rule to `snm-core`, `snm-dns`, and `snm-fw`; TORG03 applies it to `snm-daemon`, and TORG04 applies it to the `snm-app` library target as well. Those larger modules also contained helper functions inside the inline test modules, so future LLVM denominator/numerator decreases can be larger than the number of `#[test]` functions alone. That is still test-location accounting rather than production-code removal or a behavior-coverage loss. TORG02/TORG03/TORG04 verify the mechanical layout and test inventory; they do not regenerate the all-scope final coverage report, which remains a dedicated coverage-gate measurement.
+TORG02 applies the same accounting rule to `snm-core`, `snm-dns`, and `snm-fw`; TORG03 applies it to `snm-daemon`, TORG04 applies it to the `snm-app` library target, and TORG05 applies it to the private `snm-app` binary/utility targets as well. Those larger modules also contained helper functions inside the inline test modules, so future LLVM denominator/numerator decreases can be larger than the number of `#[test]` functions alone. That is still test-location accounting rather than production-code removal or a behavior-coverage loss. TORG02/TORG03/TORG04/TORG05 verify the mechanical layout and test inventory; they do not regenerate the all-scope final coverage report, which remains a dedicated coverage-gate measurement.
 
 The COV00 fixed baseline remains a historical before/after comparison. Later coverage reports must explain denominator decreases caused by test relocation rather than treating them as product-function removals or manual exclusions.
 
@@ -166,6 +195,6 @@ TORG06 should implement a dependency-free static gate in the existing `.devin/ch
 5. a relocated integration target lacks an explicit `[[test]]` entry preserving its original target name;
 6. product visibility appears to have been widened solely for black-box testing without a documented exception.
 
-The residue whitelist should match the exact rustfmt-stable shape shown above: one `#[cfg(test)]` line, one `#[path = "..."]` line, then `mod tests;` (or the documented `pub(crate) mod test_support;` support form). In regex form the whitelisted item shape is conceptually `#[cfg(test)]\n#\[path = "(?:\.\./)+tests/unit/<crate>/<module-path>\.rs"\]\nmod tests;`, anchored as a complete item rather than merely a substring of a larger inline test block. It should allow the necessarily varying number of `../` segments but not arbitrary comments, helper functions, imports, test fixtures, or additional test-only items in production sources. Compilation remains the authoritative check that a relative path resolves correctly; the static gate is the guard that test logic does not decay back into source files.
+The residue whitelist should match the exact rustfmt-stable shape shown above: one `#[cfg(test)]` line, one `#[path = "..."]` line, then `mod tests;` (or the documented `pub(crate) mod test_support;` support form). In regex form the whitelisted item shape is conceptually `#[cfg(test)]\n#\[path = "(?:\.\./)+tests/unit/<crate>/<module-path>\.rs"\]\nmod tests;`, anchored as a complete item rather than merely a substring of a larger inline test block. It should allow the necessarily varying number of `../` segments but not arbitrary comments, helper functions, imports, test fixtures, or additional test-only items in production sources. Compilation remains the authoritative check that a relative path resolves correctly; the static gate is the guard that test logic does not decay back into source files. The single nested `tray::platform` include residue documented in the TORG05 section is an exact keyed exception, not a pattern to imitate; all other nested cases must either use the ordinary residue or gain an equally exact documented justification.
 
 Because TORG06 runs after the migration rows, the final gate can treat every crate source file in scope. During earlier pilot/migration rows it must not fail unmigrated files wholesale; row-specific checkers may enforce only the crates already migrated while reporting the remaining inventory. Documented exceptions need exact file/module keys in the gate data, not broad directory exclusions.

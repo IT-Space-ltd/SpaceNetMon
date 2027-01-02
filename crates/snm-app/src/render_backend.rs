@@ -85,14 +85,5 @@ pub fn select_software_renderer_if_unaccelerated() -> Result<bool, String> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::software_renderer_recommended;
-
-    #[test]
-    fn software_renderer_recommendation_is_limited_to_unaccelerated_evidence() {
-        assert!(!software_renderer_recommended(false, false, false));
-        assert!(software_renderer_recommended(true, false, false));
-        assert!(software_renderer_recommended(false, true, false));
-        assert!(software_renderer_recommended(false, false, true));
-    }
-}
+#[path = "../../../tests/unit/snm-app/render_backend.rs"]
+mod tests;

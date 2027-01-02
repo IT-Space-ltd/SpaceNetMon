@@ -414,6 +414,24 @@ if [ "$ID" = "TORG04" ]; then
     run_step ./.devin/test-lan-discovery-netns.sh || exit 1
 fi
 
+if [ "$ID" = "TORG05" ]; then
+    # TORG05 completes the snm-app migration for the heavyweight private
+    # binary-module tree and the catalog utility binary. The ordinary workspace
+    # validation above remains in force; these checks pin every migration row
+    # and then execute the two affected binary-target test selections serially.
+    # catalog-builder uses the feature-off selection because the utility does
+    # not require the generated Slint UI crate.
+    run_step python3 -m py_compile ./.devin/check-torg01-test-reorg.py ./.devin/check-torg02-test-reorg.py ./.devin/check-torg03-test-reorg.py ./.devin/check-torg04-test-reorg.py ./.devin/check-torg05-test-reorg.py ./.devin/coverage-final.py || exit 1
+    run_step python3 ./.devin/coverage-final.py --self-test || exit 1
+    run_step python3 ./.devin/check-torg01-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg02-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg03-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg04-test-reorg.py --static || exit 1
+    run_step python3 ./.devin/check-torg05-test-reorg.py --static || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --no-default-features --bin catalog-builder -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
