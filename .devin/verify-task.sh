@@ -111,7 +111,7 @@ if [ "$ID" = "QL09" ]; then
 fi
 
 code_changed=0
-if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
+if has_changed '^crates/' || has_changed '^tests/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
     code_changed=1
 fi
 
@@ -138,7 +138,7 @@ if [ "$code_changed" -eq 1 ]; then
         run_step cargo test --workspace --no-fail-fast || exit 1
     fi
 else
-    echo "skipping workspace tests: no Rust/Cargo source change"
+    echo "skipping workspace tests: no Rust/Cargo source or test change"
 fi
 
 if has_changed '^crates/(snm-fw|snm-core|snm-daemon)/'; then
@@ -193,7 +193,7 @@ if [ "$code_changed" -eq 1 ]; then
         run_step cargo build --release || exit 1
     fi
 else
-    echo "skipping release build: no Rust/Cargo source change"
+    echo "skipping release build: no Rust/Cargo source or test change"
 fi
 
 if [ "$ID" = "DEP02" ]; then
@@ -350,6 +350,21 @@ if [ "$ID" = "COV07" ]; then
     run_step grep -q 'No additional manual production-function exclusion' docs/coverage-final-report.md || exit 1
     run_step grep -q 'Remaining uncovered code' docs/coverage-final-report.md || exit 1
     run_step grep -q 'seven sequential instrumented compile/test measurements' docs/coverage-final-report.md || exit 1
+fi
+
+if [ "$ID" = "COV08" ]; then
+    # COV08 implementation agents are forbidden from running the instrumented
+    # measurement themselves. Refresh only the three small-crate reports here
+    # after the agent exits, then let the row gate record exact numbers in
+    # docs/coverage-decisions.md and enforce the 90% function-coverage target.
+    # The TORG static gate is lightweight and proves the new tests remain in
+    # the permanent external test layout rather than reappearing in sources.
+    command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "cargo-llvm-cov is required for COV08"; exit 1; }
+    run_step cargo llvm-cov --version || exit 1
+    run_step python3 -m py_compile ./.devin/coverage-baseline.py ./.devin/check-cov08-coverage.py ./.devin/check-torg06-test-organization.py || exit 1
+    run_step python3 ./.devin/check-torg06-test-organization.py --static || exit 1
+    run_step python3 ./.devin/coverage-baseline.py --measure-only snm-ipc snm-dns snm-fw || exit 1
+    run_step python3 ./.devin/check-cov08-coverage.py || exit 1
 fi
 
 if [ "$ID" = "TORG01" ]; then

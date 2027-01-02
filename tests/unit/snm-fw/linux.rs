@@ -2070,3 +2070,149 @@ fn nftables_read_only_status_helpers_report_missing_table_or_tool_errors() {
         Err(error) => assert!(!error.is_empty()),
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarding_traffic_reader_combines_zone_and_talker_counters_in_stable_order() {
+    let forwarding = FirewallForwardingConfig {
+        enabled: true,
+        policy: ForwardingPolicy::Accept,
+        zones: vec![snm_core::ForwardingZone {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            interfaces: vec!["eth0".into()],
+            note: String::new(),
+        }],
+        device_rules: Vec::new(),
+    };
+    let ingress = forwarding_zone_counter_comment("lan", true);
+    let egress = forwarding_zone_counter_comment("lan", false);
+    let chain_json = format!(
+        r#"{{"nftables":[{{"rule":{{"chain":"forward","comment":"{ingress}","expr":[{{"counter":{{"packets":11,"bytes":1100}}}}]}}}},{{"rule":{{"chain":"forward","comment":"{egress}","expr":[{{"counter":{{"packets":13,"bytes":1300}}}}]}}}}]}}"#
+    );
+    let set4_json = r#"{"nftables":[{"set":{"name":"snm_forward_talkers_ipv4","size":2,"elem":[{"elem":{"val":"192.0.2.11","expires":880,"counter":{"packets":7,"bytes":300}}},{"elem":{"val":"192.0.2.10","expires":879,"counter":{"packets":7,"bytes":300}}}],"stmt":[{"counter":null}]}}]}"#;
+    let set6_json = r#"{"nftables":[{"set":{"name":"snm_forward_talkers_ipv6","size":1024,"elem":[{"elem":{"val":"2001:db8::10","expires":870,"counter":{"packets":5,"bytes":500}}}],"stmt":[{"counter":null}]}}]}"#;
+    let invocations = std::cell::RefCell::new(Vec::new());
+    let mut nft = |args: &[&str]| -> Result<String, String> {
+        invocations.borrow_mut().push(args.join(" "));
+        match args.get(2).copied() {
+            Some("chain") => Ok(chain_json.clone()),
+            Some("set") => match args.get(5).copied() {
+                Some("snm_forward_talkers_ipv4") => Ok(set4_json.to_string()),
+                Some("snm_forward_talkers_ipv6") => Ok(set6_json.to_string()),
+                _ => Err(format!("unexpected nft set invocation: {}", args.join(" "))),
+            },
+            _ => Err(format!(
+                "unexpected nft forwarding invocation: {}",
+                args.join(" ")
+            )),
+        }
+    };
+
+    let status =
+        read_nftables_forwarding_traffic_with_runner(LINUX_NFT_TABLE, &forwarding, &mut nft)
+            .unwrap();
+    assert_eq!(
+        invocations.borrow().clone(),
+        vec![
+            "--json list chain inet spacenetmon forward".to_string(),
+            "--json list set inet spacenetmon snm_forward_talkers_ipv4".to_string(),
+            "--json list set inet spacenetmon snm_forward_talkers_ipv6".to_string(),
+        ]
+    );
+    assert!(status.available);
+    assert_eq!(status.zone_counters.len(), 1);
+    assert_eq!(status.zone_counters[0].ingress_packets, 11);
+    assert_eq!(status.zone_counters[0].ingress_bytes, 1100);
+    assert_eq!(status.zone_counters[0].egress_packets, 13);
+    assert_eq!(status.zone_counters[0].egress_bytes, 1300);
+    assert_eq!(status.tracked_devices, 3);
+    assert!(status.top_talker_set_full);
+    assert_eq!(
+        status
+            .top_talkers
+            .iter()
+            .map(|talker| talker.address.as_str())
+            .collect::<Vec<_>>(),
+        vec!["2001:db8::10", "192.0.2.10", "192.0.2.11"]
+    );
+    assert_eq!(
+        status.observed_device_keys,
+        vec![
+            "IPv4|192.0.2.10".to_string(),
+            "IPv4|192.0.2.11".to_string(),
+            "IPv6|2001:db8::10".to_string()
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn empty_forwarded_device_address_set_update_is_an_explicit_noop() {
+    let updates = std::collections::BTreeMap::new();
+    update_forwarded_device_address_sets(LINUX_NFT_TABLE, &updates).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_clear_all_delegates_only_the_owned_table_clear() {
+    let invocations = std::cell::RefCell::new(Vec::new());
+    let mut nft = |args: &[&str]| -> Result<String, String> {
+        invocations.borrow_mut().push(args.join(" "));
+        if args.len() == 4
+            && args[0] == "delete"
+            && args[1] == "table"
+            && args[2] == "inet"
+            && args[3] == LINUX_NFT_TABLE
+        {
+            Ok(String::new())
+        } else {
+            Err(format!(
+                "unexpected nft cleanup invocation: {}",
+                args.join(" ")
+            ))
+        }
+    };
+    let mut fw = LinuxNftablesFirewall::default();
+    fw.active = true;
+
+    fw.clear_all_with_runner(&mut nft).unwrap();
+    assert!(!fw.active);
+    assert_eq!(
+        invocations.borrow().clone(),
+        vec!["delete table inet spacenetmon".to_string()]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_apply_rules_writes_the_rendered_ruleset_to_one_scoped_nft_file_invocation() {
+    let invocations = std::cell::RefCell::new(Vec::new());
+    let captured = std::cell::RefCell::new(None);
+    let mut nft = |args: &[&str]| -> Result<String, String> {
+        invocations.borrow_mut().push(args.join(" "));
+        if args.len() == 2 && args[0] == "-f" {
+            let rendered = std::fs::read_to_string(args[1])
+                .map_err(|error| format!("cannot read captured nft script: {error}"))?;
+            *captured.borrow_mut() = Some(rendered);
+            Ok(String::new())
+        } else {
+            Err(format!(
+                "unexpected nft apply invocation: {}",
+                args.join(" ")
+            ))
+        }
+    };
+
+    let mut fw = LinuxNftablesFirewall::default();
+    fw.apply_rules_with_runner(&[], &mut nft).unwrap();
+    assert!(fw.active);
+    assert_eq!(fw.status().backend, "linux-nftables");
+    let recorded = invocations.borrow().clone();
+    assert_eq!(recorded.len(), 1);
+    assert!(recorded[0].starts_with("-f /"), "{recorded:?}");
+    let rendered = captured.borrow().clone().unwrap();
+    assert!(rendered.contains("destroy table inet spacenetmon"));
+    assert!(rendered.contains("table inet spacenetmon"));
+}

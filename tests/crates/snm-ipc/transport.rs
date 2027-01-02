@@ -158,6 +158,77 @@ fn request_roundtrips_a_frame_over_a_real_local_socket() {
     server_result.expect("server thread completes");
 }
 
+#[cfg(target_os = "linux")]
+struct RemovedNamespaceEnvGuard {
+    previous: Option<std::ffi::OsString>,
+}
+
+#[cfg(target_os = "linux")]
+impl RemovedNamespaceEnvGuard {
+    fn remove() -> Self {
+        let previous = std::env::var_os("SNM_IPC_NAMESPACE");
+        unsafe {
+            std::env::remove_var("SNM_IPC_NAMESPACE");
+        }
+        Self { previous }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for RemovedNamespaceEnvGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(previous) = self.previous.take() {
+                std::env::set_var("SNM_IPC_NAMESPACE", previous);
+            } else {
+                std::env::remove_var("SNM_IPC_NAMESPACE");
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn request_without_a_namespace_uses_the_default_endpoint() {
+    let listener = match ListenerOptions::new()
+        .name(endpoint_name_for(SOCKET_BASENAME).expect("default socket name"))
+        .reclaim_name(true)
+        .nonblocking(ListenerNonblockingMode::Accept)
+        .create_sync()
+    {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+            eprintln!("skipping default-endpoint request test: endpoint is already in use");
+            return;
+        }
+        Err(error) => panic!("create default IPC listener: {error}"),
+    };
+
+    let server = thread::spawn(move || {
+        let stream = accept_with_timeout(&listener);
+        let request: WireRequest = read_frame(&stream).expect("read request frame");
+        assert_eq!(request.version, IPC_PROTOCOL_VERSION);
+        assert!(matches!(request.command, IpcCommand::Status));
+        write_frame(
+            &stream,
+            &WireResponse {
+                version: IPC_PROTOCOL_VERSION,
+                result: IpcResult::Ack,
+            },
+        )
+        .expect("write response frame");
+    });
+
+    let _env_guard = ENV_LOCK.lock().expect("environment lock is not poisoned");
+    let _namespace_guard = RemovedNamespaceEnvGuard::remove();
+    let outcome = request(IpcCommand::Status);
+    drop(_namespace_guard);
+    let server_result = server.join();
+    let response = outcome.expect("default-endpoint local socket request succeeds");
+    assert!(matches!(response, IpcResult::Ack));
+    server_result.expect("server thread completes");
+}
+
 #[test]
 fn protocol_mismatch_is_reported_as_an_ipc_error_result() {
     let namespace = unique_namespace("protocol-mismatch");

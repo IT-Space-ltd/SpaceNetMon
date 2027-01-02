@@ -10,6 +10,8 @@ use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::process::Command;
 
+type NftCommandRunner<'a> = dyn FnMut(&[&str]) -> Result<String, String> + 'a;
+
 #[derive(Clone, Debug)]
 pub struct LinuxNftablesFirewall {
     pub table: String,
@@ -1860,8 +1862,16 @@ pub fn read_nftables_forwarding_traffic(
     table: &str,
     forwarding: &FirewallForwardingConfig,
 ) -> Result<FirewallForwardingTrafficStatus, String> {
+    read_nftables_forwarding_traffic_with_runner(table, forwarding, &mut run_nft)
+}
+
+fn read_nftables_forwarding_traffic_with_runner(
+    table: &str,
+    forwarding: &FirewallForwardingConfig,
+    runner: &mut NftCommandRunner<'_>,
+) -> Result<FirewallForwardingTrafficStatus, String> {
     nft_identifier(table)?;
-    let chain_json = run_nft(&["--json", "list", "chain", "inet", table, "forward"])?;
+    let chain_json = runner(&["--json", "list", "chain", "inet", table, "forward"])?;
     let zone_counters = parse_nftables_forwarding_zone_counters(&chain_json, forwarding)?;
     let mut talkers = Vec::new();
     let mut tracked_devices = 0_usize;
@@ -1870,7 +1880,7 @@ pub fn read_nftables_forwarding_traffic(
         (FORWARDING_TALKER_SET_IPV4, "IPv4"),
         (FORWARDING_TALKER_SET_IPV6, "IPv6"),
     ] {
-        let set_json = run_nft(&["--json", "list", "set", "inet", table, set_name])?;
+        let set_json = runner(&["--json", "list", "set", "inet", table, set_name])?;
         let (rows, size, element_count) = parse_nftables_talker_set(&set_json, family)?;
         tracked_devices = tracked_devices.saturating_add(element_count);
         set_full |= size > 0 && element_count >= size;
@@ -2396,15 +2406,46 @@ pub fn update_forwarded_device_address_sets(
 
 impl LinuxNftablesFirewall {
     pub fn apply_script(&mut self, script: &str) -> Result<(), String> {
+        self.apply_script_with_runner(script, &mut run_nft)
+    }
+
+    fn apply_script_with_runner(
+        &mut self,
+        script: &str,
+        runner: &mut NftCommandRunner<'_>,
+    ) -> Result<(), String> {
         use std::io::Write;
         let mut file = tempfile::NamedTempFile::new()
             .map_err(|e| format!("cannot create nftables script: {e}"))?;
         file.write_all(script.as_bytes())
             .map_err(|e| format!("cannot write nftables script: {e}"))?;
         let path = file.path().to_string_lossy().to_string();
-        run_nft(&["-f", &path])?;
+        runner(&["-f", &path])?;
         self.active = true;
         Ok(())
+    }
+
+    fn apply_rules_with_runner(
+        &mut self,
+        rules: &[FirewallRule],
+        runner: &mut NftCommandRunner<'_>,
+    ) -> Result<(), String> {
+        let script = render_nftables_script(&self.table, rules)?;
+        self.apply_script_with_runner(&script, runner)
+    }
+
+    fn clear_all_with_runner(&mut self, runner: &mut NftCommandRunner<'_>) -> Result<(), String> {
+        match runner(&["delete", "table", "inet", &self.table]) {
+            Ok(_) => {
+                self.active = false;
+                Ok(())
+            }
+            Err(e) if e.contains("No such file") || e.contains("does not exist") => {
+                self.active = false;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn status(&self) -> FirewallStatus {
@@ -2422,22 +2463,11 @@ impl FirewallBackend for LinuxNftablesFirewall {
     }
 
     fn apply_rules(&mut self, rules: &[FirewallRule]) -> Result<(), String> {
-        let script = render_nftables_script(&self.table, rules)?;
-        self.apply_script(&script)
+        self.apply_rules_with_runner(rules, &mut run_nft)
     }
 
     fn clear_all(&mut self) -> Result<(), String> {
-        match run_nft(&["delete", "table", "inet", &self.table]) {
-            Ok(_) => {
-                self.active = false;
-                Ok(())
-            }
-            Err(e) if e.contains("No such file") || e.contains("does not exist") => {
-                self.active = false;
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        self.clear_all_with_runner(&mut run_nft)
     }
 }
 

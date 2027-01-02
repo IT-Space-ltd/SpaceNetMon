@@ -1213,3 +1213,95 @@ fn pf_dry_run_validation_uses_a_temporary_configuration() {
         Err(error) => assert!(!error.is_empty()),
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn pf_enable_reference_commands_use_the_exact_pfctl_token_protocol() {
+    let invocations = std::cell::RefCell::new(Vec::new());
+    let mut pfctl = |args: &[&str]| -> Result<String, String> {
+        invocations.borrow_mut().push(args.join(" "));
+        match args {
+            ["-s", "info"] => {
+                Ok("Status: Enabled for 0 days 00:00:01            Debug: Urgent\n".into())
+            }
+            ["-E"] => Ok("pf enabled\nToken : 42\n".into()),
+            ["-X", "42"] => Ok(String::new()),
+            other => Err(format!("unexpected pfctl invocation: {}", other.join(" "))),
+        }
+    };
+
+    assert!(pf_is_enabled_with_runner(&mut pfctl));
+    assert_eq!(
+        enable_pf_with_reference_with_runner(&mut pfctl).unwrap(),
+        42
+    );
+    release_pf_reference_with_runner(42, &mut pfctl).unwrap();
+    assert_eq!(
+        invocations.borrow().clone(),
+        vec!["-s info".to_string(), "-E".to_string(), "-X 42".to_string()]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn threat_hit_polling_samples_network_and_port_tables_then_honors_the_cadence() {
+    let invocations = std::cell::RefCell::new(Vec::new());
+    let mut pfctl = |args: &[&str]| -> Result<String, String> {
+        invocations.borrow_mut().push(args.join(" "));
+        if args.len() == 7
+            && args[0] == "-a"
+            && args[1] == MACOS_PF_ANCHOR
+            && args[2] == "-t"
+            && args[4] == "-T"
+            && args[5] == "show"
+            && args[6] == "-v"
+        {
+            match args[3] {
+                "snm_threat" => Ok("192.0.2.10\nOut/Block: [ Packets: 5 Bytes: 200 ]\n".into()),
+                "snm_tp_443" => Ok("192.0.2.20\nOut/Block: [ Packets: 6 Bytes: 240 ]\n".into()),
+                table => Err(format!("unexpected pf threat table: {table}")),
+            }
+        } else {
+            Err(format!(
+                "unexpected pfctl threat invocation: {}",
+                args.join(" ")
+            ))
+        }
+    };
+    let mut fw = MacosPfFirewall::default();
+    fw.threat_config = Some(threat(&["192.0.2.10"], &[], &["192.0.2.20:443"], &[]));
+
+    assert!(
+        fw.threat_indicator_hits_with_runner(10_000, &mut pfctl)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(fw.threat_hit_error(), None);
+    let first_log = invocations.borrow().clone();
+    assert_eq!(
+        first_log,
+        vec![
+            "-a spacenetmon -t snm_threat -T show -v".to_string(),
+            "-a spacenetmon -t snm_tp_443 -T show -v".to_string(),
+        ]
+    );
+    assert!(
+        fw.threat_indicator_hits_with_runner(10_500, &mut pfctl)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(invocations.borrow().clone(), first_log);
+}
+
+#[test]
+fn poisoned_threat_hit_tracker_lock_is_reported_as_an_explicit_error() {
+    let mut fw = MacosPfFirewall::default();
+    fw.threat_config = Some(threat(&[], &[], &[], &[]));
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = fw.threat_hit_poller.lock().unwrap();
+        panic!("intentionally poison the test mutex");
+    }));
+    assert!(poisoned.is_err());
+    let error = fw.threat_indicator_hits(1).unwrap_err();
+    assert!(error.contains("lock is poisoned"), "{error}");
+}

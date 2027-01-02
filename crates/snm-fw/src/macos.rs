@@ -11,6 +11,8 @@ use std::net::IpAddr;
 use std::process::Command;
 use std::sync::Mutex;
 
+type PfctlCommandRunner<'a> = dyn FnMut(&[&str]) -> Result<String, String> + 'a;
+
 const MACOS_THREAT_HIT_POLL_INTERVAL_MS: u64 = 2_000;
 const MAX_MACOS_THREAT_IPPORT_TABLES_PER_POLL: usize = 8;
 
@@ -1087,12 +1089,25 @@ fn should_acquire_pf_reference(marker: Option<PfEnableMarker>, pf_enabled: bool)
 }
 
 fn enable_pf_with_reference() -> Result<u64, String> {
-    parse_pf_enable_token(&run_pfctl(&["-E"])?)
+    enable_pf_with_reference_with_runner(&mut run_pfctl)
+}
+
+fn enable_pf_with_reference_with_runner(
+    runner: &mut PfctlCommandRunner<'_>,
+) -> Result<u64, String> {
+    parse_pf_enable_token(&runner(&["-E"])?)
 }
 
 fn release_pf_reference(token: u64) -> Result<(), String> {
+    release_pf_reference_with_runner(token, &mut run_pfctl)
+}
+
+fn release_pf_reference_with_runner(
+    token: u64,
+    runner: &mut PfctlCommandRunner<'_>,
+) -> Result<(), String> {
     let token = token.to_string();
-    run_pfctl(&["-X", token.as_str()]).map(|_| ())
+    runner(&["-X", token.as_str()]).map(|_| ())
 }
 
 fn main_rules_include_anchor(rules: &str, anchor: &str) -> bool {
@@ -1294,7 +1309,11 @@ pub fn pf_anchor_repair_decision(
 }
 
 fn pf_is_enabled() -> bool {
-    run_pfctl(&["-s", "info"])
+    pf_is_enabled_with_runner(&mut run_pfctl)
+}
+
+fn pf_is_enabled_with_runner(runner: &mut PfctlCommandRunner<'_>) -> bool {
+    runner(&["-s", "info"])
         .map(|info| {
             info.lines()
                 .any(|line| line.to_ascii_lowercase().contains("status: enabled"))
@@ -1463,6 +1482,14 @@ impl MacosPfFirewall {
         &self,
         now_unix_ms: u64,
     ) -> Result<Vec<ThreatIndicatorHit>, String> {
+        self.threat_indicator_hits_with_runner(now_unix_ms, &mut run_pfctl)
+    }
+
+    fn threat_indicator_hits_with_runner(
+        &self,
+        now_unix_ms: u64,
+        runner: &mut PfctlCommandRunner<'_>,
+    ) -> Result<Vec<ThreatIndicatorHit>, String> {
         let Some(threat) = self.threat_config.as_ref() else {
             return Ok(Vec::new());
         };
@@ -1487,7 +1514,7 @@ impl MacosPfFirewall {
 
         let sampled = (|| {
             let network_output = if !threat.ips.is_empty() || !threat.cidrs.is_empty() {
-                run_pfctl(&[
+                runner(&[
                     "-a",
                     &self.anchor,
                     "-t",
@@ -1502,7 +1529,7 @@ impl MacosPfFirewall {
             let mut ipport_outputs = Vec::new();
             for port in poll_ports {
                 let table = format!("{MACOS_PF_THREAT_IPPORT_TABLE_PREFIX}{port}");
-                let output = run_pfctl(&["-a", &self.anchor, "-t", &table, "-T", "show", "-v"])?;
+                let output = runner(&["-a", &self.anchor, "-t", &table, "-T", "show", "-v"])?;
                 ipport_outputs.push((port, output));
             }
             let ipport_refs = ipport_outputs

@@ -243,3 +243,43 @@ fn doh_paths_must_be_absolute_bounded_and_free_of_controls() {
     assert!(!valid_doh_path("/dns\nquery"));
     assert!(!valid_doh_path(&format!("/{}", "x".repeat(512))));
 }
+
+#[test]
+fn doh_rejects_a_malformed_outgoing_dns_message_before_connecting() {
+    let server = EncryptedDnsServer {
+        name: "unreachable test resolver".into(),
+        server_name: "dns.test".into(),
+        address: SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 9)),
+        path: "/dns-query".into(),
+    };
+    let error = forward_doh(
+        b"not a DNS wire message",
+        &server,
+        Duration::from_millis(50),
+        0,
+    )
+    .unwrap_err();
+    assert!(error.contains("invalid outgoing DNS message"), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dot_upstream_reset_during_handshake_is_a_bounded_error() {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let socket = socket2::SockRef::from(&stream);
+            let _ = socket.set_linger(Some(Duration::ZERO));
+            drop(stream);
+        }
+    });
+    let server = EncryptedDnsServer {
+        name: "resetting test resolver".into(),
+        server_name: "dns.test".into(),
+        address,
+        path: "/dns-query".into(),
+    };
+    let error = forward_dot(&example_query(), &server, Duration::from_millis(500), 0).unwrap_err();
+    assert!(!error.is_empty());
+}

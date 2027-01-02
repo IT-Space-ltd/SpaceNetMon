@@ -1675,3 +1675,25 @@ fn encrypted_protocol_labels_match_user_facing_protocol_names() {
         "DoH"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn forward_tcp_upstream_survives_an_immediate_upstream_reset_without_panicking() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let socket = socket2::SockRef::from(&stream);
+            let _ = socket.set_linger(Some(Duration::ZERO));
+            drop(stream);
+        }
+    });
+    let error = forward_tcp_upstream(
+        &query_packet(92, "example.test.", RecordType::A),
+        &address,
+        Duration::from_millis(500),
+        0,
+    )
+    .unwrap_err();
+    assert!(!error.is_empty());
+}
