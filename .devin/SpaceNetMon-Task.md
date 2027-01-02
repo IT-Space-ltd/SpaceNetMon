@@ -206,6 +206,11 @@ Rules for the agent working this file:
 | TORG04 | Test reorg: migrate snm-app library inline tests | done | 2 | done: TORG04 snm-app library test reorganization completed. 992 source-order unit tests across 80 direct file-level inline modules relocated under tests/unit/snm-app through exact cfg/path residues; 35 tests in 9 integration targets moved byte-identically to tests/crates/snm-app with explicit Cargo targets and no crates/snm-app/tests remainder. Test-only inherent/free helpers moved into external test modules; status_history/glossary test_support modules and pub(crate) network_history tests preserve pre-existing cross-module reachability. The only remaining library production cfg(test) exception is the documented three-line service_install::text::keys helper. 74 literal include paths were rebased to the same original targets. Added the TORG04 static checker, migration/coverage/AGENTS/HANDOVER/automation documentation, and external verifier wiring for cumulative TORG01-TORG04 static gates, feature-off snm-app library tests, and capture/LAN namespace harnesses; corrected active COV06/coverage-renderer/daemon-netns paths to migrated locations. External verification PASS 2027-01-02T01:49:54+01:00: cargo fmt --check PASS, cargo check --workspace PASS 4.51s, cargo test --workspace --no-fail-fast PASS aggregate 1695 passed/0 failed/14 ignored/126 filtered across 36 sections, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, cargo build --release PASS 7m07s, Python compile plus TORG01-TORG04 static gates PASS, feature-off library 984 passed/0 failed/7 ignored out of 991 Linux-compiled tests, capture netns PASS 1/1 with exact final UDP/DNS counts and zero missing bytes/kernel-interface drops, LAN discovery netns PASS 1/1, cgroup peak 4096 MiB. Finalize byte-compared all 9 integrations, audited added production lines as residue-only, updated coverage-decision/HANDOVER/worklog documentation, and reran only lightweight static/diff checks PASS; no heavyweight workspace verification or quality gates rerun. Caveats: Linux x86_64 compile/test evidence only, no Windows/macOS/FreeBSD execution/runtime claim; 992/35 are platform-independent source inventories and Linux compiles 991 library tests because one unsupported-platform case is cfg-gated out; netns cases remain environment-dependent; all-scope coverage remains pre-TORG COV07 until the dedicated gate is rerun; snm-app binary/utility migration and final enforcement remain TORG05-TORG06. |
 | TORG05 | Test reorg: migrate snm-app binary-module inline tests | done | 2 | done: TORG05 snm-app binary/utility test reorganization completed. Exactly 140 source-inventory tests moved mechanically to tests/unit/snm-app preserving source-order names/counts/hashes: main 47, cov05 1 byte-identical, render_backend 1, firewall_ui 36, tray 9+1 nested, tray_x11 2, catalog-builder 43. Production additions are only path residues plus the exact nested tray::platform include; nine COV05 startup/file-dialog hooks and eighteen conditional native-menu production items remain documented exceptions/conditional code. Added TORG05 checker, verifier wiring, documentation and coverage-accounting updates; no production runtime/logic/API/visibility/dependency/schema/UI/help/status behavior changed. External verification PASS 2027-01-02T02:32:12+01:00: fmt PASS, workspace check PASS 2.54s, workspace tests aggregate 1695 passed/0 failed/14 ignored/126 filtered across 36 sections, Windows snm-fw cross-check correctly skipped, release PASS 4m14s, TORG01-TORG05 static gates and coverage-final self-test PASS, spacenetmon binary 97/97, feature-off catalog-builder 43/43, cgroup peak 4096 MiB. Finalize mechanically reconstructed all relocated non-COV05 formatted test bodies from HEAD exactly, confirmed cov05 byte identity and residue-only production additions, updated HANDOVER/worklog/docs, reran lightweight static/syntax/diff checks PASS, no heavyweight verification/quality gates rerun. Caveats: Linux x86_64 compile/test evidence only, no Windows/macOS/FreeBSD execution/runtime claim, platform/conditional inventory cases do not compile in every target configuration, all-scope coverage report remains pre-TORG until dedicated rerun, enforcement/final verification remains TORG06. |
 | TORG06 | Test reorg: enforcement gate, docs, final verification | done | 9 | done: TORG06 permanent enforcement completed. Added dependency-free .devin/check-torg06-test-organization.py scanning all crates/*/src Rust files for test attributes, inline test modules, undocumented cfg(test), cfg_attr(test), and malformed or multiline test cfgs; enforcing exact external-unit residues, logical tests/unit targets, duplicates, missing files, orphans, wrappers, support-file shape, conditional-production inventories, and file-stem explicit tests/crates manifest targets while forbidding crates/*/tests. Residue pattern final form is exactly one #[cfg(test)] line, one #[path = ".../tests/unit/<crate>/<logical-module-path>.rs"] line, then mod tests;, with only documented conditional Linux/feature, pub(crate), test-support, COV05-module, and nested tray variants. Total files moved: 118 unit-test module files and 17 integration files (135 total); four support modules make 122 tests/unit files; source inventory remains 1626 unit + 90 integration tests subject to platform/feature cfg caveats. Exceptions list: exact nested tray::platform include, nine COV05 main.rs startup/file-dialog/offline/event hooks, service_install::text::keys, three daemon firewall fast-cadence constants, tls_proxy upstream_tls_client_config override, four pub(crate) test_support residues, the pub(crate) assistant/network_history tests residue, exact conditional Linux/feature module residues, 87 pinned conditional-production items, and their pinned cfg(not(test)) production alternatives. Gate wired first in quality-gate.sh and into TORG06 verification with cumulative TORG01-TORG06 gates, exact workspace baseline comparison, unconditional release build, canonical quality gate including seven-scope coverage, and PASS-report checks. External repair history honestly exposed and fixed root causes: semantic-preserving clippy cleanup in relocated tests plus cfg(test)-only COV05 hooks without lint suppression; legacy row pins now pin exact post-cleanup files while unchanged test-name inventories prove no test add/remove/rename/reorder; snm-dns process-spawn test uses interior NUL because Valgrind bug 481679 makes missing-executable posix_spawn behavior an instrumentation artifact; zbus transitive lock entries updated to the advisory minimum fixed 5.19.3/6.12.0 plus matching zbus_macros/zbus_utils 6.3.0/zocket 0.3.0/zruntime 0.3.1 for RUSTSEC-2026-0752, still 714 lock entries and no added/removed package names; first post-migration coverage measured app library 3461/4098 or 84.46%, so existing test bodies were enriched only with no new test files/functions or removed assertions. Final external verification PASS 2027-01-02T06:27:07+01:00: cargo fmt PASS; cargo check --workspace PASS 1.04s; captured workspace test aggregate exactly 36 sections, 1695 passed, 0 failed, 14 ignored, 0 measured, 126 filtered; unconditional release PASS; Python compile/self-tests and cumulative static gates PASS; quality-gate PASS with clippy -D warnings, zero definite/indirect Valgrind leaks, GUI CPU 2.33% under 8%, steady-state scheduler 27.13/s under 48/s, daemon protection wakeups 4.948/s under 8/s, cargo audit/deny and secret scan PASS; coverage PASS at snm-core 314/324 96.91%, snm-ipc 13/15 86.67%, snm-dns 229/267 85.77%, snm-fw 272/313 86.90%, snm-daemon 743/874 85.01%, snm-app library 3520/4098 85.90%, snm-app binary 1836/2146 85.55%, generated UI 2/2 excluded, 22 Gherkin scenarios; cgroup peak 4096 MiB. Finalize regenerated metadata-only docs/assistant-dependencies.md current, corrected stale coverage-report renderer/report wording and README post-cleanup pin descriptions, trimmed generated leak-report trailing whitespace and future emission, updated HANDOVER/WORKLOG, and reran only lightweight pycompile, TORG01-TORG06 static/self-test, bash syntax, dependency-inventory, coverage fingerprint/self-test, and git diff checks PASS; no heavyweight verification or quality gates rerun. No first-party non-test production source, production API, schema, UI/help/status wording, release version/tag, or network-access policy changed; only cfg(test) first-party harness integration and test/automation code changed, while zbus-family upstream transitive dependencies advanced for security. Caveats: Linux x86_64 compile/test/LLVM/quality evidence only, Windows snm-fw cross-check correctly skipped, no Windows/macOS/FreeBSD test execution or runtime validation, Linux namespace cases environment-dependent, coverage is at-least-once function execution rather than line/branch proof, denominator shifts are test-location accounting, zbus fixes have no target-platform runtime validation. |
+| COV08 | Coverage 90%: snm-ipc + snm-dns + snm-fw residual gaps | pending | 0 |  |
+| COV09 | Coverage 90%: snm-daemon residual gap | pending | 0 |  |
+| COV10 | Coverage 90%: snm-app library residual gap | pending | 0 |  |
+| COV11 | Coverage 90%: snm-app binary modules residual gap | pending | 0 |  |
+| COV12 | Coverage 90%: raise enforcement gate, final report | pending | 0 |  |
 
 ## Task details
 
@@ -2951,3 +2956,52 @@ Binary-crate modules (main.rs tree: rendering, details_panel, connections_view, 
 3. Update AGENTS.md (test layout rules), HANDOVER.md, docs/test-organization.md final state.
 4. Final verification: full workspace test run identical to pre-series counts (compare against the recorded baseline), coverage measurement re-run confirming no regression, quality gates green.
 5. Report in the row notes: total files moved, exceptions list, residue pattern final form.
+
+### COV08
+
+### COV08
+
+## COV08 — 90% series, small-crate residuals (owner instruction 2027-01-02)
+
+Owner instruction verbatim: "extend the test coverage to 90%."
+
+Series baseline from docs/coverage-final-report.md (all currently PASS at 85): snm-core 96.21% (already above 90 — verify and exclude from work), snm-ipc 88.24%, snm-dns 88.28%, snm-fw 90.06% (borderline — verify), snm-daemon 88.79%, snm-app library 88.25%, snm-app binary 86.40%.
+
+Rules identical to the 85% series plus the new constraint: **all new tests follow the TORG layout** — unit tests in tests/unit/<crate>/, integration in tests/crates/<crate>/, zero inline test logic. Real behavioral assertions only; no invocation-for-coverage. Exclusions documented in docs/coverage-decisions.md with reasons — never fake coverage. Measure with the established llvm-cov tooling after each crate and record before/after in the commit body.
+
+This row: close the residuals in snm-ipc (88.24 → 90), snm-dns (88.28 → 90), snm-fw (90.06 — verify still above 90 after the measurement; if yes, verify-only). Small gaps — prefer covering the highest-value uncovered behaviors (error paths, boundary conditions) over trivial getters.
+
+### COV09
+
+### COV09
+
+## COV09 — snm-daemon to 90%
+
+Baseline 88.79% — small residual. Same rules as COV08. The daemon's uncovered surface is likely platform-adjacent branches and error paths; prefer meaningful behavior coverage, document anything genuinely untestable on Linux as an exclusion.
+
+### COV10
+
+### COV10
+
+## COV10 — snm-app library to 90%
+
+Baseline 88.25%. Same rules as COV08. Work from the remaining-uncovered file inventory in the coverage report — pick the highest-value gaps first.
+
+### COV11
+
+### COV11
+
+## COV11 — snm-app binary modules to 90%
+
+Baseline 86.40% — the largest residual in this series (~280 additional covered functions needed at the 2280-function denominator). Same rules as COV08. The COV05 headless harness exists now — extending exercised UI behavior paths is legitimate coverage of real behavior as long as assertions stay meaningful.
+
+### COV12
+
+### COV12
+
+## COV12 — raise the gate to 90%, final report
+
+1. Raise the COV07 enforcement gate threshold from 85% to 90% per covered scope. Verify the gate fails correctly when a scope drops below (test the gate logic itself).
+2. Regenerate docs/coverage-final-report.md with the 90% before/after table, updated exclusions, gherkin scenario count.
+3. Update AGENTS.md/HANDOVER.md references to the threshold.
+4. No release, no tag — main only.
